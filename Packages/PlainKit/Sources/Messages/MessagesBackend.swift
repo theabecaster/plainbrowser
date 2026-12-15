@@ -319,7 +319,7 @@ protocol MessagesBackend: Sendable {
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState]
     /// Plain Team's pinned account key (base64url), nil before it is known.
     func plainTeamAccountKey() async -> String?
-    /// The cloud provider and its processor while the server lets cloud answers run, else nil.
+    /// The cloud provider while the server lets cloud answers run, else nil.
     func teamAssist() async -> TeamAssistOffer?
     /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the
     /// store cannot say now). `teamHelpErased` once the file is gone.

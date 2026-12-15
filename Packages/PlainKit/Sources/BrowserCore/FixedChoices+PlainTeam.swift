@@ -59,13 +59,9 @@ extension FixedChoices {
     /// who processes the questions ("Processed by <company>.", App Review 5.1.2(i)). A yes given on
     /// version 1 never saw that line, so it no longer counts: the person sees the new card once.
     public static let teamConsentCardVersion = 2
-    /// How often the chat reads `team_assist` from the account status (§8.6): the kill switch
-    /// needs no release, and an hour is quick enough for a switch nobody expects to flip daily.
+    /// How often the chat reads `team_assist` from the account status (§8.6): a new provider
+    /// needs no release, and an hour is quick enough for a change nobody expects daily.
     public static let teamAssistCheckInterval: TimeInterval = 3600
-    /// The longest processor name the consent card shows ("Processed by <company>."): a company's
-    /// name on one small line. The server refuses a longer one (config ProcessorNameMax); the app
-    /// treats one as no name at all, so the card never shows.
-    public static let teamProcessorNameMaxScalars = 64
     /// A deletion notice the server took this long before Plain Team is blocked goes again, under
     /// a new id, after the unblock (docs/decisions.md, "Deleting the Plain Team chat deletes Plain
     /// Team's copy"). A block drops what is on its way and voids what still waits in Plain Team's

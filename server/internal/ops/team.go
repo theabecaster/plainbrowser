@@ -61,7 +61,7 @@ func (e *Env) teamStatus(ctx context.Context) error {
 		e.printf("account   %s  %s\n", team, e.handleOf(ctx, team))
 	}
 	if e.Auth != nil {
-		assist, provider, _ := e.Auth.TeamAssistFor(ctx)
+		assist, provider := e.Auth.TeamAssistFor(ctx)
 		if provider != "" {
 			assist += " (" + provider + ")"
 		}

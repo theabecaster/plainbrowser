@@ -7,9 +7,9 @@ import MessagesCore
 // welcome that says so ("I read this chat too, and I might jump in", its mark's notice 2) has
 // been on screen on this device. From then on, each question asked here, and the answer the chat
 // showed, go to Plain Team, encrypted like any message: a question answered on the phone as a
-// `team_log`; a question for the cloud with `"log": true` on its `team_q` (Plain Team keeps it
-// with the answer it sent, and a `team_log` follows when the phone answers instead). Questions
-// asked before stay on this phone.
+// `team_log`; a question for the cloud with `"log": true` on its `team_q`, then a `team_log` with
+// the answer the chat showed, the cloud's or the phone's (Plain Team keeps no answer it only
+// sent: docs/privacy.md, "the answer shown"). Questions asked before stay on this phone.
 
 extension TeamChat {
     /// The welcome's notice level that says Abe can read this chat.
@@ -50,15 +50,15 @@ extension TeamChat {
         return entries.first(where: { $0.id == asker })?.log == true
     }
 
-    /// The chat showed `answer` to the question of entry `asker`, from the phone: both go to Plain
-    /// Team for Abe when that question is kept. `asked` is the cloud question's id when it went to
-    /// Plain Team first (it joins what Plain Team kept of it); otherwise the entry's own id.
+    /// The chat showed `answer` to the question of entry `asker`, from the phone or the cloud: both
+    /// go to Plain Team for Abe when that question is kept. `asked` is the cloud question's id when
+    /// it went to Plain Team first (it joins what Plain Team kept of it); otherwise the entry's own id.
     func logShown(_ answer: TeamEntry, for asker: UUID?, asked: String?) {
         guard !isClosed, isLogged(asker), let asker, let question = entries.first(where: { $0.id == asker }) else { return }
         let body = TeamBodies.log(
             id: asked ?? asker.uuidString.lowercased(), question: question.text, answer: answer.text, place: answer.places.first,
             at: Int(question.date.timeIntervalSince1970), questionMax: FixedChoices.teamQuestionMaxScalars,
-            answerMax: FixedChoices.teamLogAnswerMaxScalars
+            answerMax: FixedChoices.teamLogAnswerMaxScalars, ai: answer.ai == true
         )
         Task { _ = try? await sendNow(body) }
     }

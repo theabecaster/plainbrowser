@@ -45,8 +45,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         field.tap()
         field.typeText("where do I keep my cards")
         app.buttons["chat.composer.send"].firstMatch.tap()
-        // The card's "Processed by" line is on it before the shot (the matrix reads it).
-        XCTAssertTrue(app.staticTexts["team.consent.processor"].firstMatch.waitFor(timeout: 5), "the processor's line")
+        // The card's Privacy Policy link is on it before the shot (the matrix reads it).
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.waitFor(timeout: 5), "the link")
         pause(1.5)
         shot("team-consent")
         let yes = app.buttons["team.consent.yes"].firstMatch
@@ -142,9 +142,7 @@ final class PlainTeamCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         // A page open at launch: with no tab, a launch dives into search, and on the Duo's inner
         // screen that search came up over the pane after every try to put it away.
-        // The made-up server's processor name: the app holds none of its own (owner, 2026-12-10).
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainOpen", "http://" + server.address("/article"),
-                                "-PlainTeamProcessor", "Example Co."] + extra
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainOpen", "http://" + server.address("/article")] + extra
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 5), cancel.isHittable { cancel.tap(); pause(1) }

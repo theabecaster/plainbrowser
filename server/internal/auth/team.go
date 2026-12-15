@@ -20,15 +20,15 @@ import (
 // everyone's first friend, run by a bot. Auth's parts:
 //
 //   - the friendship at sign-up, in the account-creating transaction, when
-//     PLAIN_TEAM_SIGNUP is on and PLAIN_TEAM_ACCOUNT names an active
+//     PLAIN_TEAM_ACCOUNT names an active
 //     account (never again later: a removed or blocked Plain Team is never
 //     re-added);
 //   - a ban cancels the account's pending greeting in the ban's own
 //     transaction;
 //   - the bot's sign-in, POST /v1/auth/team, with a 256-bit secret the
 //     server keeps only hashed;
-//   - team_assist in GET /v1/account/status, with the provider and the
-//     processor's name (TeamAssistFor); no switch.
+//   - team_assist in GET /v1/account/status, with the provider's id
+//     (TeamAssistFor); no switch and no company's name.
 
 // Team is Plain Team's account id; ids.Nil when there is none.
 func (s *Service) Team() ids.ID { return s.Cfg.TeamAccount }
@@ -46,11 +46,11 @@ func teamActive(ctx context.Context, q db.Querier, team ids.ID) (bool, error) {
 
 // befriendTeam makes a new account and Plain Team friends, accepted both
 // ways (wire §8), as `review setup` does, so the chat the bot opens is a
-// conversation and not a request. Idempotent. Off unless the sign-up switch
-// is on and the team account is active.
+// conversation and not a request. Idempotent. Every new account, while the
+// team account is active (no switch, lead ruling 2026-12-15).
 func (s *Service) befriendTeam(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	team := s.Cfg.TeamAccount
-	if !s.Cfg.TeamSignup || team == ids.Nil || team == account {
+	if team == ids.Nil || team == account {
 		return nil
 	}
 	if ok, err := teamActive(ctx, tx, team); err != nil || !ok {
@@ -84,15 +84,15 @@ func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID,
 var TeamProviders = config.TeamProviders
 
 // TeamAssistFor is what GET /v1/account/status says to the app: "on" with
-// the provider and the processor the consent card names whenever there is a
-// Plain Team (config requires both; no switch, lead ruling 2026-12-15), and
-// "articles" only on a server with no Plain Team at all.
-func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider, processor string) {
-	processor = s.Cfg.TeamProcessors[s.Cfg.TeamProvider]
-	if s.Cfg.TeamAccount == ids.Nil || s.Cfg.TeamProvider == "" || processor == "" {
-		return "articles", "", ""
+// the provider's id whenever there is a Plain Team (config requires the
+// provider and its processor's name; no switch, lead ruling 2026-12-15), and
+// "articles" only on a server with no Plain Team at all. The processor's
+// name never goes to the app: the policy page carries it.
+func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider string) {
+	if s.Cfg.TeamAccount == ids.Nil || s.Cfg.TeamProvider == "" || s.Cfg.TeamProcessors[s.Cfg.TeamProvider] == "" {
+		return "articles", ""
 	}
-	return "on", s.Cfg.TeamProvider, processor
+	return "on", s.Cfg.TeamProvider
 }
 
 var errTeamSecretWrong = httpx.E(http.StatusUnauthorized, "team_secret_wrong", "the team sign-in was refused")

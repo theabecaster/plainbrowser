@@ -111,10 +111,9 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain's AI here. OK if I read")).firstMatch.exists,
                       "the card's words")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
-        // Under the link, the company the server names, in the app's one template (owner, 2026-12-10).
-        let processor = app.staticTexts["team.consent.processor"].firstMatch
-        XCTAssertTrue(processor.exists, "the processor's line")
-        XCTAssertEqual(processor.label, "Processed by Example Co.")
+        // No name of a provider or processor on the card (owner, 2026-12-10: "No name, link to privacy").
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Processed by")).firstMatch.exists,
+                       "no processor line")
         shot("team-consent")
         tapOnceStill(yes, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
@@ -170,8 +169,7 @@ final class PlainTeamTests: XCTestCase {
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        // The made-up server's processor name: the app holds none of its own (owner, 2026-12-10).
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainTeamProcessor", "Example Co."] + extra
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
         app.launch()
         return app
     }

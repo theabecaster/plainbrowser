@@ -65,16 +65,15 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 	}
 	// team_assist is "on" wherever there is a Plain Team (team.go); the app
 	// reads it when the help chat opens (TeamAssistFor). team_ai_provider is
-	// the provider's id: the app ties the person's
-	// yes to it, so a new provider asks again, and never shows it.
-	// team_ai_processor is the company the consent card names in its one
-	// "Processed by <name>." line (owner, 2026-12-10), also only while on.
+	// the provider's id: the app ties the person's yes to it, so a new
+	// provider asks again, and never shows it. No company's name goes to the
+	// app (owner, 2026-12-10, "No name, link to privacy"): the policy page
+	// names the processor (web, from the same configuration).
 	out := map[string]any{"state": "active"}
-	assist, provider, processor := s.TeamAssistFor(r.Context())
+	assist, provider := s.TeamAssistFor(r.Context())
 	out["team_assist"] = assist
 	if provider != "" {
 		out["team_ai_provider"] = provider
-		out["team_ai_processor"] = processor
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil

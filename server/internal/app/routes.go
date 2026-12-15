@@ -141,7 +141,8 @@ func (a *App) routes() http.Handler {
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,
-		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, SupportEmail: a.cfg.SupportEmail, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
+		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, SupportEmail: a.cfg.SupportEmail,
+		TeamProcessor: a.cfg.Team.Processors[a.cfg.Team.Provider], TeamRetentionDays: a.cfg.Team.RetentionDays, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
 	return a.byHost(mux, a.Web)
 }
 

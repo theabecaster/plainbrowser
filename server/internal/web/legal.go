@@ -5,6 +5,7 @@ import (
 	"html"
 	"html/template"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +20,21 @@ var privacyText string
 
 //go:embed terms.md
 var termsText string
+
+// fillPolicy puts the server's Plain Team processor and its retention in the
+// policy's placeholders. The app never names them (owner, 2026-12-10): this
+// page, which the consent card links, does. With none configured (a server
+// with no Plain Team) it says so in general words, never a bare "{".
+func fillPolicy(text, processor string, days int) string {
+	if processor == "" {
+		processor = "the AI provider Plain Team uses"
+	}
+	n := "a few"
+	if days > 0 {
+		n = strconv.Itoa(days)
+	}
+	return strings.NewReplacer("{PROVIDER}", processor, "{N}", n).Replace(text)
+}
 
 const (
 	routePrivacy = "/privacy"

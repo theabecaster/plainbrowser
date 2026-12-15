@@ -1618,19 +1618,9 @@ extension MessagesFixtureModel {
         }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
-        // A made-up provider id: the app never names a real one (owner, 2026-12-10). The company
-        // the card names comes from the launch arguments (`-PlainTeamProcessor <name>`), as the real
-        // one comes from the server: the app's source holds no company's name. Without it the
-        // made-up server offers no cloud answers, as the real one does with no name.
+        // A made-up provider id: the app never names a real one (owner, 2026-12-10).
         let provider = "fixture"
-        let processor: String? = {
-            #if DEBUG
-            let launch = ProcessInfo.processInfo.arguments
-            if let index = launch.firstIndex(of: "-PlainTeamProcessor"), index + 1 < launch.count { return launch[index + 1] }
-            #endif
-            return nil
-        }()
-        let offer = scenario == .teamAI || scenario == .teamDevice ? TeamAssistOffer(assist: "on", provider: provider, processor: processor) : nil
+        let offer = scenario == .teamAI || scenario == .teamDevice ? TeamAssistOffer(assist: "on", provider: provider) : nil
         let transport = FixtureTeamTransport(trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice)
         // The device scenario has said yes to cloud answers already.
         let consent = scenario == .teamDevice

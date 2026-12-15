@@ -530,8 +530,8 @@ func TestReportAlertSettings(t *testing.T) {
 	}
 }
 
-// Plain Team's variables: the sign-up switch and the secret need the
-// account; the secret is 32 bytes of base64url; errors never echo values.
+// Plain Team's variables: the secret needs the account (no sign-up switch:
+// every new account is Plain Team's friend); the secret is 32 bytes of base64url; errors never echo values.
 func TestTeamSettings(t *testing.T) {
 	const id = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
 	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
@@ -542,28 +542,23 @@ func TestTeamSettings(t *testing.T) {
 		}
 		// A Plain Team account needs its provider and processor (team_ai_test.go).
 		if out["PLAIN_TEAM_ACCOUNT"] != "" {
-			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"] = "openai", "Example Co."
+			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"], out["PLAIN_TEAM_AI_RETENTION_DAYS"] = "openai", "Example Co.", "30"
 		}
 		return out
 	}
 	c, err := Load(env(base(nil)))
-	if err != nil || c.Team.Account != [16]byte{} || c.Team.Signup || c.Team.Secret != nil {
+	if err != nil || c.Team.Account != [16]byte{} || c.Team.Secret != nil {
 		t.Fatalf("unset: %+v %v", c.Team, err)
 	}
-	c, err = Load(env(base(map[string]string{"PLAIN_TEAM_ACCOUNT": strings.ToUpper(id), "PLAIN_TEAM_SIGNUP": "on", "PLAIN_TEAM_SECRET": secret})))
-	if err != nil || c.Team.Account.String() != id || !c.Team.Signup || !bytes.Equal(c.Team.Secret, bytes.Repeat([]byte{7}, 32)) {
+	c, err = Load(env(base(map[string]string{"PLAIN_TEAM_ACCOUNT": strings.ToUpper(id), "PLAIN_TEAM_SECRET": secret})))
+	if err != nil || c.Team.Account.String() != id || !bytes.Equal(c.Team.Secret, bytes.Repeat([]byte{7}, 32)) {
 		t.Fatalf("set: %+v %v", c.Team, err)
-	}
-	if c, err := Load(env(base(map[string]string{"PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_SIGNUP": "off"}))); err != nil || c.Team.Signup {
-		t.Fatalf("off: %+v %v", c.Team, err)
 	}
 	short := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 16))
 	for want, m := range map[string]map[string]string{
-		"PLAIN_TEAM_ACCOUNT must be an account id":  {"PLAIN_TEAM_ACCOUNT": "plain.team"},
-		"PLAIN_TEAM_SIGNUP must be on or off":       {"PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_SIGNUP": "yes"},
-		"PLAIN_TEAM_SECRET must be 32 random bytes": {"PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_SECRET": short},
-		"need PLAIN_TEAM_ACCOUNT":                   {"PLAIN_TEAM_SIGNUP": "on"},
-		"PLAIN_TEAM_SIGNUP and PLAIN_TEAM_SECRET":   {"PLAIN_TEAM_SECRET": secret},
+		"PLAIN_TEAM_ACCOUNT must be an account id":   {"PLAIN_TEAM_ACCOUNT": "plain.team"},
+		"PLAIN_TEAM_SECRET must be 32 random bytes":  {"PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_SECRET": short},
+		"PLAIN_TEAM_SECRET needs PLAIN_TEAM_ACCOUNT": {"PLAIN_TEAM_SECRET": secret},
 	} {
 		_, err := Load(env(base(m)))
 		if err == nil || !strings.Contains(err.Error(), want) {

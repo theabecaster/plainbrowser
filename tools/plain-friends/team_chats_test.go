@@ -23,6 +23,11 @@ func logBody(id, q, a string, at int64) string {
 	return fmt.Sprintf(`{"t":"team_log","v":1,"id":%q,"q":%q,"a":%q,"place":"settings.autofill","at":%d}`, id, q, a, at)
 }
 
+// logBodyAI is the phone's word that it showed the AI's answer.
+func logBodyAI(id, q, a string, at int64) string {
+	return fmt.Sprintf(`{"t":"team_log","v":1,"id":%q,"q":%q,"a":%q,"at":%d,"ai":true}`, id, q, a, at)
+}
+
 func loggedQuestion(id, text string, exp int64, log bool) string {
 	b := fmt.Sprintf(`{"t":"team_q","v":1,"id":%q,"text":%q,"build":2612091530,"lang":"en","provider":"openai","epoch":3,"expires":%d`, id, text, exp)
 	if log {
@@ -198,53 +203,51 @@ func TestChatLogFromTheApp(t *testing.T) {
 	}
 }
 
-// With consent the bot keeps the question it was asked with "log": true and
-// the answer it sent; a question without it is not kept; the app's fallback
-// for the same question joins it.
+// With consent the bot keeps the question it was asked with "log": true; a
+// question without it is not kept. The answer is kept only as the phone says
+// it showed it (docs/privacy.md: "the answer shown"): never what the bot sent,
+// "ai" for the model's words, "automatic" for the rest.
 func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
 	fx.ai.out = AssistOutcome{Send: true, Kind: "answer", Text: "That's Page Appearance.", AI: true}
 	exp := fx.clock.now().Add(5 * time.Second).Unix()
 	before := proto.NewV4().String()
-	fx.deliver(p, loggedQuestion(before, "asked before the notice", exp, false))
+	if err := fx.deliver(p, loggedQuestion(before, "asked before the notice", exp, false)); err != nil {
+		t.Fatal(err)
+	}
 	id := proto.NewV4().String()
-	fx.deliver(p, loggedQuestion(id, "how do I make sites dark", exp, true))
+	if err := fx.deliver(p, loggedQuestion(id, "how do I make sites dark", exp, true)); err != nil {
+		t.Fatal(err)
+	}
 	for fx.team.answerOne(fx.ctx) {
 	}
-	got := chatTurns(t, fx, p)
-	if len(got) != 2 || got[0] != (chatTurn{"person", "how do I make sites dark"}) || got[1] != (chatTurn{"ai", "That's Page Appearance."}) {
+	if fx.count(`SELECT count(*) FROM outbox WHERE kind = 'answer'`) != 2 {
+		t.Fatal("both questions were not answered")
+	}
+	// Sent, not yet shown: only the question.
+	if got := chatTurns(t, fx, p); len(got) != 1 || got[0] != (chatTurn{"person", "how do I make sites dark"}) {
+		t.Fatalf("log before the phone's word %+v", got)
+	}
+	// The phone showed the AI's answer.
+	if err := fx.deliver(p, logBodyAI(id, "how do I make sites dark", "That's Page Appearance.", fx.clock.now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+	if got := chatTurns(t, fx, p); len(got) != 2 || got[1] != (chatTurn{"ai", "That's Page Appearance."}) {
 		t.Fatalf("log %+v", got)
 	}
-	// The AI's answer came too late and the app showed its own: that replaces it,
-	// so the log holds what the person saw.
-	fx.deliver(p, logBody(id, "how do I make sites dark", "Plain's own colors, or websites?", fx.clock.now().Unix()))
+	// It came too late and the phone showed its own instead: that replaces it.
+	if err := fx.deliver(p, logBody(id, "how do I make sites dark", "Plain's own colors, or websites?", fx.clock.now().Unix())); err != nil {
+		t.Fatal(err)
+	}
 	if got := chatTurns(t, fx, p); len(got) != 2 || got[1] != (chatTurn{"automatic", "Plain's own colors, or websites?"}) {
 		t.Fatalf("log %+v", got)
 	}
-	// And an answer the bot queues after the phone's word is not kept.
-	tx, _ := fx.team.db.Begin()
-	if err := fx.team.logAnswer(tx, p.id.String(), id, "late", "", true); err != nil {
+	// Another question's word leaves this one's answer alone.
+	if err := fx.deliver(p, logBody(proto.NewV4().String(), "where is reader", "More › Reader.", fx.clock.now().Unix())); err != nil {
 		t.Fatal(err)
 	}
-	tx.Commit()
-	if got := chatTurns(t, fx, p); len(got) != 2 {
-		t.Fatalf("log %+v", got)
-	}
-	fx.team.db.Exec(`DELETE FROM chat_log WHERE role = 'automatic'`)
-	fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, 'ai', 'That''s Page Appearance.', '', 1, 1)`,
-		p.id.String(), id)
-	fx.deliver(p, logBody(proto.NewV4().String(), "where is reader", "More › Reader.", fx.clock.now().Unix()))
-	// Another question's word leaves this one's answer alone.
-	if got := chatTurns(t, fx, p); len(got) != 4 || got[1].role != "ai" || got[3].role != "automatic" {
-		t.Fatalf("log %+v", got)
-	}
-	// A fixed line from the bot is "automatic".
-	fx.ai.out = AssistOutcome{Send: true, Kind: "offTopic", Text: "I only help with Plain. Anything there?"}
-	fx.deliver(p, loggedQuestion(proto.NewV4().String(), "tell me a joke", exp, true))
-	for fx.team.answerOne(fx.ctx) {
-	}
-	if got := chatTurns(t, fx, p); len(got) != 6 || got[5].role != "automatic" {
+	if got := chatTurns(t, fx, p); len(got) != 4 || got[1].role != "automatic" || got[3].role != "automatic" {
 		t.Fatalf("log %+v", got)
 	}
 }
@@ -541,8 +544,9 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM assist_turns WHERE text LIKE '%CANARY%'`) != 0 {
 		t.Fatal("logged text in the AI thread")
 	}
-	if fx.count(`SELECT count(*) FROM chat_log WHERE role = 'ai'`) != 2 {
-		t.Fatal("the AI's answers were not kept for reading")
+	// The bot keeps no answer it sent: only what the phone says it showed.
+	if fx.count(`SELECT count(*) FROM chat_log WHERE role = 'ai'`) != 0 {
+		t.Fatal("an answer the phone never showed was kept for reading")
 	}
 }
 

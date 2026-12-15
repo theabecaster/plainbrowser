@@ -141,12 +141,16 @@ type teamLogBody struct {
 	A     *string `json:"a"`
 	Place string  `json:"place"`
 	At    *int64  `json:"at"` // unix seconds: when the question was asked
+	// AI is true when the answer shown was the model's own words (a cloud
+	// answer the phone showed): it is kept as "ai", else "automatic".
+	AI bool `json:"ai"`
 }
 
 // chatLogEntry is a team_log, checked.
 type chatLogEntry struct {
 	ID, Q, A, Place string
 	At              int64 // unix ms
+	AI              bool
 }
 
 // parseLog checks a team_log: every member bounded, the time within the
@@ -172,7 +176,7 @@ func parseLog(raw []byte, now time.Time) (chatLogEntry, error) {
 		return e, errors.New("at")
 	}
 	at := min(*l.At*1000, now.UnixMilli())
-	return chatLogEntry{ID: l.ID, Q: strings.TrimSpace(proto.Clean(*l.Q)), A: strings.TrimSpace(proto.Clean(*l.A)), Place: l.Place, At: at}, nil
+	return chatLogEntry{ID: l.ID, Q: strings.TrimSpace(proto.Clean(*l.Q)), A: strings.TrimSpace(proto.Clean(*l.A)), Place: l.Place, At: at, AI: l.AI}, nil
 }
 
 // overLogLimit reports whether account has added chatLogPerDay turns in the
@@ -201,12 +205,17 @@ func (t *Team) onLog(f *Friend, in *Incoming) error {
 	if t.overLogLimit(tx, account) {
 		return skip("team_log: over the day's limit")
 	}
-	// The phone showed this answer: it replaces one the bot queued that came
-	// too late to show (kept when it was queued, logAnswer).
+	// The phone showed this answer (docs/privacy.md: "the answer shown"): it is
+	// the only answer the log keeps; the bot never logs what it sends. One
+	// shown again replaces the one before.
 	if _, err := tx.Exec(`DELETE FROM chat_log WHERE account = ? AND qid = ? AND role IN ('ai', 'automatic')`, account, e.ID); err != nil {
 		return t.fail(f, "team_log", err)
 	}
-	for _, r := range [][3]string{{"person", e.Q, ""}, {"automatic", e.A, e.Place}} {
+	role := "automatic"
+	if e.AI {
+		role = "ai"
+	}
+	for _, r := range [][3]string{{"person", e.Q, ""}, {role, e.A, e.Place}} {
 		// A question already kept (the bot had it, or the row came again) stays as it is.
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			account, e.ID, r[0], r[1], r[2], e.At, t.ms()); err != nil {
@@ -220,7 +229,7 @@ func (t *Team) onLog(f *Friend, in *Incoming) error {
 }
 
 // logQuestion keeps a team_q sent with "log": true (the device showed the
-// notice); its answer joins it when it is sent (logAnswer). Eval questions
+// notice); its answer joins it when the phone says it showed it (onLog). Eval questions
 // are never kept.
 func (t *Team) logQuestion(in *Incoming, q *teamQBody, eval bool) error {
 	if eval || q.Log == nil || !*q.Log {
@@ -236,21 +245,6 @@ func (t *Team) logQuestion(in *Incoming, q *teamQBody, eval bool) error {
 	}
 	_, err := t.db.Exec(`INSERT OR IGNORE INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, 'person', ?, '', ?, ?)`,
 		account, q.ID, strings.TrimSpace(proto.Clean(*q.Text)), at, t.ms())
-	return err
-}
-
-// logAnswer keeps the answer the bot sent to a question it keeps, in the
-// transaction that queues it: "ai" for the model's own words, "automatic"
-// for a fixed line. Not when the phone already said what it showed instead.
-func (t *Team) logAnswer(tx *sql.Tx, account, qid, text, place string, ai bool) error {
-	role := "automatic"
-	if ai {
-		role = "ai"
-	}
-	_, err := tx.Exec(`INSERT OR IGNORE INTO chat_log (account, qid, role, text, place, at, created)
-		SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_log WHERE account = ? AND qid = ? AND role = 'person')
-		AND NOT EXISTS (SELECT 1 FROM chat_log WHERE account = ? AND qid = ? AND role IN ('ai', 'automatic'))`,
-		account, qid, role, text, place, t.ms(), t.ms(), account, qid, account, qid)
 	return err
 }
 

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -56,7 +57,17 @@ func loadTeamAI(get Getenv, t *Team) []string {
 	case !slices.Contains(TeamProviders, t.Provider):
 		errs = append(errs, "PLAIN_TEAM_AI_PROVIDER must be "+strings.Join(TeamProviders, ", "))
 	case t.Processors[t.Provider] == "":
-		errs = append(errs, "PLAIN_TEAM_AI_PROVIDER needs "+ProcessorVar(t.Provider)+" (the processor's name the consent card shows)")
+		errs = append(errs, "PLAIN_TEAM_AI_PROVIDER needs "+ProcessorVar(t.Provider)+" (the processor the privacy policy names)")
+	}
+	if v := strings.TrimSpace(get("PLAIN_TEAM_AI_RETENTION_DAYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 365 {
+			errs = append(errs, "PLAIN_TEAM_AI_RETENTION_DAYS must be a number of days, 1 to 365")
+		} else {
+			t.RetentionDays = n
+		}
+	} else if t.Account != [16]byte{} {
+		errs = append(errs, "PLAIN_TEAM_ACCOUNT needs PLAIN_TEAM_AI_RETENTION_DAYS (the days the privacy policy says the provider keeps what it gets)")
 	}
 	return errs
 }

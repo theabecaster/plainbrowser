@@ -20,8 +20,9 @@ import (
 var teamSecret = bytes.Repeat([]byte{0x5a}, 32)
 
 // teamEnv is a device env whose Plain Team is @teamhelp with one device,
-// the server restarted with PLAIN_TEAM_* set. signup: PLAIN_TEAM_SIGNUP=on.
-func teamEnv(t *testing.T, signup bool, edit ...func(*config.Config)) (*env, *person, *device) {
+// the server restarted with PLAIN_TEAM_* set. Every account made after that
+// starts friends with Plain Team (no switch, lead ruling 2026-12-15).
+func teamEnv(t *testing.T, edit ...func(*config.Config)) (*env, *person, *device) {
 	t.Helper()
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -29,13 +30,29 @@ func teamEnv(t *testing.T, signup bool, edit ...func(*config.Config)) (*env, *pe
 	td := team.first(ttok)
 	e.secret(b(teamSecret))
 	e.restart(func(c *config.Config) {
-		c.Team = config.Team{Account: team.account, Signup: signup, Secret: teamSecret, Provider: "anthropic",
-			Processors: map[string]string{"anthropic": "Example Co."}}
+		c.Team = teamConfig(team)
 		for _, f := range edit {
 			f(c)
 		}
 	})
 	return e, team, td
+}
+
+// teamConfig is the test server's Plain Team: the account, the bot's secret
+// and the provider with its processor.
+func teamConfig(team *person) config.Team {
+	return config.Team{Account: team.account, Secret: teamSecret, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."},
+		RetentionDays: 30}
+}
+
+// beforeTeam runs f on the server as it was before it had a Plain Team (the
+// accounts f makes are the existing accounts backfill greets), then puts
+// Plain Team back.
+func (e *env) beforeTeam(team *person, f func()) {
+	e.t.Helper()
+	e.restart(func(c *config.Config) { c.Team = config.Team{} })
+	f()
+	e.restart(func(c *config.Config) { c.Team = teamConfig(team) })
 }
 
 func (e *env) friendsWithTeam(team, p *person) bool {
@@ -55,15 +72,16 @@ func (e *env) greets(d *device, p *person) int {
 	return e.count(`SELECT count(*) FROM queue_rows WHERE device_id = $1 AND kind = 'team_greet' AND body->>'account_id' = $2`, d.id, p.account.String())
 }
 
-// Sign-up friendship: on only with the switch and an active team account,
-// both ways, made once, never later.
+// Sign-up friendship: every new account, both ways, made once, never later
+// (an account from before Plain Team is backfill's).
 func TestTeamSignupFriendship(t *testing.T) {
-	e, team, _ := teamEnv(t, false)
-	ana, apk, _ := e.signUp("ana")
+	e, team, _ := teamEnv(t)
+	var ana *person
+	var apk *passkey
+	e.beforeTeam(team, func() { ana, apk, _ = e.signUp("ana") })
 	if e.friendsWithTeam(team, ana) {
-		t.Fatal("staff-only rollout: no friendship with PLAIN_TEAM_SIGNUP off")
+		t.Fatal("an account from before Plain Team is a friend")
 	}
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Signup: true, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
 	ben, _, _ := e.signUp("ben")
 	if !e.friendsWithTeam(team, ben) {
 		t.Fatal("no friendship at sign-up")
@@ -89,7 +107,7 @@ func TestTeamSignupFriendship(t *testing.T) {
 // team's devices only. Start Fresh, a new device and a republish never
 // greet again; an account that is not a friend is never greeted.
 func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, apk, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	if st, tries := e.greeting(ana); st != "pending" || tries != 0 {
@@ -124,9 +142,10 @@ func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
 	if e.greets(td, ana) != 1 || e.greets(td, eva) != 1 || e.count(`SELECT count(*) FROM team_greetings`) != 2 {
 		t.Fatal("a second greeting")
 	}
-	// Not friends (sign-up off): no greeting.
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
-	ben, _, btok := e.signUp("ben")
+	// Not friends (an account from before Plain Team): no greeting at its first identity.
+	var ben *person
+	var btok string
+	e.beforeTeam(team, func() { ben, _, btok = e.signUp("ben") })
 	ben.first(btok)
 	if st, _ := e.greeting(ben); st != "" {
 		t.Fatalf("greeting %q without the friendship", st)
@@ -140,7 +159,7 @@ func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
 // The greeting is done when the team's first message bundle in the DM is
 // stored, and that one is not pushed; the next one is.
 func TestTeamWelcomeNoPushAndDone(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	e.registerPush(ad.token, 7, false)
@@ -168,7 +187,7 @@ func TestTeamWelcomeNoPushAndDone(t *testing.T) {
 // A ban, a block either way and Delete Account cancel a pending greeting;
 // the team's DM create toward a banned account is refused.
 func TestTeamGreetingCancelled(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
 	e.mustOps("ban", "@ana", "--rule", "4", "--reason", "account")
@@ -215,7 +234,7 @@ func TestTeamGreetingCancelled(t *testing.T) {
 
 // No group holds Plain Team: create or add is refused.
 func TestTeamNotInGroups(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
@@ -235,7 +254,7 @@ func TestTeamNotInGroups(t *testing.T) {
 
 // The job queues a pending greeting again after an hour, at most 3 times.
 func TestTeamGreetingRequeue(t *testing.T) {
-	e, _, td := teamEnv(t, true)
+	e, _, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
 	e.clock.Advance(30 * time.Minute)
@@ -276,7 +295,7 @@ func TestTeamGreetingRequeue(t *testing.T) {
 // Neon finding 3: a person who writes first ends their greeting: the bot
 // answers instead of welcoming, and the queued row is withdrawn.
 func TestTeamPersonWritesFirst(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	c := e.dmChat(ana, ad, team)
@@ -290,7 +309,7 @@ func TestTeamPersonWritesFirst(t *testing.T) {
 // Neon finding 9: a clear mail waiting for the day's budget leaves no
 // problem behind; the status says the mail waits.
 func TestTeamWatchdogClearWaits(t *testing.T) {
-	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
 	for i := 0; i < 4; i++ {
 		e.run("team_watch")
@@ -343,7 +362,7 @@ func TestTeamEnrollAtManyDMs(t *testing.T) {
 // device id gets an unbound session; everything else is refused, counted
 // per address, and never locks the bot out.
 func TestTeamSignIn(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	secret := b(teamSecret)
 	call := func(addr string, account, device ids.ID, s string) resp {
 		return e.callFrom(addr, "POST", "/v1/auth/team", "", map[string]any{"account_id": account, "device_id": device, "secret": s})
@@ -389,19 +408,22 @@ func TestTeamSignIn(t *testing.T) {
 		t.Fatal("team sign-ins are not logged")
 	}
 	// No secret set: no route.
-	e.restart(func(c *config.Config) { c.Team = config.Team{Account: team.account, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}} })
+	e.restart(func(c *config.Config) {
+		c.Team = config.Team{Account: team.account, Provider: "anthropic", Processors: map[string]string{"anthropic": "Example Co."}}
+	})
 	e.want(call("", team.account, td.id, secret), 404, "not_found")
 }
 
 // No switch (lead ruling 2026-12-15): with a Plain Team the app is told
-// "on", the provider and the processor its consent card names; the old
+// "on" and the provider's id, never the processor's name (the policy page
+// names it); the old
 // switch command is gone; `team status` says the same.
 func TestTeamAssistFollowsTheConfiguration(t *testing.T) {
-	e, _, _ := teamEnv(t, true)
+	e, _, _ := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ana.first(atok)
 	r := e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "")
-	if r.str("team_assist") != "on" || r.str("team_ai_provider") != "anthropic" || r.str("team_ai_processor") != "Example Co." {
+	if r.str("team_assist") != "on" || r.str("team_ai_provider") != "anthropic" || r.Body["team_ai_processor"] != nil {
 		t.Fatalf("%v", r.Body)
 	}
 	if _, err := e.ops("team", "assist", "articles"); err == nil {
@@ -415,7 +437,7 @@ func TestTeamAssistFollowsTheConfiguration(t *testing.T) {
 // The watchdog: a problem lasting 15 minutes sends one email from the
 // report alerts' budget, and its end one more.
 func TestTeamWatchdog(t *testing.T) {
-	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	mails := func() int { return len(e.mail.Sent()) }
 	ack := func() { e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id) }
 	ack()
@@ -474,28 +496,32 @@ func TestTeamWatchdog(t *testing.T) {
 // Backfill (§7.4): only eligible accounts, 200 a day, a dry run writes
 // nothing, --account limits it to one, and never twice.
 func TestTeamBackfill(t *testing.T) {
-	e, team, td := teamEnv(t, false)
-	ana, _, atok := e.signUp("ana") // eligible
-	ana.first(atok)
-	ben, _, btok := e.signUp("ben") // eligible
-	ben.first(btok)
-	e.signUp("nokeys") // no identity
-	rev, _ := e.emailPerson("rev@plainbrowser.com", "rev")
-	e.exec(`UPDATE email_identities SET review = true WHERE account_id = $1`, rev.account)
-	bad, _, badtok := e.signUp("bad")
-	bad.first(badtok)
-	e.mustOps("ban", "@bad", "--rule", "4", "--reason", "account")
-	blk, _, blktok := e.signUp("blk")
-	bd := blk.first(blktok)
-	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), bd.token, nil), 204, "")
-	dm, _, dmtok := e.signUp("dmer")
-	dmd := dm.first(dmtok)
-	e.friends(dm, team)
-	e.dm(dm, dmd, team)
-	old, _, oldtok := e.signUp("old")
-	old.first(oldtok)
-	e.exec(`INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at) VALUES ($1, 'cancelled', 'identity', $2, $2)`,
-		old.account, e.clock.Now())
+	e, team, td := teamEnv(t)
+	var ana, ben, rev, bad, blk, dm, old *person
+	e.beforeTeam(team, func() {
+		var atok, btok, badtok, blktok, dmtok, oldtok string
+		ana, _, atok = e.signUp("ana") // eligible
+		ana.first(atok)
+		ben, _, btok = e.signUp("ben") // eligible
+		ben.first(btok)
+		e.signUp("nokeys") // no identity
+		rev, _ = e.emailPerson("rev@plainbrowser.com", "rev")
+		e.exec(`UPDATE email_identities SET review = true WHERE account_id = $1`, rev.account)
+		bad, _, badtok = e.signUp("bad")
+		bad.first(badtok)
+		e.mustOps("ban", "@bad", "--rule", "4", "--reason", "account")
+		blk, _, blktok = e.signUp("blk")
+		bd := blk.first(blktok)
+		e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), bd.token, nil), 204, "")
+		dm, _, dmtok = e.signUp("dmer")
+		dmd := dm.first(dmtok)
+		e.friends(dm, team)
+		e.dm(dm, dmd, team)
+		old, _, oldtok = e.signUp("old")
+		old.first(oldtok)
+		e.exec(`INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at) VALUES ($1, 'cancelled', 'identity', $2, $2)`,
+			old.account, e.clock.Now())
+	})
 
 	out := e.mustOps("team", "backfill", "--dry-run")
 	if !strings.Contains(out, "would greet 2 of 2 eligible") || !strings.Contains(out, ana.account.String()) || !strings.Contains(out, ben.account.String()) {
@@ -513,8 +539,12 @@ func TestTeamBackfill(t *testing.T) {
 		e.exec(`INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at) VALUES ($1, 'done', 'backfill', $2, $2)`,
 			ids.NewV4(), e.clock.Now())
 	}
-	cat, _, ctok := e.signUp("cat")
-	cat.first(ctok)
+	var cat *person
+	e.beforeTeam(team, func() {
+		var ctok string
+		cat, _, ctok = e.signUp("cat")
+		cat.first(ctok)
+	})
 	out = e.mustOps("team", "backfill")
 	if !strings.Contains(out, "greeted 1 of 2 eligible; 0 left today") || !e.friendsWithTeam(team, ana) || e.greets(td, ana) != 1 {
 		t.Fatalf("capped run:\n%s", out)
@@ -541,7 +571,7 @@ func TestTeamBackfill(t *testing.T) {
 // The team account at 10,000 DMs (§7.2): GET /v1/conversations answers in
 // one unpaginated list; this measures it.
 func TestTeamAtManyDMs(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	const n = 10000
 	e.exec(`INSERT INTO conversations (id, kind, membership_version, membership_hash, last_seq, created_at)
 		SELECT gen_random_uuid(), 'dm', 1, '\x00'::bytea, 1, now() FROM generate_series(1, $1)`, n)
@@ -573,7 +603,7 @@ func TestTeamAtManyDMs(t *testing.T) {
 // bot's queue (block, then unblock before the bot read it), and Plain Team
 // cannot open a DM toward an account whose greeting was cancelled.
 func TestTeamCancelWithdrawsQueuedGreeting(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	if e.greets(td, ana) != 1 {
@@ -602,9 +632,14 @@ func TestTeamCancelWithdrawsQueuedGreeting(t *testing.T) {
 // Finding 3: an account that blocks Plain Team before any greeting is never
 // greeted later: not by backfill, not after an unblock.
 func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
-	e, team, td := teamEnv(t, false)
-	ana, _, atok := e.signUp("ana")
-	ad := ana.first(atok)
+	e, team, td := teamEnv(t)
+	var ana *person
+	var ad *device
+	e.beforeTeam(team, func() {
+		var atok string
+		ana, _, atok = e.signUp("ana")
+		ad = ana.first(atok)
+	})
 	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
 	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), ad.token, nil), 204, "")
 	if st, _ := e.greeting(ana); st != "cancelled" {
@@ -618,13 +653,15 @@ func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
 
 // Finding 5: the day's 200 hold across runs at once.
 func TestTeamBackfillCapConcurrent(t *testing.T) {
-	e, _, _ := teamEnv(t, false)
+	e, team, _ := teamEnv(t)
 	var people []*person
-	for _, h := range []string{"ana", "ben", "cat", "dan"} {
-		p, _, tok := e.signUp(h)
-		p.first(tok)
-		people = append(people, p)
-	}
+	e.beforeTeam(team, func() {
+		for _, h := range []string{"ana", "ben", "cat", "dan"} {
+			p, _, tok := e.signUp(h)
+			p.first(tok)
+			people = append(people, p)
+		}
+	})
 	for i := 0; i < 199; i++ {
 		e.exec(`INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at) VALUES ($1, 'done', 'backfill', $2, $2)`,
 			ids.NewV4(), e.clock.Now())
@@ -650,7 +687,7 @@ func TestTeamBackfillCapConcurrent(t *testing.T) {
 // one place in the day's budget before its first try and keeps it through
 // failed tries; it never takes a second one.
 func TestTeamWatchdogBudgetShared(t *testing.T) {
-	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
 	today := e.clock.Now().UTC().Truncate(24 * time.Hour)
 	e.exec(`UPDATE report_alert_state SET day = $1, day_count = 7`, today)
@@ -674,7 +711,7 @@ func TestTeamWatchdogBudgetShared(t *testing.T) {
 // unblocked): Plain Team's first message bundle in that DM is refused. Once
 // the person writes, the bot's answers go as usual.
 func TestTeamCancelledWelcomeRefusedAtSend(t *testing.T) {
-	e, team, td := teamEnv(t, true)
+	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
 	ad := ana.first(atok)
 	c := e.dmChat(team, td, ana)
@@ -695,7 +732,7 @@ func TestTeamCancelledWelcomeRefusedAtSend(t *testing.T) {
 // Finding 3: a watchdog mail whose answer was lost is sent again with the
 // same bytes and key, and takes one place in the day's budget, not two.
 func TestTeamWatchdogRetrySameMail(t *testing.T) {
-	e, _, td := teamEnv(t, true, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
+	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
 	run := func() { _ = e.app.Jobs.RunNow(context.Background(), "team_watch") }
 	budget := func() int { return e.count(`SELECT day_count FROM report_alert_state`) }
@@ -744,9 +781,14 @@ func TestTeamWatchdogRetrySameMail(t *testing.T) {
 // Volume (design §8.5): Plain Team answers every asker from one account, so
 // its bundle rates are ten times a person's; a person's stay as they were.
 func TestTeamSendsAtTenTimesAPersonsRate(t *testing.T) {
-	e, team, td := teamEnv(t, false)
-	ana, _, atok := e.signUp("ana")
-	ad := ana.first(atok)
+	e, team, td := teamEnv(t)
+	var ana *person
+	var ad *device
+	e.beforeTeam(team, func() {
+		var atok string
+		ana, _, atok = e.signUp("ana")
+		ad = ana.first(atok)
+	})
 	e.friends(team, ana)
 	c := e.dmChat(team, td, ana)
 	for i := 0; i < 31; i++ {

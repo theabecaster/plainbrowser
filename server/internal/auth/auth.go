@@ -52,8 +52,6 @@ type Config struct {
 	Review []ReviewSignIn
 	// TeamAccount is Plain Team's account id (team.go). Nil: no Plain Team.
 	TeamAccount ids.ID
-	// TeamSignup: every new account starts friends with Plain Team.
-	TeamSignup bool
 	// TeamSecretHash is the SHA-256 of the bot's 32-byte secret, the only
 	// form the server keeps. Nil: POST /v1/auth/team answers 404.
 	TeamSecretHash []byte

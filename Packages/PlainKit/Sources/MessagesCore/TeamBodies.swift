@@ -223,13 +223,17 @@ public enum TeamBodies {
         return json(body)
     }
 
-    /// A question answered on the phone and the answer it showed, for Abe to read (`team_log`).
-    /// `at` is when it was asked, in seconds.
-    public static func log(id: String, question: String, answer: String, place: String?, at: Int, questionMax: Int, answerMax: Int) -> Data {
+    /// A question and the answer the chat showed for it, for Abe to read (`team_log`): the only
+    /// answer Plain Team keeps for him (docs/privacy.md, "the answer shown"). `ai`: the answer was
+    /// the AI's own words. `at` is when it was asked, in seconds.
+    public static func log(
+        id: String, question: String, answer: String, place: String?, at: Int, questionMax: Int, answerMax: Int, ai: Bool = false
+    ) -> Data {
         var body: [String: Any] = [
             "t": "team_log", "v": 1, "id": id, "q": clean(question, max: questionMax), "a": clean(answer, max: answerMax), "at": at,
         ]
         if let place { body["place"] = place }
+        if ai { body["ai"] = true }
         return json(body)
     }
 

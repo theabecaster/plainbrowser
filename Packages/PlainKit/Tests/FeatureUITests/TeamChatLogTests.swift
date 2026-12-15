@@ -135,7 +135,9 @@ import Testing
         #expect(recorder.sent.isEmpty)
     }
 
-    @Test func aCloudQuestionSaysItIsKeptAndItsAnswerIsNotSentAgain() async throws {
+    /// The cloud's answer goes to Abe's reading log only once the chat showed it (docs/privacy.md,
+    /// "the answer shown"): a team_log with the words shown and "ai", under the cloud question's id.
+    @Test func aCloudQuestionIsKeptAndItsAnswerGoesOnceShown() async throws {
         let recorder = Recorder()
         recorder.provider = "openai"
         let chat = await make(recorder)
@@ -148,9 +150,10 @@ import Testing
         #expect(question["t"] as? String == "team_q" && question["log"] as? Bool == true)
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
         #expect(chat.entries.last?.text == "That's AutoFill.")
-        await settle()
-        // Plain Team kept the question and the answer it sent: nothing more goes.
-        #expect(recorder.kinds() == ["team_consent", "team_q"])
+        await until("the shown answer sent") { recorder.kinds() == ["team_consent", "team_q", "team_log"] }
+        let log = try #require(recorder.sent.last)
+        #expect(log["id"] as? String == question["id"] as? String)
+        #expect(log["q"] as? String == "can I save my credit card" && log["a"] as? String == "That's AutoFill." && log["ai"] as? Bool == true)
     }
 
     /// After Share or Not Now on a device card, the phone's answer (no answer in time, or cloud

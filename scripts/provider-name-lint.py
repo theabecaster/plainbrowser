@@ -16,11 +16,10 @@ Not server code, docs/privacy.md, the server's privacy template or research docs
 policy is where the provider is named.
 A name that is part of a host name (chatgpt.com, *.grok.bot) is a domain, not a name, and passes.
 
-The one exception (owner, 2026-12-10; App Review 5.1.2(i)): the consent card's small line
-"Processed by <company>." under its Privacy Policy link. The company comes from the server; the app
-holds only the templates, "Processed by %@." and "Procesado por %@.", once each, in TeamChat.swift
-(TEMPLATE_FILE). Any other "Processed by" or "Procesado por" in what the app shows fails: a typed
-company name in it would pass the name list, so the phrase itself is held to the templates.
+No exception: the consent card names no one, not even who processes the questions (owner,
+2026-12-10, "No name, link to privacy"; lead, 2026-12-15). Any "Processed by" or "Procesado por" in
+what the app shows fails: a typed company name in it would pass the name list, so the phrase itself
+is refused.
 
 The [words] of the same file ("AI provider", "proveedor de IA") fail the same way: the app calls it
 Plain's AI (owner, 2026-12-10). They are not looked for in what a person may type and the app never
@@ -37,9 +36,9 @@ SOURCES = os.path.join("Packages", "PlainKit", "Sources")
 SKIP_RESOURCES = (os.path.join(SOURCES, "ContentBlocking", "Resources"),)
 TEXT_EXT = {".json", ".txt", ".md", ".strings", ".xcstrings", ".html", ".js", ".css", ".plist", ".tsv"}
 EXTRA_FILES = [os.path.join("tools", "plain-friends", "help", "help-dev.json")]
-# The "Processed by <company>." line: its templates, and the one file that may hold them.
+# "Processed by <company>.": no template is allowed any more (TEMPLATES is empty).
 PROCESSED = re.compile(r"(?<![\w])(?:process(?:ed|ing)\s+by|procesad[oa]s?\s+por)(?![\w])", re.IGNORECASE)
-TEMPLATES = ("Processed by %@.", "Procesado por %@.")
+TEMPLATES: tuple = ()
 TEMPLATE_FILE = os.path.join(SOURCES, "FeatureUI", "Messages", "Team", "TeamChat.swift")
 
 
@@ -243,12 +242,12 @@ def self_test():
     p_misses = ['"Processed"', '"Process by"', '"processed byte"', '"por"']
     bad += [h for h in p_hits if not PROCESSED.search(h)] + [m for m in p_misses if PROCESSED.search(m)]
     probs, seen = [], []
-    scan_processed(TEMPLATE_FILE, TEMPLATES[0], "swift", probs, seen)
-    scan_processed(TEMPLATE_FILE, TEMPLATES[1], "swift", probs, seen)
+    scan_processed(TEMPLATE_FILE, "Processed by %@.", "swift", probs, seen)
+    scan_processed(TEMPLATE_FILE, "Procesado por %@.", "swift", probs, seen)
     scan_processed(TEMPLATE_FILE, "Processed by Example Co.", "swift", probs, seen)
-    scan_processed("other.swift", TEMPLATES[0], "swift", probs, seen)
+    scan_processed("other.swift", "Processed by %@.", "swift", probs, seen)
     scan_processed("x.json", "Processed by %@.", "text", probs, seen)
-    if len(probs) != 3 or seen != list(TEMPLATES):
+    if len(probs) != 5 or seen:
         bad.append(f"processed-by: {probs} {seen}")
     lits = swift_literals('let a = "x" // "ChatGPT"\n/* "Claude" /* nested */ */\nlet b = #"Gemini"#\nlet c = """\nOpenAI\n"""\n')
     if [t for _, t in lits] != ["x", "Gemini", "\nOpenAI\n"] or [ln for ln, _ in lits] != [1, 3, 4]:

@@ -146,10 +146,6 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     /// The person's entries of those questions, in the same order; nil for one asked before
     /// askers were kept (and the whole list absent in older logs).
     public var askers: [UUID?]?
-    /// The company that processes the questions, as the server named it when the card was made:
-    /// the card's one "Processed by <company>." line. Nil on cards from before the line.
-    public var processor: String?
-
     /// Every question the card holds, in the order asked.
     var questions: [String] { ([question] + (later ?? [])).filter { !$0.isEmpty } }
 
@@ -182,8 +178,7 @@ nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
 public protocol TeamChatTransport: AnyObject {
     /// Plain Team's key is the shipped one (§6.2): only then does anything go to it.
     func isTrusted() async -> Bool
-    /// The cloud provider and its processor while the server lets cloud answers run, else nil
-    /// (§8.6).
+    /// The cloud provider while the server lets cloud answers run, else nil (§8.6).
     func assistOffer() async -> TeamAssistOffer?
     /// Queues a typed body for Plain Team under `clientID` (the same id twice is one item);
     /// returns its client id. `stillWanted` is asked right before it is queued: false sends nothing.
@@ -261,14 +256,11 @@ public final class TeamChat {
     public private(set) var answersWithAI = false
     /// The provider the server offers now, when cloud answers can run.
     public private(set) var provider: String?
-    /// The company that processes the questions for `provider`, as the server names it; set only
-    /// with `provider` (no name, no cloud answers).
-    public private(set) var processor: String?
     public private(set) var consent: TeamConsent?
 
     /// AI Answers shows in the chat's Info: once the person answered the card (§10.5), and only
-    /// while the server offers cloud answers. Not with no processor name or with the switch off:
-    /// there On could show no card.
+    /// while the server offers cloud answers (it does wherever there is a Plain Team): without
+    /// an offer On could show no card.
     public var showsAIAnswers: Bool { consent != nil && provider != nil }
 
     /// "Automatic answers", or "Answers with AI" once cloud answers run for this person (§2.1).
@@ -429,12 +421,11 @@ public final class TeamChat {
         _ = await readTrust()
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
-            // The app never names the provider (owner, 2026-12-10): its id only ties the person's
-            // answer to it, so a new provider asks again. The server picks it, and names the company
-            // that processes the questions for the card's one line; with no name it offers nothing.
+            // The app never names the provider or who processes the questions (owner, 2026-12-10:
+            // "No name, link to privacy"): the provider's id only ties the person's answer to it,
+            // so a new provider asks again. The policy the card links names the processor.
             let offer = await transport.assistOffer()
             provider = offer?.provider
-            processor = offer?.processor
         }
         reconcileCards()
         answersWithAI = aiAnswersOn
@@ -442,18 +433,16 @@ public final class TeamChat {
         if entries.contains(where: { $0.reportState == .sending }) { Task { await followReports() } }
     }
 
-    /// Open consent cards follow the server's offer (§10.5, App Review 5.1.2(i)). With an offer, each
-    /// names its provider and processor as they are now (a card an older build saved has no
-    /// processor). With none (the switch off, no processor name), no card can be answered: each
+    /// Open consent cards follow the server's offer (§10.5). With an offer, each is tied to the
+    /// provider as it is now. With none (a server with no Plain Team), no card can be answered: each
     /// leaves the chat, and the questions it held get the phone's answers.
     private func reconcileCards() {
         let open = entries.indices.filter { entries[$0].consent != nil && entries[$0].consent?.answer == nil }
         guard !open.isEmpty else { return }
-        if let provider, let processor {
+        if let provider {
             var changed = false
-            for i in open where entries[i].consent?.provider != provider || entries[i].consent?.processor != processor {
+            for i in open where entries[i].consent?.provider != provider {
                 entries[i].consent?.provider = provider
-                entries[i].consent?.processor = processor
                 changed = true
             }
             if changed { save() }
@@ -522,7 +511,6 @@ public final class TeamChat {
                     } else {
                         var card = TeamConsentCard(provider: provider, question: text)
                         card.askers = [asker]
-                        card.processor = processor
                         append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: card))
                     }
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
@@ -700,7 +688,10 @@ public final class TeamChat {
         let report = answer.offer == "report" || answer.kind == "report"
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
-        append(TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai))
+        let shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
+        append(shown)
+        // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer shown").
+        logShown(shown, for: wait.asker, asked: answer.inReplyTo)
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "2")
     }
 
@@ -776,9 +767,8 @@ public final class TeamChat {
     /// Continue or No Thanks on the consent card.
     public func answerConsent(_ yes: Bool, entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), let card = entries[index].consent, card.answer == nil else { return }
-        // Sure only on a card that names the processor the server names now, for its provider: never
-        // a yes to a card that did not say who processes the questions (App Review 5.1.2(i)).
-        if yes, card.processor == nil || card.processor != processor || card.provider != provider { return }
+        // Sure only on a card for the provider the server offers now.
+        if yes, provider == nil || card.provider != provider { return }
         // This answer is the person's word for every card still open (an older one from before a
         // card held its later questions): none is left offering the other choice.
         var questions: [HeldQuestion] = []
@@ -879,7 +869,7 @@ public final class TeamChat {
             // One open card at a time: the open one is shown, or a new one.
             if let open = entries.last(where: { $0.consent != nil && $0.consent?.answer == nil }) { return open.id }
             let card = TeamEntry(
-                role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: "", processor: processor)
+                role: .assistant, text: TeamWording.consentTitle, consent: TeamConsentCard(provider: provider, question: "")
             )
             append(card)
             return card.id
@@ -1268,19 +1258,5 @@ nonisolated public enum TeamWording {
     public static let consentBody = "Plain's AI here. OK if I read your question and the last day of this chat?"
     /// The small link under `consentBody`: the words that open the privacy policy.
     public static let consentLink = "Privacy Policy"
-    /// The consent card's one small grey line under the link, naming the company that processes
-    /// the questions (owner, 2026-12-10; App Review 5.1.2(i)). The company is the server's
-    /// (`team_ai_processor`), so a new one needs no release; the app holds only these templates and
-    /// never a company's name (scripts/provider-name-lint.py allows this line and nothing else).
-    /// The card is in English, as the app is, so it uses the English one.
-    public static let processedByTemplate = "Processed by %@."
-    public static let processedByTemplateES = "Procesado por %@."
-
-    /// The line for `company`, in English unless `lang` is `es`. A name that ends in a period
-    /// ("Example Co.", "L.L.C.") gives it to the template's, so the line never ends in "..".
-    public static func processedBy(_ company: String, lang: String = "en") -> String {
-        let name = company.hasSuffix(".") ? String(company.dropLast()) : company
-        return (lang == "es" ? processedByTemplateES : processedByTemplate).replacingOccurrences(of: "%@", with: name)
-    }
 
 }

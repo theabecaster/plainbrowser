@@ -57,7 +57,15 @@ Lead or Gap. They fall into four groups:
 8. **Found by the independent risk audit of 2026-12-09** (`build/store-1-0-proof/review-risk-audit.md`,
    with prepared answers to twelve reviewer questions): the CloudKit production schema, the
    background-audio steps, the AI line. Each is in the notes or in "Lead-only checks".
-9. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
+9. **5.1.2(i), the consent card names no processor (owner, 2026-12-10; lead, 2026-12-15).**
+   Plain Team's consent card says "Plain's AI here. OK if I read your question and the last day of
+   this chat?" with a Privacy Policy link, and no "Processed by" line. Some 2025-2026 reports say
+   review asked for the third party on the consent screen itself. Plain's answer: the card asks
+   before anything leaves the phone, and its link opens the policy, which names the company that
+   processes the questions and how long it keeps them (filled on the server from
+   `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>` and `PLAIN_TEAM_AI_RETENTION_DAYS`). If review still asks,
+   a name on the card is the owner's call.
+10. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
    reported 10 to 15 day queues in October 2026. Plan for a week.
 
 ## Checklist

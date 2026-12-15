@@ -12,8 +12,7 @@ final class FixtureTeamTransport: TeamChatTransport {
     private var inFlight: Set<String> = []
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
-    /// - Parameter offer: what the made-up server offers; nil is articles only (no processor name
-    ///   among the launch arguments fails closed, as the real server's answer does).
+    /// - Parameter offer: what the made-up server offers; nil is articles only.
     init(trusted: Bool, offer: TeamAssistOffer?, asksDevice: Bool = false) {
         self.trusted = trusted
         self.offer = offer

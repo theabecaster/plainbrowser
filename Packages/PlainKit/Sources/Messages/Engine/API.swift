@@ -270,7 +270,6 @@ enum AuthWire {
         var team_ai_provider: String?
         /// The company that processes Plain Team's questions while `team_assist` is `on`: the
         /// consent card's one "Processed by <company>." line. Missing means no cloud answers.
-        var team_ai_processor: String?
     }
 
     struct InviteCode: Codable, Sendable { let code: String }

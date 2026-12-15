@@ -17670,7 +17670,7 @@ erased without capture, so the switch is never refused (owner, 2026-12-14).
 - **Kept, as data:** `chatReadPolicy` (the policy's `Updated` date, held to both policy copies by a test). The bot keeps the reading log from its first start; the policy pages that describe it ship with the server promotion that comes first.
 - **Kept, as a release gate, not a switch:** the production AI gate (eval records in the image, `team_aigate.go`). It is decided by what is built, and check-config and the start log say why it is shut.
 - **An outage needs no switch:** a cloud answer that does not come in 6 s, a provider error or a spent daily budget falls back to the phone's own help with no error line (design §3); reports and replies go on.
-- **Not changed here:** `PLAIN_TEAM_SIGNUP` (the staff-only rollout of the sign-up friendship). It is the same kind of switch; the lead decides whether it goes before production.
+- **`PLAIN_TEAM_SIGNUP` goes too (lead, 2026-12-15):** it was the staff-only rollout's switch. Every account made while Plain Team is an active account starts friends with it; accounts from before are `team backfill`'s.
 
 ## Delete for Me in the menus (owner, 2026-12-11; 2026-12-15, delete-for-me-menus)
 
@@ -17702,3 +17702,13 @@ shipped first; this lane gives it its menu items.
   it, so no new error line was added.
 - **No setting, no fixed value.** The item has no timing or threshold of its own.
 
+
+## The consent card names no one; the policy page does (lead ruling, 2026-12-15, team-friend-design)
+
+**The ruling.** The owner's two 2026-12-10 rules hold together: no provider's name in the app ("No name, link to privacy") and never the words "AI provider" ("Plain's AI"). The "Processed by <company>." line is gone from the consent card, and the server no longer sends `team_ai_processor`. The card is the owner's verbatim words and the Privacy Policy link. `scripts/provider-name-lint.py` refuses any "Processed by" / "Procesado por" in what the app shows (it no longer allows the templates). `FixedChoices.teamConsentCardVersion` stays 2: no build with a card has shipped.
+- **The policy page names them:** the served privacy policy fills `{PROVIDER}` from `PLAIN_TEAM_AI_PROCESSOR_<PLAIN_TEAM_AI_PROVIDER>` and `{N}` from `PLAIN_TEAM_AI_RETENTION_DAYS` (both required with a Plain Team: the server does not start without them). docs/privacy.md and the server's copy stay identical; a test holds that the served document has no "{" left (`TestPrivacyPlaceholdersAreFilled`). A server with no Plain Team says it in general words.
+- **The risk:** App Review 5.1.2(i) may ask for the processor on the consent screen; the answer is the policy link (docs/app-review-guide.md, risk 9).
+
+## The reading log keeps the answer shown (lead, 2026-12-15, team-friend-design)
+
+The approved sentence says each question "and the answer shown" go to Plain Team for Abe. The bot used to log an AI answer when it queued it, before the phone showed it. Now it never logs what it sends: the phone sends a `team_log` with the answer it showed, the cloud's (`"ai": true`, kept as `ai`) or its own (kept as `automatic`), and only that is kept. An answer that never shows (it expired, the phone stayed offline) is never in the log.

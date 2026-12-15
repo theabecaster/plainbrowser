@@ -155,7 +155,7 @@ func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
 	if code := checkConfig(get, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "PLAIN_TEAM_AI_PROVIDER") {
 		t.Fatalf("no provider: %d %q", code, errOut.String())
 	}
-	vars["PLAIN_TEAM_AI_PROVIDER"], vars["PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC"] = "anthropic", "Example Co."
+	vars["PLAIN_TEAM_AI_PROVIDER"], vars["PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC"], vars["PLAIN_TEAM_AI_RETENTION_DAYS"] = "anthropic", "Example Co.", "30"
 	out.Reset()
 	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "plain team: provider anthropic") ||
 		strings.Contains(out.String(), "Example Co.") {

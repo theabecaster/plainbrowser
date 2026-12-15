@@ -168,9 +168,6 @@ type Config struct {
 type Team struct {
 	// Account is PLAIN_TEAM_ACCOUNT: the account id of Plain Team.
 	Account ids.ID
-	// Signup is PLAIN_TEAM_SIGNUP=on: every new account starts friends with
-	// Plain Team. Off by default: the staff-only rollout (§13.2).
-	Signup bool
 	// Secret is PLAIN_TEAM_SECRET decoded: 32 random bytes, base64url, the
 	// bot's sign-in (POST /v1/auth/team). Nil: that sign-in is off.
 	Secret []byte
@@ -184,6 +181,10 @@ type Team struct {
 	// account: there is no switch that keeps answers to the phone's help
 	// (lead ruling 2026-12-15), so a missing one is a configuration error.
 	Provider string
+	// RetentionDays is PLAIN_TEAM_AI_RETENTION_DAYS: within how many days the
+	// provider deletes what it gets, as the privacy policy says it ("{N}").
+	// Required with an account.
+	RetentionDays int
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is
@@ -620,8 +621,7 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 	return out, errs
 }
 
-// loadTeam reads Plain Team's settings. The sign-up switch and the secret
-// need the account; the secret is exactly 32 bytes of base64url, so it
+// loadTeam reads Plain Team's settings. The secret needs the account; the secret is exactly 32 bytes of base64url, so it
 // cannot be guessed. Errors name the variable, never its value.
 func loadTeam(get Getenv) (Team, []string) {
 	var t Team
@@ -634,13 +634,6 @@ func loadTeam(get Getenv) (Team, []string) {
 			t.Account = id
 		}
 	}
-	switch v := strings.TrimSpace(get("PLAIN_TEAM_SIGNUP")); v {
-	case "", "off":
-	case "on":
-		t.Signup = true
-	default:
-		errs = append(errs, "PLAIN_TEAM_SIGNUP must be on or off")
-	}
 	if v := strings.TrimSpace(get("PLAIN_TEAM_SECRET")); v != "" {
 		b, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(v, "="))
 		if err != nil || len(b) != 32 {
@@ -649,8 +642,8 @@ func loadTeam(get Getenv) (Team, []string) {
 			t.Secret = b
 		}
 	}
-	if t.Account == ids.Nil && (t.Signup || t.Secret != nil) {
-		errs = append(errs, "PLAIN_TEAM_SIGNUP and PLAIN_TEAM_SECRET need PLAIN_TEAM_ACCOUNT")
+	if t.Account == ids.Nil && t.Secret != nil {
+		errs = append(errs, "PLAIN_TEAM_SECRET needs PLAIN_TEAM_ACCOUNT")
 	}
 	errs = append(errs, loadTeamAI(get, &t)...)
 	return t, errs

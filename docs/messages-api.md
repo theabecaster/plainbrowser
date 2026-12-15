@@ -127,12 +127,12 @@ Plain Team is everyone's first friend, an account a bot runs (`docs/research/tea
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
 | `POST /v1/auth/team` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn, as the review-code sign-in answers, never a new account. `device_id` a live device of Plain Team: the session is bound to it at once and that device's earlier session ends (the device keeps its queue). `device_id` no device ever: an unbound session, to enroll it. 401 `team_secret_wrong` (another account, a wrong or short secret), 401 `session_invalid` (a device that is gone or another account's), 429 `rate_limited` (the shared finish limits per source address, auth §11; failures never lock the account), 404 when `PLAIN_TEAM_SECRET` is unset. The server keeps only the secret's hash and compares in constant time; every try is logged with the kind `team_sign_in`, never the secret |
-| `GET /v1/account/status` | any (ban OK) | | The active answer adds `"team_assist": "on"\|"articles"` (`on` wherever the server has a Plain Team: no switch, lead ruling 2026-12-15) and, only while it is `on`, `"team_ai_provider": "openai"\|"anthropic"\|"gemini"` (the id the person's yes is tied to; never shown) and `"team_ai_processor"` (the company the consent card names in its "Processed by <company>." line, from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`). It is `articles` only on a server with no Plain Team (`PLAIN_TEAM_ACCOUNT` unset); a server with one and no `PLAIN_TEAM_AI_PROVIDER` or processor name does not start. A missing `team_assist` means `articles` |
+| `GET /v1/account/status` | any (ban OK) | | The active answer adds `"team_assist": "on"\|"articles"` (`on` wherever the server has a Plain Team: no switch, lead ruling 2026-12-15) and, only while it is `on`, `"team_ai_provider": "openai"\|"anthropic"\|"gemini"` (the id the person's yes is tied to; never shown). No company's name goes to the app (owner, 2026-12-10: "No name, link to privacy"; the policy page names the processor, filled from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`). It is `articles` only on a server with no Plain Team (`PLAIN_TEAM_ACCOUNT` unset); a server with one and no `PLAIN_TEAM_AI_PROVIDER`, processor name or `PLAIN_TEAM_AI_RETENTION_DAYS` does not start. A missing `team_assist` means `articles` |
 
 The rules around it, all server-side:
 
-- **Sign-up:** with `PLAIN_TEAM_SIGNUP=on` and Plain Team an active account, the account-creating
-  transaction makes the two `accepted` both ways (§8). Only then: Plain Team is never added again
+- **Sign-up:** while Plain Team is an active account, every account-creating transaction makes the
+  two `accepted` both ways (§8; no switch, lead ruling 2026-12-15). Only then: Plain Team is never added again
   after a block or a deleted chat.
 - **The greeting:** the first `POST /v1/account/identity` of an account that is friends with
   Plain Team, has no block either way and has never had a greeting stores one (pending) and

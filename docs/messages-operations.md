@@ -595,7 +595,6 @@ Plain Team is everyone's first friend, an account the `plain-team` bot runs
 | Variable | Meaning |
 |---|---|
 | `PLAIN_TEAM_ACCOUNT` | Plain Team's account id. Unset: no Plain Team: nothing befriends, greets, watches or signs in as it |
-| `PLAIN_TEAM_SIGNUP` | `on`: every new account starts friends with Plain Team. `off` or unset (the default): the staff-only rollout, where only `team backfill --account` makes friends (§13.2) |
 | `PLAIN_TEAM_SECRET` | 32 random bytes, base64url (`openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '='`), the same value on the bot's service. The bot's sign-in, `POST /v1/auth/team`. The server keeps only its hash. Rotation: a new value on both services, then redeploy both. Needs `PLAIN_TEAM_ACCOUNT` |
 
 Commands:

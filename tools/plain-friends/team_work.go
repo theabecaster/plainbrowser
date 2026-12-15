@@ -217,10 +217,8 @@ func (t *Team) answerOne(ctx context.Context) bool {
 		if out.Offer != "" {
 			a["offer"] = out.Offer
 		}
-		if err := t.logAnswer(tx, q.Account, q.ID, a["text"].(string), out.Place, out.AI); err != nil {
-			t.fatal(fmt.Errorf("questions: %w", err))
-			return true
-		}
+		// Not kept for the reading log here: the phone sends the answer it showed
+		// (team_log), and only that is kept (docs/privacy.md, "the answer shown").
 		// The outbox row carries the shortened deadline: delivery never passes it.
 		if _, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
 			VALUES (?, ?, ?, ?, 'answer', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,

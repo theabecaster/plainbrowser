@@ -45,7 +45,7 @@ func TestTeamAISettings(t *testing.T) {
 func TestTeamNeedsItsProviderAndProcessor(t *testing.T) {
 	const id = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
 	base := func(m map[string]string) map[string]string {
-		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key, "PLAIN_TEAM_ACCOUNT": id})
+		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key, "PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_AI_RETENTION_DAYS": "30"})
 		for k, v := range m {
 			out[k] = v
 		}
@@ -60,8 +60,18 @@ func TestTeamNeedsItsProviderAndProcessor(t *testing.T) {
 			t.Errorf("%s: %v", want, err)
 		}
 	}
-	c, err := Load(env(base(map[string]string{"PLAIN_TEAM_AI_PROVIDER": "anthropic", "PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC": "Example Co."})))
-	if err != nil || c.Team.Provider != "anthropic" {
+	named := map[string]string{"PLAIN_TEAM_AI_PROVIDER": "anthropic", "PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC": "Example Co."}
+	for v, want := range map[string]string{"": "needs PLAIN_TEAM_AI_RETENTION_DAYS", "0": "1 to 365", "400": "1 to 365", "a week": "1 to 365"} {
+		m := map[string]string{"PLAIN_TEAM_AI_RETENTION_DAYS": v}
+		for k, x := range named {
+			m[k] = x
+		}
+		if _, err := Load(env(base(m))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("retention %q: %v", v, err)
+		}
+	}
+	c, err := Load(env(base(named)))
+	if err != nil || c.Team.Provider != "anthropic" || c.Team.RetentionDays != 30 {
 		t.Fatalf("set: %+v %v", c.Team, err)
 	}
 	if got := c.Team.AISummary(); got != "plain team: provider anthropic, processor name set" || strings.Contains(got, "Example Co.") {

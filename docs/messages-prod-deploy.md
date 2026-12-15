@@ -560,7 +560,8 @@ falls back to the phone's own help, with no error line.
 
 | Variable | Value |
 |---|---|
-| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the consent card shows it: "Processed by <company>." (App Review 5.1.2(i)). One line, at most 64 characters, the same company the Privacy Policy names. Not a secret. The one `PLAIN_TEAM_AI_PROVIDER` names is required; the others may stay unset. Dev: _(lead)_. Production: _(lead)_ |
+| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the Privacy Policy page names it (its `{PROVIDER}`; the app never shows it, owner 2026-12-10). One line, at most 64 characters. Not a secret. The one `PLAIN_TEAM_AI_PROVIDER` names is required; the others may stay unset. Dev: _(lead)_. Production: _(lead)_ |
+| `PLAIN_TEAM_AI_RETENTION_DAYS` | Required with `PLAIN_TEAM_ACCOUNT`: within how many days the provider deletes what it gets, as its terms say: the policy page's `{N}`. 1 to 365. Dev: _(lead)_. Production: _(lead)_ |
 
    `plain-server check-config` prints `plain team: provider <id>, processor name set` when
    `PLAIN_TEAM_ACCOUNT` is set, and exits 2 naming the variable when either is missing.

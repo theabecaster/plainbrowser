@@ -46,7 +46,8 @@ final class TabCloseCaptureTests: XCTestCase {
         let hasStrip = strip.exists
 
         // Path 1: closing the page on screen from the tabs menu (every screen).
-        let tabsButton = app.buttons["tabs"].firstMatch
+        // The tabs menu's owner: Tabs, or More on the phone bar.
+        let tabsButton = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         if tabsButton.waitFor(timeout: 5) {
             longPress(tabsButton, in: app)
             let closeTab = app.buttons["menu.closeTab"].firstMatch
@@ -160,7 +161,7 @@ final class TabCloseCaptureTests: XCTestCase {
 
     @discardableResult
     private func reopenTab(in app: XCUIApplication, path: String, heading: String) -> Bool {
-        let tabs = app.buttons["tabs"].firstMatch
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         guard tabs.waitFor(timeout: 5) else {
             recordMissing("3-reopen-missing", detail: "tabs button missing when reopening tab")
             return false

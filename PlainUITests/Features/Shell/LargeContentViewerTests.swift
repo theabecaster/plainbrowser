@@ -156,8 +156,9 @@ final class LargeContentViewerTests: XCTestCase {
         dismissMenu(app)
         XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
 
-        let tabs = app.buttons["tabs"].firstMatch
-        try XCTSkipUnless(tabs.exists, "no Tabs button on this bar")
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
+        XCTAssertTrue(tabs.waitFor(timeout: 3), "the tabs menu's button is on the bar")
         mark("tabs-1s")
         tabs.press(forDuration: 1.0)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch

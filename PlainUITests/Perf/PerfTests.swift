@@ -699,7 +699,8 @@ final class PerfTests: XCTestCase {
     private func ensureOpenTabs(
         _ target: Int, in app: XCUIApplication, server: TestServer, openTabs: inout Int, pageIndex: inout Int
     ) -> [String] {
-        let tabs = app.buttons["tabs"]
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let field = app.textFields["searchField"]
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
         var opened: [String] = []
@@ -756,7 +757,8 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        let tabs = app.buttons["tabs"]
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         let strip = app.otherElements["tabStrip"]
         // The strip exists only on wide windows (iPad, the Duo's inner screen); launchWithTwoTabs
         // leaves two page tabs open, so the strip is already present when the window is wide.
@@ -838,7 +840,10 @@ final class PerfTests: XCTestCase {
         ]
         let options = self.options
         options.invocationOptions = [.manuallyStart, .manuallyStop]
-        let tabs = app.buttons["tabs"]
+        // The bar's way to the switcher with no sheet on the way (`openSwitcherDirectly`); More
+        // stands on the phone bar where Tabs would.
+        let phoneBar = app.hasPhoneBar()
+        let tabs = phoneBar ? app.buttons["more"].firstMatch : app.tabsButton
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
         let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
@@ -859,7 +864,7 @@ final class PerfTests: XCTestCase {
                 stopMeasuring()
                 return
             }
-            tabs.tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             guard done.waitForExistence(timeout: 3) else {
                 XCTFail("testGalleryCardCloseHitches: the gallery did not open")

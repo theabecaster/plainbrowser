@@ -141,7 +141,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    var isActive: Bool { swipe != nil || mode != .none }
+    var isActive: Bool { swipe != nil || mode != .none || isPreLifted }
+    /// The finger's first points have moved the page (`preLift`): it is off rest, the finger's.
+    var isPreLifted: Bool { preLift?.anchor != nil }
     /// A tab switch is running or presses are waiting behind it.
     var isSwitchingTabs: Bool { swipe != nil || !queuedSteps.isEmpty || isStartingQueuedStep || isHandingOff }
     /// The neighbour a running swipe is sliding toward, if any.
@@ -310,8 +312,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let anchor = lift.anchor else {
             if -delta.y >= line, abs(delta.y) > abs(delta.x) {
                 lift.anchor = point
-                // A return still settling from the last lift is the finger's now: no spring under it.
+                // A return still settling from the last lift is the finger's now: no spring under it,
+                // on the page or on the bar it moves (`endPreLift`'s return moves both).
                 browser.pageClip.layer.removeAllAnimations()
+                browser.chromeGlass.layer.removeAllAnimations()
                 lift.page = browser.pageClip.convert(browser.pageClip.bounds, to: browser.view)
                 lift.card = SwitcherPreview.estimatedCard(for: lift.page)
                 lift.interval = Signposts.signposter.beginInterval(Signposts.barPreLift)
@@ -387,6 +391,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         }
         preLift = nil
         UIView.performWithoutAnimation { browser.pageClip.transform = .identity }
+        // A return of an earlier lift may still run on the bar: the transition moves it from here.
+        browser.chromeGlass.layer.removeAllAnimations()
         if let interval = lift.interval { Signposts.signposter.endInterval(Signposts.barPreLift, interval, "swipe") }
         BarLog.record("swipe")
         return CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
@@ -981,6 +987,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Presses waiting their turn go too.
     func cancel() {
         queuedSteps = []
+        // The first points of a lift go at once too: the page is about to change under them.
+        endPreLift(animated: false, reason: "cancel")
         cancelSlide(resume: false)
     }
 }

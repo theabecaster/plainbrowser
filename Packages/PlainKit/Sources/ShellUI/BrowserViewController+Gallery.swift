@@ -173,8 +173,11 @@ extension BrowserViewController: GalleryHost {
         // motion of their own, and the page (or its resting start screen) zooms as from rest.
         if wasEditing { closeFieldForSwitcher() }
         if !keepsToast { tabsUI.toast.hide(animated: false) }
+        // The taught swipe up opens the switcher only to show its ground behind the page: it is
+        // not the person's act, and it never takes what the switcher shows once (the archive notice).
+        let isHint = "\(source)" == "hint"
         // The switcher opened before the taught swipe up's moment: it skips (its own run excepted).
-        if "\(source)" != "hint" { switcherHint.momentPassed("switcher") }
+        if !isHint { switcherHint.momentPassed("switcher") }
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
         dropModeCrossfades()
@@ -185,10 +188,10 @@ extension BrowserViewController: GalleryHost {
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
-        gallery.showArchiveNotice(animated: false)
+        if !isHint { gallery.showArchiveNotice(animated: false) }
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
-        notePersonAction()
+        if !isHint { notePersonAction() }
         updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
         // so its column keeps its width and nothing under the gallery lays out again.
@@ -208,6 +211,14 @@ extension BrowserViewController: GalleryHost {
                   ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
                   : webContainer.snapshotView(afterScreenUpdates: false))
         else {
+            // The taught swipe up needs the page's zoom; with none it never opens the switcher:
+            // the gallery goes at once and the page stays as it was.
+            if isHint {
+                Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "hint")
+                Signposts.signposter.endInterval(Signposts.galleryShow, showInterval, "hint")
+                removeGallery()
+                return nil
+            }
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0

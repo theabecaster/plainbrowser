@@ -60,6 +60,13 @@ extension BrowserViewController {
         refreshTabsMenu(interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) {
             buttonBar.button(.tabs).menu = tabsMenu()
         }
+        // The phone bar: More's hold is the tabs menu where the grabber stands for Tabs.
+        let more = buttonBar.button(.more)
+        if more.menu != nil {
+            refreshTabsMenu(interactions: [more.contextMenuInteraction].compactMap { $0 }) {
+                more.menu = tabsMenu()
+            }
+        }
         refreshTabsMenu(interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) {
             barItems[.tabs]?.menu = tabsMenu()
         }

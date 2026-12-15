@@ -35,10 +35,25 @@ nonisolated enum ChatMetrics {
 
     /// One, two or three emoji and nothing else show large, with no bubble.
     static func isEmojiOnly(_ text: String) -> Bool {
-        guard !text.isEmpty, text.count <= 3 else { return false }
-        return text.allSatisfy { character in
-            character.unicodeScalars.contains { $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C) }
+        guard !text.isEmpty else { return false }
+        // Fast reject: an all-ASCII string has no scalar with `isEmojiPresentation` or
+        // `value > 0x238C`, so most messages skip grapheme cluster segmentation completely.
+        var allASCII = true
+        for byte in text.utf8 where byte >= 0x80 {
+            allASCII = false
+            break
         }
+        if allASCII { return false }
+        var count = 0
+        for character in text {
+            count += 1
+            if count > 3 { return false }
+            let isEmoji = character.unicodeScalars.contains {
+                $0.properties.isEmojiPresentation || ($0.properties.isEmoji && $0.value > 0x238C)
+            }
+            if !isEmoji { return false }
+        }
+        return count > 0
     }
 }
 

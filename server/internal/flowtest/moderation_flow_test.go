@@ -1349,15 +1349,37 @@ func TestSharedTombstoneTag(t *testing.T) {
 		t.Fatalf("after both unbans the shared tag's rows %v", got)
 	}
 
-	// 2. A restore step rebuilds both bans' rows from their objects; lifting
-	// either then leaves the other's.
+	// 2. A restore step rebuilds both bans' rows from their objects (the
+	// restored database lacks them, and each object holds one more tag than
+	// the methods give, which only the restore writes); lifting either then
+	// leaves the other's.
 	first, second = pair(2)
+	extra := bytes.Repeat([]byte{0x6E}, 32)
+	for _, id := range []ids.ID{first, second} {
+		key := "banned/" + id.String() + ".json"
+		raw, err := e.bucket.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o map[string]any
+		if err := json.Unmarshal(raw, &o); err != nil {
+			t.Fatal(err)
+		}
+		o["tags"] = append(o["tags"].([]any), b(extra))
+		if err := e.bucket.Put(ctx, key, []byte(mustJSON(o))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.exec(`DELETE FROM tombstones WHERE account_id = ANY($1)`, []ids.ID{first, second})
 	e.restart(func(c *config.Config) { c.RestoreID = ids.NewV4().String() })
 	if r := e.call("GET", "/readyz", "", nil); r.Status != 200 {
 		t.Fatalf("readyz after the restore step: %d %v", r.Status, r.Body)
 	}
-	if got := owners(); len(got) != 2 {
-		t.Fatalf("after the restore the shared tag's rows %v, want both bans'", got)
+	both := []ids.ID{first, second}
+	slices.SortFunc(both, func(x, y ids.ID) int { return bytes.Compare(x[:], y[:]) })
+	if got := owners(); !slices.Equal(got, both) ||
+		e.count(`SELECT count(*) FROM tombstones WHERE tag = $1 AND account_id = ANY($2)`, extra, both) != 2 {
+		t.Fatalf("after the restore the shared tag's rows %v, want both bans' %v, and each object's own tag", got, both)
 	}
 	for _, lift := range []ids.ID{first, second} {
 		stays := first
@@ -1374,4 +1396,41 @@ func TestSharedTombstoneTag(t *testing.T) {
 			t.Fatalf("banned again: the shared tag's rows %v", got)
 		}
 	}
+	e.mustOps("unban", first.String())
+	e.mustOps("unban", second.String())
+
+	// 3. A row the tag-only key lost before 0044 (the second ban's), and the
+	// first ban already lifted: reconcile_bans writes the second's row again
+	// from its methods, and the address is refused again.
+	first, second = pair(3)
+	e.exec(`DELETE FROM tombstones WHERE tag = $1 AND account_id = $2`, shared, second)
+	e.mustOps("unban", first.String())
+	if got := owners(); len(got) != 0 {
+		t.Fatalf("setup: the shared tag's rows %v", got)
+	}
+	e.run("reconcile_bans")
+	if got := owners(); len(got) != 1 || got[0] != second {
+		t.Fatalf("after reconcile_bans the shared tag's rows %v, want the standing ban's %v", got, second)
+	}
+	refused("the lost row written again")
+	stones := e.count(`SELECT count(*) FROM tombstones`)
+	e.run("reconcile_bans")
+	if e.count(`SELECT count(*) FROM tombstones`) != stones {
+		t.Fatal("a second run of reconcile_bans changed the tombstones")
+	}
+
+	// 4. A deleted account's ban that lost its row of the shared tag (its
+	// object holds it): the job writes it from the object, and keeps the row
+	// it had. An unbanned account's methods get none.
+	e.mustOps("unban", second.String())
+	gone := ids.NewV4()
+	kept := bytes.Repeat([]byte{0x7A}, 32)
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, kept, gone)
+	_ = e.bucket.Put(ctx, "banned/"+gone.String()+".json", []byte(`{"v":1,"account_id":"`+gone.String()+`","at":1700000000000,"rule":3,"tags":["`+b(kept)+`","`+b(shared)+`"]}`))
+	e.run("reconcile_bans")
+	if got := owners(); len(got) != 1 || got[0] != gone ||
+		e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone) != 2 {
+		t.Fatalf("the deleted account's rows after reconcile_bans: shared tag %v, %d in all", got, e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone))
+	}
+	refused("a deleted account's lost row written again")
 }

@@ -18,6 +18,10 @@ public enum Motion {
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
+    /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
+    /// (the load bar).
+    public static let quickSpring = Spring(duration: 0.15, bounce: 0.15)
     /// The private cover and the locked screen leaving once the private tabs may show: a short
     /// fade, no movement, so the page appears where it was (Safari's blur clears the same way).
     public static let privateUncover = Animation.easeOut(duration: 0.25)

@@ -240,18 +240,57 @@ import Testing
         #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
         #expect(await pair.ben.engine.syncSettings())
         let store = try #require(await pair.ben.engine.store)
-        let seen = Captured()
+        // The stored record has the mark before the unhide.
+        let before = try #require(try await store.read { db in try db.engineValue("settings.record") })
+        #expect((((MessagesEngine.settingsJSON(before)["hidden"] as? [String: Any])?[c] as? [String]) ?? []).contains(secret))
+        let seen = Captured(), acknowledged = Captured()
         await pair.ben.engine.setAfterSettingsWrittenForTests {
-            let record = (try? await store.read { db in try db.engineValue("settings.record") }) ?? nil
+            // The record and the pending list in one read. A record missing or unreadable here
+            // counts as wrong.
+            let read = try? await store.read { db -> (Data?, Data?) in (try db.engineValue("settings.record"), try db.engineValue("settings.pending")) }
+            var unhidePending = false
+            if let pending = read?.1, let ops = try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: pending) {
+                unhidePending = ops.contains(.hideMessage(c, secret, false))
+            }
+            guard !unhidePending else { return }
+            await acknowledged.add(true)
+            guard let record = read?.0, (try? JSONSerialization.jsonObject(with: record)) is [String: Any] else {
+                await seen.add(true)
+                return
+            }
             let marks = ((MessagesEngine.settingsJSON(record)["hidden"] as? [String: Any])?[c] as? [String]) ?? []
             await seen.add(marks.contains(secret))
         }
         #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
         #expect(await pair.ben.engine.syncSettings())
         await pair.ben.engine.setAfterSettingsWrittenForTests(nil)
-        let marked = await seen.values
-        #expect(!marked.isEmpty, "a sync wrote the unhide")
-        #expect(!marked.contains(true), "the stored record had the mark after its unhide left the list: \(marked)")
+        let acknowledgedPasses = await acknowledged.values, marked = await seen.values
+        #expect(!acknowledgedPasses.isEmpty, "a sync wrote the unhide and took it off the list")
+        #expect(!marked.contains(true), "the stored record kept the mark after its unhide left the list: \(marked)")
+        await pair.stop()
+    }
+
+    /// The record stored here is newer than the one a sync writes (the account's record went back),
+    /// and the cache is empty: the older record written never becomes the cache or the stored
+    /// record, and its adoption is refused, so a mark the newer record holds stays (Codex round 2
+    /// on slice B2).
+    @Test func anOlderWrittenRecordNeverReplacesANewerStoredOne() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        #expect(await pair.ben.engine.syncSettings())
+        let store = try #require(await pair.ben.engine.store)
+        let marked = ID16.random().uuidString
+        let newer = MessagesEngine.settingsData(["gen": NSNumber(value: 1_000_000), "hidden": [c: [marked]]])
+        try await store.write { db in
+            try db.setEngineValue("settings.record", newer)
+            try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, marked])
+        }
+        await pair.ben.engine.setLastSettingsForTests(nil)
+        // Something to write, so the sync writes the account's (older) record.
+        await pair.ben.engine.setPinned(true, conversationID: c)
+        _ = await pair.ben.engine.syncSettings()
+        #expect(await pair.ben.engine.knownGenerationForTests() == 1_000_000)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [marked]) } == 1)
         await pair.stop()
     }
 

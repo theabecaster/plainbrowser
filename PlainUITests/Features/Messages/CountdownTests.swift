@@ -35,7 +35,8 @@ final class CountdownTests: XCTestCase {
     /// Hold Send: the presets; a pick sends the message with that countdown.
     func testHoldSendSendsWithACountdown() throws {
         let app = launch()
-        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        // Run club: no countdown runs there (Game night has one, so it offers none).
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.tap()
@@ -56,7 +57,7 @@ final class CountdownTests: XCTestCase {
     /// + › Countdown: the chip, then Send with nothing typed sends "On in 20 min".
     func testPlusMenuCountdownWithNoWords() throws {
         let app = launch()
-        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
         let plus = app.buttons["chat.composer.attach"]
         XCTAssertTrue(plus.waitFor(timeout: 5))
         plus.tap()
@@ -71,6 +72,30 @@ final class CountdownTests: XCTestCase {
         shot("countdown-chip")
         app.buttons["chat.composer.send"].tap()
         XCTAssertTrue(bubble(saying: "On in 20 min", and: "Countdown", in: app).waitFor(timeout: 5), "an empty message says it")
+    }
+
+    /// Owner, 2026-12-14: while a countdown runs in a chat, nobody starts another there. Holding
+    /// Send offers no presets and + has no Countdown; Send still sends the words.
+    func testNoSecondCountdownWhileOneRuns() throws {
+        let app = launch()
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let field = app.textViews["chat.composer.field"]
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("Me too")
+        let send = app.buttons["chat.composer.send"]
+        XCTAssertTrue(send.waitFor(timeout: 5))
+        send.press(forDuration: 1.0)
+        pause(0.5)
+        shot("countdown-hold-blocked")
+        XCTAssertFalse(app.buttons["chat.countdown.preset.600"].firstMatch.exists, "no presets while one runs")
+        let plus = app.buttons["chat.composer.attach"]
+        if plus.waitFor(timeout: 3) {
+            plus.tap()
+            pause(0.5)
+            shot("countdown-plus-blocked")
+            XCTAssertFalse(app.buttons["Countdown"].firstMatch.exists, "+ has no Countdown while one runs")
+        }
     }
 
     /// The sender's menu: +5 Min, then Cancel Countdown; the record says Cancelled.

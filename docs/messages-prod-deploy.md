@@ -280,8 +280,8 @@ now, so each is refused (42P10) and rolls back before it writes the row or the b
 (step 6: no moderation command during the overlap) and its restore step, which runs only at a
 start, after the migrations, and the old build cannot start on this schema
 (`TestUpgradeFromProduction` checks each). Rows a second ban of a shared tag lost before 0044
-come back with the new build's first `reconcile_bans` run (hourly), which writes a ban's missing
-rows; the old build's run writes none and needs none.
+come back with the new build's first `reconcile_bans` run (hourly) for a live banned account; a
+deleted one's do not (docs/feedback.md). The old build's run writes none.
 
 ### Fix forward
 

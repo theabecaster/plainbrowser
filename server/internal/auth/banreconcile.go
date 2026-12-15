@@ -50,14 +50,14 @@ import (
 //     so times can run out of order). plain-server status shows such an
 //     object and the owner settles it.
 //
-// The tombstones themselves, per account whose ban the database records: a
-// banned account's rows hold every tag of its sign-in methods (what its ban
-// wrote), and a deleted account with tombstones holds every tag of its
-// object (what its ban wrote, which a restore would rebuild). A missing row
-// is written again, its other rows kept; nothing is ever removed. This
-// brings back the rows the tag-only key lost before migration 0044: a
-// second ban of a shared tag had no row of its own, so an unban of the
-// first could lift its block (docs/feedback.md).
+// The tombstones themselves: a banned account's rows hold every tag of its
+// sign-in methods (what its ban wrote). A missing row is written again, its
+// other rows kept; nothing is ever removed. This brings back the rows the
+// tag-only key lost before migration 0044: a second ban of a shared tag had
+// no row of its own, so an unban of the first could lift its block
+// (docs/feedback.md). A deleted account's rows are left as they are: its
+// object may be a stale one of an earlier ban (a stalled PUT), whose tags are
+// not this ban's.
 //
 // The run reads the database's side for every account at once and fetches
 // only the objects that exist; an account whose object looks wrong then takes
@@ -199,7 +199,7 @@ func (s *Service) ReconcileBans(ctx context.Context) error {
 		o, err := s.readBanObject(ctx, id, present[id])
 		var missing [][]byte
 		if err == nil {
-			missing, err = s.missingStones(ctx, s.Pool, id, states[id], o)
+			missing, err = s.missingStones(ctx, s.Pool, id, states[id])
 		}
 		if err == nil && (decideBan(states[id], o) != banLeave || len(missing) > 0) {
 			var act banAction
@@ -322,7 +322,7 @@ func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, int, err
 		if err != nil {
 			return err
 		}
-		missing, err := s.missingStones(ctx, tx, id, st, o)
+		missing, err := s.missingStones(ctx, tx, id, st)
 		if err != nil {
 			return err
 		}
@@ -358,23 +358,16 @@ func (s *Service) repairBan(ctx context.Context, id ids.ID) (banAction, int, err
 	return act, added, err
 }
 
-// missingStones are the tags the account's ban wrote that its tombstones
-// lack (the rule above): a banned account's sign-in methods' tags, or a
-// deleted account's object's tags while it has tombstones. Any other
+// missingStones are the tags a banned account's ban wrote that its
+// tombstones lack (the rule above): its sign-in methods' tags. Any other
 // account has none.
-func (s *Service) missingStones(ctx context.Context, q db.Querier, id ids.ID, st banState, o banObjectState) ([][]byte, error) {
-	var want [][]byte
-	switch {
-	case st.exists && st.bannedAt != nil:
-		tags, _, err := s.methodTags(ctx, q, id)
-		if err != nil {
-			return nil, err
-		}
-		want = tags
-	case !st.exists && len(st.tombs) > 0 && o.obj != nil:
-		for _, t := range o.obj.Tags {
-			want = append(want, t)
-		}
+func (s *Service) missingStones(ctx context.Context, q db.Querier, id ids.ID, st banState) ([][]byte, error) {
+	if !st.exists || st.bannedAt == nil {
+		return nil, nil
+	}
+	want, _, err := s.methodTags(ctx, q, id)
+	if err != nil {
+		return nil, err
 	}
 	have := map[string]bool{}
 	for _, t := range st.tombs {

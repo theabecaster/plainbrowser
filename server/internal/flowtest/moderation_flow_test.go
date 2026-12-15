@@ -1419,18 +1419,16 @@ func TestSharedTombstoneTag(t *testing.T) {
 		t.Fatal("a second run of reconcile_bans changed the tombstones")
 	}
 
-	// 4. A deleted account's ban that lost its row of the shared tag (its
-	// object holds it): the job writes it from the object, and keeps the row
-	// it had. An unbanned account's methods get none.
+	// 4. A deleted account's tombstones are left as they are, even where its
+	// object holds a tag they lack: the object may be a stale one of an
+	// earlier ban. An unbanned account's methods get none.
 	e.mustOps("unban", second.String())
 	gone := ids.NewV4()
 	kept := bytes.Repeat([]byte{0x7A}, 32)
 	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now())`, kept, gone)
 	_ = e.bucket.Put(ctx, "banned/"+gone.String()+".json", []byte(`{"v":1,"account_id":"`+gone.String()+`","at":1700000000000,"rule":3,"tags":["`+b(kept)+`","`+b(shared)+`"]}`))
 	e.run("reconcile_bans")
-	if got := owners(); len(got) != 1 || got[0] != gone ||
-		e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone) != 2 {
-		t.Fatalf("the deleted account's rows after reconcile_bans: shared tag %v, %d in all", got, e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone))
+	if got := owners(); len(got) != 0 || e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, gone) != 1 {
+		t.Fatalf("reconcile_bans changed a deleted account's tombstones or an unbanned one's: shared tag %v", got)
 	}
-	refused("a deleted account's lost row written again")
 }

@@ -586,9 +586,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Shared-tag rows production lost before 0044 (Codex r1, lane `tombstone-key`, 2026-12-15):**
   0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped (the tags
   are HMACs under `TOMBSTONE_KEY`, out of SQL's reach), and before this lane no path wrote it again
-  for a standing ban. DONE the same day: `reconcile_bans` writes a ban's missing rows (a banned
-  account's methods' tags; a deleted account's object's tags while it has tombstones), never
-  removing one, so the first hourly run after the promotion repairs production.
+  for a standing ban. DONE the same day for live bans: `reconcile_bans` writes a banned account's
+  missing rows (its methods' tags), never removing one, so the first hourly run after the
+  promotion repairs them. OPEN for deleted ones: a deleted banned account that lost its row of a
+  shared tag before 0044 gets it back only at a restore (its `banned/` object holds it); the job
+  does not write it from the object, which may be a stale one of an earlier ban (Codex r2). Only
+  reachable when two accounts with one canonical address were both banned before 0044 and the
+  second was then deleted; owed: a read-only `status` line comparing a deleted ban's object tags
+  with its rows, for the owner to settle.
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
   its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`

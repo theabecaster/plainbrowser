@@ -88,10 +88,14 @@ enum CountdownActivityProbe {
         guard flock(fd, LOCK_EX) == 0 else { return false }
         defer { _ = flock(fd, LOCK_UN) }
         var records: [String: CountdownActivityRecord] = [:]
-        if FileManager.default.fileExists(atPath: file.path) {
-            guard let data = try? Data(contentsOf: file),
-                  let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else { return false }
+        do {
+            let data = try Data(contentsOf: file)
+            guard let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else { return false }
             records = decoded
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // Confirmed missing: start empty.
+        } catch {
+            return false
         }
         change(&records)
         if records.isEmpty {

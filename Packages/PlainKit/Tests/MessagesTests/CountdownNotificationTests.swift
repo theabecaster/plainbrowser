@@ -726,9 +726,6 @@ import UserNotifications
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in
-            try? await Task.sleep(for: .milliseconds(5))
-        }
         let server = FakeServer()
         let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
         let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
@@ -738,11 +735,11 @@ import UserNotifications
 
         let ana = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x",
-            secrets: anaSecrets, directory: anaDir, sleep: fastSleep
+            secrets: anaSecrets, directory: anaDir, sleep: CountdownEngineTests.fastSleep
         )
         let benWarm = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x",
-            secrets: benSecrets, directory: benDir, sleep: fastSleep
+            secrets: benSecrets, directory: benDir, sleep: CountdownEngineTests.fastSleep
         )
         try await ana.signUp(name: "ana", handle: "ana")
         try await benWarm.signUp(name: "ben", handle: "ben")
@@ -796,7 +793,7 @@ import UserNotifications
             shared: nil,
             trustNotification: nil,
             devAuthSecret: "x",
-            sleep: fastSleep,
+            sleep: CountdownEngineTests.fastSleep,
             countdownJournalDirectory: benJournalDir,
             serverTime: coldServerTime
         )

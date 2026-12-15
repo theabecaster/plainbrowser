@@ -9,13 +9,19 @@ import XCTest
 final class CountdownActivityShotsTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
+        // Five looks, four shots each: past the plan's default allowance, never a hang.
+        executionTimeAllowance = 600
     }
 
-    func testEveryPresentationLightAndDark() throws {
+    func testEveryPresentationLight() throws { try presentations(in: [.light]) }
+
+    func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
+
+    private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "mine", "long", "now", "two"]
-        for appearance in [XCUIDevice.Appearance.light, .dark] {
+        for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
             for style in styles {
@@ -37,9 +43,8 @@ final class CountdownActivityShotsTests: XCTestCase {
                 top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
                 settle(2)
                 // The system's first-card question sits under the card until answered.
-                let allow = springboard.buttons["Allow"].firstMatch
-                if allow.exists {
-                    allow.tap()
+                for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
+                    springboard.buttons[title].firstMatch.tap()
                     settle(1.5)
                 }
                 shot("\(style)-\(mode)-lock")

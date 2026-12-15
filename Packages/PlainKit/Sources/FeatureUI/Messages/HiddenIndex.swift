@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// What the visit judges of the loaded history, kept per message, so a change of the history costs
@@ -11,12 +12,18 @@ import Foundation
 /// the rows that changed, and the replies quoting a row that came, went or changed. Anything else
 /// (an older page, a deletion inside, a show, a Hide, Hide Media turned on or off, the visit ending)
 /// is judged whole, as before: a person's action or a page, not every message.
+///
+/// The history shown is the model's own, with the rows that show otherwise (covers, quotes that
+/// read "Hidden message", this visit's own Hide or Unhide) put in place (`patches`): a row that
+/// shows as it is never needs judging again when only what it says changed (a reaction, a delivery,
+/// an edit), so a change is compared with the last history on what hiding reads alone, and in full
+/// only for the rows that show otherwise.
 nonisolated struct HiddenIndex {
     /// What `update` hands back.
     struct Outcome: Equatable {
-        /// The history as the conversation shows it (`HiddenVisit.apply`): a window on the index's
-        /// rows, read before the next update.
-        var shown: HiddenShown
+        /// The history as the conversation shows it (`HiddenVisit.apply`). The model's own array
+        /// when no row shows otherwise.
+        var shown: [ChatMessage]
         /// Nothing of hiding applies (most chats): `shown` is the model's history as it is, and
         /// the visit was not asked anything.
         var untouched: Bool
@@ -82,14 +89,13 @@ nonisolated struct HiddenIndex {
     private var key: Key?
     /// The history last handed in, and each message's place in it as `base + index`: dropping rows
     /// at the top moves `base`, not every entry.
-    /// (The model's rows are kept in a store like `rows`, never the caller's array: freeing a
-    /// history of thousands of rows would land in the next update.)
-    private var kept = HiddenShown.Rows()
+    private var kept: [ChatMessage] = []
     private var place: [UUID: Int] = [:]
     private var base = 0
-    /// What the conversation shows for `raw`, row for row: `rows.items[rows.lo...]`.
-    private var rows = HiddenShown.Rows()
-    /// Loaded messages that are hidden; hidden and shown; covered (the visit's judgement).
+    /// The rows that show otherwise than the model has them (`HiddenVisit.shows`), by message.
+    private var patches: [UUID: ChatMessage] = [:]
+    /// Loaded messages that are hidden; hidden and shown in this visit; covered (the visit's
+    /// judgement).
     private var hidden: Set<UUID> = []
     private var shownHidden: Set<UUID> = []
     private var covered: Set<UUID> = []
@@ -114,19 +120,17 @@ nonisolated struct HiddenIndex {
     ///   - storeHidden: the store's hidden messages of the chat (`ChatSummary.hiddenMessageIDs`).
     ///   - lastCovered: the screen's covered messages as they stand now.
     ///   - lastCoveredQuotes: the messages the screen's rows quote as "Hidden message" now.
-    ///   - unchangedOverlap: the caller knows the rows both histories hold are the same values (the
-    ///     model's arrival path); otherwise each is compared.
     ///   - whole: judge the history whole whatever changed (the conversation changed its covered
     ///     sets itself since the last update, so the index's own changes no longer add up to them).
     mutating func update(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>,
-        lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], unchangedOverlap: Bool = false, whole forced: Bool = false
+        lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], whole forced: Bool = false
     ) -> Outcome {
         quotesTouched = []
         let now = Key(visit, hidesMedia: hidesMedia)
         // An own send in a visit changes only how that message is judged: its row and its quoters.
         let sends: Set<UUID>? = if forced { nil } else if key == now { [] } else { key.flatMap { now.sendsAdded(since: $0) } }
-        let step = sends != nil ? self.step(to: raw, unchangedOverlap: unchangedOverlap) : nil
+        let step = sends != nil ? self.step(to: raw) : nil
         if let step { move(step, to: raw) } else { start(raw) }
         var changedIDs = step.map { $0.changed.map { raw[$0].id } }
         if let sends, !sends.isEmpty, var ids = changedIDs {
@@ -148,13 +152,12 @@ nonisolated struct HiddenIndex {
             } else {
                 for message in raw { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
             }
-            // Shown as it is: the rows that changed in place take the model's values.
-            if let step { for at in step.changed where at < step.overlap { rows.items[rows.lo + at] = raw[at] } }
-            // Nothing is hidden or quoted hidden: no shown row quotes as "Hidden message".
+            // Nothing is hidden or quoted hidden: every row shows as the model has it.
+            if !patches.isEmpty { patches = [:] }
             if !coveredQuote.isEmpty { coveredQuote = [:] }
             if !coveredQuoteCount.isEmpty { coveredQuoteCount = [:] }
             key = Key(visit, hidesMedia: hidesMedia)
-            return Outcome(shown: HiddenShown(rows: rows, count: raw.count), untouched: true, header: header(visit), newlyCovered: [], uncovered: [])
+            return Outcome(shown: raw, untouched: true, header: header(visit), newlyCovered: [], uncovered: [])
         }
         // The visit catches up: with the rows that changed, or with every row.
         let changed = changedIDs.map { ids in ids.map { raw[place[$0]! - base] } } ?? raw
@@ -193,7 +196,7 @@ nonisolated struct HiddenIndex {
             uncoveredQuotes = quotesTouched.filter { counts[$0] == nil && lastCoveredQuotes.contains($0) }
         }
         return Outcome(
-            shown: HiddenShown(rows: rows, count: raw.count), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered,
+            shown: shown(raw), untouched: false, header: header(visit), newlyCovered: newly, uncovered: uncovered,
             newlyCoveredQuotes: newlyQuotes, uncoveredQuotes: uncoveredQuotes
         )
     }
@@ -203,23 +206,43 @@ nonisolated struct HiddenIndex {
         return visit.headerAction(anyHidden: !hidden.isEmpty, showsHiddenHere: !shownHidden.isEmpty) { place[$0] != nil }
     }
 
+    /// `raw` with the rows that show otherwise put in place: one copy of the array, and only when
+    /// a row shows otherwise.
+    private func shown(_ raw: [ChatMessage]) -> [ChatMessage] {
+        guard !patches.isEmpty else { return raw }
+        var shown = raw
+        for (id, row) in patches { shown[place[id]! - base] = row }
+        return shown
+    }
+
     // MARK: How the history moved
 
     /// The history moved from `kept` to `raw` by dropping rows at either end, adding rows at
     /// the bottom and changing rows in place; nil for anything else.
-    private func step(to raw: [ChatMessage], unchangedOverlap: Bool) -> Step? {
-        let old = kept.items[kept.lo...]
+    private func step(to raw: [ChatMessage]) -> Step? {
+        let old = kept
         guard !old.isEmpty, let first = raw.first, let at = place[first.id] else { return nil }
-        let start = at - base, from = old.startIndex
+        let start = at - base
+        guard start >= 0, start < old.count else { return nil }
         let overlap = min(old.count - start, raw.count)
-        guard old[from + start + overlap - 1].id == raw[overlap - 1].id else { return nil }
+        guard old[start + overlap - 1].id == raw[overlap - 1].id else { return nil }
         var step = Step(dropped: start, overlap: overlap)
-        step.removed = old[from..<(from + start)].map(\.id) + old[(from + start + overlap)...].map(\.id)
-        if !unchangedOverlap {
-            for index in 0..<overlap {
-                let was = old[from + start + index], now = raw[index]
-                guard was.id == now.id else { return nil }
-                if was != now { step.changed.append(index) }
+        step.removed = old[..<start].map(\.id) + old[(start + overlap)...].map(\.id)
+        // A row shown as the model has it follows the model by itself: only what hiding reads
+        // makes it change.
+        for index in 0..<overlap {
+            let was = old[start + index], now = raw[index]
+            guard was.id == now.id else { return nil }
+            if !Self.sameHiding(was, now) { step.changed.append(index) }
+        }
+        // One shown otherwise is made again from any change of it.
+        if !patches.isEmpty {
+            var flagged = Set(step.changed)
+            for id in patches.keys {
+                let index = place[id]! - base - start
+                guard index >= 0, index < overlap, !flagged.contains(index), old[start + index] != raw[index] else { continue }
+                flagged.insert(index)
+                step.changed.append(index)
             }
         }
         let removed = Set(step.removed)
@@ -233,26 +256,37 @@ nonisolated struct HiddenIndex {
         return step
     }
 
+    /// What `HiddenVisit` reads of a message to judge it and the replies quoting it, and what
+    /// `HiddenMessages.isCoveredQuote` reads of its quote.
+    private static func sameHiding(_ a: ChatMessage, _ b: ChatMessage) -> Bool {
+        a.isHidden == b.isHidden && a.kind == b.kind
+            && HiddenMessages.carriesMedia(a) == HiddenMessages.carriesMedia(b)
+            && a.quote?.messageID == b.quote?.messageID && a.quote?.isHidden == b.quote?.isHidden
+            && a.quote?.text == b.quote?.text
+    }
+
     /// The kept parts follow `step`: the rows that went leave every set, new ones get a place.
     private mutating func move(_ step: Step, to raw: [ChatMessage]) {
         for id in step.removed { forget(id) }
         base += step.dropped
-        rows.slide(dropping: step.dropped, keeping: step.overlap)
-        kept.slide(dropping: step.dropped, keeping: step.overlap)
-        for at in step.changed where at < step.overlap { kept.items[kept.lo + at] = raw[at] }
-        for index in step.overlap..<raw.count {
-            place[raw[index].id] = base + index
-            rows.items.append(raw[index])
-            kept.items.append(raw[index])
-        }
+        for index in step.overlap..<raw.count { place[raw[index].id] = base + index }
+        keep(raw)
+    }
+
+    /// The last history goes off the main thread: whoever let it go last, freeing thousands of
+    /// rows must not land in this update.
+    private mutating func keep(_ raw: [ChatMessage]) {
+        let old = kept
+        kept = raw
+        if old.count > 1 { releaseOffMain(old) }
     }
 
     /// Starts over from `raw`.
     private mutating func start(_ raw: [ChatMessage]) {
-        kept = HiddenShown.Rows(raw)
+        keep(raw)
         base = 0
         place = Dictionary(raw.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { _, last in last })
-        rows = HiddenShown.Rows(raw)
+        patches = [:]
         hidden = []
         shownHidden = []
         covered = []
@@ -265,12 +299,19 @@ nonisolated struct HiddenIndex {
 
     private mutating func forget(_ id: UUID) {
         place[id] = nil
+        patches[id] = nil
         hidden.remove(id)
         shownHidden.remove(id)
         covered.remove(id)
         touching.remove(id)
         unquote(id)
         noteShownQuote(of: id, nil)
+    }
+
+    private mutating func unquote(_ id: UUID) {
+        guard let target = quoteTarget.removeValue(forKey: id) else { return }
+        quoting[target]?.remove(id)
+        if quoting[target]?.isEmpty == true { quoting[target] = nil }
     }
 
     /// The shown row `id` quotes `target` as "Hidden message" now, or nothing so (nil).
@@ -292,12 +333,6 @@ nonisolated struct HiddenIndex {
     private static func coveredQuoteTarget(_ row: ChatMessage) -> UUID? {
         guard let quote = row.quote, HiddenMessages.isCoveredQuote(quote) else { return nil }
         return quote.messageID
-    }
-
-    private mutating func unquote(_ id: UUID) {
-        guard let target = quoteTarget.removeValue(forKey: id) else { return }
-        quoting[target]?.remove(id)
-        if quoting[target]?.isEmpty == true { quoting[target] = nil }
     }
 
     // MARK: Judging
@@ -330,23 +365,22 @@ nonisolated struct HiddenIndex {
         if visit.shown.contains(id) { shownHidden.insert(id) } else { shownHidden.remove(id) }
     }
 
+    /// Row `id`, at `at` in `raw`, as `HiddenVisit.apply` shows it.
+    private mutating func render(_ raw: [ChatMessage], at: Int, id: UUID, visit: HiddenVisit, hidesMedia: Bool) {
+        let covered = self.covered, place = self.place
+        let row = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
+        patches[id] = row == raw[at] ? nil : row
+        noteShownQuote(of: id, Self.coveredQuoteTarget(row))
+    }
+
     /// Every row as `HiddenVisit.apply` shows it.
     private mutating func judgeAll(_ raw: [ChatMessage], visit: HiddenVisit, hidesMedia: Bool) {
+        patches = [:]
         coveredQuote = [:]
         coveredQuoteCount = [:]
-        guard visit.touches(raw, hidesMedia: hidesMedia) else {
-            rows = HiddenShown.Rows(raw)
-            return
-        }
-        let covered = self.covered, place = self.place
-        rows = HiddenShown.Rows(raw.map {
-            visit.shows($0, hidesMedia: hidesMedia, covered: covered.contains($0.id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
-        })
-        for row in rows.items[rows.lo...] {
-            guard let target = Self.coveredQuoteTarget(row) else { continue }
-            coveredQuote[row.id] = target
-            coveredQuoteCount[target, default: 0] += 1
-        }
+        // Nothing of hiding applies: every row shows as it is.
+        guard visit.touches(raw, hidesMedia: hidesMedia) else { return }
+        for (at, message) in raw.enumerated() { render(raw, at: at, id: message.id, visit: visit, hidesMedia: hidesMedia) }
     }
 
     /// The rows that changed, and the replies quoting a row that came, went, changed or covered
@@ -357,58 +391,7 @@ nonisolated struct HiddenIndex {
         for target in changed + removed + Array(again) {
             for quoter in quoting[target] ?? [] where place[quoter] != nil && seen.insert(quoter).inserted { ids.append(quoter) }
         }
-        let covered = self.covered, place = self.place
-        for id in ids {
-            let at = place[id]! - base
-            let row = visit.shows(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
-            rows.items[rows.lo + at] = row
-            noteShownQuote(of: id, Self.coveredQuoteTarget(row))
-        }
+        for id in ids { render(raw, at: place[id]! - base, id: id, visit: visit, hidesMedia: hidesMedia) }
         return ids
-    }
-}
-
-/// The history as the conversation shows it, as `HiddenIndex` hands it: a window on rows the index
-/// keeps, so a message coming in touches only what it changes (no copy of the history, no slide
-/// of it). Read it before the index's next update: the rows are the index's own, and the next one
-/// moves them.
-nonisolated struct HiddenShown: RandomAccessCollection, Equatable {
-    /// The rows: `items[lo...]` is the history. Rows that leave at the top move `lo`; they go for
-    /// good only once they are most of the array, so each costs once, however long the chat.
-    nonisolated final class Rows {
-        var items: [ChatMessage]
-        var lo = 0
-
-        init(_ items: [ChatMessage] = []) {
-            self.items = items
-        }
-
-        /// `dropping` rows leave at the top, and of the rest the first `keeping` stay.
-        func slide(dropping: Int, keeping: Int) {
-            lo += dropping
-            items.removeLast(items.count - lo - keeping)
-            if lo >= 1024, lo * 2 >= items.count {
-                items.removeFirst(lo)
-                lo = 0
-            }
-        }
-    }
-
-    private let rows: Rows
-    private let lo: Int
-    let count: Int
-
-    init(rows: Rows, count: Int) {
-        self.rows = rows
-        lo = rows.lo
-        self.count = count
-    }
-
-    var startIndex: Int { 0 }
-    var endIndex: Int { count }
-    subscript(position: Int) -> ChatMessage { rows.items[lo + position] }
-
-    static func == (a: HiddenShown, b: HiddenShown) -> Bool {
-        a.count == b.count && a.elementsEqual(b)
     }
 }

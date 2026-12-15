@@ -56,7 +56,7 @@ extension ConversationViewController {
         if !outcome.newlyCovered.isEmpty || !outcome.newlyCoveredQuotes.isEmpty {
             revoke(outcome.newlyCovered, quoting: outcome.newlyCoveredQuotes, animated: true)
         }
-        return outcome.untouched ? raw : Array(outcome.shown)
+        return outcome.shown
     }
 
     /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,

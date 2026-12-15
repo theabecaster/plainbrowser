@@ -115,7 +115,7 @@ import Testing
         var storeHidden: Set<UUID> { Set(all.lazy.filter(\.isHidden).map(\.id)) }
 
         /// Both sides take the history as it is now; their answers and visits must match.
-        mutating func update(unchangedOverlap: Bool = false) {
+        mutating func update() {
             steps += 1
             let raw = self.raw, store = storeHidden
             let expected = HiddenIndexTests.reference(
@@ -124,7 +124,7 @@ import Testing
             )
             let got = index.update(
                 raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: indexCovered,
-                lastCoveredQuotes: indexCoveredQuotes, unchangedOverlap: unchangedOverlap, whole: stale
+                lastCoveredQuotes: indexCoveredQuotes, whole: stale
             )
             stale = false
             #expect(Array(got.shown) == expected.shown, "step \(steps): the index shows what the whole passes show")
@@ -174,7 +174,7 @@ import Testing
                 all.append(message())
                 hi = all.count
                 if Bool.random(using: &random), hi - lo > 1 { lo += 1 }
-                update(unchangedOverlap: Bool.random(using: &random))
+                update()
             case 30..<36:
                 // An own send, shown in this visit (sometimes a reply to a hidden message).
                 let m = message(own: true, quotingHidden: Int.random(in: 0..<4, using: &random) == 0)
@@ -334,7 +334,7 @@ import Testing
                 let next = world.raw
                 let start = ContinuousClock.now
                 let outcome = world.index.update(
-                    next, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered, unchangedOverlap: true
+                    next, visit: &world.indexVisit, hidesMedia: true, asking: false, storeHidden: [], lastCovered: covered
                 )
                 let took = ContinuousClock.now - start
                 times.append(Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000)

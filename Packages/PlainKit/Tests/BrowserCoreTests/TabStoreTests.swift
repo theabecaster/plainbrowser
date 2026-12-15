@@ -666,5 +666,108 @@ import Testing
         #expect(store.windows.map(\.id) == [window])
         #expect(store.windows[0].tabIDs.isEmpty)
     }
+
+    // MARK: Batch close equivalence
+
+    /// Closing a batch through `close(_ ids:)` matches sequential single-tab closes across opener
+    /// chains, parked splits promoted mid-batch, two-pane collapse, interleaved profiles, private
+    /// and empty tabs, duplicate IDs, and multiple windows.
+    @Test func batchCloseMatchesSequentialCloseAcrossComplexTopologies() throws {
+        // 1. Opener chain inside the batch: C -> B -> E; closing [C, B] lands on E, not D.
+        do {
+            let batchStore = makeStore()
+            let seqStore = makeStore()
+            let ids = (0..<5).map { _ in TabID() }
+            for (store, w) in [(batchStore, batchStore.windows[0].id), (seqStore, seqStore.windows[0].id)] {
+                _ = store.open(url("a"), in: w, inBackground: true, id: ids[0])
+                _ = store.open(url("e"), in: w, inBackground: true, id: ids[4])
+                _ = store.open(url("b"), in: w, opener: ids[4], inBackground: true, id: ids[1])
+                _ = store.open(url("c"), in: w, opener: ids[1], inBackground: false, id: ids[2])
+                _ = store.open(url("d"), in: w, inBackground: true, id: ids[3])
+            }
+            batchStore.close([ids[2], ids[1], ids[2]])
+            seqStore.close(ids[2])
+            seqStore.close(ids[1])
+            #expect(batchStore.windows[0] == seqStore.windows[0])
+            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == ids[4])
+            #expect(batchStore.tabs == seqStore.tabs)
+            #expect(batchStore.recentlyClosed.last?.tabs.count == 2)
+        }
+
+        // 2. Parked split promoted mid-batch and half closed, plus whole active split closed.
+        do {
+            let batchStore = makeStore()
+            let seqStore = makeStore()
+            let ids = (0..<6).map { _ in TabID() }
+            for (store, w) in [(batchStore, batchStore.windows[0].id), (seqStore, seqStore.windows[0].id)] {
+                _ = store.open(url("a"), in: w, id: ids[0])
+                _ = store.open(url("b"), in: w, id: ids[1])
+                store.split(w, showing: ids[1]) // active split (a, b)
+                _ = store.open(url("c"), in: w, id: ids[2])
+                _ = store.open(url("d"), in: w, id: ids[3])
+                store.split(w, showing: ids[3]) // parked split (c, d) once we select a
+                _ = store.open(url("e"), in: w, inBackground: true, id: ids[4])
+                _ = store.open(url("f"), in: w, inBackground: true, id: ids[5])
+                store.select(ids[0])
+            }
+            // Close active split (a, b) and half (c) of parked split (c, d).
+            batchStore.close([ids[0], ids[1], ids[2]])
+            seqStore.close(ids[0])
+            seqStore.close(ids[1])
+            seqStore.close(ids[2])
+            #expect(batchStore.windows[0] == seqStore.windows[0])
+            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == ids[3])
+            #expect(batchStore.tabs == seqStore.tabs)
+            let closed = try #require(batchStore.recentlyClosed.last?.tabs)
+            #expect(closed.map(\.entry.id) == [ids[0], ids[1], ids[2]])
+            #expect(closed[0].splitID != nil && closed[0].splitID == closed[1].splitID)
+            #expect(closed[2].splitID == nil, "half closed without partner reopens alone")
+        }
+
+        // 3. Interleaved profiles, private tabs, empty tabs, and multiple windows in one batch.
+        do {
+            let batchStore = makeStore()
+            let seqStore = makeStore()
+            let secondWindow = WindowID()
+            let work = ProfileID()
+            let pIDs = (0..<4).map { _ in TabID() }
+            let wIDs = (0..<3).map { _ in TabID() }
+            let privIDs = (0..<3).map { _ in TabID() }
+            let w2IDs = (0..<3).map { _ in TabID() }
+            let emptyID = TabID()
+            for store in [batchStore, seqStore] {
+                let first = store.windows[0].id
+                _ = store.addWindow(id: secondWindow)
+                store.addProfile(TabProfile(id: work, name: "Work"))
+                _ = store.open(url("p0"), in: first, id: pIDs[0])
+                _ = store.open(url("w0"), in: first, profile: work, inBackground: true, id: wIDs[0])
+                _ = store.open(url("p1"), in: first, inBackground: true, id: pIDs[1])
+                _ = store.open(url("w1"), in: first, profile: work, inBackground: true, id: wIDs[1])
+                _ = store.open(url("p2"), in: first, inBackground: true, id: pIDs[2])
+                _ = store.open(url("w2"), in: first, profile: work, inBackground: true, id: wIDs[2])
+                _ = store.open(url("p3"), in: first, inBackground: true, id: pIDs[3])
+                _ = store.open(nil, in: first, inBackground: true, id: emptyID)
+                _ = store.open(url("priv0"), in: first, isPrivate: true, inBackground: true, id: privIDs[0])
+                _ = store.open(url("priv1"), in: first, isPrivate: true, inBackground: true, id: privIDs[1])
+                _ = store.open(url("priv2"), in: first, isPrivate: true, inBackground: true, id: privIDs[2])
+                _ = store.open(url("win2a"), in: secondWindow, id: w2IDs[0])
+                _ = store.open(url("win2b"), in: secondWindow, inBackground: true, id: w2IDs[1])
+                _ = store.open(url("win2c"), in: secondWindow, inBackground: true, id: w2IDs[2])
+                store.select(pIDs[0])
+            }
+            let toClose = [pIDs[0], w2IDs[0], privIDs[0], wIDs[1], emptyID, pIDs[1], w2IDs[1], pIDs[0]]
+            batchStore.close(toClose)
+            for id in [pIDs[0], w2IDs[0], privIDs[0], wIDs[1], emptyID, pIDs[1], w2IDs[1]] {
+                seqStore.close(id)
+            }
+            #expect(batchStore.windows == seqStore.windows)
+            #expect(batchStore.tabs == seqStore.tabs)
+            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == pIDs[2])
+            #expect(batchStore.selectedTabID(in: secondWindow) == w2IDs[2])
+            // Regular non-empty closed tabs appear in (window, index) order.
+            let recorded = batchStore.recentlyClosed.last?.tabs.map(\.entry.id) ?? []
+            #expect(recorded == [pIDs[0], pIDs[1], wIDs[1], w2IDs[0], w2IDs[1]])
+        }
+    }
 }
 

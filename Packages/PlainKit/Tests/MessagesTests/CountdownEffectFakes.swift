@@ -824,6 +824,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
     typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
     typealias OnSaveLocalHook = @Sendable (CountdownLocalState, String, String?) async -> Void
+    typealias SnapshotMutationHook = @Sendable (inout CountdownFactsSnapshot) -> Void
     typealias CatchUpHandler = @Sendable (inout CountdownFactsSnapshot) -> Bool
     typealias BeforeCatchUpHook = @Sendable () async -> Void
     typealias BeforeTapCatchUpHook = @Sendable (Int64) async -> Void
@@ -844,6 +845,8 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         var beforeAnswerHook: BeforeAnswerHook? = nil
         var afterAnswerHook: BeforeAnswerHook? = nil
         var onSaveLocalHook: OnSaveLocalHook? = nil
+        var oneShotSnapshotHook: SnapshotMutationHook? = nil
+        var oneShotSnapshotHookCountdown: Int = 0
         var customCatchUpHandler: CatchUpHandler? = nil
         var beforeCatchUpHook: BeforeCatchUpHook? = nil
         var beforeTapCatchUpHook: BeforeTapCatchUpHook? = nil
@@ -980,6 +983,24 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     }
 
     func snapshot() async -> CountdownFactsSnapshot {
+        state.withLock { s in
+            guard s.oneShotSnapshotHook != nil else { return }
+            s.oneShotSnapshotHookCountdown -= 1
+            if s.oneShotSnapshotHookCountdown <= 0, let hook = s.oneShotSnapshotHook {
+                s.oneShotSnapshotHook = nil
+                s.oneShotSnapshotHookCountdown = 0
+                let beforeTag = s.snapshot.signedInAccountTag
+                let beforeIdentity = s.snapshot.accountIdentity
+                hook(&s.snapshot)
+                if s.snapshot.accountIdentity == beforeIdentity && s.snapshot.signedInAccountTag != beforeTag {
+                    if let tag = s.snapshot.signedInAccountTag, !tag.isEmpty {
+                        s.snapshot.accountIdentity = .signedIn(accountTag: tag)
+                    } else {
+                        s.snapshot.accountIdentity = .signedOut
+                    }
+                }
+            }
+        }
         let base = currentSnapshot()
         guard let tag = base.signedInAccountTag, !tag.isEmpty else { return base }
         journal.raiseLcFloor(to: base.nextLc, for: tag)
@@ -1561,6 +1582,19 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
     func setAfterAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.afterAnswerHook = hook } }
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
+    /// Runs `hook` once against the live snapshot state at the start of the `onCall`-th subsequent
+    /// `snapshot()` call (1-based: `onCall == 1` runs on the very next `snapshot()`).
+    func setOneShotSnapshotHook(onCall: Int = 1, _ hook: SnapshotMutationHook?) {
+        state.withLock { s in
+            if let hook {
+                s.oneShotSnapshotHook = hook
+                s.oneShotSnapshotHookCountdown = max(1, onCall)
+            } else {
+                s.oneShotSnapshotHook = nil
+                s.oneShotSnapshotHookCountdown = 0
+            }
+        }
+    }
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
     func setBeforeTapCatchUpHook(_ hook: BeforeTapCatchUpHook?) { state.withLock { $0.beforeTapCatchUpHook = hook } }

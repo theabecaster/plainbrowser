@@ -11,14 +11,56 @@ import UserNotifications
 /// communication intent with the sender's name and avatar, and, with the filtering entitlement,
 /// the removal of rows. Used by the `PlainNotifications` extension only.
 public enum NotificationPresenter {
+    private struct ProcessDependencies: Sendable {
+        var environment: MessagesSharedEnvironment? = nil
+        var secrets: (any SecretStore)? = nil
+        var fetch: NotificationProcessor.Fetch? = nil
+        var nowMs: (@Sendable () -> UInt64)? = nil
+        #if DEBUG
+        var testCenter: TestCenter? = nil
+        #endif
+    }
+
     /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
     /// decide, and build what iOS shows.
-    public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
+    public static func process(
+        _ original: UNNotificationContent,
+        environment: MessagesSharedEnvironment? = nil
+    ) async -> UNNotificationContent {
+        await runProcess(original, ProcessDependencies(environment: environment))
+    }
+
+    #if DEBUG
+    static func process(
+        _ original: UNNotificationContent,
+        environment: MessagesSharedEnvironment?,
+        secrets: (any SecretStore)? = nil,
+        fetch: NotificationProcessor.Fetch? = nil,
+        nowMs: (@Sendable () -> UInt64)? = nil,
+        testCenter: TestCenter?
+    ) async -> UNNotificationContent {
+        await runProcess(
+            original,
+            ProcessDependencies(
+                environment: environment,
+                secrets: secrets,
+                fetch: fetch,
+                nowMs: nowMs,
+                testCenter: testCenter
+            )
+        )
+    }
+    #endif
+
+    private static func runProcess(
+        _ original: UNNotificationContent,
+        _ deps: ProcessDependencies
+    ) async -> UNNotificationContent {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
             if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
                 // Signed out on this device: Plain's quiet signed-out row, as for any push.
-                if let environment = MessagesSharedEnvironment.current() {
-                    let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+                if let environment = deps.environment ?? MessagesSharedEnvironment.current() {
+                    let secrets = deps.secrets ?? KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
                     let gate = NotificationProcessor(secrets: secrets, files: environment.files, fetch: { _ in nil })
                     return accountUpdate(original, processor: gate)
                 }
@@ -26,9 +68,9 @@ public enum NotificationPresenter {
             }
             return original
         }
-        guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
+        guard let environment = deps.environment ?? MessagesSharedEnvironment.current() else { return unopened(original) }
         let startedAt = ContinuousClock.now
-        let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+        let secrets = deps.secrets ?? KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
         // What a killed extension left behind goes first, whatever this push is.
         NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
         // The session the push is judged under; the picture's wait is checked against it.
@@ -39,9 +81,19 @@ public enum NotificationPresenter {
         let snapshotCache = SnapshotCache(reuseKeyWithinInstance: true)
         // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
         // from any device, here or synced): judged on every run, before this push's own work.
-        await removeRevealing(files: environment.files, secrets: secrets, session: session, cache: snapshotCache)
+        #if DEBUG
+        let usesTestCenter = deps.testCenter != nil
+        #else
+        let usesTestCenter = false
+        #endif
+        if !usesTestCenter {
+            await removeRevealing(files: environment.files, secrets: secrets, session: session, cache: snapshotCache)
+        }
         let processor = NotificationProcessor(
-            secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets),
+            secrets: secrets,
+            files: environment.files,
+            fetch: deps.fetch ?? QueueRowFetch.live(api: environment.api, secrets: secrets),
+            nowMs: deps.nowMs ?? { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
             snapshotCache: snapshotCache
         )
         let decision = await processor.decide(
@@ -54,6 +106,17 @@ public enum NotificationPresenter {
             nil
         }
         let originAccount = session?.signedIn == true ? session?.accountID?.uuidString : nil
+        #if DEBUG
+        let shown = await content(
+            for: decision, original: original, files: environment.files,
+            picture: NotificationPictureLoad.live(api: environment.api, token: { processor.validatedSessionToken(for: session) }),
+            originAccount: originAccount,
+            recheck: { processor.stillShows($0, session: session) },
+            isSignedOut: { processor.isSessionSignedOut },
+            accountTag: accountTag,
+            testCenter: deps.testCenter
+        )
+        #else
         let shown = await content(
             for: decision, original: original, files: environment.files,
             picture: NotificationPictureLoad.live(api: environment.api, token: { processor.validatedSessionToken(for: session) }),
@@ -62,6 +125,7 @@ public enum NotificationPresenter {
             isSignedOut: { processor.isSessionSignedOut },
             accountTag: accountTag
         )
+        #endif
         // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
         // the account, as if it had come after.
         if decision != .untouched, processor.isSessionSignedOut {
@@ -71,13 +135,7 @@ public enum NotificationPresenter {
         // (chat-timer-plan §13.3 "The extension's removals"): mark first, remove outside the
         // shared effect lock, then remove again under it (or without it at the deadline).
         if case .show(let plan) = decision, plan.countdown != nil {
-            let countdownsDirectory = CountdownIntakeJournal.directoryURL(
-                fromRecordsFileURL: CountdownActivityRecords.fileURL
-            )
-            let nseFiles = CountdownNSEFiles(directory: countdownsDirectory)
-            let lock = CountdownEffectLock(
-                lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
-            )
+            let removal = environment.countdownRemoval ?? .live()
             // Keep fetch + picture + effect-lock wait within the extension's ~30 s budget
             // (`serviceExtensionTimeWillExpire`).
             let budget: Duration = .seconds(NotificationChoices.fetchTimeout + NotificationChoices.pictureTimeout)
@@ -85,10 +143,10 @@ public enum NotificationPresenter {
             await CountdownNSERemoval.remove(
                 for: plan,
                 accountTag: accountTag,
-                nseFiles: nseFiles,
-                lock: lock,
-                remover: SystemCountdownPendingReminderRemover(),
-                wallNowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)),
+                nseFiles: removal.nseFiles,
+                lock: removal.lock,
+                remover: removal.remover,
+                wallNowMs: removal.wallNowMs(),
                 deadline: startedAt + budget
             )
             if processor.isSessionSignedOut {
@@ -232,7 +290,10 @@ public enum NotificationPresenter {
                 // Judged again before anything of it is donated, and just before it shows
                 // (hidden messages, review rounds 1 and 2).
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
-                let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+                let shown = await content(
+                    for: plan, original: original, files: files, originAccount: originAccount,
+                    previewsShow: previewsShow, accountTag: accountTag, applyCommunicationIntent: testCenter == nil
+                )
                 if isSignedOut?() == true { return signedOut(original) }
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 return shown
@@ -252,7 +313,10 @@ public enum NotificationPresenter {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return await fallbackContent()
             }
-            let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+            let shown = await content(
+                for: plan, original: original, files: files, originAccount: originAccount,
+                previewsShow: previewsShow, accountTag: accountTag, applyCommunicationIntent: testCenter == nil
+            )
             if isSignedOut?() == true {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return signedOut(original)
@@ -283,7 +347,10 @@ public enum NotificationPresenter {
             if let testCenter {
                 let ids = NotificationRows.showing(await testCenter.deliveredRows(), thread: thread, seq: seq)
                 if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
-                    let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
+                    let rebuilt = await content(
+                        for: rebuild, original: original, files: files, originAccount: originAccount,
+                        previewsShow: previewsShow, accountTag: accountTag, applyCommunicationIntent: false
+                    )
                     if recheck?(rebuild) ?? true {
                         testCenter.removeDelivered(ids.filter { $0 != id })
                         await testCenter.addRequest(TestDeliveredRequest(
@@ -518,7 +585,8 @@ public enum NotificationPresenter {
 
     static func content(
         for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles, originAccount: String? = nil,
-        previewsShow: (@Sendable () async -> Bool)? = nil, accountTag: String? = nil
+        previewsShow: (@Sendable () async -> Bool)? = nil, accountTag: String? = nil,
+        applyCommunicationIntent: Bool = true
     ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         // A mention row's own category, route and words (comment mentions, design §3); under
@@ -564,7 +632,7 @@ public enum NotificationPresenter {
             p["w"] = 0
             c.userInfo["p"] = p
         }
-        guard let sender = plan.sender else { return c }
+        guard let sender = plan.sender, applyCommunicationIntent else { return c }
 
         // A communication notification (§7): the sender's name and avatar, a group's name and
         // image. Plain has no contacts access, so a person is an app handle, `plain:@ana`.

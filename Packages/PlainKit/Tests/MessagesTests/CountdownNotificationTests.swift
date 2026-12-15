@@ -824,6 +824,211 @@ import UserNotifications
         #expect(validRebuilt[0].accountTag == Self.accountTag)
     }
 
+    /// Shared end-to-end fixture for driving `NotificationPresenter.process` with an isolated
+    /// `NotificationsTests.World`, temp-directory `CountdownNSEFiles`, `CountdownEffectLock`, and
+    /// `RecordingPendingRemover`.
+    private static func makePresenterProcessFixture() async throws -> (
+        world: NotificationsTests.World,
+        tempDir: URL,
+        nseFiles: CountdownNSEFiles,
+        remover: RecordingPendingRemover,
+        environment: MessagesSharedEnvironment,
+        accountTag: String,
+        targetClientID: ID16,
+        targetKey: String,
+        nowMs: UInt64
+    ) {
+        let nowMs = NotificationsTests.now
+        let world = try NotificationsTests.World()
+        _ = try CountdownTagKey.ensure(in: world.secrets)
+        let accountTag = try #require(CountdownAccountTag.make(account: world.me.id, readingFrom: world.secrets))
+
+        let tempDir = try Self.makeTempDir()
+        let nseFiles = CountdownNSEFiles(directory: tempDir)
+        let lock = CountdownEffectLock(lockDirectory: tempDir.appending(path: "locks", directoryHint: .isDirectory))
+        let remover = RecordingPendingRemover()
+
+        let targetClientID = Identifiers.makeClientID(nowMs: nowMs - 60_000)
+        let targetKey = CountdownBody.key(conversation: world.dm, sender: world.ana.id, clientID: targetClientID)
+        let record = CountdownVerificationRecord(
+            accountTag: accountTag,
+            key: targetKey,
+            conversationID: world.dm.uuidString,
+            senderID: world.ana.id.uuidString,
+            seq: 10,
+            fireServerMs: nowMs + 600_000,
+            endServerMs: nowMs + 600_000,
+            serverMinusWallMs: 0
+        )
+        try await CountdownNSEFiles.offMainThrowing {
+            try nseFiles.writeVerification(record)
+        }
+
+        let api = try #require(URL(string: "https://example.invalid"))
+        let environment = MessagesSharedEnvironment(
+            keychain: KeychainConfiguration(
+                bundlePrefix: "com.example.plain",
+                appGroup: "TEAM.com.example.plain",
+                sharedGroup: "TEAM.com.example.plain.shared"
+            ),
+            files: world.files,
+            api: api,
+            bundlePrefix: "com.example.plain",
+            countdownRemoval: MessagesSharedEnvironment.CountdownRemoval(
+                nseFiles: nseFiles,
+                lock: lock,
+                remover: remover,
+                wallNowMs: { nowMs }
+            )
+        )
+        return (world, tempDir, nseFiles, remover, environment, accountTag, targetClientID, targetKey, nowMs)
+    }
+
+    private static func makeCancelPushContent(
+        world: NotificationsTests.World,
+        targetClientID: ID16,
+        seq: Int = 42
+    ) throws -> UNMutableNotificationContent {
+        let cancelBody = #"{"t":"text","text":"Cancelled","countdown_change":{"target":""#
+            + targetClientID.uuidString.lowercased()
+            + #"","cancel":true}}"#
+        let reply = ReplyTarget(clientID: targetClientID, senderAccount: world.ana.id)
+        let sealed = try world.seal(cancelBody, from: world.ana, in: world.dm, reply: reply)
+        let content = UNMutableNotificationContent()
+        content.userInfo = world.push(sealed, k: "m", conversation: world.dm, s: seq, rs: seq - 1)
+        content.sound = .default
+        content.interruptionLevel = .active
+        content.categoryIdentifier = NotificationChoices.category
+        content.threadIdentifier = PushRef.ref(pushSecret: world.pushSecret, conversation: world.dm)
+        content.badge = 1
+        return content
+    }
+
+    /// End-to-end `NotificationPresenter.process`: a shown countdown cancel push matching a stored
+    /// verification record writes the NSE removal mark and removes `countdown.<tag>.<key>` through
+    /// the environment's injected remover.
+    @Test func presenterProcessCancelPushWritesMarkAndRemovesPendingReminder() async throws {
+        let fixture = try await Self.makePresenterProcessFixture()
+        let tempDir = fixture.tempDir
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let push = try Self.makeCancelPushContent(world: fixture.world, targetClientID: fixture.targetClientID)
+        let extensionSecrets = fixture.world.secrets.view(as: .appExtension)
+        let nowMs = fixture.nowMs
+        let result = await NotificationPresenter.process(
+            push,
+            environment: fixture.environment,
+            secrets: extensionSecrets,
+            fetch: { _ in nil },
+            nowMs: { nowMs },
+            testCenter: NotificationPresenter.TestCenter()
+        )
+
+        let nseFiles = fixture.nseFiles
+        let accountTag = fixture.accountTag
+        let marks = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: accountTag)
+        }
+        let expectedID = CountdownNotifications.reminderID(accountTag: accountTag, key: fixture.targetKey)
+        let expectedConversation = fixture.world.dm.uuidString
+        let shownConversation = result.userInfo[NotificationChoices.conversationKey] as? String
+        let removerCalls = fixture.remover.calls
+
+        #expect(result.title == "Ana")
+        #expect(result.body == "Cancelled")
+        #expect(shownConversation == expectedConversation)
+        #expect(marks == Set([fixture.targetKey]))
+        #expect(removerCalls == [[expectedID], [expectedID]])
+    }
+
+    /// End-to-end `NotificationPresenter.process`: the same countdown cancel push while signed out
+    /// (`processor.isSessionSignedOut`) returns the signed-out row, writes no mark, and removes nothing.
+    @Test func presenterProcessCancelPushWhileSignedOutWritesNoMarkAndRemovesNothing() async throws {
+        let fixture = try await Self.makePresenterProcessFixture()
+        let tempDir = fixture.tempDir
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil)
+            .write(to: fixture.world.files.session)
+
+        let push = try Self.makeCancelPushContent(world: fixture.world, targetClientID: fixture.targetClientID)
+        let extensionSecrets = fixture.world.secrets.view(as: .appExtension)
+        let nowMs = fixture.nowMs
+        let checkProcessor = NotificationProcessor(
+            secrets: extensionSecrets,
+            files: fixture.world.files,
+            fetch: { _ in nil },
+            nowMs: { nowMs }
+        )
+        let isSignedOut = checkProcessor.isSessionSignedOut
+        #expect(isSignedOut == true)
+
+        let result = await NotificationPresenter.process(
+            push,
+            environment: fixture.environment,
+            secrets: extensionSecrets,
+            fetch: { _ in nil },
+            nowMs: { nowMs },
+            testCenter: NotificationPresenter.TestCenter()
+        )
+
+        let nseFiles = fixture.nseFiles
+        let accountTag = fixture.accountTag
+        let marks = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: accountTag)
+        }
+        let removerCalls = fixture.remover.calls
+
+        #expect(result.badge == 0)
+        #expect(result.body == NotificationChoices.genericBody)
+        #expect(result.title.isEmpty)
+        #expect(marks.isEmpty)
+        #expect(removerCalls.isEmpty)
+    }
+
+    /// End-to-end `NotificationPresenter.process`: a non-countdown message push shows its content
+    /// and leaves countdown marks and pending reminders untouched.
+    @Test func presenterProcessNonCountdownPushTouchesNothing() async throws {
+        let fixture = try await Self.makePresenterProcessFixture()
+        let tempDir = fixture.tempDir
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sealed = try fixture.world.seal(
+            NotificationsTests.text("See you at 8"),
+            from: fixture.world.ana,
+            in: fixture.world.dm
+        )
+        let push = UNMutableNotificationContent()
+        push.userInfo = fixture.world.push(sealed, k: "m", conversation: fixture.world.dm, s: 43, rs: 42)
+        push.sound = .default
+        push.interruptionLevel = .active
+        push.categoryIdentifier = NotificationChoices.category
+        push.threadIdentifier = PushRef.ref(pushSecret: fixture.world.pushSecret, conversation: fixture.world.dm)
+
+        let extensionSecrets = fixture.world.secrets.view(as: .appExtension)
+        let nowMs = fixture.nowMs
+        let result = await NotificationPresenter.process(
+            push,
+            environment: fixture.environment,
+            secrets: extensionSecrets,
+            fetch: { _ in nil },
+            nowMs: { nowMs },
+            testCenter: NotificationPresenter.TestCenter()
+        )
+
+        let nseFiles = fixture.nseFiles
+        let accountTag = fixture.accountTag
+        let marks = await CountdownNSEFiles.offMain {
+            nseFiles.markedKeys(accountTag: accountTag)
+        }
+        let removerCalls = fixture.remover.calls
+
+        #expect(result.title == "Ana")
+        #expect(result.body == "See you at 8")
+        #expect(marks.isEmpty)
+        #expect(removerCalls.isEmpty)
+    }
+
     /// Verifies `SystemNotificationCenter.deliveredIdentifiersMatching(accountTag:in:)` selects
     /// ONLY delivered notifications whose `userInfo[CountdownNotifications.accountTagKey]` equals
     /// the target tag, leaving non-countdown rows and other accounts' rows untouched.

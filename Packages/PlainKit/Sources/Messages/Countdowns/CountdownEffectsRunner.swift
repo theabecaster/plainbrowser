@@ -3576,7 +3576,10 @@ public actor CountdownEffectsRunner {
                 if !current.endingCardIDs.contains(cardID) { current.endingCardIDs.append(cardID) }
                 return true
             }
-            if stop, recorded == nil { return }
+            guard recorded != nil else {
+                if !stop { dirty = true }
+                return
+            }
         }
         emit(Signposts.messagesCountdownActivityEnd, rule: rule)
         do {

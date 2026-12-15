@@ -228,6 +228,70 @@ import Testing
         await pair.stop()
     }
 
+    /// A sync stores the record it wrote in the transaction that takes the written operations off
+    /// the pending list: a successor session or a reapply in between read the older record with
+    /// the unhide already gone from the list, and the message showed hidden again (Codex on
+    /// ci-green-2 slice B).
+    @Test func aSyncStoresTheRecordItWroteWithTheWrittenOperationsGone() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        let secret = await pair.ana.send("the secret", in: c)
+        try await eventually("ben has it") { await pair.ben.texts(in: c) == ["the secret"] }
+        #expect(await pair.ben.engine.setHidden(true, messageID: secret, conversationID: c))
+        #expect(await pair.ben.engine.syncSettings())
+        let store = try #require(await pair.ben.engine.store)
+        let seen = Captured()
+        await pair.ben.engine.setAfterSettingsWrittenForTests {
+            let record = (try? await store.read { db in try db.engineValue("settings.record") }) ?? nil
+            let marks = ((MessagesEngine.settingsJSON(record)["hidden"] as? [String: Any])?[c] as? [String]) ?? []
+            await seen.add(marks.contains(secret))
+        }
+        #expect(await pair.ben.engine.setHidden(false, messageID: secret, conversationID: c))
+        #expect(await pair.ben.engine.syncSettings())
+        await pair.ben.engine.setAfterSettingsWrittenForTests(nil)
+        let marked = await seen.values
+        #expect(!marked.isEmpty, "a sync wrote the unhide")
+        #expect(!marked.contains(true), "the stored record had the mark after its unhide left the list: \(marked)")
+        await pair.stop()
+    }
+
+    /// The stored record read for an empty cache, then a sync's adoption fills the cache with a
+    /// newer one before the read resumes: the read never replaces it (Codex on ci-green-2 slice B).
+    @Test func aStoredRecordReadBeforeANewerAdoptionDoesNotReplaceIt() async throws {
+        let pair = try await Pair.make()
+        #expect(await pair.ben.engine.syncSettings())
+        try await pair.ben.engine.closeForTest()
+        let engine = pair.ben.engine
+        await engine.setLastSettingsForTests(nil)
+        await engine.setKnownSettingsReadForTests {
+            await engine.setLastSettingsForTests(["gen": NSNumber(value: 1_000_000)])
+        }
+        #expect(await engine.knownGenerationForTests() == 1_000_000)
+        await engine.setKnownSettingsReadForTests(nil)
+        #expect(await engine.cachedGenerationForTests == 1_000_000)
+        await pair.stop()
+    }
+
+    /// Hides and unhides noted after a sync's read, before a full record applies: the cancelled
+    /// one leaves no mark, the other stays on this phone (Codex on ci-green-2 slice B).
+    @Test func aCancelledHideGoesAndAnotherStaysWhenAFullRecordApplies() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation
+        try await pair.ben.engine.closeForTest()
+        await pair.server.fail("/account/settings", times: 1_000)
+        let store = try #require(await pair.ben.engine.store)
+        let full = ID16.random().uuidString
+        let others = (0..<FixedChoices.messagesHiddenSyncedMarks).map { _ in ID16.random().uuidString }
+        await pair.ben.engine.setLastSettingsForTests([:])
+        let gone = ID16.random().uuidString, kept = ID16.random().uuidString
+        let seen = await pair.ben.engine.pendingSettings()
+        #expect(await pair.ben.engine.noteSettings([.hideMessage(c, gone, true), .hideMessage(c, kept, true), .hideMessage(c, gone, false)]))
+        try #require(await pair.ben.engine.applySettings(["hidden": [full: others]], pendingSeen: seen))
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [gone]) } == 0)
+        #expect(try await store.read { db in try db.int("SELECT local_only FROM hidden_mark WHERE message = ?", [kept]) } == 1)
+        await pair.stop()
+    }
+
     @Test func notedSinceTakesWhatTheListGainedAfterTheRead() {
         typealias Op = MessagesEngine.SettingsOp
         let a = Op.pin("a", true), b = Op.mark("b", true), c = Op.hideMessage("c", "m", false), d = Op.hideMessage("c", "n", true)
@@ -366,4 +430,10 @@ import Testing
         #expect(await d.engine.noteSettings([.pin(c, true)]) == false)
         #expect(await d.engine.noteSettings([]) == true)
     }
+}
+
+/// Values a hook saw, in order.
+private actor Captured {
+    private(set) var values: [Bool] = []
+    func add(_ value: Bool) { values.append(value) }
 }

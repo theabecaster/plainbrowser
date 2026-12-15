@@ -538,11 +538,21 @@ extension MessagesEngine {
                 // stays.
                 let count = persisted.count
                 // Lost, they stay pending and are written again on top (each is idempotent).
-                await pendingStore.attempt("messages.settingsWritten") { db -> Void in
+                // The record as written is stored in the same transaction: a successor session (or a
+                // reapply) never reads the older record with the written operations already gone
+                // from the list (an unhide undone; Codex on ci-green-2 slice B).
+                let written = Self.settingsData(record), writtenGeneration = Self.generation(record)
+                let stored = await pendingStore.attempt("messages.settingsWritten") { db -> Void in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
-                }
+                    let held = try db.engineValue("settings.record").map { Self.generation(Self.settingsJSON($0)) } ?? 0
+                    if held <= writtenGeneration { try db.setEngineValue("settings.record", written) }
+                } != nil
+                if stored, scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
+                #if DEBUG
+                await afterSettingsWrittenForTests?()
+                #endif
                 return await adoptSettings(record, revision: revision)
             case .conflict: continue
             case .skipped: return false
@@ -699,22 +709,34 @@ extension MessagesEngine {
     /// as absent.
     func readKnownSettings() async throws -> [String: Any]? {
         if let lastSettings { return lastSettings }
-        guard let store else { return nil }
+        guard let s = scope, let store = s.store else { return nil }
         guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
         guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        lastSettings = record
-        return record
+        return cacheKnown(record, in: s)
     }
 
     /// The record as this device last applied it.
     func knownSettings() async -> [String: Any]? {
         if let lastSettings { return lastSettings }
-        let data = try? await store?.read { db in try db.engineValue("settings.record") }
+        guard let s = scope, let store = s.store else { return nil }
+        let data = try? await store.read { db in try db.engineValue("settings.record") }
         guard let data = data ?? nil else { return nil }
-        lastSettings = Self.settingsJSON(data)
-        return lastSettings
+        #if DEBUG
+        await knownSettingsReadForTests?()
+        #endif
+        return cacheKnown(Self.settingsJSON(data), in: s)
+    }
+
+    /// A record read from the store across an await: it fills the session's cache only while the
+    /// session is still this one and nothing filled it meanwhile (a sync's adoption is newer than
+    /// a read that began before it; Codex on ci-green-2 slice B).
+    private func cacheKnown(_ record: [String: Any], in s: AccountSession) -> [String: Any] {
+        guard scope === s else { return record }
+        if let cached = s.lastSettings { return cached }
+        s.lastSettings = record
+        return record
     }
 
     /// Makes this device match the account's record (with any change still pending on top).
@@ -1019,8 +1041,15 @@ extension MessagesEngine {
     #if DEBUG
     /// Tests: reapplies waiting for the sync under way.
     var reapplyWaitingForTests: Int { scope?.reapplyWaiters.count ?? 0 }
-    /// Tests: the record as last applied, as a sync left it.
-    func setLastSettingsForTests(_ record: [String: Any]) { lastSettings = record }
+    /// Tests: the record as last applied, as a sync left it; nil as a fresh session has it.
+    func setLastSettingsForTests(_ record: [String: Any]?) { lastSettings = record }
+    /// Tests: called right after a sync's written operations left the pending list.
+    func setAfterSettingsWrittenForTests(_ hook: (@Sendable () async -> Void)?) { afterSettingsWrittenForTests = hook }
+    /// Tests: the generation of the record as last applied (`knownSettings`), and of the cache alone.
+    func knownGenerationForTests() async -> UInt64 { await knownGeneration() }
+    var cachedGenerationForTests: UInt64? { lastSettings.map(Self.generation) }
+    /// Tests: called when `knownSettings` has read the stored record, before it fills the cache.
+    func setKnownSettingsReadForTests(_ hook: (@Sendable () async -> Void)?) { knownSettingsReadForTests = hook }
     #endif
 
     private func reapplyOnce(_ s: AccountSession) async {

@@ -110,6 +110,9 @@ public struct CountdownRecordContent: Hashable, Sendable {
     /// The card's words when `label` is too long for it (model or cut at a word); nil when the
     /// label fits or is redacted, exactly as `label`.
     public var shortLabel: String? = nil
+    /// The replacing countdown's end on a replaced countdown's record while its pushed card waits
+    /// to be moved (`CountdownActivityRecord.end`); nil on every other record.
+    public var shownEndServerMs: UInt64? = nil
 
     public init(
         rev: Int,
@@ -167,6 +170,7 @@ public struct CountdownRecordContent: Hashable, Sendable {
             && goingNames == other.goingNames
             && isMine == other.isMine
             && shortLabel == other.shortLabel
+            && shownEndServerMs == other.shownEndServerMs
     }
 }
 

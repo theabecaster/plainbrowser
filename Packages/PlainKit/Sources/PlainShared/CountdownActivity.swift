@@ -155,13 +155,18 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     /// The card's words when `label` is too long (the on-device model's short text, or `label`
     /// cut at a word); nil when `label` fits or is redacted. Written by the app, never the widget.
     public var shortLabel: String?
+    /// Only on the record of a replaced countdown whose card waits for its server to move it to
+    /// `key` (owner, 2026-12-15): `key`'s end, Unix seconds on the server's clock. The card draws
+    /// it instead of its own content's `e`, which is still the replaced countdown's.
+    public var end: Double?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
         rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
-        shortLabel: String? = nil
+        shortLabel: String? = nil, end: Double? = nil
     ) {
         self.shortLabel = shortLabel
+        self.end = end
         self.key = key
         self.conversationID = conversationID
         self.messageID = messageID
@@ -178,7 +183,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, end
     }
 
     public init(from decoder: any Decoder) throws {
@@ -197,6 +202,20 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
         shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel)
+        end = try? c.decodeIfPresent(Double.self, forKey: .end)
+    }
+
+    /// The content state a card draws with this record: its own, except on a card that still
+    /// shows a replaced countdown (`key` is another countdown) while it waits to be moved, which
+    /// draws `key`'s end and running.
+    public func drawnState(
+        _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes
+    ) -> CountdownActivityAttributes.ContentState {
+        guard let end, key != state.key(for: attributes) else { return state }
+        var shown = state
+        shown.e = end
+        shown.z = 0
+        return shown
     }
 
     /// The card's title: the short text when the message is too long, else the message.

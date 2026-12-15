@@ -578,6 +578,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 isMine: rec.isMine,
                 shortLabel: showWords ? rec.shortLabel : nil
             )
+            if let end = rec.end, end.isFinite, end >= 0 {
+                records[key]?.shownEndServerMs = UInt64((end * 1_000).rounded())
+            }
         }
         return records
     }
@@ -629,7 +632,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 accountTag: content.accountTag.isEmpty ? nil : content.accountTag,
                 goingNames: showWords ? content.goingNames : [],
                 isMine: content.isMine,
-                shortLabel: showWords ? content.shortLabel : nil
+                shortLabel: showWords ? content.shortLabel : nil,
+                end: content.shownEndServerMs.map { Double($0) / 1_000 }
             )
         }
         let data: Data

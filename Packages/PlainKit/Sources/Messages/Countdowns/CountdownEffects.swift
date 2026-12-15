@@ -177,14 +177,25 @@ public enum CountdownEffects {
         )
     }
 
+    /// The record this key's card should read: its own fold's, or, while its pushed card waits for
+    /// its server to move it to the replacing countdown, that countdown's (with its end).
+    static func recordContent(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent? {
+        if let shown = input.recordFold {
+            var r = computeRecord(shown, ctx, rev: rev)
+            r.shownEndServerMs = shown.endServerMs
+            return r
+        }
+        return input.fold.map { computeRecord($0, ctx, rev: rev) }
+    }
+
     /// True when the stored App Group record matches the newly computed record ignoring `rev`
     /// (ports `Derived.recordMatches`, §13.4). Default `offsetToleranceMs` is 0 (exact model
     /// equality); `cardStep` passes `cfg.dueWindowMs` per §13.4's 2 s redraw rule.
     static func recordMatches(
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, offsetToleranceMs: Int64 = 0
     ) -> Bool {
-        guard let r = input.record, let f = input.recordFold ?? input.fold else { return false }
-        return r.matchesIgnoringRev(computeRecord(f, ctx, rev: r.rev), offsetToleranceMs: offsetToleranceMs)
+        guard let r = input.record, let desired = recordContent(input, ctx, rev: r.rev) else { return false }
+        return r.matchesIgnoringRev(desired, offsetToleranceMs: offsetToleranceMs)
     }
 
     /// What a card's view draws right now: `nil` (generic) when locked or without a record, else
@@ -860,9 +871,9 @@ public enum CountdownEffects {
             return .begin(.cardEnd(key: input.key, cardID: e.id, stop: false), rule: e.rule)
         }
         let mine = cardsForSignedInAccount(input, ctx)
-        if desired.needRecord, let f = input.recordFold ?? input.fold, !recordMatches(input, ctx, offsetToleranceMs: Int64(cfg.dueWindowMs)) {
-            let nextRev = (input.record?.rev ?? 0) + 1
-            return .writeRecord(key: input.key, content: computeRecord(f, ctx, rev: nextRev))
+        if desired.needRecord, input.fold != nil, !recordMatches(input, ctx, offsetToleranceMs: Int64(cfg.dueWindowMs)),
+           let content = recordContent(input, ctx, rev: (input.record?.rev ?? 0) + 1) {
+            return .writeRecord(key: input.key, content: content)
         }
         // Delete own record once no card is live (`Effects.swift:362`), and always delete a
         // leftover foreign-account record immediately even while an own unmatched pushed card
@@ -1064,6 +1075,10 @@ public enum CountdownEffects {
             }
         }
         for input in inputs {
+            // A pushed card waiting for its server's move: the pass at the end of the wait.
+            if let card = input.inheritedCard, card.isPushed, let f = input.fold {
+                consider(saturatingAdd(f.startServerMs, CountdownChoices.handoffWaitMs))
+            }
             guard let f = input.fold, f.held, f.state == .running else { continue }
             consider(f.endServerMs)
             consider(saturatingAdd(f.endServerMs, cfg.lateReminderGraceMs))

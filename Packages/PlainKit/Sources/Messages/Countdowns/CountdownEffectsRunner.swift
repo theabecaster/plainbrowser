@@ -3098,12 +3098,15 @@ public actor CountdownEffectsRunner {
         ownership: OpOwnership
     ) async -> RecordWriteOutcome {
         let latestFacts = await facts.snapshot()
+        // Words are checked against the countdown the record shows (`desired.key`): its own, or
+        // the replacing one while this key's pushed card waits to be moved.
+        let shownKey = desired.key
         guard ownership.matchesSignedIn(latestFacts),
-              let latestFold = latestFacts.foldsByKey[key],
-              latestFold.held
+              let ownFold = latestFacts.foldsByKey[key], ownFold.held,
+              let latestFold = latestFacts.foldsByKey[shownKey]
         else { return .droppedHidden }
         if latestFold.isHidden {
-            hiddenKeysBox.markHidden(key)
+            hiddenKeysBox.markHidden(shownKey)
         }
         // Drop immediately if the fold became hidden after an unredacted record was built (L2 r2 F6).
         if desired.words == .full && (builtHidden || latestFold.isHidden) {
@@ -3117,7 +3120,7 @@ public actor CountdownEffectsRunner {
         do {
             return try await recordStore.update { revCounter, records -> RecordWriteOutcome in
                 if desired.words == .full {
-                    if builtHidden || factsRef.isFoldHiddenSync(for: key) || hiddenBox.isHidden(key) {
+                    if builtHidden || factsRef.isFoldHiddenSync(for: shownKey) || hiddenBox.isHidden(shownKey) {
                         return .droppedHidden
                     }
                     if let existing = records[key], existing.words == .redacted {
@@ -3150,12 +3153,12 @@ public actor CountdownEffectsRunner {
                   input.record != nil || !CountdownEffects.cardsForSignedInAccount(input, snap.ctx).isEmpty
             else { return }
             let expectedRev = snap.revCounter
-            let desired = CountdownEffects.computeRecord(fold, snap.ctx, rev: expectedRev + 1)
+            guard let desired = CountdownEffects.recordContent(input, snap.ctx, rev: expectedRev + 1) else { return }
             let outcome = await writeRecordAtomically(
                 for: key,
                 desired: desired,
                 expectedRev: expectedRev,
-                builtHidden: fold.isHidden,
+                builtHidden: (input.recordFold ?? fold).isHidden,
                 builtRecordRev: input.record?.rev,
                 builtRecordWasRedacted: input.record?.words == .redacted,
                 ownership: expected
@@ -3215,9 +3218,10 @@ public actor CountdownEffectsRunner {
                     currentSnap = await captureSnapshot()
                     guard ownership.matchesSignedIn(currentSnap.ctx),
                           let input = currentSnap.inputsByKey[recordKey],
-                          let fold = input.fold, fold.held
+                          let fold = input.fold, fold.held,
+                          let content = CountdownEffects.recordContent(input, currentSnap.ctx, rev: currentSnap.revCounter + 1)
                     else { return }
-                    desiredContent = CountdownEffects.computeRecord(fold, currentSnap.ctx, rev: currentSnap.revCounter + 1)
+                    desiredContent = content
                 }
                 guard let currentInput = currentSnap.inputsByKey[recordKey],
                       let currentFold = currentInput.fold, currentFold.held
@@ -3226,7 +3230,7 @@ public actor CountdownEffectsRunner {
                     for: recordKey,
                     desired: desiredContent,
                     expectedRev: currentSnap.revCounter,
-                    builtHidden: currentFold.isHidden,
+                    builtHidden: (currentInput.recordFold ?? currentFold).isHidden,
                     builtRecordRev: currentInput.record?.rev,
                     builtRecordWasRedacted: currentInput.record?.words == .redacted,
                     ownership: ownership

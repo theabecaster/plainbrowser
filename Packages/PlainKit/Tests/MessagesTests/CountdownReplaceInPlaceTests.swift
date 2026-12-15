@@ -189,7 +189,8 @@ import Testing
             CountdownBody.key(conversation: conv, sender: anaAccount, clientID: try #require(ID16(uuidString: id)))
         }
 
-        let firstKey = try key(await sendCountdown(anaDevice, "First", seconds: 300, in: conversationID))
+        let firstID = await sendCountdown(anaDevice, "First", seconds: 300, in: conversationID)
+        let firstKey = try key(firstID)
         try await held(ben, firstKey)
         let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
         let firstEnd = try #require(await ben.facts.snapshot().foldsByKey[firstKey]).endServerMs
@@ -219,6 +220,15 @@ import Testing
         #expect(waiting?.key == secondKey)
         #expect(waiting?.messageID.lowercased() == secondID.lowercased())
         #expect(waiting?.buttons == true)
+        // ...and the second's time (the card's own content is still the first's).
+        let secondEndWaiting = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
+        #expect(waiting?.shownEndServerMs == secondEndWaiting)
+        // Hiding the replaced message never turns the waiting record back into the first's.
+        #expect(await ben.device.engine.setHidden(true, messageID: firstID, conversationID: conversationID))
+        await settle(ben)
+        let afterHide = ben.recordStore.snapshot().records[firstKey]
+        #expect(afterHide?.key == secondKey)
+        #expect(afterHide?.messageID.lowercased() == secondID.lowercased())
 
         // The server moves the channel and sends one update naming the second countdown.
         let secondEnd = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
@@ -392,6 +402,9 @@ import Testing
         try await held(ben, secondKey)
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        // Plain wakes at the end of the wait (no push needed to get there).
+        let secondStart = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).startServerMs
+        #expect(await ben.runner.scheduledBoundaryServerMs == secondStart + CountdownChoices.handoffWaitMs)
         clock.advanceServer(byMs: CountdownChoices.handoffWaitMs + 1_000)
         await settle(ben)
         #expect(!ben.activityKit.liveSnapshot().contains { $0.id == pushed.id })

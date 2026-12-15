@@ -440,7 +440,7 @@ extension BrowserViewController {
         controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true, cause: .user) }
         controller.onOpenPost = { [weak self, weak controller] post in
             guard let controller else { return }
-            self?.messagesOpenPost(post, from: controller)
+            self?.messagesOpenPost(post, from: controller, cause: .user)
         }
         controller.onCoveredAgain = { [weak self] conversation, messages in
             // A hidden message's post goes with its visit (docs/state-rules.md, "Messages:
@@ -449,6 +449,19 @@ extension BrowserViewController {
             self.dismissPostViewer()
         }
         controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url, cause: .user) }
+        controller.takeLateOpener = { [weak self, weak controller] in
+            guard let self else { return MessagesLateOpener(openLink: { _ in }, openPost: { _ in }) }
+            let ticket = self.sidePaneUI.ticket()
+            return MessagesLateOpener(
+                openLink: { [weak self] url in
+                    self?.messagesOpenLink(url, cause: .late(ticket, door: "messages.galleryLink"))
+                },
+                openPost: { [weak self, weak controller] post in
+                    guard let controller else { return }
+                    self?.messagesOpenPost(post, from: controller, cause: .late(ticket, door: "messages.galleryPost"))
+                }
+            )
+        }
         controller.onSendDelivered = {
             guard !MessagesEntry.hasToldFirstSend else { return }
             MessagesEntry.hasToldFirstSend = true
@@ -1110,7 +1123,7 @@ extension BrowserViewController {
     /// A card was tapped: its post opens in a new tab. From the full-screen surface the tab grows
     /// out of the card (the switcher's card-to-tab zoom) and the bar comes in over the end of it;
     /// from the side pane the post opens in the page beside the conversation.
-    func messagesOpenPost(_ post: MessagesPost, from controller: MessagesViewController) {
+    func messagesOpenPost(_ post: MessagesPost, from controller: MessagesViewController, cause: PaneCause) {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, !state.isOfferingCardToApp else { return }
         if presentedViewController != nil { return }
@@ -1120,25 +1133,28 @@ extension BrowserViewController {
             let signpost = CommentMentionSignpost(source: "card")
             // As any page asked for: over the page Messages leaves; beside it a Full Width pane
             // gives the page its room.
-            givePageItsRoom(for: .outside, animated: false, cause: .user)
+            givePageItsRoom(for: .outside, animated: false, cause: cause)
             openSiteComments(host: mention.host, comment: mention.comment, mention: (mention.page, signpost))
             return
         }
-        if messagesOpenSiteComment(url, cause: .user) { return }
+        if messagesOpenSiteComment(url, cause: cause) { return }
         // iOS first: the app that claims the link opens it, as a link tapped anywhere would
         // (owner, 2026-12-08: "if a link opens to an app go to the app"). Only a universal link
         // opens, with nothing on screen when no app claims it (4 to 161 ms, app-links §3); then
         // the post opens in Plain.
         let original = post.card.url
         guard let scheme = original.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            return messagesOpenPostInPlain(post, from: controller, cause: .user)
+            return messagesOpenPostInPlain(post, from: controller, cause: cause)
         }
         state.isOfferingCardToApp = true
         #if DEBUG
         state.debugOfferStarts += 1
         updateDebugCardOffers()
         #endif
-        let ticket = sidePaneUI.ticket()
+        let deferredCause: PaneCause = switch cause {
+        case .user: .late(sidePaneUI.ticket(), door: "cardOffer")
+        case .late: cause
+        }
         let scene = view.window?.windowScene
         Task { [weak self, weak controller] in
             let opened = await AppLinkCenter.shared.check(original, source: "card", in: scene)
@@ -1148,8 +1164,8 @@ extension BrowserViewController {
             self.messagesUI.debugOfferAnswers += 1
             self.updateDebugCardOffers()
             #endif
-            guard !opened, let controller else { return }
-            self.messagesOpenPostInPlain(post, from: controller, cause: .late(ticket, door: "cardOffer"))
+            guard !opened, let controller, controller.postStillOpenable(post) else { return }
+            self.messagesOpenPostInPlain(post, from: controller, cause: deferredCause)
         }
     }
 

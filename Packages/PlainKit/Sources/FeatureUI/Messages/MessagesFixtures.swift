@@ -84,6 +84,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
         /// arriving (`playMention`), for the frame strips.
         case mentions
+        /// A chat's gallery (chat-gallery lane): the media world, and Trail Crew, a group of six
+        /// whose gallery holds 3,000 items over 18 months (2,400 photos and videos, 400 links,
+        /// 200 files), some pinned, some not here yet, for the gallery's captures and its scroll.
+        case gallery
         /// A long group (chat-send-scroll lane): Trail crew, 3,000 messages of text short and long,
         /// photos, cards, quotes, reactions and mentions, read from a window of 60 that grows a page
         /// at a time near the top and slides as messages come in, as the service's store does
@@ -100,7 +104,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public private(set) var me: ChatPerson
-    public private(set) var conversations: [ChatSummary] = []
+    public internal(set) var conversations: [ChatSummary] = []
     public private(set) var friends: [ChatPerson] = []
     /// Someone asked who has not accepted yet: a group can still invite them.
     public private(set) var requested: [ChatPerson] = []
@@ -112,7 +116,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
-    private var history: [UUID: [ChatMessage]] = [:]
+    var history: [UUID: [ChatMessage]] = [:]
     /// Conversations read through a window of their newest messages, as the service's store
     /// reads them (`MessagesThread`): how many it holds now.
     private var windows: [UUID: Int] = [:]
@@ -122,9 +126,91 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
     /// The store's page (`MessagesThread.pageSize`).
     nonisolated static let windowPage = 60
+    /// The galleries' pins (oldest first) and their reads (`MessagesFixtures+Gallery.swift`).
+    var galleryPins: [UUID: [String]] = [:]
+    var galleryRevisions: [UUID: Int] = [:]
+    /// Bounded log of messages and gallery items removed per chat, keyed by a monotonic sequence
+    /// number so open galleries learn what left in O(delta) (`MessagesFixtures+Gallery.swift`).
+    @ObservationIgnored var galleryRemovals: [UUID: [(seq: Int, messages: [UUID], items: [String])]] = [:]
+    @ObservationIgnored var galleryRemovalSeq: [UUID: Int] = [:]
+    /// Pages and pins read, for a test: a covered gallery reads none.
+    @ObservationIgnored public internal(set) var galleryReads = 0
+    /// One-item reads (the gallery's gate), for tests.
+    @ObservationIgnored public internal(set) var galleryItemReads = 0
+    #if DEBUG
+    /// Gallery item ids passed to `loadGalleryItem`, in order, for tests.
+    @ObservationIgnored public internal(set) var galleryItemLoadsForTest: [String] = []
+    /// Tests: while true, `setGalleryPinned` refuses/fails the pin write (leaves `galleryPins`
+    /// unchanged) and publishes a revision change so open galleries re-read the model's state.
+    @ObservationIgnored public var refusesGalleryPinWritesForTest = false
+    /// Tests: while true, gallery re-reads (`galleryPage` and `galleryPinned`, without blocking
+    /// single-item gate reads in `galleryItem`) wait before answering; false releases all waiters.
+    @ObservationIgnored public var holdsGalleryRereadsForTest = false {
+        didSet {
+            guard !holdsGalleryRereadsForTest else { return }
+            let waiting = heldGalleryRereadsForTest
+            heldGalleryRereadsForTest = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldGalleryRereadsForTest: [CheckedContinuation<Void, Never>] = []
+    /// Tests: while true, single-item gate reads (`galleryItem`) wait before answering; false
+    /// (or `releaseHeldGalleryItemReadsForTest()`) releases all waiters.
+    @ObservationIgnored public var holdsGalleryItemReadsForTest = false {
+        didSet {
+            guard !holdsGalleryItemReadsForTest else { return }
+            resumeHeldGalleryItemReadsForTest()
+        }
+    }
+    @ObservationIgnored var heldGalleryItemReadsForTest: [CheckedContinuation<Void, Never>] = []
+    /// Tests: releases all single-item gate reads waiting on `holdsGalleryItemReadsForTest`.
+    public func releaseHeldGalleryItemReadsForTest() {
+        holdsGalleryItemReadsForTest = false
+        resumeHeldGalleryItemReadsForTest()
+    }
+    private func resumeHeldGalleryItemReadsForTest() {
+        let waiting = heldGalleryItemReadsForTest
+        guard !waiting.isEmpty else { return }
+        heldGalleryItemReadsForTest = []
+        for continuation in waiting { continuation.resume() }
+    }
+    /// Tests: while true, `loadEarlier` waits before reading the page; false releases all waiters.
+    @ObservationIgnored public var holdsEarlierReadsForTest = false {
+        didSet {
+            guard !holdsEarlierReadsForTest else { return }
+            let waiting = heldEarlierReadsForTest
+            heldEarlierReadsForTest = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldEarlierReadsForTest: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored var earlierReadHeldForTest: (() -> Void)?
+    #endif
+    /// Tests: told when a one-item read is held (`holdsGalleryReads`).
+    @ObservationIgnored var itemReadHeld: (() -> Void)?
+    /// Tests: while true, each gallery read waits before it answers (a read under way a test can
+    /// see); false lets every waiting one go.
+    @ObservationIgnored public var holdsGalleryReads = false {
+        didSet {
+            guard !holdsGalleryReads else { return }
+            let waiting = heldGalleryReads
+            heldGalleryReads = []
+            for continuation in waiting { continuation.resume() }
+        }
+    }
+    @ObservationIgnored var heldGalleryReads: [CheckedContinuation<Void, Never>] = []
+    /// Trail Crew's items, which live in its gallery only.
+    @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
+    /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
+    @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
+    /// Each history message's place, by id, per chat (`historyMessage`).
+    @ObservationIgnored var historyPlaces: [UUID: (count: Int, places: [UUID: Int])] = [:]
+    @ObservationIgnored var galleryPhotoFiles: [URL] = []
+    @ObservationIgnored var galleryVideoFile: URL?
+    @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Uploads and downloads in progress, by message.
-    private var transfers: [UUID: Double] = [:]
-    private var membership: [UUID: [ChatMember]] = [:]
+    var transfers: [UUID: Double] = [:]
+    var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
@@ -133,12 +219,18 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private let scenario: Scenario
     #endif
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
-    @ObservationIgnored private let now: Date
+    @ObservationIgnored let now: Date
     /// How long a made-up send takes to leave and to arrive.
     @ObservationIgnored private let sendDelay: Duration
     /// Messages whose next send fails (the "Not sent" state is reachable by hand: any text that
     /// is exactly "fail").
     @ObservationIgnored private var picturesTask: Task<Void, Never>?
+    /// Tests: once the made-up pictures and files are written and put on their items (Trail
+    /// Crew's gallery-only pictures too).
+    func picturesWritten() async {
+        await picturesTask?.value
+        await galleryFilesTask?.value
+    }
 
     public init(_ scenario: Scenario = .standard, now: Date = MessagesFixtureModel.referenceNow, sendDelay: Duration = .milliseconds(600)) {
         #if DEBUG
@@ -151,10 +243,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
             : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
         joinAvailable = scenario == .setupJoin
         if scenario == .joinRow { pendingJoinIsPad = false }
+        defer { pageHistories() }
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
-        if scenario == .media || scenario == .hidden {
+        if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
             if scenario == .hidden { buildHidden() }
+            if scenario == .gallery { buildGallery() }
             return
         }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
@@ -431,16 +525,57 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
     }
+    /// `-PlainMessagesPaged <n>`: each history is loaded from its newest `n` messages, and
+    /// earlier pages of `n` come in as the chat asks, as the engine's do (a gallery item's message
+    /// may be in none yet; review indep-8). Off: the whole history at once.
+    nonisolated static let pageSize: Int? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-PlainMessagesPaged"), at + 1 < arguments.count else { return nil }
+        return Int(arguments[at + 1])
+    }()
+
+    /// Paged: how many of a history's oldest messages are not loaded yet.
+    var unloaded: [UUID: Int] = [:]
+
+    /// Paged: every history loaded from its newest page; what comes later is loaded as it comes.
+    private func pageHistories() {
+        guard let size = Self.pageSize else { return }
+        for (conversation, messages) in history {
+            unloaded[conversation] = max(0, messages.count - size)
+            recomputeHiddenHint(for: conversation)
+        }
+    }
+
+    private func notLoaded(_ conversation: UUID) -> Int {
+        min(unloaded[conversation] ?? 0, history[conversation]?.count ?? 0)
+    }
+
     public func hasEarlier(in conversation: UUID) -> Bool {
-        windows[conversation].map { $0 < (history[conversation]?.count ?? 0) } ?? false
+        notLoaded(conversation) > 0 || (windows[conversation].map { $0 < (history[conversation]?.count ?? 0) } ?? false)
     }
 
     /// A windowed conversation (the scroll scenario) reads one more page, as the store does: a
-    /// moment later, the window 60 larger.
+    /// moment later, the window 60 larger. With `-PlainMessagesPaged`, paged histories grow by
+    /// `pageSize`.
     public func loadEarlier(in conversation: UUID) async {
-        guard let limit = windows[conversation], hasEarlier(in: conversation) else { return }
-        try? await Task.sleep(for: .milliseconds(15))
-        setWindow(limit + Self.windowPage, for: conversation)
+        #if DEBUG
+        if holdsEarlierReadsForTest {
+            await withCheckedContinuation { continuation in
+                heldEarlierReadsForTest.append(continuation)
+                earlierReadHeldForTest?()
+            }
+        }
+        #endif
+        if let limit = windows[conversation], limit < (history[conversation]?.count ?? 0) {
+            try? await Task.sleep(for: .milliseconds(15))
+            setWindow(limit + Self.windowPage, for: conversation)
+            return
+        }
+        guard let size = Self.pageSize else { return }
+        // A page's read takes a moment, as the store's does.
+        try? await Task.sleep(for: .milliseconds(120))
+        unloaded[conversation] = max(0, notLoaded(conversation) - size)
+        recomputeHiddenHint(for: conversation)
     }
 
     /// The messages each screen holds the window by (`setLease`), for tests: the fixture's window
@@ -465,7 +600,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func messages(in conversation: UUID) -> [ChatMessage] {
-        var messages = history[conversation] ?? []
+        var messages = Array((history[conversation] ?? []).dropFirst(notLoaded(conversation)))
         if let limit = windows[conversation], messages.count > limit { messages = Array(messages.suffix(limit)) }
         let hidesMedia = summary(conversation)?.hidesMedia ?? false
         if !hidesMedia, hiddenHint[conversation] == false { return messages }
@@ -760,6 +895,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func discard(_ message: UUID, in conversation: UUID) {
         transfers[message] = nil
+        recordGalleryRemoval(messages: [message], in: conversation)
         let removedHidden = history[conversation]?.contains { $0.id == message && Self.isHiddenOrQuotesHidden($0) } ?? false
         history[conversation]?.removeAll { $0.id == message }
         if windows[conversation] != nil || removedHidden { recomputeHiddenHint(for: conversation) }
@@ -788,6 +924,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func edit(_ message: UUID, text raw: String, mentions picked: [ChatComposerMention], in conversation: UUID) async -> Bool {
         let (text, mentions) = mentioned(raw, picked, in: conversation)
+        if var existing = historyMessage(message, in: conversation), existing.kind == .message {
+            let before = Set(Self.galleryItems(.links, of: [existing], pins: []).map(\.id))
+            if !before.isEmpty {
+                existing.text = text
+                existing.mentions = mentions
+                existing.isEdited = true
+                let after = Set(Self.galleryItems(.links, of: [existing], pins: []).map(\.id))
+                let removed = Array(before.subtracting(after))
+                if !removed.isEmpty {
+                    recordGalleryRemoval(items: removed, in: conversation)
+                }
+            }
+        }
         change(message, in: conversation) {
             $0.text = text
             $0.mentions = mentions
@@ -798,6 +947,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func unsend(_ message: UUID, in conversation: UUID) {
+        recordGalleryRemoval(messages: [message], in: conversation)
         // As the service shows it: the message's place keeps one quiet line.
         change(message, in: conversation) {
             $0.kind = .notice
@@ -854,6 +1004,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         hiddenHint[conversation] = nil
         membership[conversation] = nil
         drafts[conversation] = nil
+        // A gallery's own items and pins go with their chat (review code-14).
+        galleryOnly[conversation] = nil
+        galleryOnlyPlaces[conversation] = nil
+        historyPlaces[conversation] = nil
+        galleryPins[conversation] = nil
+        galleryRemovals[conversation] = nil
+        galleryRemovalSeq[conversation] = nil
+        galleryRevisions[conversation, default: 0] += 1
     }
 
     public func startConversation(with people: [UUID], name: String?) async -> UUID? {
@@ -1100,7 +1258,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
+        if let previous = history[conversation], !previous.isEmpty {
+            let kept = Set(messages.lazy.filter { $0.kind == .message }.map(\.id))
+            let removed = previous.compactMap { ($0.kind == .message && !kept.contains($0.id)) ? $0.id : nil }
+            if !removed.isEmpty { recordGalleryRemoval(messages: removed, in: conversation) }
+        }
         setHistory(messages, for: conversation)
+        historyPlaces[conversation] = nil
         refreshSummary(conversation)
     }
 
@@ -1110,8 +1274,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     private func visibleSlice(of conversation: UUID) -> ArraySlice<ChatMessage> {
         guard let all = history[conversation] else { return [] }
-        if let limit = windows[conversation], all.count > limit { return all.suffix(max(0, limit)) }
-        return all[...]
+        let dropped = all.dropFirst(notLoaded(conversation))
+        if let limit = windows[conversation], dropped.count > limit { return dropped.suffix(max(0, limit)) }
+        return dropped
     }
 
     private func recomputeHiddenHint(for conversation: UUID) {
@@ -1195,18 +1360,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    private func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
+    func update(_ conversation: UUID, _ change: (inout ChatSummary) -> Void) {
         guard let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
         change(&conversations[index])
     }
 
-    private func change(_ message: UUID, in conversation: UUID, _ mutate: (inout ChatMessage) -> Void) {
+    func change(_ message: UUID, in conversation: UUID, _ mutate: (inout ChatMessage) -> Void) {
         guard let index = history[conversation]?.lastIndex(where: { $0.id == message }) else { return }
         let before = Self.isHiddenOrQuotesHidden(history[conversation]![index])
         mutate(&history[conversation]![index])
         let after = Self.isHiddenOrQuotesHidden(history[conversation]![index])
         if before != after { updateHiddenHint(for: conversation, index: index, becameHidden: after) }
         if index == (history[conversation]?.count ?? 0) - 1 { refreshSummary(conversation) }
+        // An open gallery reads the change (a download, a Hide).
+        galleryRevisions[conversation, default: 0] += 1
     }
 
     private func note(_ text: String, in conversation: UUID) {
@@ -1696,7 +1863,7 @@ extension MessagesFixtureModel {
         conversations.sort { $0.date > $1.date }
     }
 
-    private func add(
+    func add(
         _ id: UUID, title: String, people: [ChatPerson], group: Bool = false, admin: Bool = false, messages: [ChatMessage],
         unread: Int = 0, pinned: Bool = false, mutedUntil: Date? = nil
     ) {

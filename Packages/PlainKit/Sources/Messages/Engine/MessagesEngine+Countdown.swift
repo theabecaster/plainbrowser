@@ -195,6 +195,7 @@ extension MessagesEngine {
         accountTag: String? = nil,
         journalEntries: [CountdownJournalEntry] = [],
         serverNowMs: UInt64? = nil,
+        wallNowMs: UInt64? = nil,
         in db: Database
     ) throws -> [Int64: CountdownRead] {
         guard !messageIDs.isEmpty else { return [:] }
@@ -225,6 +226,56 @@ extension MessagesEngine {
         for (_, list) in bySender {
             let over = CountdownTimeline.overCap(list.map { ($0.seq, $0.at) })
             for c in list where over.contains(c.seq) { capped.insert(c.message) }
+        }
+        // Apply the same per-chat hourly cap to provisional (unacked) countdowns in outbox send
+        // order (`m.id ASC`) across both acked and unacked sends so an over-cap countdown never
+        // starts a card or provisional bubble only to vanish on ack.
+        var unackedBySender = [String: [(message: Int64, sentAt: UInt64)]]()
+        for r in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT d.sender_account, d.message_id, m.sent_at FROM countdown d JOIN message m ON m.id = d.message_id
+                WHERE d.conversation_id = ? AND d.void = 0 AND (m.seq IS NULL OR m.server_at IS NULL) AND m.state != ?
+                ORDER BY m.id ASC
+                """,
+            arguments: [conversationRow, StoredMessageState.failed.rawValue]
+        ) {
+            unackedBySender[r["sender_account"], default: []].append((r["message_id"], UInt64(r["sent_at"] as Int64)))
+        }
+        if !unackedBySender.isEmpty {
+            func unackedAtMs(_ sentAt: UInt64) -> UInt64 {
+                guard let serverNowMs, let wallNowMs else { return sentAt }
+                if wallNowMs >= sentAt {
+                    let age = wallNowMs - sentAt
+                    return serverNowMs > age ? serverNowMs - age : 0
+                } else {
+                    let ahead = sentAt - wallNowMs
+                    let (sum, overflow) = serverNowMs.addingReportingOverflow(ahead)
+                    return overflow ? UInt64.max : sum
+                }
+            }
+            // The server caps by acceptance time, and an unacked row cannot be accepted before now.
+            let nowFloor = serverNowMs ?? wallNowMs ?? 0
+            for (sender, unackedList) in unackedBySender {
+                let acked = bySender[sender] ?? []
+                var combined = acked.map { (seq: $0.seq, at: $0.at) }
+                var nextSeq = (acked.map(\.seq).max() ?? 0) &+ 1
+                var floorAt = max(acked.map(\.at).max() ?? 0, nowFloor)
+                var syntheticToMessage: [(seq: UInt64, message: Int64)] = []
+                syntheticToMessage.reserveCapacity(unackedList.count)
+                for item in unackedList {
+                    let at = max(unackedAtMs(item.sentAt), floorAt)
+                    floorAt = at
+                    let synthSeq = nextSeq
+                    nextSeq &+= 1
+                    combined.append((seq: synthSeq, at: at))
+                    syntheticToMessage.append((seq: synthSeq, message: item.message))
+                }
+                let over = CountdownTimeline.overCap(combined)
+                for entry in syntheticToMessage where over.contains(entry.seq) {
+                    capped.insert(entry.message)
+                }
+            }
         }
         let meID = ID16(uuidString: me)
         let ownDeviceString = ownDevice?.uuidString

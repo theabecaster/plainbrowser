@@ -911,6 +911,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                 accountTag: accountTag,
                 journalEntries: journalEntries,
                 serverNowMs: sampledServerNow,
+                wallNowMs: wallNowMs,
                 in: db
             )
             for (messageID, read) in reads {

@@ -195,9 +195,14 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
         guard s.live, let deleteStore = s.store, startStore.sameLease(deleteStore) else { return }
         // Lost, the server's `conversation_state` row (deleted) clears it here.
-        await deleteStore.attempt("messages.deleteRequest") { db -> Void in
+        let removed = await deleteStore.attempt("messages.deleteRequest") { db -> [ID16] in
+            let ids = try Self.forgetTargets(row.id, server: conversation, through: nil, in: db).map(\.client)
             try Self.clearConversation(row.id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ?", arguments: [row.id])
+            return ids
+        }
+        if let removed, !removed.isEmpty {
+            emit(.messagesCommitted(conversationIDs: [conversation.uuidString], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
         }
         notifyCountdownDeleteConversation()
         await cancelOrphanedUploads()
@@ -834,19 +839,20 @@ extension MessagesEngine {
         guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
         guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
         let client = Identifiers.makeClientID(nowMs: now)
-        let outcome = try await writeStore.write { db -> (error: MessagesError?, countdownKey: String?) in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
+        let outcome = try await writeStore.write { db -> (error: MessagesError?, removed: ID16?, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil, nil) }
             // Text, or a photo's or file's caption (a caption is never added where there is none).
             guard ref.author == own.account, Self.editableKinds.contains(ref.kind.rawValue), ref.kind == .text || !(ref.body ?? "").isEmpty,
                   ref.state != .unsent, ref.state != .failed
-            else { return (.notAllowed, nil) }
+            else { return (.notAllowed, nil, nil) }
             // The rules of plan §5: 15 minutes, 5 edits.
-            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return (.tooLate, nil) }
+            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return (.tooLate, nil, nil) }
             // A countdown's words keep the line old builds read: the edit field shows them without
             // it, and the edit puts the same line back (chat-timer-plan §14 T16).
             let edited = try Self.keepingCountdownLine(cleaned, of: ref.rowID, body: ref.body, in: db)
             // The limit counts the line too: the sent text is what the protocol measures (B2 #12).
-            guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return (.tooLong, nil) }
+            guard edited.unicodeScalars.count <= MessagesRules.maxTextScalars else { return (.tooLong, nil, nil) }
+            let removedLink = Self.editRemovedLink(from: ref.body, to: edited)
             // The mentions fit the body as it is sent, the countdown's line included (the line is
             // appended, so the ranges typed in `cleaned` stand in `edited`).
             let ranges = BodyEncoder.fitting(mentioned.ranges, text: edited) {
@@ -873,9 +879,12 @@ extension MessagesEngine {
             ) { copy, _ in
                 (BodyEncoder.editText(target: copy, text: edited, ranges: ranges), nil)
             }
-            return (nil, editedCountdownKey)
+            return (nil, removedLink ? ref.clientID : nil, editedCountdownKey)
         }
         if let error = outcome.error { throw error }
+        if let removed = outcome.removed {
+            emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: [removed]])))
+        }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         if let key = outcome.countdownKey { notifyCountdownDrained(keys: [key]) }
@@ -919,12 +928,12 @@ extension MessagesEngine {
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
         durableCancelSubmittedForTest?()
-        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
-            guard ref.author == own.account, ref.state != .unsent else { return (.notAllowed, nil) }
+        let outcome = try await store.write { db -> (error: MessagesError?, removed: ID16?, countdownKey: String?) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil, nil) }
+            guard ref.author == own.account, ref.state != .unsent else { return (.notAllowed, nil, nil) }
             let age = now - min(now, ref.sentAt)
             guard Self.canUnsend(age: age, confirmed: ref.seq != nil) || (retracting && age <= MessagesRules.unsendAcceptWindowMs)
-            else { return (.tooLate, nil) }
+            else { return (.tooLate, nil, nil) }
             // Tier B: Undo Send of a countdown ends its Lock Screen cards on the server too.
             let unsendCountdown: Wire.BundleRequest.CountdownChange? = (try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [ref.rowID]) != nil)
                 ? .init(key: CountdownBody.key(conversation: conversation, sender: own.account, clientID: ref.clientID), unsend: true) : nil
@@ -944,7 +953,7 @@ extension MessagesEngine {
                         sql: "UPDATE outbox SET state = 2, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND kind = 0 AND state = 3",
                         arguments: [Int64(now), Int64(now), ref.rowID]
                     )
-                    return (nil, unsendCountdown?.key)
+                    return (nil, ref.clientID, unsendCountdown?.key)
                 }
                 // It never left this device: it simply goes. Record its client id in `replay` so a
                 // retained or held duplicate handoff import cannot resurrect and send it (C3/A2).
@@ -955,7 +964,7 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
                 try Self.relist(ref.conversationRow, in: db)
-                return (nil, unsendCountdown?.key)
+                return (nil, ref.clientID, unsendCountdown?.key)
             }
             try Self.eraseMessage(ref.rowID, in: db)
             try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
@@ -968,9 +977,12 @@ extension MessagesEngine {
             try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .unsend, nowMs: now, in: db) { copy, copySeq in
                 (BodyEncoder.unsend(target: copy, targetSeq: copySeq), copySeq)
             }
-            return (nil, unsendCountdown?.key)
+            return (nil, ref.clientID, unsendCountdown?.key)
         }
         if let error = outcome.error { throw error }
+        if let removed = outcome.removed {
+            emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: [removed]])))
+        }
         emitTransfer(conversation: conversationID, message: messageID, nil)
         await cancelOrphanedUploads()
         await sweepAttachmentFiles()
@@ -1147,8 +1159,8 @@ extension MessagesEngine {
             durableCancelSubmittedForTest?()
             // The deletion, its record and its words' removal from the log commit together. Lost, the
             // message is still there, as the person sees it.
-            let deleted = await store.attempt("messages.deleteForMe") { db -> (deleted: Bool, countdownKey: String?) in
-                guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (false, nil) }
+            let deleted = await store.attempt("messages.deleteForMe") { db -> (removed: ID16?, countdownKey: String?) in
+                guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (nil, nil) }
                 let deletedCountdownKey: String? = try Row.fetchOne(
                     db,
                     sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",
@@ -1167,13 +1179,13 @@ extension MessagesEngine {
                     try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [id])
                 }
                 if let target { try Self.noteForget([target], keys: keys, in: db) }
-                return (true, deletedCountdownKey)
+                return (ref.clientID, deletedCountdownKey)
             }
-            guard deleted?.deleted == true else { return false }
+            guard let removed = deleted?.removed else { return false }
             // Advance the conversation's change count as soon as the deletion commits, before
             // attachment cleanup or `publishAll` suspends, so a waiting mention tap sees it right away
             // (Codex round 49, item 4).
-            emit(.messagesCommitted(conversationIDs: [conversationID]))
+            emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: [removed]])))
             if let hook = applyAfterCommit { await hook() }
             if let key = deleted?.countdownKey { notifyCountdownDrained(keys: [key]) }
             emitTransfer(conversation: conversationID, message: messageID, nil)
@@ -1550,8 +1562,8 @@ extension MessagesEngine {
         let keys = accountDataKeys()
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
-        let deleted: UInt64?
-        do { deleted = try await store.write("messages.deleteConversation") { db -> UInt64? in
+        let deleted: (through: UInt64, removed: [ID16])?
+        do { deleted = try await store.write("messages.deleteConversation") { db -> (through: UInt64, removed: [ID16])? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
@@ -1571,8 +1583,11 @@ extension MessagesEngine {
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
             try Self.noteForget(forget, keys: keys, in: db)
             try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
-            return through
+            return (through, forget.map(\.client))
         } } catch { throw surfaced(error) }
+        if let removed = deleted?.removed, !removed.isEmpty {
+            emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
+        }
         if deleted != nil {
             notifyCountdownDeleteConversation()
         }

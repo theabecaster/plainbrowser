@@ -10,7 +10,7 @@
 Packages/PlainKit/Sources/ShellUI/BrowserViewController.swift:viewDidLoad # pill.onMessages (direct bar tap) and session.tabs.onShowRequest (Switch to Tab from user's tap in another window)
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift:init # handle.onAdjust / onHide / onToggleFullWidth (direct VoiceOver actions on divider handle)
 Packages/PlainKit/Sources/ShellUI/SidePane.swift:viewDidLoad # picker.onSelect (segmented picker tap) and presenter.onOpenLink (link tap in side-pane Reader)
-Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+Messages.swift:makeMessagesController # controller.onDone (Done button tap) and controller.onOpenLink (chat link tap)
+Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+Messages.swift:makeMessagesController # controller.onDone (Done button tap), controller.onOpenPost (chat card tap), and controller.onOpenLink (chat link tap)
 Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+PostViewer.swift:makePostViewerView # viewerView.onOpenAsTab (Open as Tab button tap)
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift:debugSidePane # DEBUG-only capture harness (-PlainSidePane) simulating user opening and widening the side pane
 Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+MessagesTapScript.swift:debugMessagesTaps # DEBUG-only rapid-tap script simulating user taps, swipes, section picks, and Full Width

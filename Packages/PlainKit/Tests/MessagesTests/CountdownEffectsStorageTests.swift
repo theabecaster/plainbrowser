@@ -2398,7 +2398,9 @@ import Testing
         try MessagesStore.migrator.migrate(db)
 
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied.last == "countdown-journal")
+        let effectsIndex = try #require(applied.firstIndex(of: "m19.countdown-effects"))
+        let journalIndex = try #require(applied.firstIndex(of: "countdown-journal"))
+        #expect(journalIndex > effectsIndex)
 
         // Verify legacy `countdown_suppressed` table and triggers are dropped, and unread target
         // columns exist on `countdown_action`.
@@ -4077,7 +4079,9 @@ import Testing
         // Run the existing `"countdown-journal"` migration (no new migration registered).
         try MessagesStore.migrator.migrate(db)
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied.last == "countdown-journal")
+        let effectsIndex = try #require(applied.firstIndex(of: "m19.countdown-effects"))
+        let journalIndex = try #require(applied.firstIndex(of: "countdown-journal"))
+        #expect(journalIndex > effectsIndex)
 
         // 1. Both L2 pending countdown reactions converted to `countdown_action` in `outbox.id` order.
         let migratedActions = try db.bootstrapRead { db in

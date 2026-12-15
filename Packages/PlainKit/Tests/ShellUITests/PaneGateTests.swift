@@ -162,12 +162,13 @@ import WebEngine
             url: postURL, platform: nil, authorName: nil, handle: nil,
             caption: nil, title: "Delayed Post", imageAspect: nil, isVideo: false, durationSeconds: nil
         )
-        let post = MessagesPost(conversation: UUID(), message: UUID(), card: card)
-        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
+        let model = MessagesFixtureModel(.standard)
+        let post = Self.sendPost(card: card, in: model)
+        let controller = MessagesViewController(model: model, style: .pane)
 
         // 1. User taps a card while the pane is at Narrow beside the page.
         let ticketBeforeFullWidth = browser.sidePaneUI.ticket()
-        browser.messagesOpenPost(post, from: controller)
+        browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
         // 2. While iOS answers, the user chooses Full Width.
@@ -225,8 +226,9 @@ import WebEngine
 
         browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
         let postURL = URL(string: "https://example.com/late-card-while-history")!
-        let controller = MessagesViewController(model: MessagesFixtureModel(.standard), style: .pane)
-        browser.messagesOpenPost(Self.makePost(url: postURL), from: controller)
+        let model = MessagesFixtureModel(.standard)
+        let controller = MessagesViewController(model: model, style: .pane)
+        browser.messagesOpenPost(Self.sendPost(url: postURL, in: model), from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
         // User switches the side pane to History while the card's app check awaits iOS.
@@ -1653,7 +1655,7 @@ import WebEngine
         #expect(browser.messagesUI.viewer.leavesWithMessages)
 
         // 2. Card B is tapped while Messages is open, then the user switches the pane to History.
-        browser.messagesOpenPost(Self.makePost(url: urlB), from: controller)
+        browser.messagesOpenPost(Self.sendPost(url: urlB, in: model), from: controller, cause: .user)
         await opener.waitForRequestCount(1)
 
         browser.sidePaneUI.set(requested: true, section: .history, cause: .user)
@@ -1830,10 +1832,10 @@ import WebEngine
         #expect(browser.isMessagesInPane)
 
         let controller = MessagesViewController(model: model, style: .pane)
-        let post = Self.makePost(url: URL(string: "https://example.com/same-card")!)
+        let post = Self.sendPost(url: URL(string: "https://example.com/same-card")!, in: model)
 
         // 1. First tap opens the post viewer beside Messages and settles to `.shown`.
-        browser.messagesOpenPost(post, from: controller)
+        browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(1)
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
@@ -1847,7 +1849,7 @@ import WebEngine
 
         // 2. Tap the same card again while its post is shown: refused open returns true as on dev,
         //    so no fallback tab is created and the existing viewer stays untouched.
-        browser.messagesOpenPost(post, from: controller)
+        browser.messagesOpenPost(post, from: controller, cause: .user)
         await opener.waitForRequestCount(2)
         opener.answerNext(false)
         await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
@@ -1997,7 +1999,332 @@ import WebEngine
         #expect(browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.section == .history)
     }
+
+    // MARK: Chat gallery late opener — ticket captured at tap gates both link and post opens
+
+    @Test func galleryLateOpenerDropsPaneEffectAfterNewerUserPaneRequest() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        let appOpener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = appOpener
+        defer {
+            appOpener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        // Wide pane: Messages open at Full Width.
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+        #expect(browser.sidePaneUI.takesOver)
+
+        let controller = try #require(browser.makeMessagesController(style: .pane))
+        let takeLateOpener = try #require(controller.takeLateOpener)
+
+        // 1. Link opener taken at tap, then user switches to History at Full Width:
+        //    link opens its tab, while the pane stays on History at Full Width.
+        let linkOpener = takeLateOpener()
+        browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
+        #expect(browser.sidePaneUI.section == .history && browser.sidePaneUI.takesOver)
+
+        let linkURL = URL(string: "https://example.com/gallery-stale-link")!
+        linkOpener.openLink(linkURL)
+        #expect(browser.currentTab?.url == linkURL)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+        #expect(browser.sidePaneUI.takesOver)
+        #expect(browser.sidePaneUI.widthChoice.takesOver)
+
+        // 2. Post opener taken at tap, then user switches to History at Full Width before openPost runs:
+        //    post viewer opens, while the pane stays on History at Full Width (uses the earlier ticket,
+        //    never mints a fresh one inside `messagesOpenPost`).
+        browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
+        let postOpener = takeLateOpener()
+        browser.sidePaneUI.set(requested: true, section: .history, takesOver: true, cause: .user)
+        #expect(browser.sidePaneUI.section == .history && browser.sidePaneUI.takesOver)
+
+        let postURL = URL(string: "https://example.com/gallery-stale-post")!
+        postOpener.openPost(Self.sendPost(url: postURL, in: model))
+        await appOpener.waitForRequestCount(1)
+        appOpener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+
+        #expect(browser.isShowingPostViewer)
+        #expect(browser.messagesUI.viewer.content?.url == postURL)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .history)
+        #expect(browser.sidePaneUI.takesOver)
+        #expect(browser.sidePaneUI.widthChoice.takesOver)
+
+        // 3. Narrow full-screen Messages surface: opener taken, then user toggles Messages (bumping
+        //    the gate) and leaves it open; late openLink opens the tab without dismissing Messages.
+        let phone = try Self.makeBrowser()
+        let phoneWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        phone.traitOverrides.horizontalSizeClass = .compact
+        phone.traitOverrides.verticalSizeClass = .regular
+        phoneWindow.rootViewController = phone
+        phoneWindow.isHidden = false
+        defer {
+            phoneWindow.isHidden = true
+            phoneWindow.rootViewController = nil
+        }
+        phone.updateDuoLayout()
+        phone.view.layoutIfNeeded()
+        #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
+        #expect(phone.isMessagesSurfaceOpen)
+        let surface = try #require(phone.messagesUI.surface)
+        let takeStaleOpener = try #require(surface.takeLateOpener)
+        let staleSurfaceOpener = takeStaleOpener()
+
+        #expect(phone.setMessagesOpen(false, motion: .instant, cause: .user))
+        #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
+        #expect(phone.isMessagesSurfaceOpen)
+
+        let phoneStaleURL = URL(string: "https://example.com/gallery-phone-stale-link")!
+        staleSurfaceOpener.openLink(phoneStaleURL)
+        #expect(phone.currentTab?.url == phoneStaleURL)
+        #expect(phone.isMessagesSurfaceOpen)
+    }
+
+    @Test func galleryLateOpenerWithCurrentTicketOpensContentAndGivesPageRoom() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let previousModel = MessagesEntry.debugModelOverride
+        let previousService = MessagesEntry.service
+        MessagesEntry.debugModelOverride = model
+        MessagesEntry.service = nil
+        let appOpener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = appOpener
+        defer {
+            appOpener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+            MessagesEntry.debugModelOverride = previousModel
+            MessagesEntry.service = previousService
+        }
+
+        // Wide pane: no newer request, so both link and post opens give the page its room (leave Full Width).
+        let browser = try Self.makeBrowser()
+        let window = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        browser.traitOverrides.horizontalSizeClass = .regular
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.isHidden = false
+        defer {
+            browser.dismissPostViewer()
+            browser.dropWarmPostViewerPage("test")
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        browser.sidePaneUI.set(requested: true, section: .messages, takesOver: true, cause: .user)
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        #expect(browser.isMessagesInPane)
+        #expect(browser.sidePaneUI.takesOver)
+
+        let controller = try #require(browser.makeMessagesController(style: .pane))
+        let takeLateOpener = try #require(controller.takeLateOpener)
+
+        let linkOpener = takeLateOpener()
+        let linkURL = URL(string: "https://example.com/gallery-current-link")!
+        linkOpener.openLink(linkURL)
+        #expect(browser.currentTab?.url == linkURL)
+        #expect(browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.section == .messages)
+        #expect(!browser.sidePaneUI.takesOver)
+        #expect(!browser.sidePaneUI.widthChoice.takesOver)
+
+        // Wide pane POST open: late opener with a current ticket must leave the pane and post
+        // viewer in the same state as a person's own `.user` card tap (`controller.onOpenPost`)
+        // from the same Full Width state.
+        struct PostPaneResult: Equatable {
+            let isRequested: Bool
+            let section: SidePaneSection
+            let takesOver: Bool
+            let widthChoiceTakesOver: Bool
+            let isShowingPostViewer: Bool
+            let viewerURL: URL?
+        }
+        func openWidePost(url: URL, expectedRequestCount: Int, viaLateOpener: Bool) async throws -> PostPaneResult {
+            let wide = try Self.makeBrowser()
+            let wideWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+            wide.traitOverrides.horizontalSizeClass = .regular
+            wide.traitOverrides.verticalSizeClass = .regular
+            wideWindow.rootViewController = wide
+            wideWindow.isHidden = false
+            defer {
+                wide.sidePaneUI.divider?.cancel(relayout: false)
+                wide.dismissPostViewer()
+                wide.dropWarmPostViewerPage("test")
+                wideWindow.isHidden = true
+                wideWindow.rootViewController = nil
+            }
+
+            let tab = wide.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+            wide.show(tab)
+            wide.updateDuoLayout()
+            wide.sidePaneUI.set(requested: true, section: .messages, restWidth: .narrow, takesOver: true, cause: .user)
+            wide.updateDuoLayout()
+            wide.view.layoutIfNeeded()
+            wide.messagesFollowLayout()
+            #expect(wide.isMessagesInPane)
+            #expect(wide.sidePaneUI.takesOver)
+            #expect(wide.sidePaneUI.widthChoice.takesOver)
+
+            let paneController = try #require(wide.makeMessagesController(style: .pane))
+            let post = Self.sendPost(url: url, in: model)
+            if viaLateOpener {
+                let take = try #require(paneController.takeLateOpener)
+                let postOpener = take()
+                postOpener.openPost(post)
+            } else {
+                let onOpenPost = try #require(paneController.onOpenPost)
+                onOpenPost(post)
+            }
+            await appOpener.waitForRequestCount(expectedRequestCount)
+            appOpener.answerNext(false)
+            await Self.waitUntil { !wide.messagesUI.isOfferingCardToApp }
+
+            return PostPaneResult(
+                isRequested: wide.sidePaneUI.isRequested,
+                section: wide.sidePaneUI.section,
+                takesOver: wide.sidePaneUI.takesOver,
+                widthChoiceTakesOver: wide.sidePaneUI.widthChoice.takesOver,
+                isShowingPostViewer: wide.isShowingPostViewer,
+                viewerURL: wide.messagesUI.viewer.content?.url
+            )
+        }
+
+        let postURL = URL(string: "https://example.com/gallery-current-post")!
+        let userPostState = try await openWidePost(url: postURL, expectedRequestCount: 1, viaLateOpener: false)
+        let latePostState = try await openWidePost(url: postURL, expectedRequestCount: 2, viaLateOpener: true)
+
+        #expect(userPostState.isShowingPostViewer)
+        #expect(userPostState.viewerURL == postURL)
+        #expect(userPostState.isRequested)
+        #expect(userPostState.section == .messages)
+        #expect(!userPostState.widthChoiceTakesOver)
+
+        #expect(latePostState.isRequested == userPostState.isRequested)
+        #expect(latePostState.section == userPostState.section)
+        #expect(latePostState.takesOver == userPostState.takesOver)
+        #expect(latePostState.widthChoiceTakesOver == userPostState.widthChoiceTakesOver)
+        #expect(latePostState.isShowingPostViewer == userPostState.isShowingPostViewer)
+        #expect(latePostState.viewerURL == userPostState.viewerURL)
+
+        // Narrow phone surface: no newer request, so openLink opens the tab and closes Messages as today.
+        let phone = try Self.makeBrowser()
+        let phoneWindow = Self.makeWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        phone.traitOverrides.horizontalSizeClass = .compact
+        phone.traitOverrides.verticalSizeClass = .regular
+        phoneWindow.rootViewController = phone
+        phoneWindow.isHidden = false
+        defer {
+            phoneWindow.isHidden = true
+            phoneWindow.rootViewController = nil
+        }
+        phone.updateDuoLayout()
+        phone.view.layoutIfNeeded()
+        #expect(phone.setMessagesOpen(true, motion: .instant, cause: .user))
+        #expect(phone.isMessagesSurfaceOpen)
+        let surface = try #require(phone.messagesUI.surface)
+        let takeCurrentOpener = try #require(surface.takeLateOpener)
+        let currentSurfaceOpener = takeCurrentOpener()
+
+        let phoneLinkURL = URL(string: "https://example.com/gallery-phone-current-link")!
+        currentSurfaceOpener.openLink(phoneLinkURL)
+        #expect(phone.currentTab?.url == phoneLinkURL)
+        #expect(!phone.isMessagesSurfaceOpen)
+    }
     #endif
+
+    /// Covering or unsending a card while iOS checks its universal link opens nothing when the
+    /// negative answer arrives (review round 1, 3.1).
+    @MainActor @Test func aCardCoveredDuringItsAppCheckOpensNothing() async throws {
+        let opener = ControlledAppLinkOpener()
+        let previousOpener = AppLinkCenter.shared.opener
+        AppLinkCenter.shared.opener = opener
+        defer {
+            opener.answerAll(false)
+            AppLinkCenter.shared.opener = previousOpener
+        }
+
+        let browser = try Self.makeBrowser()
+        defer { browser.dismissPostViewer() }
+        browser.view.bounds = CGRect(x: 0, y: 0, width: 951, height: 669)
+        browser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: true, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
+        let initialTab = browser.session.tabs.newTab(url: URL(string: "https://example.com/initial")!)
+        browser.show(initialTab)
+        let tabCountBefore = browser.session.tabs.entries(private: false).count
+
+        let model = MessagesFixtureModel(.standard)
+        let chat = MessagesFixtureModel.Conversation.ana
+        let controller = MessagesViewController(model: model, style: .pane)
+        controller.open(chat, animated: false)
+        browser.sidePaneUI.set(requested: true, section: .messages, cause: .user)
+
+        // 1. Hide the card's message while iOS checks its universal link.
+        let hiddenPost = Self.sendPost(url: URL(string: "https://example.com/covered-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(hiddenPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(1)
+        model.setHidden(true, message: hiddenPost.message, in: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+
+        // 2. Unsend a card's message while iOS checks its universal link.
+        let unsentPost = Self.sendPost(url: URL(string: "https://example.com/unsent-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(unsentPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(2)
+        model.unsend(unsentPost.message, in: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+
+        // 3. Turn Hide Media on while iOS checks its universal link.
+        let hidesMediaPost = Self.sendPost(url: URL(string: "https://example.com/hides-media-card")!, in: model, conversation: chat)
+        browser.messagesOpenPost(hidesMediaPost, from: controller, cause: .user)
+        await opener.waitForRequestCount(3)
+        model.setHidesMedia(true, for: chat)
+        opener.answerNext(false)
+        await Self.waitUntil { !browser.messagesUI.isOfferingCardToApp }
+        #expect(!browser.isShowingPostViewer)
+        #expect(browser.session.tabs.entries(private: false).count == tabCountBefore)
+        #expect(browser.currentTab === initialTab)
+    }
 
     // MARK: Back zoom — newer pane request still runs dev's opener and tab cleanup
 
@@ -2138,6 +2465,28 @@ import WebEngine
             caption: nil, title: title, imageAspect: nil, isVideo: false, durationSeconds: nil
         )
         return MessagesPost(conversation: UUID(), message: UUID(), card: card)
+    }
+
+    private static func sendPost(
+        card: PostCard,
+        in model: MessagesFixtureModel,
+        conversation: UUID = MessagesFixtureModel.Conversation.ana
+    ) -> MessagesPost {
+        let message = model.send(text: "", mentions: [], card: card, replyingTo: nil, in: conversation)
+        return MessagesPost(conversation: conversation, message: message, card: card)
+    }
+
+    private static func sendPost(
+        url: URL,
+        title: String = "Card Post",
+        in model: MessagesFixtureModel,
+        conversation: UUID = MessagesFixtureModel.Conversation.ana
+    ) -> MessagesPost {
+        let card = PostCard(
+            url: url, platform: nil, authorName: nil, handle: nil,
+            caption: nil, title: title, imageAspect: nil, isVideo: false, durationSeconds: nil
+        )
+        return sendPost(card: card, in: model, conversation: conversation)
     }
 
     private static func makeUnloadedBrowser() throws -> BrowserViewController {

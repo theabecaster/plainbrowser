@@ -274,7 +274,7 @@ import Testing
         let observer = Task {
             for await event in events {
                 switch event {
-                case .messagesCommitted(let ids) where ids.contains(conversationID):
+                case .messagesCommitted(let ids, _) where ids.contains(conversationID):
                     committedNotifications.withLock { $0 += 1 }
                 case .messagesChanged(let id) where id == conversationID:
                     sawChanged.withLock { $0 = true }

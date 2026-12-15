@@ -21,6 +21,11 @@ New items go under "Open" or "New".
 
 ## New
 
+- **The test runner's simulator reset leaves the slide-to-type tip on (2026-12-14,
+  fix-autofill-private-keyboard):** `scripts/matrix.sh` sets `DidShowContinuousPathIntroduction` when it
+  sets up a simulator, but the reset `scripts/test.sh` uses does not, so a phone test that needs the
+  keyboard's Done bar can find the tip covering it. Set it in `scripts/lib/sim.zsh`'s reset.
+
 - **The long-chat hitch test reads the fixture, not the store (2026-12-10, chat-send-scroll,
   Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up group with all
   3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs

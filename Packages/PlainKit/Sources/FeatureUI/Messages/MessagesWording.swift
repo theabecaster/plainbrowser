@@ -288,6 +288,39 @@ nonisolated enum MessagesWording {
         return bytes > 0 ? "\(kind) · \(size(bytes))" : kind
     }
 
+    // A chat's gallery in Info (chat-gallery lane, docs/research/chat-gallery-design.md §10).
+    static let more = String(localized: "More")
+    static let galleryMedia = String(localized: "Media")
+    static let galleryLinks = String(localized: "Links")
+    static let galleryFiles = String(localized: "Files")
+    static let pinned = String(localized: "Pinned")
+    static let showInChat = String(localized: "Show in Chat")
+    static let noMedia = String(localized: "No photos or videos")
+    static let noLinks = String(localized: "No links")
+    static let noFiles = String(localized: "No files")
+
+    static func galleryTab(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: galleryMedia
+        case .links: galleryLinks
+        case .files: galleryFiles
+        }
+    }
+
+    static func galleryEmpty(_ tab: ChatGalleryTab) -> String {
+        switch tab {
+        case .media: noMedia
+        case .links: noLinks
+        case .files: noFiles
+        }
+    }
+
+    /// VoiceOver for a tile: "Photo from Ana, December 3", "Video from Ana, December 3, 0:34".
+    static func galleryPhoto(from sender: String, date: String) -> String { String(localized: "Photo from \(sender), \(date)") }
+    static func galleryVideo(from sender: String, date: String, length: String) -> String {
+        String(localized: "Video from \(sender), \(date), \(length)")
+    }
+
     /// "Edited · 2 earlier versions" for VoiceOver's footer.
     static func earlierVersions(_ count: Int) -> String {
         count == 1 ? String(localized: "1 earlier version") : String(localized: "\(count) earlier versions")

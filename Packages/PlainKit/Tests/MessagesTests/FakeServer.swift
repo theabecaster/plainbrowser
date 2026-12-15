@@ -207,6 +207,8 @@ actor FakeServer: MessagesTransport {
     private var forgotten: [String: Set<Data>] = [:]
     private var historyFloors: [String: UInt64] = [:]
     private var settingsHistory: [String: [Data]] = [:]
+    /// Settings writes answered 409 (a stale base), by account name: a conflict test's proof.
+    private(set) var settingsConflicts: [String: Int] = [:]
     /// Every list each account published, in order (api §4 `devices/history`), by account name.
     private var lists: [String: [[String: Any]]] = [:]
     /// Account keys a replacement retired: as the server (devices.go), a retired key signs
@@ -244,7 +246,7 @@ actor FakeServer: MessagesTransport {
     var rawAnswers: [String: Data] = [:]
     func answerRaw(_ path: String, _ body: Data) { rawAnswers[path] = body }
     var timeouts: [String: Int] = [:]
-    /// Requests whose path contains the key are applied, then their answer is lost.
+    /// Requests whose method and path contain the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
     /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
@@ -290,6 +292,8 @@ actor FakeServer: MessagesTransport {
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     /// The server's clock follows the test's (an attachment's 30 days pass with it).
     func useClock(_ clock: TestClock) { nowMs = { clock.now } }
+    /// The server's clock follows an arbitrary millisecond provider.
+    func useNow(_ now: @escaping @Sendable () -> UInt64) { nowMs = now }
     /// How long a finalized attachment lives (api §9: 30 days). Tests shorten it rather than
     /// move the clock by weeks, which would also age every prekey.
     var attachmentLife: UInt64 = 30 * 86_400_000
@@ -813,7 +817,7 @@ actor FakeServer: MessagesTransport {
             lies[key] = nil
             return respond(request, lieStatus, ["error": lieCode, "message": lieCode])
         }
-        for (key, left) in lostAnswers where left > 0 && path.contains(key) {
+        for (key, left) in lostAnswers where left > 0 && "\(method) \(path)".contains(key) {
             lostAnswers[key] = left - 1
             throw URLError(.timedOut)
         }
@@ -1148,12 +1152,14 @@ actor FakeServer: MessagesTransport {
             guard let p = settings[session.name] else { return (200, ["revision": 0, "blob": NSNull()]) }
             return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob)])
         case ("PUT", "account") where path == "/v1/account/settings":
-            guard session.device != nil, let base = (body["base"] as? NSNumber)?.uint64Value,
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let base = (body["base"] as? NSNumber)?.uint64Value,
                   let blob = (body["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.count <= 65_536, blob.first == 1
             else { return error(400, "malformed") }
             let current = settings[session.name]?.revision ?? 0
             guard base == current else {
                 if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
+                settingsConflicts[session.name, default: 0] += 1
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
             if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }
@@ -1161,7 +1167,7 @@ actor FakeServer: MessagesTransport {
             publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
             return (200, ["revision": current + 1])
         case ("POST", "history") where path == "/v1/history/records":
-            guard session.device != nil else { return error(400, "malformed") }
+            guard session.device != nil else { return error(403, "device_required") }
             if (request.httpBody?.count ?? 0) > 4 << 20 { return error(413, "too_large") }
             guard let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
                 return error(400, "malformed")
@@ -1191,7 +1197,8 @@ actor FakeServer: MessagesTransport {
             }
             return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
         case ("POST", "history") where path == "/v1/history/forget":
-            guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
                 return error(400, "malformed")
             }
             // The server's forgotten-id budget is spent: nothing is forgotten (api §4C, 507).

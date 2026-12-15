@@ -243,6 +243,7 @@ final class FakeClock: CountdownClockLike, @unchecked Sendable {
         ))
     }
 
+    func trueServerNowMs() -> UInt64 { state.withLock { $0.trueServerNowMs } }
     func wallNowMs() -> UInt64 { state.withLock { Self.shifted($0.trueServerNowMs, by: $0.wallOffsetMs) } }
     func sampledServerNowMs() -> UInt64? { state.withLock { $0.serverNow() } }
     func serverMinusWallMs() -> Int64? {
@@ -589,6 +590,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         var deferEvents = false, dropNextEvent = false, failNextStart = false, failNextCall = false, refuseStarts = false
         var emitContentUpdateOnUpdate = false
         var startAttempts = 0
+        var startedKeys: [String] = []
         var updateCalls: [RecordedUpdateCall] = []
         var beforeUpdateHook: (@Sendable () -> Void)? = nil
         var afterUpdateHook: AfterUpdateHook? = nil
@@ -633,6 +635,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     var refuseStarts: Bool { get { state.withLock { $0.refuseStarts } } set { state.withLock { $0.refuseStarts = newValue } } }
     var emitContentUpdateOnUpdate: Bool { get { state.withLock { $0.emitContentUpdateOnUpdate } } set { state.withLock { $0.emitContentUpdateOnUpdate = newValue } } }
     var startAttempts: Int { state.withLock { $0.startAttempts } }
+    var startedKeys: [String] { state.withLock { $0.startedKeys } }
     var updateCalls: [RecordedUpdateCall] { state.withLock { $0.updateCalls } }
     func clearUpdateCalls() { state.withLock { $0.updateCalls.removeAll() } }
     func setBeforeUpdateHook(_ hook: (@Sendable () -> Void)?) { state.withLock { $0.beforeUpdateHook = hook } }
@@ -644,7 +647,10 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     func liveActivities() async -> [CountdownCardSnapshot] { liveSnapshot() }
 
     func start(_ request: CountdownActivityStartRequest) async throws -> CountdownCardSnapshot {
-        state.withLock { $0.startAttempts += 1 }
+        state.withLock {
+            $0.startAttempts += 1
+            $0.startedKeys.append(request.key)
+        }
         return try await calls.submit(.start) { [self] in
             try state.withLock { s in
                 if s.failNextStart { s.failNextStart = false; throw FakeError.startFailed }

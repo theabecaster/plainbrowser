@@ -2046,4 +2046,16 @@ public enum FixedChoices {
     public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
+
+    // MARK: Messages
+
+    /// Measured gallery header and status heights kept in memory: about 2 widths x 2 categories x 60 months, enough for one screen's life, small in memory.
+    public static let messagesGalleryHeightCacheLimit = 256
+    /// Idle main-run-loop slices that warm up `MediaViewerController`'s first-use UIKit caches
+    /// (glyphs, button configuration, fonts, paper backdrop, viewer collection view and page cell)
+    /// once per Info visit so the first viewer open stays under a frame.
+    public static let messagesViewerWarmUpSlices = 5
+    /// Main-thread CPU budget per idle viewer warm-up slice: a quarter of a 120 Hz frame (8.3 ms),
+    /// so running at most one slice per idle turn never contends with scrolling or taps.
+    public static let messagesViewerWarmUpSliceBudget: Duration = .milliseconds(2)
 }

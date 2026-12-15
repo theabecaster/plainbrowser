@@ -212,6 +212,19 @@ actor MessagesEngine: MessagesBackend {
         set { switchSkippedLeftoversLogBox.hook.withLock { $0 = newValue } }
     }
 
+    private final class LedgerRecoveryLogBox: Sendable {
+        let hook = Mutex<(@Sendable (String) -> Void)?>(nil)
+    }
+
+    private static let ledgerRecoveryLogBox = LedgerRecoveryLogBox()
+
+    /// Test seam: receives the exact line logged by `logLedgerRecovery(file:step:outcome:)`.
+    /// Nil in production. // test seam
+    nonisolated static var ledgerRecoveryLog: (@Sendable (String) -> Void)? {
+        get { ledgerRecoveryLogBox.hook.withLock { $0 } }
+        set { ledgerRecoveryLogBox.hook.withLock { $0 = newValue } }
+    }
+
     #if DEBUG
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
@@ -632,6 +645,11 @@ actor MessagesEngine: MessagesBackend {
     private var bootCompleted = false
     private var bootTask: Task<Void, Never>?
     var active = false
+    /// The gallery's background link finder is running (one pass per activation).
+    var galleryLinksRunning = false
+    /// A drain of gone messages' pins is on its way (`dropGonePins`).
+    var gonePinDrainScheduled = false
+    var gonePinDrainAgain = false
     var streamTask: Task<Void, Never>? {
         get { scope?.streamTask }
         set { scope?.streamTask = newValue }
@@ -1214,6 +1232,13 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.lastSettings } else { var scratch: [String: Any]? = nil; yield &scratch }
         }
     }
+    /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
+    var lastGalleryPinMs: UInt64 = 0
+    #if DEBUG
+    /// Test seam: runs in `setGalleryPinned` right after the unpin's local-only lookup. // test seam
+    var galleryPinAfterLookupForTest: (@Sendable () async -> Void)? // test seam
+    func setGalleryPinAfterLookupForTest(_ work: (@Sendable () async -> Void)?) { galleryPinAfterLookupForTest = work } // test seam
+    #endif
     var trustReconciled: Set<String> {
         get { scope?.trustReconciled ?? [] }
         set { scope?.trustReconciled = newValue }
@@ -1489,6 +1514,9 @@ actor MessagesEngine: MessagesBackend {
     var ledgerDamageCountUnreadableThisBoot = false
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Per-account sealed history/forgets kept for the account's next bound session (`later-<hex>.json`)
+    /// when there is no folder (tests).
+    var memoryLaterLeftovers: [String: Data] = [:]
     /// Live-session leftovers flush in progress, so at most one pass runs at a time.
     var flushingSessionLeftovers = false
     var blockChanges: Int {
@@ -2058,6 +2086,23 @@ actor MessagesEngine: MessagesBackend {
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }
+        // A chat changed (an unsend or a delete among the reasons): the pins of messages gone
+        // leave the account's at once (chat-gallery design §6.3; review round 4).
+        if case .messagesChanged = event {
+            // One drain at a time; a change during it runs one more (review round 5).
+            guard !gonePinDrainScheduled else {
+                gonePinDrainAgain = true
+                return
+            }
+            gonePinDrainScheduled = true
+            Task(priority: .utility) {
+                repeat {
+                    self.gonePinDrainAgain = false
+                    await self.dropGonePins()
+                } while self.gonePinDrainAgain
+                self.gonePinDrainScheduled = false
+            }
+        }
     }
 
     /// Tests only: counts of registered listener continuations.
@@ -3010,6 +3055,10 @@ actor MessagesEngine: MessagesBackend {
                 // The extensions' copy, written again at each return to Plain: the Share sheet lists
                 // from it while Plain is in the background, so it is never older than this run.
                 Task { await self.writeTrustSnapshotIfNeeded(force: true) }
+                // The gallery's addresses, a batch at a time while Plain is in front: a chat's first
+                // Links tab then has little left to read (chat-gallery design §4.1).
+                Task(priority: .background) { await self.findGalleryLinksInBackground() }
+                Task(priority: .background) { await self.dropGonePins() }
                 await resume()
                 // Back from the background with a conversation still on screen: what came meanwhile
                 // is read, and its signal runs again.

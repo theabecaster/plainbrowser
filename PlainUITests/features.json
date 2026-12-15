@@ -686,11 +686,15 @@
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+HiddenMessages.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Mentions.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+ChatGallery.swift",
         "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+CommentMentions.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Join.swift",
         "PlainShare/**"
       ],
       "classes": [
+        "ChatGalleryUITests",
+        "ChatGalleryCaptureTests",
+        "PlainTests",
         "NewDeviceJoinTests",
         "MentionsTests",
         "MentionsPerfTests",
@@ -794,6 +798,7 @@
         "Packages/PlainKit/Sources/PerfSignposts/Signposts+Countdown.swift",
         "Plain/SystemActivityKit.swift",
         "Plain/CountdownActivities.swift",
+        "Plain/CountdownActivityProbe.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownEffectsCoreTests.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownActivityMappingTests.swift",
         "Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift",
@@ -808,7 +813,8 @@
         "Packages/PlainKit/Tests/CountdownModelTests/DifferentialTests.swift"
       ],
       "classes": [
-        "CountdownTests"
+        "CountdownTests",
+        "CountdownActivityProbeTests"
       ]
     },
     "notices": {

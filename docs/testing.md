@@ -12,8 +12,9 @@ slots, one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`); nothing r
 queue.
 
 Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and is READY on those.
-The lead merges READY lanes into `dev` in batches and runs one full test set
-(`scripts/check.sh --merge` on the merged `dev`) per batch, before the TestFlight build. A lane
+The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once; one full test set
+(`scripts/check.sh --merge` on that `dev`) runs in parallel, and what it finds is fixed in a hotfix build
+(owner, 2026-12-14: keep releasing, fix in follow-up builds). A lane
 whose files do not overlap `dev`'s new commits merges without a retest.
 
 | Tier | Command | When | What runs |

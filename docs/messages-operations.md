@@ -158,7 +158,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `attachments` | 60 s | Section 8.1 |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
-| `reconcile_bans` | 1 h | Nothing in the database. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
+| `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
@@ -273,7 +273,8 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
    them: for each object, the account (if its row exists) gets `banned_at` (kept if already
    set, else the object's `at`), `ban_rule` = the object's `rule`, and, if it was not banned,
    the rest of moderation 7.1's step 4; the tombstone rows of that account id become exactly
-   the object's `tags`. Then every banned account and every tombstone whose account id has no
+   the object's `tags` (another account's rows of the same tag stay: each ban owns its own,
+   moderation 7.5). Then every banned account and every tombstone whose account id has no
    object is cleared (an unban made after the restore point).
 3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body of
    the deletion transaction (5.1) inside this one. Every object, also one whose account the
@@ -558,7 +559,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 
 | Subcommand | Does |
 |---|---|
-| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
+| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban), and every deleted ban whose object holds tags its tombstones lack (rows lost before migration 0044, or a stale object; the owner settles it) |
 | `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |

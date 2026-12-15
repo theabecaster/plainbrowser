@@ -554,7 +554,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
     future-dated one pass through `e.secret`.
 
-- **OPEN: one tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
+- **One tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
   `tombstones` has `tag` as its primary key (0002_auth.sql), so a tag belongs to one account. Two
   accounts can carry the same tag: email aliases that canonicalize to one address give one email
   tag (`auth/email.go` ~202-207). Ban both: each `banned/` object lists the tag, but the second
@@ -576,7 +576,24 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   restore never runs then, so the old build never meets the new key. Sign-in's tag check works on
   both schemas. Index-only on a small table. Test: two accounts sharing a tag,
   both banned, a restore step, unban one: the tag still blocks sign-up.
-
+  DONE 2026-12-15 (lane `tombstone-key`): migration 0044 (`tombstone_owner_key`; renumber to
+  the next free number if another lands first) keys tombstones by `(tag, account_id)` and adds
+  `tombstones_account`; the ban and the restore step insert `ON CONFLICT (tag, account_id) DO
+  NOTHING`. `TestSharedTombstoneTag` (red on the old key: the shared address signed up while the
+  second ban stood); `TestUpgradeFromProduction` checks production's rows, the previous build's
+  reads and unban on the new key, its two inserts refused (42P10, nothing written), and both
+  lookups' indexes.
+- **Shared-tag rows production lost before 0044 (Codex r1, lane `tombstone-key`, 2026-12-15):**
+  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped (the tags
+  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach), and before this lane no path wrote it again
+  for a standing ban. DONE the same day for live bans: `reconcile_bans` writes a banned account's
+  missing rows (its methods' tags), never removing one, so the first hourly run after the
+  promotion repairs them. OPEN for deleted ones: a deleted banned account that lost its row of a
+  shared tag before 0044 gets it back only at a restore (its `banned/` object holds it); the job
+  does not write it from the object, which may be a stale one of an earlier ban (Codex r2). Only
+  reachable when two accounts with one canonical address were both banned before 0044 and the
+  second was then deleted. `plain-server status` lists each such ban ("deleted ban's object holds
+  n tags its tombstones lack"); the owner decides (a restore would write the object's tags).
 - **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
   the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
   its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`

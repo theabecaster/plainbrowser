@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/db"
@@ -440,6 +441,17 @@ func TestUpgradeFromProduction(t *testing.T) {
 			t.Fatalf("%s: %v", st.sql, err)
 		}
 	}
+	// 0044 (tombstones keyed by tag and account): the tombstones production
+	// holds, on the tag-only key, as its build wrote them: one banned
+	// account's two tags. Only while production is before 0044.
+	stoned, sharer := [16]byte{0xAC, 5}, [16]byte{0xAC, 6}
+	tagA, tagB := []byte("tag-a"), []byte("tag-b")
+	tombstoneKey := prodVersion < 44
+	if tombstoneKey {
+		if _, err := pool.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $3, now()), ($2, $3, now())`, tagA, tagB, stoned); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := db.Migrate(ctx, pool, ms); err != nil {
 		t.Fatalf("upgrade from %04d: %v", prodVersion, err)
 	}
@@ -543,6 +555,85 @@ func TestUpgradeFromProduction(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT (SELECT bound FROM ended_sessions WHERE token_hash = $1), (SELECT extra FROM retired_account_keys WHERE account_id = $2)`,
 			[]byte{0xE0, 4}, fourth).Scan(&bound, &extra); err != nil || bound || extra {
 			t.Fatalf("0037's defaults for the old build's rows: bound %v extra %v: %v", bound, extra, err)
+		}
+	}
+	if tombstoneKey {
+		checkTombstoneKey(t, pool, stoned, sharer, tagA, tagB)
+	}
+}
+
+// checkTombstoneKey is TestUpgradeFromProduction's check of 0044, for a
+// production before 0044: the rows production held are kept; the previous
+// build's reads and its unban's delete work on the new key, and the two
+// inserts it names ON CONFLICT (tag) on (the ban command and the restore
+// step) are refused before they write anything (§9 step 6; the restore step
+// runs only at a start, which the previous build cannot make on this schema).
+func checkTombstoneKey(t *testing.T, pool *pgxpool.Pool, stoned, sharer [16]byte, tagA, tagB []byte) {
+	t.Helper()
+	ctx := context.Background()
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM tombstones WHERE account_id = $1 AND tag = ANY($2)`, stoned, [][]byte{tagA, tagB}).Scan(&rows); err != nil || rows != 2 {
+		t.Fatalf("0044 kept %d of production's 2 tombstones: %v", rows, err)
+	}
+	// The new build's ban of a second account with one of those tags: its own row.
+	if _, err := pool.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now()) ON CONFLICT (tag, account_id) DO NOTHING`, tagA, sharer); err != nil {
+		t.Fatalf("a second ban's row of a shared tag: %v", err)
+	}
+	// The previous build's ban and restore inserts: refused, nothing written.
+	for _, q := range []string{
+		`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now()) ON CONFLICT (tag) DO NOTHING`,
+		`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, now()) ON CONFLICT (tag) DO UPDATE SET account_id = $2`,
+	} {
+		var pgErr *pgconn.PgError
+		if _, err := pool.Exec(ctx, q, []byte("tag-c"), sharer); !errors.As(err, &pgErr) || pgErr.Code != "42P10" {
+			t.Fatalf("the previous build's insert on the new key: %v", err)
+		}
+	}
+	// The previous build's sign-in check, its per-account reads, and its
+	// unban: deleting one account's rows leaves the other's block.
+	exists := func(tag []byte) bool {
+		t.Helper()
+		var ok bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tombstones WHERE tag = $1)`, tag).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	var tags, accounts int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM tombstones WHERE account_id = $1),
+		(SELECT count(DISTINCT account_id) FROM tombstones)`, stoned).Scan(&tags, &accounts); err != nil || tags != 2 || accounts != 2 {
+		t.Fatalf("per-account reads on the new key: %d tags, %d accounts: %v", tags, accounts, err)
+	}
+	if !exists(tagA) || !exists(tagB) || exists([]byte("tag-c")) {
+		t.Fatal("the tag lookup on the new key")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM tombstones WHERE account_id = $1`, stoned); err != nil {
+		t.Fatalf("the previous build's unban on the new key: %v", err)
+	}
+	if !exists(tagA) || exists(tagB) {
+		t.Fatal("an unban took another ban's row of a shared tag, or left its own")
+	}
+	// A lookup by tag uses the key's index, and a per-account read its own.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SET enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Exec(ctx, `RESET enable_seqscan`)
+	for q, index := range map[string]string{
+		`SELECT 1 FROM tombstones WHERE tag = '\x01'`:                                        "tombstones_pkey",
+		`SELECT 1 FROM tombstones WHERE account_id = '00000000-0000-0000-0000-000000000001'`: "tombstones_account",
+	} {
+		rows, err := conn.Query(ctx, `EXPLAIN `+q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if plan := strings.Join(lines, "\n"); err != nil || !strings.Contains(plan, index) {
+			t.Fatalf("%s: plan %q: %v", q, plan, err)
 		}
 	}
 }

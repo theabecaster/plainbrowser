@@ -285,7 +285,7 @@ func (s *Service) ban(ctx context.Context, tx pgx.Tx, resp *BanResult, touched *
 		}
 		// 3. The ban.
 		for _, t := range tags {
-			if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag) DO NOTHING`, t, id, now); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag, account_id) DO NOTHING`, t, id, now); err != nil {
 				return err
 			}
 		}
@@ -736,12 +736,13 @@ func (s *Service) ApplyBanObject(ctx context.Context, tx pgx.Tx, obj BannedObjec
 			}
 		}
 	}
-	// The tombstones of that account become exactly the object's tags.
+	// The tombstones of that account become exactly the object's tags. A tag
+	// another ban holds too keeps that ban's row: each ban owns its own.
 	if _, err := tx.Exec(ctx, `DELETE FROM tombstones WHERE account_id = $1`, obj.AccountID); err != nil {
 		return err
 	}
 	for _, t := range obj.Tags {
-		if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag) DO UPDATE SET account_id = $2`,
+		if _, err := tx.Exec(ctx, `INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3) ON CONFLICT (tag, account_id) DO NOTHING`,
 			[]byte(t), obj.AccountID, now); err != nil {
 			return err
 		}

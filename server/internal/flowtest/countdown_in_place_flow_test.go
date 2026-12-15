@@ -1,4 +1,4 @@
-package flowtest
+package flowtest_test
 
 import (
 	"testing"

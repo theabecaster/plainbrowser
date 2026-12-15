@@ -21,6 +21,15 @@ public protocol CountdownPendingReminderRemoving: Sendable {
 /// sender replaces their own, owner 2026-12-15; plan §14 L1). `+5` extensions match nothing and
 /// return early without reading any verification files.
 public enum CountdownNSERemoval {
+    /// Whether a countdown push may remove a pending reminder: a cancel, or a newer countdown
+    /// (which replaces its sender's own); never a `+5`. The extension's caller asks this first.
+    public static func mayRemoveReminders(_ countdown: CountdownPush) -> Bool {
+        switch countdown {
+        case .countdown: true
+        case .change(_, _, _, let isCancel): isCancel
+        }
+    }
+
     /// Checks `plan` against the signed-in account's verification records. A cancel (`.change`
     /// with `isCancel == true`) matches the record of its key; a newer countdown (`.countdown`)
     /// matches every record of its sender in its chat with a lower `seq` (the replaced ones). On a

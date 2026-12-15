@@ -136,7 +136,7 @@ public enum NotificationPresenter {
         // "The extension's removals"; owner, 2026-12-15); a `+5` extension never removes one:
         // mark first, remove outside the shared effect lock, then remove again under it (or
         // without it at the deadline).
-        if case .show(let plan) = decision, let countdown = plan.countdown, Self.mayRemoveReminders(countdown) {
+        if case .show(let plan) = decision, let countdown = plan.countdown, CountdownNSERemoval.mayRemoveReminders(countdown) {
             let removal = environment.countdownRemoval ?? .live()
             // Keep fetch + picture + effect-lock wait within the extension's ~30 s budget
             // (`serviceExtensionTimeWillExpire`).
@@ -156,15 +156,6 @@ public enum NotificationPresenter {
             }
         }
         return shown
-    }
-
-    /// Whether a countdown push may remove a pending reminder: a cancel, or a newer countdown
-    /// (which replaces its sender's own); never a `+5`.
-    static func mayRemoveReminders(_ countdown: CountdownPush) -> Bool {
-        switch countdown {
-        case .countdown: true
-        case .change(_, _, _, let isCancel): isCancel
-        }
     }
 
     static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {

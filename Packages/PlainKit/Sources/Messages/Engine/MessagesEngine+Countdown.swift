@@ -227,16 +227,16 @@ extension MessagesEngine {
             let over = CountdownTimeline.overCap(list.map { ($0.seq, $0.at) })
             for c in list where over.contains(c.seq) { capped.insert(c.message) }
         }
-        // Apply the same per-chat hourly cap to provisional (unacked) countdowns in sent order
-        // across both acked and unacked sends so an over-cap countdown never starts a card or
-        // provisional bubble only to vanish on ack.
+        // Apply the same per-chat hourly cap to provisional (unacked) countdowns in outbox send
+        // order (`m.id ASC`) across both acked and unacked sends so an over-cap countdown never
+        // starts a card or provisional bubble only to vanish on ack.
         var unackedBySender = [String: [(message: Int64, sentAt: UInt64)]]()
         for r in try Row.fetchAll(
             db,
             sql: """
                 SELECT d.sender_account, d.message_id, m.sent_at FROM countdown d JOIN message m ON m.id = d.message_id
                 WHERE d.conversation_id = ? AND d.void = 0 AND (m.seq IS NULL OR m.server_at IS NULL) AND m.state != ?
-                ORDER BY m.sent_at ASC, d.message_id ASC
+                ORDER BY m.id ASC
                 """,
             arguments: [conversationRow, StoredMessageState.failed.rawValue]
         ) {
@@ -254,11 +254,13 @@ extension MessagesEngine {
                     return overflow ? UInt64.max : sum
                 }
             }
+            // The server caps by acceptance time, and an unacked row cannot be accepted before now.
+            let nowFloor = serverNowMs ?? wallNowMs ?? 0
             for (sender, unackedList) in unackedBySender {
                 let acked = bySender[sender] ?? []
                 var combined = acked.map { (seq: $0.seq, at: $0.at) }
                 var nextSeq = (acked.map(\.seq).max() ?? 0) &+ 1
-                var floorAt = acked.map(\.at).max() ?? 0
+                var floorAt = max(acked.map(\.at).max() ?? 0, nowFloor)
                 var syntheticToMessage: [(seq: UInt64, message: Int64)] = []
                 syntheticToMessage.reserveCapacity(unackedList.count)
                 for item in unackedList {

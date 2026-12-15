@@ -99,6 +99,15 @@ private final class LaggingActivityHandle: CountdownActivityHandleLike, @uncheck
         }
     }
 
+    /// Simulates a server push advancing `w` ahead of local writes while the handle's visible
+    /// `state`/`staleDate` continue to lag until `releaseUpdates()` is called.
+    func simulateLaggingNewerPush(state: CountdownActivityAttributes.ContentState, staleDate: Date?) {
+        lock.withLock {
+            box.pendingState = state
+            box.pendingStaleDate = staleDate
+        }
+    }
+
     /// Publishes any pending lagging update to `state`/`staleDate`.
     func releaseUpdates() {
         lock.withLock {
@@ -737,5 +746,181 @@ struct CountdownActivityKitCoreTests {
         #expect(rejectedSnap.appliedStamp == 505)
         #expect(rejectedSnap.content.endServerMs == pushedEndMs)
         #expect(rejectedSnap.drawn?.label == "Before")
+    }
+
+    // (f) When a handle lags at 500 while a newer push at 505 already won on the system, a local
+    // update at 503 is rejected by the system yet looks applied while lagging. Once the handle
+    // catches up to 505, `liveActivities()` and `snapshot(...)` drop `lastAppliedByID` (and stale
+    // draw metadata) and report stamp 505 so the runner redraws.
+    @Test func laggingRejectedUpdateDropsCachedAppliedWhenHandleCatchesUpToNewerPush() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let recordStore = FakeRecordStore()
+        let key = "pushed-lag-k1"
+
+        let record = CountdownRecordContent(
+            rev: 1,
+            accountTag: Self.account,
+            key: key,
+            conversationID: "c1",
+            messageID: "m1",
+            words: .full,
+            label: "Coffee",
+            senderName: "Ana",
+            startServerMs: Self.nowMs - 5_000,
+            selection: nil,
+            buttons: true,
+            serverMinusWallMs: 0,
+            goingNames: [],
+            isMine: false
+        )
+        try await recordStore.write(revCounter: 1, records: [key: record])
+
+        let system = LaggingActivitySystem(lagListing: false, lagUpdates: true)
+        let initialEndMs = Self.nowMs + 600_000
+        let pushedEndMs = Self.nowMs + 900_000
+        let initialState = CountdownActivityAttributes.ContentState(
+            e: CountdownActivityMapping.unixSeconds(fromMilliseconds: initialEndMs),
+            z: 0,
+            w: 500
+        )
+        let initialStale = CountdownActivityMapping.staleDate(forWallMs: initialEndMs)
+        let handle = system.seedListedHandle(
+            id: "pushed-lag-card-1",
+            attributes: CountdownActivityAttributes(
+                c: key,
+                a: Self.account,
+                o: CountdownActivityAttributes.originPushed
+            ),
+            state: initialState,
+            staleDate: initialStale,
+            lagUpdates: true
+        )
+        let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: recordStore)
+
+        // A newer push at 505 won on the system, while the handle's read-back still lags at 500.
+        let pushedState = CountdownActivityAttributes.ContentState(
+            e: CountdownActivityMapping.unixSeconds(fromMilliseconds: pushedEndMs),
+            z: 0,
+            w: 505
+        )
+        let pushedStale = CountdownActivityMapping.staleDate(forWallMs: pushedEndMs)
+        handle.simulateLaggingNewerPush(state: pushedState, staleDate: pushedStale)
+
+        // Local update at 503 is rejected by the system (505 > 503), yet looks applied while
+        // `handle.state` lags at 500 and is cached in `lastAppliedByID`.
+        let appliedSnapOpt = try await core.update(
+            cardID: handle.id,
+            content: CountdownCardContent(endServerMs: initialEndMs, zero: false, stamp: 503),
+            staleWallMs: initialEndMs,
+            timestampSeconds: 503
+        )
+        let appliedSnap = try #require(appliedSnapOpt)
+        #expect(appliedSnap.content.stamp == 503)
+        #expect(appliedSnap.drawn?.label == "Coffee")
+
+        let laggingLive = await core.liveActivities()
+        try #require(laggingLive.count == 1)
+        let laggingCard = try #require(laggingLive.first)
+        #expect(laggingCard.content.stamp == 503)
+
+        // A lagging snapshot at 500 does not regress from the cached 503 state.
+        let laggingEventSnap = await core.snapshot(
+            forID: handle.id,
+            attributes: handle.attributes,
+            state: initialState,
+            staleDate: initialStale
+        )
+        #expect(laggingEventSnap.content.stamp == 503)
+
+        // Once the handle catches up and releases to 505, `liveActivities()` must drop
+        // `lastAppliedByID` (and the rejected update's draw metadata) and report stamp 505.
+        handle.releaseUpdates()
+        let caughtUpLive = await core.liveActivities()
+        try #require(caughtUpLive.count == 1)
+        let caughtUpCard = try #require(caughtUpLive.first)
+        #expect(caughtUpCard.content.stamp == 505)
+        #expect(caughtUpCard.appliedStamp == 505)
+        #expect(caughtUpCard.content.endServerMs == pushedEndMs)
+        #expect(caughtUpCard.drawn == nil)
+
+        // Likewise, a content-update event snapshot carrying a stamp higher than a cached applied
+        // update must drop `lastAppliedByID` and report the newer stamp so the runner redraws.
+        let nextEndMs = Self.nowMs + 1_200_000
+        let nextPushedState = CountdownActivityAttributes.ContentState(
+            e: CountdownActivityMapping.unixSeconds(fromMilliseconds: nextEndMs),
+            z: 0,
+            w: 510
+        )
+        let nextPushedStale = CountdownActivityMapping.staleDate(forWallMs: nextEndMs)
+        handle.simulateLaggingNewerPush(state: nextPushedState, staleDate: nextPushedStale)
+
+        let secondAppliedOpt = try await core.update(
+            cardID: handle.id,
+            content: CountdownCardContent(endServerMs: pushedEndMs, zero: false, stamp: 508),
+            staleWallMs: pushedEndMs,
+            timestampSeconds: 508
+        )
+        let secondApplied = try #require(secondAppliedOpt)
+        #expect(secondApplied.content.stamp == 508)
+
+        let eventSnap = await core.snapshot(
+            forID: handle.id,
+            attributes: handle.attributes,
+            state: nextPushedState,
+            staleDate: nextPushedStale
+        )
+        #expect(eventSnap.content.stamp == 510)
+        #expect(eventSnap.appliedStamp == 510)
+        #expect(eventSnap.content.endServerMs == nextEndMs)
+        #expect(eventSnap.drawn == nil)
+    }
+
+    // (g) A pushed activity arriving through `activityUpdates` before `Activity.activities` lists
+    // it is adopted into `handlesByID`, so `liveActivities()` reports it live and `end(cardID:)`
+    // ends it rather than missing and leaving an orphan or wrong-account card behind.
+    @Test func adoptedUnlistedHandleIsReportedLiveAndEnded() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let recordStore = FakeRecordStore()
+        let system = LaggingActivitySystem(lagListing: true, listedCallsBeforeVisible: nil, lagUpdates: false)
+        let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: recordStore)
+
+        let endMs = Self.nowMs + 600_000
+        let unlistedHandle = LaggingActivityHandle(
+            id: "pushed-unlisted-card-1",
+            attributes: CountdownActivityAttributes(
+                c: "orphan-pushed-unlisted-k1",
+                a: "acctOther",
+                o: CountdownActivityAttributes.originPushed
+            ),
+            state: CountdownActivityAttributes.ContentState(
+                e: CountdownActivityMapping.unixSeconds(fromMilliseconds: endMs),
+                z: 0,
+                w: 700
+            ),
+            staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs),
+            lagUpdates: false
+        )
+
+        // System listing does not contain the pushed handle yet.
+        let beforeAdopt = await core.liveActivities()
+        #expect(beforeAdopt.isEmpty)
+
+        await core.adopt(unlistedHandle)
+
+        let afterAdopt = await core.liveActivities()
+        try #require(afterAdopt.count == 1)
+        let adoptedCard = try #require(afterAdopt.first)
+        #expect(adoptedCard.id == unlistedHandle.id)
+        #expect(adoptedCard.key == "orphan-pushed-unlisted-k1")
+        #expect(adoptedCard.accountTag == "acctOther")
+        #expect(adoptedCard.isPushed == true)
+        #expect(adoptedCard.content.stamp == 700)
+
+        try await core.end(cardID: unlistedHandle.id, timestampSeconds: 700 + CountdownChoices.endStampOffsetSeconds)
+
+        let afterEnd = await core.liveActivities()
+        #expect(afterEnd.isEmpty)
+        #expect(unlistedHandle.isLive == false)
+        #expect(unlistedHandle.endCallCount == 1)
     }
 }

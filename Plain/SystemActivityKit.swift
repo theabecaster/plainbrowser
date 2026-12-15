@@ -54,7 +54,11 @@ actor SystemActivityKit: ActivityKitLike {
             let registry = WatcherRegistry()
             let rootTask = Task.detached(priority: .utility) { [weak self] in
                 for activity in Activity<CountdownActivityAttributes>.activities where Self.isLive(activity) {
-                    Self.attachWatchers(to: activity, owner: self, registry: registry, continuation: continuation)
+                    let handle = ActivityKitHandle(activity)
+                    if let owner = self {
+                        await owner.adopt(handle)
+                    }
+                    Self.attachWatchers(to: handle, owner: self, registry: registry, continuation: continuation)
                 }
                 registry.storeRoot(Task.detached(priority: .utility) {
                     for await enabled in ActivityAuthorizationInfo().activityEnablementUpdates {
@@ -62,9 +66,13 @@ actor SystemActivityKit: ActivityKitLike {
                     }
                 })
                 for await activity in Activity<CountdownActivityAttributes>.activityUpdates {
-                    Self.attachWatchers(to: activity, owner: self, registry: registry, continuation: continuation)
-                    let cardID = activity.id, attributes = activity.attributes
-                    let state = activity.content.state, staleDate = activity.content.staleDate
+                    let handle = ActivityKitHandle(activity)
+                    let cardID = handle.id, attributes = handle.attributes
+                    let state = handle.state, staleDate = handle.staleDate
+                    if let owner = self {
+                        await owner.adopt(handle)
+                    }
+                    Self.attachWatchers(to: handle, owner: self, registry: registry, continuation: continuation)
                     let snap = await Self.resolveSnapshot(owner: self, cardID: cardID, attributes: attributes, state: state, staleDate: staleDate)
                     continuation.yield(.started(snap))
                 }
@@ -76,6 +84,10 @@ actor SystemActivityKit: ActivityKitLike {
 
     // MARK: Private Helpers
 
+    private func adopt(_ handle: any CountdownActivityHandleLike) async {
+        await core.adopt(handle)
+    }
+
     private func snapshot(
         forID cardID: String,
         attributes: CountdownActivityAttributes,
@@ -86,16 +98,16 @@ actor SystemActivityKit: ActivityKitLike {
     }
 
     nonisolated private static func attachWatchers(
-        to activity: Activity<CountdownActivityAttributes>,
+        to handle: ActivityKitHandle,
         owner: SystemActivityKit?,
         registry: WatcherRegistry,
         continuation: AsyncStream<CountdownActivityEvent>.Continuation
     ) {
-        let cardID = activity.id, attributes = activity.attributes
+        let cardID = handle.id, attributes = handle.attributes
         let key = attributes.c
         guard registry.claim(cardID) else { return }
 
-        nonisolated(unsafe) let stateTarget = activity
+        nonisolated(unsafe) let stateTarget = handle.activity
         let stateTask = Task.detached(priority: .utility) {
             for await state in stateTarget.activityStateUpdates {
                 let done = state == .dismissed || state == .ended
@@ -105,7 +117,7 @@ actor SystemActivityKit: ActivityKitLike {
             registry.release(cardID)
         }
 
-        nonisolated(unsafe) let contentTarget = activity
+        nonisolated(unsafe) let contentTarget = handle.activity
         let contentTask = Task.detached(priority: .utility) { [weak owner] in
             for await content in contentTarget.contentUpdates {
                 let state = content.state, staleDate = content.staleDate
@@ -140,7 +152,7 @@ actor SystemActivityKit: ActivityKitLike {
 }
 
 nonisolated private final class ActivityKitHandle: CountdownActivityHandleLike, @unchecked Sendable {
-    nonisolated(unsafe) private let activity: Activity<CountdownActivityAttributes>
+    nonisolated(unsafe) let activity: Activity<CountdownActivityAttributes>
 
     init(_ activity: Activity<CountdownActivityAttributes>) {
         self.activity = activity

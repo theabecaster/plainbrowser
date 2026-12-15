@@ -10,12 +10,17 @@ import Testing
 /// (build/l2-design-plan.md §5.2, §5.6).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownEffectsIntegrationTests {
     private func makePerson(
-        _ name: String, server: FakeServer, directory: URL? = nil
+        _ name: String,
+        server: FakeServer,
+        directory: URL? = nil,
+        now: (@Sendable () -> UInt64)? = nil,
+        serverTime: ServerTime = ServerTime()
     ) async throws -> (device: TestDevice, secrets: InMemorySecretStore) {
         let secrets = InMemorySecretStore()
         let device = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets,
-            directory: directory, sleep: CountdownEngineTests.fastSleep
+            directory: directory, sleep: CountdownEngineTests.fastSleep,
+            now: now, serverTime: serverTime
         )
         try await device.signUp(name: name, handle: name)
         await device.engine.setActive(true)
@@ -54,6 +59,55 @@ import Testing
     private func countdown(_ d: TestDevice, _ id: String, in conversation: String) async -> MessageCountdown? {
         let items = await d.engine.messages(conversationID: conversation, limit: 200).items
         return items.first { $0.id == id }?.countdown
+    }
+
+    private struct StoredMessageAck: Sendable {
+        let seq: Int64?
+        let serverAt: Int64?
+        let state: Int64?
+
+        var isAcked: Bool {
+            (seq ?? 0) > 0 && serverAt != nil && state == StoredMessageState.sent.rawValue
+        }
+
+        var isFailed: Bool {
+            state == 2
+        }
+    }
+
+    private func storedMessageAck(_ d: TestDevice, clientID: ID16) async -> StoredMessageAck {
+        guard let store = await d.engine.store else {
+            return StoredMessageAck(seq: nil, serverAt: nil, state: nil)
+        }
+        return (try? await store.base.read { db in
+            guard let row = try Row.fetchOne(
+                db,
+                sql: "SELECT seq, server_at, state FROM message WHERE client_id = ?",
+                arguments: [clientID.bytes]
+            ) else {
+                return StoredMessageAck(seq: nil, serverAt: nil, state: nil)
+            }
+            return StoredMessageAck(
+                seq: row["seq"] as Int64?,
+                serverAt: row["server_at"] as Int64?,
+                state: row["state"] as Int64?
+            )
+        }) ?? StoredMessageAck(seq: nil, serverAt: nil, state: nil)
+    }
+
+    private final class LastWaitState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var summary = "condition never ran"
+
+        func record(_ value: String) {
+            lock.lock(); defer { lock.unlock() }
+            summary = value
+        }
+
+        func read() -> String {
+            lock.lock(); defer { lock.unlock() }
+            return summary
+        }
     }
 
     /// Real engine + `EngineCountdownFacts` + `CountdownEffectsRunner` + port fakes (L2 r1 F4, Ruling A):
@@ -8897,6 +8951,395 @@ import Testing
         let postAckSurvivor = try #require(liveAfterAck.first)
         #expect(postAckSurvivor.id == fourthCardID)
         #expect(postAckSurvivor.key == fourthKey)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// Provisional cap (finding 1a): unacked countdowns follow outbox send order (`m.id ASC`), not
+    /// `m.sent_at`, so a backward wall-clock step between the 4th and 5th queued countdowns (with
+    /// three already acked) caps the 5th and keeps the 4th — both before and after ack.
+    @Test func clockMovedBackwardBetweenFourthAndFifthCapsFifthNotFourth() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(
+            path: "plain-cd-backward-cap-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let anaServerTime = ServerTime(
+            continuousNs: {
+                let s = clock.sampledServerNowMs() ?? baseNowMs
+                return s >= baseNowMs ? (s - baseNowMs) * 1_000_000 : 0
+            },
+            bootSession: { clock.bootSession }
+        )
+
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "ana-journal", directoryHint: .isDirectory)
+        let anaPair = try await makePerson(
+            "ana", server: server, directory: anaDir,
+            now: { clock.wallNowMs() }, serverTime: anaServerTime
+        )
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device
+        let ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let conversationID = try await ana.engine.openConversation(withAccount: benAccountStr)
+
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: anaDir)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ana.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ana.engine,
+            effectsStore: effectsStore,
+            intakeJournal: journal,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ana.engine.attachCountdownEffects(runner)
+        await runner.startObservingActivityEvents()
+
+        let anaAccountStr = await ana.accountID
+        let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
+        let convID16 = try #require(ID16(uuidString: conversationID))
+
+        // Send 3 countdowns in the same chat within an hour and wait for each to ack.
+        for idx in 1...3 {
+            let cdID = await sendCountdown(ana, "Acked \(idx)", seconds: 600, in: conversationID)
+            let clientID16 = try #require(ID16(uuidString: cdID))
+            let key = CountdownBody.key(conversation: convID16, sender: anaAccountID, clientID: clientID16)
+            try await eventually("acked countdown \(idx) drains") {
+                let snap = await facts.snapshot()
+                guard let fold = snap.foldsByKey[key] else { return false }
+                let queued = await server.queuedEnvelopes("ana")
+                return !fold.provisional && fold.seq > 0 && queued == 0
+            }
+        }
+        let settledAfterThree = await runner.waitUntilSettled(within: 10)
+        #expect(settledAfterThree == true)
+
+        // Hold bundle posts so the 4th and 5th countdowns stay queued (unacked) in the outbox.
+        await server.hold("POST /v1/bundles", of: "ana")
+        let fourthID: String
+        let fourthClient: ID16
+        let fourthKey: String
+        let fifthID: String
+        let fifthClient: ID16
+        let fifthKey: String
+        do {
+            fourthID = await sendCountdown(ana, "Fourth queued", seconds: 600, in: conversationID)
+            fourthClient = try #require(ID16(uuidString: fourthID))
+            fourthKey = CountdownBody.key(conversation: convID16, sender: anaAccountID, clientID: fourthClient)
+            try await eventually("4th message row is stored locally") {
+                let items = await ana.engine.messages(conversationID: conversationID, limit: 200).items
+                return items.contains { $0.id == fourthID }
+            }
+
+            // Step wall clock backward so the 5th message gets an earlier `sent_at` than the 4th,
+            // while its `m.id` (outbox send order) is strictly greater than the 4th's.
+            clock.jumpWall(byMs: -300_000)
+
+            fifthID = await sendCountdown(ana, "Fifth queued after backward clock", seconds: 600, in: conversationID)
+            fifthClient = try #require(ID16(uuidString: fifthID))
+            fifthKey = CountdownBody.key(conversation: convID16, sender: anaAccountID, clientID: fifthClient)
+            try await eventually("5th message row is stored locally") {
+                let items = await ana.engine.messages(conversationID: conversationID, limit: 200).items
+                return items.contains { $0.id == fifthID }
+            }
+
+            let deliveryBeforeCheck = await ana.engine.countdownDeliveryTask
+            await deliveryBeforeCheck?.value
+            await runner.runPassAndWait()
+            let settledProvisional = await runner.waitUntilSettled(within: 10)
+            #expect(settledProvisional == true)
+
+            let provisionalFacts = await facts.snapshot()
+            let provisionalFourthFold = provisionalFacts.foldsByKey[fourthKey]
+            let provisionalFifthFold = provisionalFacts.foldsByKey[fifthKey]
+            let provisionalFourthItem = await countdown(ana, fourthID, in: conversationID)
+            let provisionalFifthItem = await countdown(ana, fifthID, in: conversationID)
+            let liveWhileProvisional = activityKit.liveSnapshot()
+            let liveKeysWhileProvisional = Set(liveWhileProvisional.map(\.key))
+            let fourthHasLiveCard = liveKeysWhileProvisional.contains(fourthKey)
+            let fifthHasLiveCard = liveKeysWhileProvisional.contains(fifthKey)
+            let provisionalFifthStarts = activityKit.startedKeys.filter { $0 == fifthKey }
+
+            #expect(provisionalFourthFold != nil)
+            #expect(provisionalFourthItem != nil)
+            #expect(provisionalFifthFold == nil)
+            #expect(provisionalFifthItem == nil)
+            #expect(fourthHasLiveCard == true)
+            #expect(fifthHasLiveCard == false)
+            #expect(provisionalFifthStarts.isEmpty)
+        } catch {
+            await server.release("POST /v1/bundles")
+            await runner.stop()
+            await ana.engine.setActive(false)
+            await ben.engine.setActive(false)
+            throw error
+        }
+
+        // Release the hold: wait until the 4th is acked on Ana, the 5th row is either acked or
+        // failed (state 2, e.g. after the backward clock step), and Ana's queue drains.
+        await server.release("POST /v1/bundles")
+        let waitState = LastWaitState()
+        do {
+            try await eventually("4th acks, 5th resolves, and Ana queue drains") {
+                let fourthRow = await storedMessageAck(ana, clientID: fourthClient)
+                let fifthRow = await storedMessageAck(ana, clientID: fifthClient)
+                let snap = await facts.snapshot()
+                let queued = await server.queuedEnvelopes("ana")
+
+                let fourthRowAcked = fourthRow.isAcked
+                let fifthRowResolved = fifthRow.isAcked || fifthRow.isFailed
+                let fourthFoldAcked = snap.foldsByKey[fourthKey].map { !$0.provisional && $0.seq > 0 } ?? false
+                let anaQueueDrained = queued == 0
+
+                if !(fourthRowAcked && fifthRowResolved && fourthFoldAcked && anaQueueDrained) {
+                    var failed: [String] = []
+                    if !fourthRowAcked { failed.append("fourthRowAcked=false(seq=\(String(describing: fourthRow.seq)),serverAt=\(String(describing: fourthRow.serverAt)),state=\(String(describing: fourthRow.state)))") }
+                    if !fifthRowResolved { failed.append("fifthRowResolved=false(seq=\(String(describing: fifthRow.seq)),serverAt=\(String(describing: fifthRow.serverAt)),state=\(String(describing: fifthRow.state)))") }
+                    if !fourthFoldAcked { failed.append("fourthFoldAcked=false") }
+                    if !anaQueueDrained { failed.append("anaQueueDrained=false(queued=\(queued))") }
+                    waitState.record(failed.joined(separator: ", "))
+                }
+                return fourthRowAcked && fifthRowResolved && fourthFoldAcked && anaQueueDrained
+            }
+        } catch {
+            Issue.record("Timed out waiting for 4th ack, 5th resolve, and Ana queue drain; false conditions: \(waitState.read())")
+            throw error
+        }
+        let deliveryAfterRelease = await ana.engine.countdownDeliveryTask
+        await deliveryAfterRelease?.value
+        await runner.runPassAndWait()
+        let settledAfterRelease = await runner.waitUntilSettled(within: 10)
+        #expect(settledAfterRelease == true)
+
+        let postReleaseFacts = await facts.snapshot()
+        let postReleaseFourthFold = postReleaseFacts.foldsByKey[fourthKey]
+        let postReleaseFifthFold = postReleaseFacts.foldsByKey[fifthKey]
+        let postReleaseFourthItem = await countdown(ana, fourthID, in: conversationID)
+        let postReleaseFifthItem = await countdown(ana, fifthID, in: conversationID)
+        let postReleaseFifthRow = await storedMessageAck(ana, clientID: fifthClient)
+        let postReleaseFifthAcked = postReleaseFifthRow.isAcked
+        let postReleaseFifthFailed = postReleaseFifthRow.isFailed
+        let postReleaseFourthPhase = postReleaseFourthItem?.phase
+        let liveAfterRelease = activityKit.liveSnapshot()
+        let liveKeysAfterRelease = Set(liveAfterRelease.map(\.key))
+        let fifthLiveAfterRelease = liveKeysAfterRelease.contains(fifthKey)
+        let postReleaseFifthStarts = activityKit.startedKeys.filter { $0 == fifthKey }
+
+        let resolvedFourthFold = try #require(postReleaseFourthFold)
+        let fourthStillProvisional = resolvedFourthFold.provisional
+        #expect(fourthStillProvisional == false)
+        #expect(postReleaseFourthPhase == .running)
+        #expect(postReleaseFifthFold == nil)
+        #expect(postReleaseFifthAcked || postReleaseFifthFailed)
+        if postReleaseFifthAcked {
+            #expect(postReleaseFifthItem == nil)
+        }
+        try #require(liveAfterRelease.count == 1)
+        let survivingCard = try #require(liveAfterRelease.first)
+        let survivingCardKey = survivingCard.key
+        #expect(survivingCardKey == fourthKey)
+        #expect(fifthLiveAfterRelease == false)
+        #expect(postReleaseFifthStarts.isEmpty)
+
+        await runner.stop()
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// Provisional cap (finding 1b): four unacked countdowns queued offline more than an hour ago
+    /// will still be accepted at or after now when the outbox drains, so a 5th countdown queued
+    /// now is provisionally capped and starts no Live Activity card.
+    @Test func fourOfflineCountdownsOverAnHourAgoStillCapFifth() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(
+            path: "plain-cd-offline-cap-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let anaServerTime = ServerTime(
+            continuousNs: {
+                let s = clock.sampledServerNowMs() ?? baseNowMs
+                return s >= baseNowMs ? (s - baseNowMs) * 1_000_000 : 0
+            },
+            bootSession: { clock.bootSession }
+        )
+
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let anaDir = tempDir.appending(path: "ana", directoryHint: .isDirectory)
+        let benDir = tempDir.appending(path: "ben", directoryHint: .isDirectory)
+        let journalDir = tempDir.appending(path: "ana-journal", directoryHint: .isDirectory)
+        let anaPair = try await makePerson(
+            "ana", server: server, directory: anaDir,
+            now: { clock.wallNowMs() }, serverTime: anaServerTime
+        )
+        let benPair = try await makePerson("ben", server: server, directory: benDir)
+        let ana = anaPair.device
+        let ben = benPair.device
+
+        let benAccountStr = await ben.accountID
+        let conversationID = try await ana.engine.openConversation(withAccount: benAccountStr)
+
+        let notifications = FakeNotificationCenter(clock: clock)
+        let recordStore = FakeRecordStore()
+        let activityKit = FakeActivityKit(clock: clock, recordStore: recordStore)
+        let effectsStore = CountdownAccountEffectsStore(storeDirectory: anaDir)
+        let journal = CountdownIntakeJournal(directory: journalDir)
+        await ana.engine.attachCountdownIntakeJournal(journal)
+        let facts = EngineCountdownFacts(
+            engine: ana.engine,
+            effectsStore: effectsStore,
+            intakeJournal: journal,
+            clock: clock,
+            isForeground: { true }
+        )
+        let runner = CountdownEffectsRunner(
+            notifications: notifications,
+            activityKit: activityKit,
+            recordStore: recordStore,
+            clock: clock,
+            lock: CountdownEffectLock(),
+            facts: facts,
+            scheduleBoundaryTimer: false
+        )
+        await ana.engine.attachCountdownEffects(runner)
+        await runner.startObservingActivityEvents()
+
+        let anaAccountStr = await ana.accountID
+        let anaAccountID = try #require(ID16(uuidString: anaAccountStr))
+        let convID16 = try #require(ID16(uuidString: conversationID))
+
+        // Go offline before queueing the first four countdowns so all four remain unacked.
+        await server.hold("POST /v1/bundles", of: "ana")
+        var fourthID = ""
+        let fourthClient: ID16
+        let fifthID: String
+        let fifthClient: ID16
+        let fifthKey: String
+        do {
+            for idx in 1...4 {
+                let offlineID = await sendCountdown(ana, "Offline \(idx)", seconds: 600, in: conversationID)
+                if idx == 4 { fourthID = offlineID }
+                try await eventually("offline countdown \(idx) stored locally") {
+                    let items = await ana.engine.messages(conversationID: conversationID, limit: 200).items
+                    return items.contains { $0.id == offlineID }
+                }
+            }
+            fourthClient = try #require(ID16(uuidString: fourthID))
+            let deliveryAfterOfflineFour = await ana.engine.countdownDeliveryTask
+            await deliveryAfterOfflineFour?.value
+
+            // More than an hour passes while all four remain unacked in the outbox.
+            clock.advanceServer(byMs: 2 * MessagesRules.hourMs)
+            await runner.runPassAndWait()
+            let settledAfterTwoHours = await runner.waitUntilSettled(within: 10)
+            #expect(settledAfterTwoHours == true)
+            let liveBeforeFifth = activityKit.liveSnapshot()
+            #expect(liveBeforeFifth.isEmpty)
+
+            // Queue a 5th countdown now (still offline): must be provisionally capped and start no card.
+            fifthID = await sendCountdown(ana, "Fifth queued now", seconds: 600, in: conversationID)
+            fifthClient = try #require(ID16(uuidString: fifthID))
+            fifthKey = CountdownBody.key(conversation: convID16, sender: anaAccountID, clientID: fifthClient)
+            try await eventually("5th message row is stored locally") {
+                let items = await ana.engine.messages(conversationID: conversationID, limit: 200).items
+                return items.contains { $0.id == fifthID }
+            }
+
+            let deliveryAfterFifth = await ana.engine.countdownDeliveryTask
+            await deliveryAfterFifth?.value
+            await runner.runPassAndWait()
+            let settledProvisional = await runner.waitUntilSettled(within: 10)
+            #expect(settledProvisional == true)
+
+            let provisionalFacts = await facts.snapshot()
+            let provisionalFifthFold = provisionalFacts.foldsByKey[fifthKey]
+            let provisionalFifthItem = await countdown(ana, fifthID, in: conversationID)
+            let liveAfterFifth = activityKit.liveSnapshot()
+            let liveKeysAfterFifth = Set(liveAfterFifth.map(\.key))
+            let fifthLiveAfterFifth = liveKeysAfterFifth.contains(fifthKey)
+            let provisionalFifthStarts = activityKit.startedKeys.filter { $0 == fifthKey }
+
+            #expect(provisionalFifthFold == nil)
+            #expect(provisionalFifthItem == nil)
+            #expect(liveAfterFifth.isEmpty)
+            #expect(fifthLiveAfterFifth == false)
+            #expect(provisionalFifthStarts.isEmpty)
+        } catch {
+            await server.release("POST /v1/bundles")
+            await runner.stop()
+            await ana.engine.setActive(false)
+            await ben.engine.setActive(false)
+            throw error
+        }
+
+        // Release the hold so the held bundle request drains cleanly before teardown.
+        await server.release("POST /v1/bundles")
+        let waitState = LastWaitState()
+        do {
+            try await eventually("4th and 5th ack and drain on Ana after reconnect") {
+                let fourthRow = await storedMessageAck(ana, clientID: fourthClient)
+                let fifthRow = await storedMessageAck(ana, clientID: fifthClient)
+                let queued = await server.queuedEnvelopes("ana")
+
+                let fourthRowAcked = fourthRow.isAcked
+                let fifthRowAcked = fifthRow.isAcked
+                let anaQueueDrained = queued == 0
+
+                if !(fourthRowAcked && fifthRowAcked && anaQueueDrained) {
+                    var failed: [String] = []
+                    if !fourthRowAcked { failed.append("fourthRowAcked=false(seq=\(String(describing: fourthRow.seq)),serverAt=\(String(describing: fourthRow.serverAt)),state=\(String(describing: fourthRow.state)))") }
+                    if !fifthRowAcked { failed.append("fifthRowAcked=false(seq=\(String(describing: fifthRow.seq)),serverAt=\(String(describing: fifthRow.serverAt)),state=\(String(describing: fifthRow.state)))") }
+                    if !anaQueueDrained { failed.append("anaQueueDrained=false(queued=\(queued))") }
+                    waitState.record(failed.joined(separator: ", "))
+                }
+                return fourthRowAcked && fifthRowAcked && anaQueueDrained
+            }
+        } catch {
+            Issue.record("Timed out waiting for 4th and 5th ack and drain on Ana after reconnect; false conditions: \(waitState.read())")
+            throw error
+        }
+        await runner.runPassAndWait()
+        let settledAfterAck = await runner.waitUntilSettled(within: 10)
+        #expect(settledAfterAck == true)
+
+        let postAckFacts = await facts.snapshot()
+        let postAckFifthFold = postAckFacts.foldsByKey[fifthKey]
+        let postAckFifthItem = await countdown(ana, fifthID, in: conversationID)
+        let liveAfterAck = activityKit.liveSnapshot()
+        let liveKeysAfterAck = Set(liveAfterAck.map(\.key))
+        let fifthLiveAfterAck = liveKeysAfterAck.contains(fifthKey)
+        let postAckFifthStarts = activityKit.startedKeys.filter { $0 == fifthKey }
+
+        #expect(postAckFifthFold == nil)
+        #expect(postAckFifthItem == nil)
+        #expect(fifthLiveAfterAck == false)
+        #expect(postAckFifthStarts.isEmpty)
 
         await runner.stop()
         await ana.engine.setActive(false)

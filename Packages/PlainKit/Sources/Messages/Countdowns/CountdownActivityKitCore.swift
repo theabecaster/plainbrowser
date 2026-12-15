@@ -258,18 +258,31 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         AsyncStream { $0.finish() }
     }
 
+    /// Tracks an externally observed live handle (for example from `Activity.activityUpdates`)
+    /// before it appears in `system.listed()`, so `liveActivities()`, `update(...)`, and `end(...)`
+    /// see it immediately.
+    public func adopt(_ handle: any CountdownActivityHandleLike) {
+        guard handle.isLive else { return }
+        if handlesByID[handle.id] == nil {
+            handlesByID[handle.id] = handle
+        }
+    }
+
     /// Builds a snapshot for an ActivityKit event stream using the core's tracked draw metadata.
+    /// Drops any cached `lastAppliedByID` (and stale draw metadata) when the incoming state carries
+    /// a stamp higher than the cached applied update, so the runner sees the newer push and redraws.
     public func snapshot(
         forID cardID: String,
         attributes: CountdownActivityAttributes,
         state: CountdownActivityAttributes.ContentState,
         staleDate: Date?
     ) -> CountdownCardSnapshot {
-        Self.buildSnapshot(
+        let resolved = resolveEffectiveContent(cardID: cardID, state: state, staleDate: staleDate)
+        return Self.buildSnapshot(
             cardID: cardID,
             attributes: attributes,
-            state: state,
-            staleDate: staleDate,
+            state: resolved.state,
+            staleDate: resolved.staleDate,
             meta: metaByID[cardID]
         )
     }
@@ -294,19 +307,25 @@ public actor CountdownActivityKitCore: ActivityKitLike {
     }
 
     private func effectiveContent(for handle: any CountdownActivityHandleLike) -> AppliedContent {
-        let readState = handle.state
-        let readStaleDate = handle.staleDate
-        guard let applied = lastAppliedByID[handle.id] else {
-            return AppliedContent(state: readState, staleDate: readStaleDate)
+        resolveEffectiveContent(cardID: handle.id, state: handle.state, staleDate: handle.staleDate)
+    }
+
+    private func resolveEffectiveContent(
+        cardID: String,
+        state: CountdownActivityAttributes.ContentState,
+        staleDate: Date?
+    ) -> AppliedContent {
+        guard let applied = lastAppliedByID[cardID] else {
+            return AppliedContent(state: state, staleDate: staleDate)
         }
-        let appliedStamp = applied.state.w ?? 0
-        if let readStamp = readState.w, readStamp > appliedStamp {
-            lastAppliedByID.removeValue(forKey: handle.id)
-            return AppliedContent(state: readState, staleDate: readStaleDate)
+        if let readStamp = state.w, applied.state.w.map({ readStamp > $0 }) ?? true {
+            lastAppliedByID.removeValue(forKey: cardID)
+            metaByID.removeValue(forKey: cardID)
+            return AppliedContent(state: state, staleDate: staleDate)
         }
-        if readState == applied.state && readStaleDate == applied.staleDate {
-            lastAppliedByID.removeValue(forKey: handle.id)
-            return AppliedContent(state: readState, staleDate: readStaleDate)
+        if state == applied.state && staleDate == applied.staleDate {
+            lastAppliedByID.removeValue(forKey: cardID)
+            return AppliedContent(state: state, staleDate: staleDate)
         }
         return applied
     }

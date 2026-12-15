@@ -287,6 +287,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             LaunchFirstFrame.endAtNextFrame()
             return
         }
+        #if DEBUG && canImport(ActivityKit) && os(iOS)
+        if let probePhase = CountdownActivityProbe.requestedPhase(in: ProcessInfo.processInfo.arguments) {
+            let window = UIWindow(windowScene: windowScene)
+            window.rootViewController = CountdownActivityProbeViewController(phase: probePhase)
+            window.makeKeyAndVisible()
+            TestIsolationMarker.install(in: window)
+            self.window = window
+            LaunchFirstFrame.endAtNextFrame()
+            return
+        }
+        #endif
         newWindowRequest = options.userActivities.lazy.compactMap(Windows.request(in:)).first
         // Another window opening for a link or as a new window: an update intro in the first
         // one gives way (docs/research/update-intro.md §3.4, "Any scene's command ends it").

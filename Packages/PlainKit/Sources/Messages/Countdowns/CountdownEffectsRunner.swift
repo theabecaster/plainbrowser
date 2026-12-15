@@ -367,7 +367,7 @@ public actor CountdownEffectsRunner {
     }
 
     private enum FailedOpKey: Hashable, Sendable {
-        case remAdd(String), cardStart(String), cardEnd(String), cardRedraw(String), writeRecord(String), deleteRecord(String)
+        case remAdd(String), cardStart(String), cardEnd(String), cardRedraw(String), cardRetarget(String), writeRecord(String), deleteRecord(String)
     }
 
     private enum RecordWriteOutcome: Sendable {
@@ -2023,6 +2023,16 @@ public actor CountdownEffectsRunner {
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
         }
+        // A replaced countdown's card that changes in place to the countdown that replaced it
+        // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
+        // never ends it and the new one never starts a second card.
+        for key in sortedKeys {
+            guard let a = inputsByKey[key], let to = a.fold?.replacedByKey, let b = inputsByKey[to], b.inheritedCard == nil,
+                  let card = CountdownEffects.handoff(from: a, to: b, ctx, config)
+            else { continue }
+            inputsByKey[key]?.handoffCardID = card.id
+            inputsByKey[to]?.inheritedCard = card
+        }
         var snapStopLcs: [String: Int64] = [:]
         snapStopLcs.reserveCapacity(sortedKeys.count)
         for key in sortedKeys {
@@ -3304,6 +3314,80 @@ public actor CountdownEffectsRunner {
             await executeCardRedrawUnderLock(
                 key: key, cardID: cardID, rule: rule, fallbackStaleWallMs: fallbackStaleWallMs, ownership: ownership
             )
+        case .cardRetarget(_, let fromKey, let cardID):
+            await executeCardRetargetUnderLock(key: key, fromKey: fromKey, cardID: cardID, rule: rule, ownership: ownership)
+        }
+    }
+
+    /// Locked in-place move of a replaced countdown's card to `key`, the sender's countdown that
+    /// replaced it (owner, 2026-12-15): one update of the SAME activity to the new end, zero off
+    /// and the pointer `k`, never an end and a start. A local card takes a fresh verification
+    /// stamp (verified as a start is); a pushed card takes its applied stamp + 1, so the server's
+    /// own update for the move (a higher stamp) still lands after it. Then the card's tracking
+    /// moves from `fromKey` to `key`. A card that is gone, or that a newer push moved elsewhere,
+    /// is left to the ordinary rules (the next pass ends or starts as before).
+    private func executeCardRetargetUnderLock(
+        key: String, fromKey: String, cardID: String, rule: String, ownership: OpOwnership
+    ) async {
+        defer { inFlightRedrawByCardID.removeValue(forKey: cardID) }
+        let freshSnap = await captureSnapshot()
+        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx),
+              let input = freshSnap.inputsByKey[key], let card = input.inheritedCard,
+              card.id == cardID, card.key == fromKey, card.accountTag == ownership.accountTag,
+              let fold = input.fold
+        else { return }
+        let ctx = freshSnap.ctx
+        let stamp: Int64
+        if card.isPushed {
+            stamp = card.appliedStamp == Int64.max ? Int64.max : card.appliedStamp + 1
+        } else {
+            let wallPlus = ctx.wallNowMs.addingReportingOverflow(999)
+            let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
+            let fresh = wallSecCeil.addingReportingOverflow(config.stampMarginSeconds)
+            let verification = fresh.overflow ? Int64.max : fresh.partialValue
+            stamp = max(verification, card.content.stamp == Int64.max ? Int64.max : card.content.stamp + 1)
+        }
+        let content = CountdownCardContent(
+            endServerMs: fold.endServerMs, zero: false, stamp: stamp, shownKey: key == card.startKey ? nil : key
+        )
+        let stale = CountdownEffects.staleWallMs(ctx, endServerMs: fold.endServerMs) ?? fold.endServerMs
+        let recordRev: Int? = freshSnap.records[key].flatMap {
+            CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: card.accountTag) ? $0.rev : nil
+        }
+        inFlightRedrawByCardID[cardID] = LastDrawnKey(recordRev: recordRev, stamp: stamp)
+        emit(Signposts.messagesCountdownActivityUpdate, rule: rule)
+        let readback: CountdownCardSnapshot?
+        do {
+            readback = try await activityKit.update(cardID: cardID, content: content, staleWallMs: stale, timestampSeconds: stamp)
+        } catch {
+            failedOpCountsThisPass[.cardRetarget(cardID), default: 0] += 1
+            return
+        }
+        guard !isStopped else { return }
+        guard let readback, readback.key == key else {
+            // Gone, or a newer push points it elsewhere: the ordinary rules take it from here.
+            failedOpCountsThisPass[.cardRetarget(cardID), default: 0] += 1
+            return
+        }
+        failedOpCountsThisPass.removeValue(forKey: .cardRetarget(cardID))
+        let verified = !readback.isPushed && readback.content.stamp == stamp
+        lastDrawnByCardID[cardID] = LastDrawnKey(recordRev: readback.drawn?.rev ?? recordRev, stamp: readback.content.stamp)
+        let postSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(postSnap.ctx) else { return }
+        let bootSession = postSnap.ctx.bootSession
+        let seenLc = postSnap.ctx.nextLc
+        // The replaced countdown lets the card go as its own (never "gone"), then the new one
+        // takes it as seen, and a local card as verified.
+        await mutateLocalState(for: fromKey, ownership: ownership, onlyIfChanged: true) { current in
+            Self.clearCardTracking(cardID, in: &current, clearStopEnd: false)
+            current.verifiedCardIDs.removeAll { $0 == cardID }
+            current.seenLcByCardID.removeValue(forKey: cardID)
+        }
+        await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
+            if verified, !current.verifiedCardIDs.contains(cardID) { current.verifiedCardIDs.append(cardID) }
+            if current.seenBoot != bootSession { current.seenCardIDs = []; current.seenBoot = bootSession }
+            if !current.seenCardIDs.contains(cardID) { current.seenCardIDs.append(cardID) }
+            if current.seenLcByCardID[cardID] == nil { current.seenLcByCardID[cardID] = seenLc }
         }
     }
 
@@ -4014,7 +4098,8 @@ public actor CountdownEffectsRunner {
              .rowRemove(let key, _),
              .cardEnd(let key, _, _),
              .cardStart(let key, _, _, _),
-             .cardRedraw(let key, _, _, _, _): key
+             .cardRedraw(let key, _, _, _, _),
+             .cardRetarget(let key, _, _): key
         }
     }
 
@@ -4028,6 +4113,7 @@ public actor CountdownEffectsRunner {
         case .begin(.cardStart(let key, _, _, _), _): opKey = .cardStart(key)
         case .begin(.cardEnd(_, let id, _), _): opKey = .cardEnd(id)
         case .begin(.cardRedraw(_, let id, _, _, _), _): opKey = .cardRedraw(id)
+        case .begin(.cardRetarget(_, _, let id), _): opKey = .cardRetarget(id)
         case .writeRecord(let key, _): opKey = .writeRecord(key)
         case .deleteRecord(let key): opKey = .deleteRecord(key)
         default: return false

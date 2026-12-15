@@ -722,7 +722,9 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
                 guard var card = s.cardsByID[cardID] else { return (nil, []) }
                 var events: [CountdownActivityEvent] = []
                 if timestampSeconds >= card.appliedStamp {
-                    if !card.isPushed { card.content = content }
+                    // Plain rewrites a pushed card's content only to move it in place (a replace).
+                    if !card.isPushed || content.shownKey != card.content.shownKey { card.content = content }
+                    card.key = card.content.shownKey ?? card.startKey
                     card.appliedStamp = timestampSeconds
                     if let staleWallMs { card.staleWallMs = staleWallMs }
                     redraw(&card, wallNow: clock.wallNowMs()); s.cardsByID[cardID] = card
@@ -799,6 +801,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
                 } else {
                     var updated = existing
                     updated.content = content; updated.appliedStamp = content.stamp; updated.staleWallMs = staleWallMs
+                    updated.key = content.shownKey ?? updated.startKey
                     redraw(&updated, wallNow: wallNow); s.cardsByID[id] = updated
                     events.append(.contentUpdated(updated))
                 }

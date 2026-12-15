@@ -280,7 +280,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.cdRun()
 	bc := e.chanOps("broadcast")
 	if len(bc) != 1 || bc[0].Channel != ch || bc[0].B.Priority != 10 || !bc[0].B.Expiration.Equal(start.Add(8*time.Hour)) ||
-		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(end, false, e.clock.Now().Unix())) {
+		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(end, false, e.clock.Now().Unix(), "")) {
 		t.Fatalf("update %+v %s", bc, bc[0].B.Payload)
 	}
 	// The old zero passes quietly.
@@ -292,7 +292,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end)
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, true, end.Unix())) {
+	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, true, end.Unix(), "")) {
 		t.Fatalf("zero: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[1].B.Payload); aps["content-state"].(map[string]any)["z"] != float64(1) {
@@ -305,7 +305,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end.Add(countdowns.Settle))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, e.clock.Now().Unix())) {
+	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, e.clock.Now().Unix(), "")) {
 		t.Fatalf("end: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[2].B.Payload); aps["event"] != "end" || aps["dismissal-date"] != float64(e.clock.Now().Unix()) {
@@ -960,7 +960,7 @@ func TestCountdownZeroRetried(t *testing.T) {
 		t.Fatal("the pending zero was not dropped when the end was stored")
 	}
 	bc2 = e.chanOps("broadcast")[bcBefore:]
-	if len(bc2) != 7 || string(bc2[6].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end2, true, e.clock.Now().Unix())) {
+	if len(bc2) != 7 || string(bc2[6].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end2, true, e.clock.Now().Unix(), "")) {
 		t.Fatalf("settle end: %d %s", len(bc2), bc2[len(bc2)-1].B.Payload)
 	}
 	// APNs recovers and the zero's old retry time (end + 16m45s) passes: no

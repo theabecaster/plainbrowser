@@ -33,15 +33,21 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// `aps.timestamp`; local: verification stamp `w` or initial `w - 1`; §13.4 Stamps).
         /// Optional on decode so pre-L2 cards without `w` still decode. The view never reads `w`.
         public var w: Int64?
+        /// The countdown this card shows now when it is not `attributes.c`: a sender's new
+        /// countdown replaced the one the card started for, and the same card changed in place to
+        /// it (owner, 2026-12-15). Absent on every other card, and on builds before b77, which
+        /// ignore it. Read only through `key(for:)`.
+        public var k: String?
 
-        public init(e: Double, z: Int? = nil, w: Int64? = nil) {
+        public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil) {
             self.e = e
             self.z = z
             self.w = w
+            self.k = k
         }
 
         private enum CodingKeys: String, CodingKey {
-            case e, z, w
+            case e, z, w, k
         }
 
         public init(from decoder: any Decoder) throws {
@@ -49,6 +55,15 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             e = try container.decode(Double.self, forKey: .e)
             z = try container.decodeIfPresent(Int.self, forKey: .z)
             w = try container.decodeIfPresent(Int64.self, forKey: .w)
+            // A pointer of the wrong shape is ignored, never a failed decode: the card then shows
+            // the countdown it started for.
+            k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        /// The key of the countdown this card shows: the pointer when there is one, else the
+        /// card's own `c`.
+        public func key(for attributes: CountdownActivityAttributes) -> String {
+            k ?? attributes.c
         }
 
         /// Converts server-time `e` (Unix seconds) to this phone's wall clock using the App Group

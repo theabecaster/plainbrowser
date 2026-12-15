@@ -382,15 +382,27 @@ type countdownRow struct {
 	PublishedZ   *int16
 	PublishedW   *int64
 	PublishedEnd bool
+	// Inherits is the replaced countdown whose channel this one took (a
+	// sender's replace moved the recipients' cards in place); nil otherwise.
+	Inherits *string
+}
+
+// shownKey is what a channel push carries as "k": this countdown's key when
+// it inherited a channel (cards started for the old key show it), else "".
+func (r *countdownRow) shownKey() string {
+	if r.Inherits == nil {
+		return ""
+	}
+	return r.Key
 }
 
 func lockCountdown(ctx context.Context, tx pgx.Tx, key string) (*countdownRow, error) {
 	r := countdownRow{Key: key}
 	err := tx.QueryRow(ctx, `SELECT conversation_id, sender, seq, at, extensions, ends_at, state, expires_at,
-		published_e, published_z, published_w, published_end
+		published_e, published_z, published_w, published_end, inherits
 		FROM countdowns WHERE key = $1 FOR UPDATE`, key).
 		Scan(&r.Conversation, &r.Sender, &r.Seq, &r.At, &r.Extensions, &r.EndsAt, &r.State, &r.ExpiresAt,
-			&r.PublishedE, &r.PublishedZ, &r.PublishedW, &r.PublishedEnd)
+			&r.PublishedE, &r.PublishedZ, &r.PublishedW, &r.PublishedEnd, &r.Inherits)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -644,10 +656,12 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return skip()
 		}
 	}
+	var replaced []string
 	for _, r := range runningInChat {
 		if err := endCountdown(ctx, tx, r.Key, "replaced", now); err != nil {
 			return nil, "", err
 		}
+		replaced = append(replaced, r.Key)
 	}
 	logStart := func(started bool) error {
 		_, err := tx.Exec(ctx, `INSERT INTO countdown_starts (sender, conversation_id, at, started) VALUES ($1, $2, $3, $4)`,
@@ -711,6 +725,35 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return nil, "", err
 		}
 	}
+	// A sender's replace moves the replaced countdown's cards in place (owner,
+	// 2026-12-15): its channel goes to the new countdown, and the devices that
+	// hold its card get an update on it, never an end and a new start. Those
+	// devices are not started again (nor counted by the per-device cap).
+	var handedFrom string
+	var handed []ids.ID
+	for _, k := range replaced {
+		devs, err := handOffCountdownChannel(ctx, tx, k, candidates)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(devs) > 0 {
+			handedFrom, handed = k, devs
+			break
+		}
+	}
+	if len(handed) > 0 {
+		isHanded := make(map[ids.ID]bool, len(handed))
+		for _, d := range handed {
+			isHanded[d] = true
+		}
+		kept := targets[:0]
+		for _, t := range targets {
+			if !isHanded[t] {
+				kept = append(kept, t)
+			}
+		}
+		targets = kept
+	}
 	if len(targets) > 0 {
 		// The breaker: no new channels above 8,000 live ones (the countdown
 		// row is still recorded card-less so +5/Cancel/one-per-chat agree).
@@ -737,21 +780,60 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	if err := countUsage(ctx, tx, now, "starts", 1); err != nil {
 		return nil, "", err
 	}
-	if len(targets) == 0 {
+	if len(handed) > 0 {
+		// The new countdown takes the old one's channel, its targets and its
+		// stamp floor (a push on the channel must carry a higher stamp than any
+		// before it, or the card keeps the old content). The old one's end job
+		// goes: its end push would end the moved cards. Channel rows after the
+		// countdown rows (lock order step 5).
+		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'handed'
+			WHERE key = $1 AND kind = 'end' AND done_at IS NULL`, handedFrom, now); err != nil {
+			return nil, "", err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE countdowns SET inherits = $2,
+				published_w = (SELECT published_w FROM countdowns WHERE key = $2)
+			WHERE key = $1`, st.Key, handedFrom); err != nil {
+			return nil, "", err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE countdown_channels SET key = $2, publish_key = $2, expires_at = greatest(expires_at, $3)
+			WHERE key = $1`, handedFrom, st.Key, expires); err != nil {
+			return nil, "", err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_targets (key, device_id, created_at, sent_at, outcome)
+			SELECT $2, device_id, created_at, sent_at, outcome FROM countdown_targets WHERE key = $1 AND device_id = ANY($3)`,
+			handedFrom, st.Key, handed); err != nil {
+			return nil, "", err
+		}
+	}
+	if len(targets) == 0 && len(handed) == 0 {
 		// No recipient device can show it: no channel, no jobs (§5.3).
 		return nil, countdownAccepted, nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO countdown_targets (key, device_id, created_at) SELECT $1, unnest($2::uuid[]), $3`,
-		st.Key, targets, now); err != nil {
-		return nil, "", err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO countdown_device_starts (device_id, at) SELECT unnest($1::uuid[]), $2`, targets, now); err != nil {
-		return nil, "", err
+	if len(targets) > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_targets (key, device_id, created_at) SELECT $1, unnest($2::uuid[]), $3`,
+			st.Key, targets, now); err != nil {
+			return nil, "", err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_device_starts (device_id, at) SELECT unnest($1::uuid[]), $2`, targets, now); err != nil {
+			return nil, "", err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
+			st.Key, now, end); err != nil {
+			return nil, "", err
+		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES
-		($1, 'start', $2, $3), ($1, 'zero', $3, $4), ($1, 'end', $5, $4)`,
-		st.Key, now, end, expires, end.Add(countdowns.Settle)); err != nil {
+		($1, 'zero', $2, $3), ($1, 'end', $4, $3)`,
+		st.Key, end, expires, end.Add(countdowns.Settle)); err != nil {
 		return nil, "", err
+	}
+	if len(handed) > 0 {
+		// The moved cards change to the new countdown now (after the start job,
+		// when there is one: a channel job waits for it).
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'update', $2, $3)`,
+			st.Key, now, expires); err != nil {
+			return nil, "", err
+		}
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush); err != nil {
 		return nil, "", err
@@ -761,6 +843,39 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		passive[t] = true
 	}
 	return passive, countdownAccepted, nil
+}
+
+// handOffCountdownChannel decides whether the replaced countdown from's
+// channel can go to its replacement (owner, 2026-12-15): only when every
+// phone that holds from's card can follow it, since a channel push reaches
+// every card on it. from's start job finished, every channel of from exists
+// at APNs and has not ended, and every device its start reached registered
+// activity_in_place (b77 on) and is among candidates (the new countdown's
+// fan-out: still accepted, not muted, not blocked). It returns the devices
+// holding from's card, or nil (from ends as before and the new countdown
+// starts its own cards). It changes nothing: applyCountdown moves the channel
+// only once the new countdown is sure to have cards. Runs in applyCountdown's
+// transaction after endCountdown(from), holding from's row lock.
+func handOffCountdownChannel(ctx context.Context, tx pgx.Tx, from string, candidates []ids.ID) ([]ids.ID, error) {
+	var ok bool
+	if err := tx.QueryRow(ctx, `SELECT
+			NOT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND published_end)
+			AND EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1)
+			AND NOT EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND (channel_id IS NULL OR ended_at IS NOT NULL))
+			AND NOT EXISTS (SELECT 1 FROM countdown_targets t LEFT JOIN devices d ON d.device_id = t.device_id
+				WHERE t.key = $1 AND t.sent_at IS NOT NULL AND (NOT coalesce(d.activity_in_place, false) OR NOT coalesce(t.device_id = ANY($2), false)))`,
+		from, candidates).Scan(&ok); err != nil {
+		return nil, fmt.Errorf("countdown hand-off check: %w", err)
+	}
+	if !ok {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT device_id FROM countdown_targets WHERE key = $1 AND sent_at IS NOT NULL ORDER BY device_id`, from)
+	if err != nil {
+		return nil, fmt.Errorf("countdown hand-off targets: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
 // applyCountdownChange applies a `countdown_change` (§14.7 amendments, R13):
@@ -2092,7 +2207,7 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if err != nil {
 			return nil, "", time.Time{}, err
 		}
-		return countdowns.UpdatePayload(st.End, st.Zero, st.W), "", time.Time{}, nil
+		return countdowns.UpdatePayload(st.End, st.Zero, st.W, row.shownKey()), "", time.Time{}, nil
 	case "zero":
 		if row.PublishedEnd {
 			return nil, "dropped", time.Time{}, nil
@@ -2114,7 +2229,7 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if err != nil {
 			return nil, "", time.Time{}, err
 		}
-		return countdowns.UpdatePayload(st.End, st.Zero, st.W), "", time.Time{}, nil
+		return countdowns.UpdatePayload(st.End, st.Zero, st.W, row.shownKey()), "", time.Time{}, nil
 	case "end":
 		if row.PublishedEnd && row.PublishedE != nil && row.PublishedZ != nil && row.PublishedW != nil {
 			st := countdownStamp{
@@ -2122,7 +2237,7 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 				Zero: *row.PublishedZ != 0,
 				W:    *row.PublishedW,
 			}
-			return countdowns.EndPayload(now, st.End, st.Zero, st.W), "", time.Time{}, nil
+			return countdowns.EndPayload(now, st.End, st.Zero, st.W, row.shownKey()), "", time.Time{}, nil
 		}
 		if row.State == "running" && zeroReached {
 			if _, err := tx.Exec(ctx, `UPDATE countdowns SET state = 'ended' WHERE key = $1`, row.Key); err != nil {
@@ -2134,7 +2249,7 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if err != nil {
 			return nil, "", time.Time{}, err
 		}
-		return countdowns.EndPayload(now, st.End, st.Zero, st.W), "", time.Time{}, nil
+		return countdowns.EndPayload(now, st.End, st.Zero, st.W, row.shownKey()), "", time.Time{}, nil
 	default:
 		return nil, "", time.Time{}, fmt.Errorf("countdown channel: unknown job kind %q", kind)
 	}
@@ -2641,7 +2756,8 @@ func (s *Service) sendCountdownPurgeBroadcast(ctx context.Context, bc apns.Broad
 				}
 			}
 			channel = *chanPtr
-			payload = countdowns.EndPayload(callNow, st.End, st.Zero, st.W)
+			// A purged channel has lost its countdown: its card just ends.
+			payload = countdowns.EndPayload(callNow, st.End, st.Zero, st.W, "")
 			ready = true
 			return nil
 		}); err != nil {

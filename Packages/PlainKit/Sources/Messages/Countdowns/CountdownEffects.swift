@@ -420,7 +420,33 @@ public enum CountdownEffects {
             && ctx.laAuth
             && !ctx.startRefused
             && cardsForSignedInAccount(input, ctx).isEmpty
+            && input.inheritedCard == nil
             && totalLiveCards < cfg.maxActivities
+    }
+
+    /// The card a replaced countdown `a` hands to `b`, the sender's countdown that replaced it,
+    /// so the same Live Activity changes in place to `b` (owner, 2026-12-15: "it's not a new
+    /// activity at that point just update the one we had running with the new values"), or nil
+    /// when the card ends as before. Both held, `b` running with no card of its own, neither
+    /// stopped, left, deleted or blocked, and `b` keeping a card of that origin. A pushed card
+    /// goes first (the server moves its channel to `b`), else a verified local one.
+    static func handoff(
+        from a: CountdownKeyInput, to b: CountdownKeyInput, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
+    ) -> CountdownCardSnapshot? {
+        guard signedIn(ctx),
+              let fa = a.fold, fa.held, fa.state == .replaced, fa.replacedByKey == b.key, a.key != b.key,
+              let fb = b.fold, fb.held, running(fb, ctx),
+              fa.conversationID == fb.conversationID, fa.senderAccountID == fb.senderAccountID,
+              !CountdownOrder.stopActive(local: a.local), !CountdownOrder.stopActive(local: b.local),
+              !conversationLeft(a), !conversationLeft(b),
+              !a.conversationDeleted, !b.conversationDeleted, !a.senderBlocked, !b.senderBlocked,
+              cardsForSignedInAccount(b, ctx).isEmpty
+        else { return nil }
+        let mine = cardsForSignedInAccount(a, ctx)
+        let pushed = mine.filter(\.isPushed).sorted { $0.id < $1.id }
+        let local = mine.filter { !$0.isPushed && a.local.verifiedCardIDs.contains($0.id) }.sorted { $0.id < $1.id }
+        guard let card = pushed.first ?? local.first, cardKept(b, pushed: card.isPushed, ctx, cfg) else { return nil }
+        return card
     }
 
     // MARK: Single-Key Decision Site (`Effects.swift`)
@@ -540,7 +566,11 @@ public enum CountdownEffects {
         }
 
         let mine = cardsForSignedInAccount(input, ctx)
-        let pushed = mine.filter(\.isPushed).sorted { $0.id < $1.id }
+        // A card started for this countdown goes before one moved to it in place, so where a
+        // server falls back to end + start the new card stays (the old one's end push ends the other).
+        let pushed = mine.filter(\.isPushed).sorted {
+            ($0.startKey == input.key) != ($1.startKey == input.key) ? $0.startKey == input.key : $0.id < $1.id
+        }
         let local = mine.filter { !$0.isPushed }.sorted { $0.id < $1.id }
 
         // Row 3: local card under a pushed one. Row 14: duplicate pushed card (model order by id).
@@ -563,7 +593,7 @@ public enum CountdownEffects {
         if !mine.isEmpty {
             let keptPushed = (held || foldGoneStop) ? cardKept(input, pushed: true, ctx, cfg) : true
             let keptLocal = cardKept(input, pushed: false, ctx, cfg)
-            for c in mine where !(c.isPushed ? keptPushed : keptLocal) {
+            for c in mine where !(c.isPushed ? keptPushed : keptLocal) && c.id != input.handoffCardID {
                 appendEnd(c.id, CountdownEffectsRule.cardNotKept)
             }
         }
@@ -573,8 +603,11 @@ public enum CountdownEffects {
             appendEnd(c.id, CountdownEffectsRule.cardUnverifiedEnded)
         }
 
+        if mine.isEmpty, let inherited = input.inheritedCard {
+            d.retarget = inherited
+        }
         d.start = cardStartable(input, totalLiveCards: totalLiveCards, ctx, cfg)
-        d.needRecord = held && (!mine.isEmpty || d.start)
+        d.needRecord = held && (!mine.isEmpty || d.start || d.retarget != nil)
         return d
     }
 
@@ -831,6 +864,10 @@ public enum CountdownEffects {
         if !desired.needRecord, let existing = input.record,
            mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
             return .deleteRecord(key: input.key)
+        }
+        // The replaced countdown's card changes in place to this one (its record is written first).
+        if let c = desired.retarget, input.fold != nil {
+            return .begin(.cardRetarget(key: input.key, fromKey: c.key, cardID: c.id), rule: CountdownEffectsRule.cardRetarget)
         }
         if desired.start, let f = input.fold {
             let staleWall = staleWallMs(ctx, endServerMs: f.endServerMs) ?? f.endServerMs

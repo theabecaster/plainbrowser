@@ -54,6 +54,9 @@ public enum CountdownEffectsRule {
     public static let cardSecondLocal = "13.4#14l"
     public static let cardUnverified = "13.4.unverified"
     public static let cardUnverifiedEnded = "13.4.unverifiedEnded"
+    /// A replaced countdown's card changed in place to the countdown that replaced it (owner,
+    /// 2026-12-15), instead of an end and a start.
+    public static let cardRetarget = "13.4.retarget"
     public static let firstRemoval = "13.9.firstRemoval"
     public static let cantFirstRemoval = "13.7.firstRemoval"
     public static let queueClosesStop = "13.7.queueClosesStop"
@@ -173,11 +176,16 @@ public struct CountdownCardContent: Hashable, Sendable {
     public var endServerMs: UInt64
     public var zero: Bool
     public var stamp: Int64
+    /// The countdown the card shows when it is not the one it started for (`ContentState.k`):
+    /// set when a sender's replace moved the card in place (owner, 2026-12-15); nil otherwise.
+    /// Every update of the card carries it on, so the card never falls back to its first key.
+    public var shownKey: String?
 
-    public init(endServerMs: UInt64, zero: Bool, stamp: Int64) {
+    public init(endServerMs: UInt64, zero: Bool, stamp: Int64, shownKey: String? = nil) {
         self.endServerMs = endServerMs
         self.zero = zero
         self.stamp = stamp
+        self.shownKey = shownKey
     }
 }
 
@@ -185,7 +193,12 @@ public struct CountdownCardContent: Hashable, Sendable {
 /// §13.4). Public for the app target's `ActivityKit` adapter.
 public struct CountdownCardSnapshot: Hashable, Sendable {
     public var id: String
+    /// The countdown the card shows now (`ContentState.k ?? attributes.c`): every rule that maps
+    /// a card to its countdown reads this.
     public var key: String
+    /// The countdown the card was started for (`attributes.c`); differs from `key` only on a card
+    /// moved in place by a replace.
+    public var startKey: String
     public var accountTag: String?
     public var isPushed: Bool
     /// Start intent id parsed from a local card's `attributes.o` (`"l.<id>"`), or `nil` for pushed
@@ -214,10 +227,12 @@ public struct CountdownCardSnapshot: Hashable, Sendable {
         drawn: CountdownRecordContent? = nil,
         drawnWallMs: UInt64? = nil,
         isStaleAtDraw: Bool = false,
-        localStartIntentID: String? = nil
+        localStartIntentID: String? = nil,
+        startKey: String? = nil
     ) {
         self.id = id
         self.key = key
+        self.startKey = startKey ?? key
         self.accountTag = accountTag
         self.isPushed = isPushed
         self.localStartIntentID = localStartIntentID
@@ -896,6 +911,9 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     /// text if this phone made one for these words, else `label` cut at a word. Nil when the
     /// label fits (owner, 2026-12-14).
     public var shortLabel: String? = nil
+    /// When `state == .replaced`: the key of the sender's later countdown that replaced it, so
+    /// this one's Live Activity changes in place to that one (owner, 2026-12-15). Nil otherwise.
+    public var replacedByKey: String? = nil
 
     public init(
         key: String,
@@ -1051,6 +1069,12 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// True when this countdown's sender is blocked in durable state, even when its fold is no
     /// longer held (`13.4#7`, model `Derived.answerable` `!blocked`).
     var senderBlocked: Bool = false
+    /// On a replaced countdown: its card that goes to the countdown that replaced it, so it is
+    /// not ended here (`CountdownEffects.handoff`; owner, 2026-12-15).
+    var handoffCardID: String? = nil
+    /// On the countdown that replaced another: that one's card, which changes in place to this
+    /// one instead of a new card starting (`CountdownEffects.handoff`).
+    var inheritedCard: CountdownCardSnapshot? = nil
 }
 
 /// What the countdown's effects on a phone should be now (ports model `Desired`, `Effects.swift`;
@@ -1083,6 +1107,8 @@ struct CountdownDesired: Hashable, Sendable {
     var needRecord: Bool = false
     /// A local card starts (§13.4 row 2).
     var start: Bool = false
+    /// The replaced countdown's card changes in place to this one (owner, 2026-12-15).
+    var retarget: CountdownCardSnapshot?
 }
 
 /// What a trigger runs of the diff (ports model `Scope`, `Effects.swift`).
@@ -1170,6 +1196,8 @@ enum CountdownOpKind: Hashable, Sendable {
     case cardEnd(key: String, cardID: String, stop: Bool)
     case cardStart(key: String, endServerMs: UInt64, staleWallMs: UInt64, verificationStamp: Int64)
     case cardRedraw(key: String, cardID: String, content: CountdownCardContent, stamp: Int64, staleWallMs: UInt64)
+    /// The card of `fromKey` (replaced) changes in place to `key`, the countdown that replaced it.
+    case cardRetarget(key: String, fromKey: String, cardID: String)
 }
 
 /// Next unit of effect work returned by the pure diff (ports effects cases of model `Work`,

@@ -84,6 +84,9 @@ nonisolated struct ChatTimeline: Sendable {
         // `Calendar.isDate(_:inSameDayAs:)` calls per message.
         let nowStart = calendar.startOfDay(for: now)
         let nowYear = calendar.component(.year, from: now)
+        // `MessagesDates` formats weekday/monthDay/full in the system time zone, so only cache
+        // `dayLabel` across a calendar day when `calendar` uses the system time zone.
+        let canCacheDayLabel = calendar.timeZone == TimeZone.current
         let firstInterval = calendar.dateInterval(of: .day, for: messages[0].date)
         var dayStart = firstInterval?.start.timeIntervalSinceReferenceDate ?? .infinity
         var dayEnd = firstInterval?.end.timeIntervalSinceReferenceDate ?? -.infinity
@@ -96,7 +99,7 @@ nonisolated struct ChatTimeline: Sendable {
             let message = messages[index]
             if separated {
                 let label: String
-                if let cached = dayLabel {
+                if canCacheDayLabel, let cached = dayLabel {
                     label = cached
                 } else {
                     let built = if let dayStartDate {
@@ -104,7 +107,7 @@ nonisolated struct ChatTimeline: Sendable {
                     } else {
                         MessagesDates.day(message.date, now: now, calendar: calendar)
                     }
-                    dayLabel = built
+                    if canCacheDayLabel { dayLabel = built }
                     label = built
                 }
                 rows.append(.separator(

@@ -107,13 +107,22 @@ import UIKit
         expectSame(second, ref, "duplicate row IDs cached")
         #expect(cache.misses == 0)
 
+        // Tail update of a duplicate RowID preserves the other duplicate in overflow (0 misses).
+        var m1Again = m1Edited
+        m1Again.text = "First edited twice"
+        let dupB2 = ChatTimeline.Row.bubble(id, ChatTimeline.Bubble(message: m1Again, startsRun: false, endsRun: true, showsName: false, showsAvatar: false, status: .delivery(.read)))
+        _ = ChatMeasurer.measureTail([dupB2][...], startsAtFirstRow: false, afterBubble: true, width: 390, isGroup: true, fonts: fonts, cache: &cache, updateCache: true)
+        let afterDupTail = ChatMeasurer.measure([dupA, dupB2], width: 390, isGroup: true, fonts: fonts, cache: &cache)
+        expectSame(afterDupTail, ChatMeasurer.measure([dupA, dupB2], width: 390, isGroup: true, fonts: fonts), "duplicate ID after tail update")
+        #expect(cache.misses == 0)
+
         // Tail update replaces an existing row in-place so the next full measure hits it.
         var m2Updated = m2
         m2Updated.reactions = [ChatReaction(emoji: "🔥", count: 1, isMine: true)]
         let r2Updated = ChatTimeline.Row.bubble(ChatTimeline.RowID(message: m2.id, part: .message), ChatTimeline.Bubble(message: m2Updated, startsRun: true, endsRun: true, showsName: true, showsAvatar: true, status: nil))
         let tail = ChatMeasurer.measureTail([r2Updated][...], startsAtFirstRow: false, afterBubble: true, width: 390, isGroup: true, fonts: fonts, cache: &cache, updateCache: true)
-        let fullAfterTail = ChatMeasurer.measure([dupA, dupB, r2Updated], width: 390, isGroup: true, fonts: fonts, cache: &cache)
-        expectSame(fullAfterTail, ChatMeasurer.measure([dupA, dupB, r2Updated], width: 390, isGroup: true, fonts: fonts), "after tail update")
+        let fullAfterTail = ChatMeasurer.measure([dupA, dupB2, r2Updated], width: 390, isGroup: true, fonts: fonts, cache: &cache)
+        expectSame(fullAfterTail, ChatMeasurer.measure([dupA, dupB2, r2Updated], width: 390, isGroup: true, fonts: fonts), "after tail update")
         #expect(tail.count == 1 && fullAfterTail.last?.height == tail[0].height)
         #expect(cache.misses == 0)
     }
@@ -129,7 +138,7 @@ import UIKit
             "", "a", "hi", "hello world", "5", "123", "#", "*",
             "1️⃣", "#️⃣", "*️⃣", "1️⃣2️⃣3️⃣", "1️⃣2️⃣3️⃣4️⃣",
             "🔥", "🔥🚀", "🔥🚀🎉", "🔥🚀🎉✨", "🔥 hi", "hi 🔥",
-            "❤️", "👨‍👩‍👧‍👦", "café", "日本語", "1️⃣a",
+            "❤️", "👨‍👩‍👧‍👦", "café", "日本語", "1️⃣a", "a\u{1F3FB}",
         ]
         for sample in samples {
             #expect(ChatMetrics.isEmojiOnly(sample) == reference(sample), "mismatch for \(sample.debugDescription)")

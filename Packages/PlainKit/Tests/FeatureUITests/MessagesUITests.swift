@@ -504,7 +504,7 @@ import Testing
             at(2026, 11, 1, 23, 50),
             at(2026, 11, 2, 0, 5),
         ]
-        let now = try at(2026, 11, 2, 12, 0)
+        let now = try at(2026, 3, 11, 12, 0)
         let messages = dates.enumerated().map { i, date in
             ChatMessage(
                 id: MessagesFixtureModel.id(700 + i), kind: .message, sender: Self.ana, isOwn: false,

@@ -160,6 +160,8 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         return path == "/" ? host : host + path
     }
 
+    init() {}
+
     init(card: PostCard, width: CGFloat, fonts: ChatFonts) {
         var width = width
         // A tall picture narrows its card (never under 200 pt) so the picture keeps its shape.
@@ -708,6 +710,13 @@ nonisolated enum ChatMeasurer {
                     expanded: isExpanded, editsShown: isEditsShown
                 )
                 if cacheMatches, updateCache {
+                    if let existing = cache.byID[id] {
+                        let displacedKey = ChatMeasureCache.Key(
+                            row: existing.layout.row, isFirst: existing.isFirst, afterBubble: existing.afterBubble,
+                            expanded: existing.expanded, editsShown: existing.editsShown
+                        )
+                        cache.overflow[displacedKey] = existing.layout
+                    }
                     cache.byID[id] = ChatMeasureCache.Entry(
                         isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown, layout: layout
                     )

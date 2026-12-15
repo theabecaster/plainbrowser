@@ -1157,6 +1157,9 @@ import UIKit
             }
 
             try #require(controller.hasWarmUpTouchObserverForTest, "window touch observer is installed while warm-up is pending")
+            let window = try #require(controller.view.window)
+            #expect(controller.warmUpTouchObserverViewForTest === window, "touch observer sits on Info's window")
+            #expect(ChatInfoViewController.warmUpTouchObserversForTest(in: window) == 1)
             let slicesWhileTouched = controller.warmUpSlicesForTest.count
             try #require(slicesWhileTouched < FixedChoices.messagesViewerWarmUpSlices, "at least one warm-up slice remains pending while touched")
 
@@ -1180,6 +1183,43 @@ import UIKit
             #expect(controller.warmUpRunsForTest == 1)
             #expect(controller.warmUpSlicesForTest.count == FixedChoices.messagesViewerWarmUpSlices)
             #expect(!controller.hasWarmUpTouchObserverForTest, "window touch observer is removed once warm-up ends")
+            #expect(ChatInfoViewController.warmUpTouchObserversForTest(in: window) == 0, "window holds no touch observer after warm-up ends")
+        }
+    }
+
+    /// Removing Info's view from its window without dismissing Info still removes the window-level
+    /// warm-up touch observer from that window.
+    @MainActor @Test func viewerWarmUpTouchObserverLeavesWindowWhenInfoLeavesWithoutDismissal() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        await model.picturesWritten()
+
+        let container = UIViewController()
+        let controller = ChatInfoViewController(state: ChatInfoState(model: model, conversation: chat), host: host, onFold: nil)
+        try await withWindow(root: container) { _ in
+            defer { removeChild(controller) }
+            embedChild(controller, in: container)
+
+            var touchStarted = false
+            try await until(controller, "first page lands and window touch begins", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+                guard !touchStarted, !controller.listedForTest.isEmpty, controller.warmUpRunsForTest == 1 else { return }
+                touchStarted = true
+                controller.simulateWindowTouchForTest(began: true)
+            }) {
+                touchStarted
+            }
+
+            try #require(controller.hasWarmUpTouchObserverForTest, "window touch observer is installed while warm-up is pending")
+            let window = try #require(controller.view.window)
+            try #require(ChatInfoViewController.warmUpTouchObserversForTest(in: window) == 1)
+
+            controller.view.removeFromSuperview()
+            await waitDisplayFrames(2)
+            #expect(ChatInfoViewController.warmUpTouchObserversForTest(in: window) == 0, "window holds no touch observer after Info's view leaves it")
         }
     }
 

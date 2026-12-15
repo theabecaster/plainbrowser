@@ -238,7 +238,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Idle main-run-loop observer warming up `MediaViewerController` one slice per turn, once per Info visit.
     private nonisolated(unsafe) var warmUpObserver: CFRunLoopObserver?
     /// Window-level passive touch observer active while viewer warm-up is pending.
-    private var warmUpTouchObserver: WarmUpTouchObserver?
+    private nonisolated(unsafe) var warmUpTouchObserver: WarmUpTouchObserver?
     private var warmUpStarted = false
     private var warmUpNextStep = 0
     private lazy var gridLayout: ChatGalleryGridLayout = {
@@ -270,6 +270,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if let observer = warmUpObserver {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .defaultMode)
             CFRunLoopObserverInvalidate(observer)
+        }
+        if let touchObserver = warmUpTouchObserver {
+            Task { @MainActor in
+                touchObserver.view?.removeGestureRecognizer(touchObserver)
+            }
         }
     }
 
@@ -1260,9 +1265,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        #if DEBUG
-        if view.window == nil { hasAppearedForTest = false }
-        #endif
+        if view.window == nil {
+            removeWarmUpTouchObserver()
+            #if DEBUG
+            hasAppearedForTest = false
+            #endif
+        }
         // Info closing (not the members screen pushed over it): the gallery holds nothing, and
         // no read that lands later reports again. A hand-off to the chat (a link, Show in Chat)
         // reports once the chat has the item.
@@ -3637,7 +3645,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             removeWarmUpTouchObserver()
             return
         }
-        guard let window = viewIfLoaded?.window else { return }
+        guard let window = viewIfLoaded?.window else {
+            removeWarmUpTouchObserver()
+            return
+        }
         if let existing = warmUpTouchObserver {
             if existing.view !== window {
                 existing.view?.removeGestureRecognizer(existing)
@@ -6396,6 +6407,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var warmUpOverBudgetSlicesForTest: [(step: Int, cpu: Duration)] = []
     /// Whether the window-level passive touch observer is currently installed on Info's window.
     var hasWarmUpTouchObserverForTest: Bool { warmUpTouchObserver?.view != nil }
+    /// The view currently hosting this controller's window-level warm-up touch observer, if any.
+    var warmUpTouchObserverViewForTest: UIView? { warmUpTouchObserver?.view }
+    /// Number of window-level warm-up touch observers currently attached to `view`.
+    static func warmUpTouchObserversForTest(in view: UIView) -> Int {
+        view.gestureRecognizers?.reduce(0) { $0 + ($1 is WarmUpTouchObserver ? 1 : 0) } ?? 0
+    }
     /// Drives the installed window-level warm-up touch observer's `touchesBegan`/`touchesEnded`.
     func simulateWindowTouchForTest(began: Bool) {
         syncWarmUpTouchObserver()

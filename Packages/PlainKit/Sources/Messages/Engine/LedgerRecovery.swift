@@ -442,7 +442,6 @@ extension MessagesEngine {
               let expectedTokenID = stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
               tokenID == expectedTokenID
         else {
-            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_token_mismatch")
             return .unprovenToken
         }
         let deviceKey: DeviceKey

@@ -296,7 +296,14 @@ extension MessagesEngine {
         guard !sending.isEmpty else { return }
 
         let outcome = await flushLeftoversOutcome(&sending, token: currentToken)
-        let sent = (outcome == .done)
+        if outcome == .sessionEnded {
+            sending.records = []
+            sending.forget = []
+            sending.settings = []
+            sending.settingsKnown = nil
+            sending.profile = nil
+        }
+        let sent = (outcome == .done || outcome == .sessionEnded)
 
         // Only update or remove the file if this exact live session still owns it.
         guard s.live, current.key == s.key, s.token == currentToken, !signOutQuarantined else { return }
@@ -352,6 +359,10 @@ extension MessagesEngine {
               stored.enrolled,
               !stored.invalid,
               !stored.banned,
+              let rawToken = Base64URL.decode(currentToken),
+              let tokenID = AccountLifecycle.tokenID(of: rawToken),
+              let expectedTokenID = stored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+              tokenID == expectedTokenID,
               let own = s.own,
               own.account == account,
               ID16(uuidString: stored.accountID) == account
@@ -381,7 +392,15 @@ extension MessagesEngine {
               current.key == s.key,
               s.token == currentToken,
               !signOutQuarantined,
-              s.stored?.enrolled == true,
+              let postStored = s.stored,
+              postStored.enrolled,
+              !postStored.invalid,
+              !postStored.banned,
+              let postRawToken = Base64URL.decode(currentToken),
+              let postTokenID = AccountLifecycle.tokenID(of: postRawToken),
+              let postExpectedTokenID = postStored.tokenID.flatMap(Hex.decode).flatMap(ID16.init),
+              postTokenID == postExpectedTokenID,
+              ID16(uuidString: postStored.accountID) == account,
               s.own?.account == account
         else { return }
 

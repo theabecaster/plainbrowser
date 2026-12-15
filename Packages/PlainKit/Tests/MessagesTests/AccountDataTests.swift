@@ -3320,6 +3320,7 @@ import Testing
         let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
         let keys = setup.keys
         let anaAccountID = await ana1.accountID
+        let anaAccount = setup.account
         let chatID = try #require(ID16(uuidString: setup.chat))
 
         let cat1 = try await signUp("cat")
@@ -3362,7 +3363,9 @@ import Testing
         #expect(await ana2.engine.store != nil)
         #expect(await ana2.engine.own == nil)
 
-        let oldToken = Base64URL.encode(try #require(try ana2.secrets.read(.session)))
+        let oldRaw = try #require(try ana2.secrets.read(.session))
+        let oldTokenID = try #require(AccountLifecycle.tokenID(of: oldRaw))
+        let oldToken = Base64URL.encode(oldRaw)
 
         await #expect(throws: MessagesError.differentAccount) {
             try await ana2.engine.signInForDevelopment(name: "cat")
@@ -3389,21 +3392,44 @@ import Testing
         let catHistoryBeforeReturn = await server.history["cat"] ?? []
         #expect(!catHistoryBeforeReturn.contains { $0.id == outID })
 
+        let laterLeftovers = try #require(try await ana2.engine.readLaterLeftovers(anaAccount))
+        #expect(laterLeftovers.account == anaAccountID)
+        let laterRecordIDs = Set(laterLeftovers.records.map(\.id))
+        #expect(laterRecordIDs.contains(outID))
+        #expect(laterRecordIDs.count >= 2)
+        let oldLeftoversURL = setup.directory.appending(path: "signout-\(oldTokenID.hex).json")
+        #expect(!FileManager.default.fileExists(atPath: oldLeftoversURL.path))
+        #expect(try await ana2.engine.readLeftovers(oldTokenID) == nil)
+
+        // Relaunch on the same directory and secrets before switching back to ana.
+        try await ana2.engine.closeForTest()
+        await ana2.probe.stop()
+        await ana2.engine.closeStore()
+
+        let relaunched = await device(ana2.secrets, directory: setup.directory)
+        await relaunched.engine.boot()
+        #expect(await relaunched.engine.session?.accountID == catAccountID)
+        let laterAfterRelaunch = try #require(try await relaunched.engine.readLaterLeftovers(anaAccount))
+        #expect(laterAfterRelaunch.account == anaAccountID)
+        let laterIDsAfterRelaunch = Set(laterAfterRelaunch.records.map(\.id))
+        #expect(laterIDsAfterRelaunch.contains(outID))
+        #expect(laterIDsAfterRelaunch.count >= 2)
+
         await #expect(throws: MessagesError.differentAccount) {
-            try await ana2.engine.signInForDevelopment(name: "ana")
+            try await relaunched.engine.signInForDevelopment(name: "ana")
         }
-        try await ana2.engine.confirmAccountSwitch()
-        try await eventually("ana2 is ana, ready, and enrolled", seconds: 30) {
-            let ready = await ana2.probe.account.isReady
-            let id = await ana2.accountID
-            let enrolled = await ana2.engine.session?.enrolled == true
+        try await relaunched.engine.confirmAccountSwitch()
+        try await eventually("relaunched is ana, ready, and enrolled", seconds: 30) {
+            let ready = await relaunched.probe.account.isReady
+            let id = await relaunched.accountID
+            let enrolled = await relaunched.engine.session?.enrolled == true
             return ready && id == anaAccountID && enrolled
         }
-        let anaNewToken = try #require(await ana2.engine.token)
+        let anaNewToken = try #require(await relaunched.engine.token)
         #expect(anaNewToken != oldToken)
         #expect(anaNewToken != catToken)
 
-        await ana2.engine.flushHistory()
+        await relaunched.engine.flushHistory()
         try await eventually("ana's log holds both unseeded and outText", seconds: 30) {
             let hasUnseeded = await logHolds("unseeded", of: "ana", keys: keys)
             let hasOut = await logHolds(outText, of: "ana", keys: keys)
@@ -3423,7 +3449,7 @@ import Testing
         let anaRecordIDs = Set(unseededIDs + outIDs)
         let catRecords = await server.history["cat"] ?? []
         #expect(catRecords.allSatisfy { !anaRecordIDs.contains($0.id) })
-        await stop(ana1, ana2, ben, cat1)
+        await stop(ana1, relaunched, ben, cat1)
     }
 
     /// An existing leftovers file belonging to another account under the signing-out session's

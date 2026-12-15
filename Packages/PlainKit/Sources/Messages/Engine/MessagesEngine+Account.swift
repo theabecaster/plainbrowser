@@ -2967,6 +2967,9 @@ extension MessagesEngine {
         if let sessionItemID {
             keeping.insert(sessionItemID)
         }
+        if let storedTokenID = current.stored?.tokenID.flatMap(Hex.decode).flatMap(ID16.init) {
+            keeping.insert(storedTokenID)
+        }
         sweepOrphanLeftovers(keeping: keeping)
     }
 
@@ -2979,23 +2982,42 @@ extension MessagesEngine {
         /// The token is not bound to a device (403 `device_required`); stopped at once with all
         /// unsent items still in `left`.
         case unbound
+        /// The session token has ended on the server (401); stopped at once with all unsent items
+        /// still in `left`.
+        case sessionEnded
     }
 
     /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
-    /// try (sent, or refused for good); false when an answer was missing or the token is unbound,
-    /// with what went taken off `left`.
+    /// try (sent, refused for good, or the session ended); false when an answer was missing or the
+    /// token is unbound, with what went taken off `left`.
     func flushLeftovers(_ left: inout SignOutLeftovers, token: String, key held: AccountKey? = nil) async -> Bool {
-        await flushLeftoversOutcome(&left, token: token, key: held) == .done
+        switch await flushLeftoversOutcome(&left, token: token, key: held) {
+        case .done:
+            return true
+        case .sessionEnded:
+            left.records = []
+            left.forget = []
+            left.settings = []
+            left.settingsKnown = nil
+            left.profile = nil
+            return true
+        case .retry, .unbound:
+            return false
+        }
     }
 
     /// Sends a sign-out's leftovers with its token, forgets first, distinguishing a bound-session
-    /// requirement (403 `device_required`) from transient failures and final refusals.
+    /// requirement (403 `device_required`) and an ended session (401) from transient failures and
+    /// final refusals.
     func flushLeftoversOutcome(
         _ left: inout SignOutLeftovers,
         token: String,
         key held: AccountKey? = nil
     ) async -> LeftoversFlushOutcome {
         guard let account = ID16(uuidString: left.account) else { return .done }
+        func isSessionEnded(_ error: APIError) -> Bool {
+            error.status == 401
+        }
         func isUnbound(_ error: APIError) -> Bool {
             error.status == 403 && error.code == "device_required"
         }
@@ -3063,6 +3085,7 @@ extension MessagesEngine {
                     left.profile = nil
                 }
             } catch {
+                if isSessionEnded(error) { return .sessionEnded }
                 if isUnbound(error) { return .unbound }
                 if later(error) { return .retry }
                 left.settings = []
@@ -3076,6 +3099,7 @@ extension MessagesEngine {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: chunk.map { Wire.B64($0) }))
                 left.forget.removeFirst(chunk.count)
             } catch {
+                if isSessionEnded(error) { return .sessionEnded }
                 if isUnbound(error) { return .unbound }
                 if later(error) { return .retry }
                 left.forget = []
@@ -3099,6 +3123,7 @@ extension MessagesEngine {
                 )
                 left.records.removeFirst(chunk.count)
             } catch {
+                if isSessionEnded(error) { return .sessionEnded }
                 if isUnbound(error) { return .unbound }
                 if later(error) { return .retry }
                 left.records = []
@@ -3113,6 +3138,7 @@ extension MessagesEngine {
             rounds: for _ in 0..<3 {
                 switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
                 case .conflict: continue
+                case .failed(let error) where isSessionEnded(error): return .sessionEnded
                 case .failed(let error) where isUnbound(error): return .unbound
                 case .failed(let error) where later(error): return .retry
                 default:
@@ -3136,6 +3162,7 @@ extension MessagesEngine {
                     break rounds
                 } catch {
                     if error.code == "revision_conflict" { continue }
+                    if isSessionEnded(error) { return .sessionEnded }
                     if isUnbound(error) { return .unbound }
                     if later(error) { return .retry }
                     settled = true
@@ -4424,6 +4451,17 @@ extension MessagesEngine {
                 } else {
                     switch await flushLeftoversOutcome(&left, token: encoded) {
                     case .done:
+                        do {
+                            try saveLeftovers(nil, id: ticket.id)
+                        } catch {
+                            Self.logFailure("messages.pendingSignOut", error)
+                        }
+                    case .sessionEnded:
+                        left.records = []
+                        left.forget = []
+                        left.settings = []
+                        left.settingsKnown = nil
+                        left.profile = nil
                         do {
                             try saveLeftovers(nil, id: ticket.id)
                         } catch {

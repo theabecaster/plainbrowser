@@ -2168,8 +2168,9 @@ struct LedgerParseTests {
     /// When damaged-ledger recovery finds that Keychain `.session` holds a token whose id differs
     /// from `session.json`'s `tokenID` (unproven token), recovery must go on rather than defer at
     /// every boot: it skips capturing leftovers, erases `messages.sqlite`, keeps `session.json`,
-    /// rewrites the readable pending-delete entries, clears the recovery marker, writes no
-    /// `signout-*.json` file, and uploads nothing to any account's history log.
+    /// rewrites the readable pending-delete entries, clears the recovery marker, keeps any
+    /// pre-existing `signout-<session.json tokenID>.json` file untouched without writing another
+    /// `signout-*.json`, logs one unproven-token line, and uploads nothing to any account's log.
     @Test(.timeLimit(.minutes(2)))
     func aRecoveryNeverSendsRowsWithAnotherAccountsToken() async throws {
         let directory = try makeDirectory("pending-deletes-token-mismatch")
@@ -2210,6 +2211,26 @@ struct LedgerParseTests {
         }
         await ana.engine.closeStore()
         await ana.probe.stop()
+
+        // Write a pre-existing leftovers file under Ana's token id (`session.json`'s `tokenID`)
+        // before the damaged boots: recovery and the boot sweep must preserve its exact bytes and
+        // never upload it.
+        let anaAccountKey = try #require(try cloud.accountKey(anaAccount))
+        let existingLeftoversRecord = HistoryRecord.snapshot(.init(
+            conversation: ID16.random(),
+            seq: 2,
+            at: 1_750_000_000_005,
+            author: anaAccount,
+            client: ID16.random(),
+            json: Data(#"{"text":"ANA_EXISTING_LEFTOVERS"}"#.utf8)
+        ))
+        let existingLeftoversSealed = try keysA.sealRecord(existingLeftoversRecord)
+        var existingLeftovers = MessagesEngine.SignOutLeftovers(account: anaIDString)
+        existingLeftovers.accountKey = anaAccountKey.publicKey.raw
+        existingLeftovers.records = [.init(id: existingLeftoversSealed.id, blob: existingLeftoversSealed.blob)]
+        let existingLeftoversURL = directory.appending(path: "signout-\(anaTokenID.hex).json")
+        let existingLeftoversBytes = try JSONEncoder().encode(existingLeftovers)
+        try existingLeftoversBytes.write(to: existingLeftoversURL, options: [.atomic])
 
         // Replace Keychain `.session` with another account's real session token while `session.json`
         // still names Ana's `tokenID`.
@@ -2262,7 +2283,7 @@ struct LedgerParseTests {
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.boot()
 
-        #expect(capturedLogs.snapshot().filter { $0.contains("skipped_unproven_token") }.count == 1)
+        #expect(capturedLogs.snapshot().filter { $0.contains("unproven") || $0.contains("token_mismatch") }.count == 1)
         #expect(await boot3.pendingDeletesUnreadable == false)
         #expect(!FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
         #expect(await boot3.readLedgerDamageCounts().isEmpty)
@@ -2276,8 +2297,10 @@ struct LedgerParseTests {
         #expect(await server.exact("POST /v1/history/records") == 0)
         #expect(await server.historyCount("ana") == 0)
         #expect(await server.historyCount("ben") == 0)
+        #expect(FileManager.default.fileExists(atPath: existingLeftoversURL.path))
+        #expect((try? Data(contentsOf: existingLeftoversURL)) == existingLeftoversBytes)
         let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        #expect(!entries.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+        #expect(entries.filter { $0.hasPrefix("signout-") && $0.hasSuffix(".json") } == ["signout-\(anaTokenID.hex).json"])
 
         try await boot3.closeForTest()
 
@@ -2291,7 +2314,7 @@ struct LedgerParseTests {
         }
         await boot4.boot()
 
-        #expect(capturedLogs.snapshot().filter { $0.contains("skipped_unproven_token") }.isEmpty)
+        #expect(capturedLogs.snapshot().filter { $0.contains("unproven") || $0.contains("token_mismatch") }.isEmpty)
 
         #expect(recoveryRanAgain.withLock { $0 } == false)
         #expect(await boot4.pendingDeletesUnreadable == false)
@@ -2302,8 +2325,10 @@ struct LedgerParseTests {
         #expect(await server.exact("POST /v1/history/records") == 0)
         #expect(await server.historyCount("ana") == 0)
         #expect(await server.historyCount("ben") == 0)
+        #expect(FileManager.default.fileExists(atPath: existingLeftoversURL.path))
+        #expect((try? Data(contentsOf: existingLeftoversURL)) == existingLeftoversBytes)
         let entriesAfterBoot4 = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        #expect(!entriesAfterBoot4.contains { $0.hasPrefix("signout-") && $0.hasSuffix(".json") })
+        #expect(entriesAfterBoot4.filter { $0.hasPrefix("signout-") && $0.hasSuffix(".json") } == ["signout-\(anaTokenID.hex).json"])
 
         try await boot4.closeForTest()
     }

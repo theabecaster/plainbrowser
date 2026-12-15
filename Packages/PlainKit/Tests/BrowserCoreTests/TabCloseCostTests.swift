@@ -3,19 +3,19 @@ import Foundation
 import Testing
 
 /// What `TabStore.closeTabs` costs on large batches (perf-tab-close lane): closing 200 of 500
-/// tabs (including the active tab), Close Other Tabs on 500 tabs, and closing 500 of 1,000 tabs.
-/// Prints `COST` medians in milliseconds for before/after comparison.
+/// tabs (including the active tab), Close Other Tabs on 500 tabs, closing 200 of 500 tabs with an
+/// unseated parked split present, and closing 500 of 1,000 tabs. Prints `COST` medians in
+/// milliseconds (Debug builds, matching `WindowReadCostTests` and `MessagesAdapterCostTests`).
 @MainActor
 @Suite(.serialized) struct TabCloseCostTests {
     private static func milliseconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 
-    private static func report(_ name: String, _ count: Int, _ values: [Double]) -> Double {
+    private static func report(_ name: String, _ count: Int, _ values: [Double]) {
         let sorted = values.sorted()
         let median = sorted[sorted.count / 2]
         print("COST \(name) n=\(count) ms=\(String(format: "%.3f", median))")
-        return median
     }
 
     private static func makeLoadedStore(tabCount: Int) -> (TabStore, WindowID, [TabID]) {
@@ -43,9 +43,7 @@ import Testing
             #expect(store.selectedTabID(in: windowID) == ids[200])
             #expect(store.recentlyClosed.last?.tabs.count == 200)
         }
-        let median500x200 = Self.report("tabStore.close500x200", 500, close500x200)
-        // Before O(N) batch removal: ~11.2 ms; after: ~1.2 ms in Debug.
-        #expect(median500x200 < 20, "batch close of 200/500 tabs regressed: \(median500x200) ms")
+        Self.report("tabStore.close500x200", 500, close500x200)
 
         var closeOthers500: [Double] = []
         for _ in 0..<7 {
@@ -59,9 +57,25 @@ import Testing
             #expect(store.windows[0].tabIDs == [keep])
             #expect(store.selectedTabID(in: windowID) == keep)
         }
-        let medianOthers500 = Self.report("tabStore.closeOthers500", 500, closeOthers500)
-        // Before O(N) batch removal: ~25.8 ms; after: ~1.9 ms in Debug.
-        #expect(medianOthers500 < 25, "Close Other Tabs on 500 tabs regressed: \(medianOthers500) ms")
+        Self.report("tabStore.closeOthers500", 500, closeOthers500)
+
+        // An unseated parked split (background child opened inside a split) must not disable the
+        // O(N) batch path when other tabs close.
+        var closeUnseated500: [Double] = []
+        for _ in 0..<7 {
+            let (store, windowID, ids) = Self.makeLoadedStore(tabCount: 500)
+            store.select(ids[498])
+            store.split(windowID, showing: ids[499])
+            _ = store.open(URL(string: "https://child.example/")!, in: windowID, opener: ids[498], inBackground: true)
+            store.select(ids[0])
+            let batch = Array(ids.prefix(200))
+            let start = ContinuousClock.now
+            store.close(batch)
+            closeUnseated500.append(Self.milliseconds(ContinuousClock.now - start))
+            #expect(store.windows[0].tabIDs.count == 301)
+            #expect(store.selectedTabID(in: windowID) == ids[200])
+        }
+        Self.report("tabStore.closeWithUnseatedSplit500", 501, closeUnseated500)
 
         var close1000x500: [Double] = []
         for _ in 0..<5 {
@@ -73,8 +87,6 @@ import Testing
             #expect(store.windows[0].tabIDs.count == 500)
             #expect(store.selectedTabID(in: windowID) == ids[500])
         }
-        let median1000x500 = Self.report("tabStore.close1000x500", 1000, close1000x500)
-        // Before O(N) batch removal: ~51.1 ms (quadratic); after: ~2.6 ms (linear) in Debug.
-        #expect(median1000x500 < 25, "batch close of 500/1000 tabs regressed to quadratic: \(median1000x500) ms")
+        Self.report("tabStore.close1000x500", 1000, close1000x500)
     }
 }

@@ -669,16 +669,26 @@ import Testing
 
     // MARK: Batch close equivalence
 
+    private func makeSeededPair(
+        windows: [WindowSession], tabs: [TabEntry] = [], profiles: [Profile] = []
+    ) -> (TabStore, TabStore) {
+        let session = TabSession(windows: windows, tabs: tabs, profiles: profiles)
+        return (makeStore(session), makeStore(session))
+    }
+
     /// Closing a batch through `close(_ ids:)` matches sequential single-tab closes across opener
-    /// chains, parked splits promoted mid-batch, two-pane collapse, interleaved profiles, private
-    /// and empty tabs, duplicate IDs, and multiple windows.
+    /// chains, parked splits promoted mid-batch (including right-side focus and unseated splits),
+    /// two-pane collapse, start-page pane orientations, interleaved profiles, private and empty
+    /// tabs, duplicate IDs, fallback/empty-half sets, and multiple windows.
     @Test func batchCloseMatchesSequentialCloseAcrossComplexTopologies() throws {
         // 1. Opener chain inside the batch: C -> B -> E; closing [C, B] lands on E, not D.
         do {
-            let batchStore = makeStore()
-            let seqStore = makeStore()
+            let w = WindowID()
+            let (batchStore, seqStore) = makeSeededPair(windows: [
+                WindowSession(id: w, tabIDs: [], panes: [nil], focusedPane: 0),
+            ])
             let ids = (0..<5).map { _ in TabID() }
-            for (store, w) in [(batchStore, batchStore.windows[0].id), (seqStore, seqStore.windows[0].id)] {
+            for store in [batchStore, seqStore] {
                 _ = store.open(url("a"), in: w, inBackground: true, id: ids[0])
                 _ = store.open(url("e"), in: w, inBackground: true, id: ids[4])
                 _ = store.open(url("b"), in: w, opener: ids[4], inBackground: true, id: ids[1])
@@ -688,57 +698,141 @@ import Testing
             batchStore.close([ids[2], ids[1], ids[2]])
             seqStore.close(ids[2])
             seqStore.close(ids[1])
-            #expect(batchStore.windows[0] == seqStore.windows[0])
-            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == ids[4])
+            #expect(batchStore.windows == seqStore.windows)
+            #expect(batchStore.selectedTabID(in: w) == ids[4])
             #expect(batchStore.tabs == seqStore.tabs)
             #expect(batchStore.recentlyClosed.last?.tabs.count == 2)
         }
 
-        // 2. Parked split promoted mid-batch and half closed, plus whole active split closed.
+        // 2. Active split closed whole + parked split promoted mid-batch with surviving right-side focus.
         do {
-            let batchStore = makeStore()
-            let seqStore = makeStore()
-            let ids = (0..<6).map { _ in TabID() }
-            for (store, w) in [(batchStore, batchStore.windows[0].id), (seqStore, seqStore.windows[0].id)] {
-                _ = store.open(url("a"), in: w, id: ids[0])
-                _ = store.open(url("b"), in: w, id: ids[1])
-                store.split(w, showing: ids[1]) // active split (a, b)
-                _ = store.open(url("c"), in: w, id: ids[2])
-                _ = store.open(url("d"), in: w, id: ids[3])
-                store.split(w, showing: ids[3]) // parked split (c, d) once we select a
-                _ = store.open(url("e"), in: w, inBackground: true, id: ids[4])
-                _ = store.open(url("f"), in: w, inBackground: true, id: ids[5])
-                store.select(ids[0])
+            let w = WindowID()
+            let ids = (0..<7).map { _ in TabID() }
+            let split1ID = UUID()
+            let split2ID = UUID()
+            let entries = ids.enumerated().map { idx, id in
+                TabEntry(id: id, url: url("t\(idx)"), title: "T\(idx)", createdAt: clock.now)
             }
-            // Close active split (a, b) and half (c) of parked split (c, d).
-            batchStore.close([ids[0], ids[1], ids[2]])
-            seqStore.close(ids[0])
-            seqStore.close(ids[1])
-            seqStore.close(ids[2])
-            #expect(batchStore.windows[0] == seqStore.windows[0])
-            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == ids[3])
+            // [t0, t1 (split1 active), t2, t3, t4 (split2 parked), t5, t6]
+            let (batchStore, seqStore) = makeSeededPair(
+                windows: [
+                    WindowSession(
+                        id: w,
+                        tabIDs: ids,
+                        panes: [ids[0], ids[1]],
+                        focusedPane: 1,
+                        splits: [
+                            TabSplit(id: split1ID, tabs: [ids[0], ids[1]], focused: 1),
+                            TabSplit(id: split2ID, tabs: [ids[3], ids[4]], focused: 0),
+                        ]
+                    ),
+                ],
+                tabs: entries
+            )
+            // Close active split (t0, t1), then t2, then t5, landing on split2 (t3, t4) via t3;
+            // also check a second store where landing hits right half t4 directly via opener.
+            batchStore.close([ids[0], ids[1], ids[2], ids[5]])
+            for id in [ids[0], ids[1], ids[2], ids[5]] { seqStore.close(id) }
+            #expect(batchStore.windows == seqStore.windows)
             #expect(batchStore.tabs == seqStore.tabs)
+            #expect(batchStore.windows[0].panes == [ids[3], ids[4]])
+            #expect(batchStore.windows[0].splits.first?.id == split2ID)
+            #expect(batchStore.windows[0].splits.first?.focused == 0)
+
             let closed = try #require(batchStore.recentlyClosed.last?.tabs)
-            #expect(closed.map(\.entry.id) == [ids[0], ids[1], ids[2]])
-            #expect(closed[0].splitID != nil && closed[0].splitID == closed[1].splitID)
-            #expect(closed[2].splitID == nil, "half closed without partner reopens alone")
+            #expect(closed.map(\.entry.id) == [ids[0], ids[1], ids[2], ids[5]])
+            #expect(closed[0].previousTabID == nil)
+            #expect(closed[1].previousTabID == ids[0])
+            #expect(closed[2].previousTabID == ids[1])
+            #expect(closed[3].previousTabID == ids[4])
+            #expect(closed[0].splitID == split1ID && closed[1].splitID == split1ID)
+            #expect(closed[0].splitSide == 0 && closed[1].splitSide == 1)
+            #expect(closed[0].splitFocused == false && closed[1].splitFocused == true)
+            #expect(closed[0].pane == 0 && closed[1].pane == 1)
+            #expect(closed[0].wasFocused == false && closed[1].wasFocused == true)
+            #expect(closed[2].splitID == nil && closed[3].splitID == nil)
+
+            // Reopening the batch brings back split1 intact.
+            batchStore.reopenLastClosed()
+            #expect(batchStore.windows[0].splits.contains { $0.tabs == [ids[0], ids[1]] })
         }
 
-        // 3. Interleaved profiles, private tabs, empty tabs, and multiple windows in one batch.
+        // 3. Surviving promoted split landed on its right half keeps split ID and focused == 1.
         do {
-            let batchStore = makeStore()
-            let seqStore = makeStore()
-            let secondWindow = WindowID()
+            let w = WindowID()
+            let ids = (0..<4).map { _ in TabID() }
+            let splitID = UUID()
+            let entries = [
+                TabEntry(id: ids[0], url: url("l"), createdAt: clock.now),
+                TabEntry(id: ids[1], url: url("r"), createdAt: clock.now),
+                TabEntry(id: ids[2], url: url("child"), openerID: ids[1], createdAt: clock.now),
+                TabEntry(id: ids[3], url: url("other"), createdAt: clock.now),
+            ]
+            let (batchStore, seqStore) = makeSeededPair(
+                windows: [
+                    WindowSession(
+                        id: w, tabIDs: ids, panes: [ids[2]], focusedPane: 0,
+                        splits: [TabSplit(id: splitID, tabs: [ids[0], ids[1]], focused: 0)]
+                    ),
+                ],
+                tabs: entries
+            )
+            batchStore.close([ids[2], ids[3]])
+            seqStore.close(ids[2])
+            seqStore.close(ids[3])
+            #expect(batchStore.windows == seqStore.windows)
+            #expect(batchStore.windows[0].panes == [ids[0], ids[1]])
+            #expect(batchStore.windows[0].focusedPane == 1)
+            #expect(batchStore.windows[0].splits.first?.id == splitID)
+            #expect(batchStore.windows[0].splits.first?.focused == 1)
+        }
+
+        // 4. Unseated parked split [A, C, B] (from background child open): both unpromoted and
+        // promoted mid-batch (where `seat` reorders B before C, changing the next replacement).
+        do {
+            let w = WindowID()
+            let ids = (0..<6).map { _ in TabID() } // x, a, c, b, d, e
+            let splitID = UUID()
+            let entries = ids.enumerated().map { idx, id in
+                TabEntry(id: id, url: url("u\(idx)"), createdAt: clock.now)
+            }
+            let (batchStore, seqStore) = makeSeededPair(
+                windows: [
+                    WindowSession(
+                        id: w, tabIDs: ids, panes: [ids[0]], focusedPane: 0,
+                        splits: [TabSplit(id: splitID, tabs: [ids[1], ids[3]], focused: 0)]
+                    ),
+                ],
+                tabs: entries
+            )
+            // Closing x promotes unseated (a, b) -> seats to [a, b, c, d, e]; then closing a
+            // collapses to [b]; then closing b must pick c (NOT d!).
+            batchStore.close([ids[0], ids[1], ids[3], ids[5]])
+            for id in [ids[0], ids[1], ids[3], ids[5]] { seqStore.close(id) }
+            #expect(batchStore.windows == seqStore.windows)
+            #expect(batchStore.selectedTabID(in: w) == ids[2])
+            #expect(batchStore.tabs == seqStore.tabs)
+        }
+
+        // 5. Interleaved profiles, private tabs with regular/cross-window openers, empty tabs,
+        // fallback/empty-half flags, start-page pane orientations, and multiple windows.
+        do {
+            let first = WindowID()
+            let second = WindowID()
             let work = ProfileID()
+            let (batchStore, seqStore) = makeSeededPair(
+                windows: [
+                    WindowSession(id: first, tabIDs: [], panes: [nil], focusedPane: 0),
+                    WindowSession(id: second, tabIDs: [], panes: [nil], focusedPane: 0),
+                ],
+                profiles: [.personal, Profile(id: work, name: "Work")]
+            )
             let pIDs = (0..<4).map { _ in TabID() }
             let wIDs = (0..<3).map { _ in TabID() }
             let privIDs = (0..<3).map { _ in TabID() }
             let w2IDs = (0..<3).map { _ in TabID() }
             let emptyID = TabID()
             for store in [batchStore, seqStore] {
-                let first = store.windows[0].id
-                _ = store.addWindow(id: secondWindow)
-                store.addProfile(TabProfile(id: work, name: "Work"))
                 _ = store.open(url("p0"), in: first, id: pIDs[0])
                 _ = store.open(url("w0"), in: first, profile: work, inBackground: true, id: wIDs[0])
                 _ = store.open(url("p1"), in: first, inBackground: true, id: pIDs[1])
@@ -747,26 +841,74 @@ import Testing
                 _ = store.open(url("w2"), in: first, profile: work, inBackground: true, id: wIDs[2])
                 _ = store.open(url("p3"), in: first, inBackground: true, id: pIDs[3])
                 _ = store.open(nil, in: first, inBackground: true, id: emptyID)
+                store.markFallback(emptyID)
                 _ = store.open(url("priv0"), in: first, isPrivate: true, inBackground: true, id: privIDs[0])
-                _ = store.open(url("priv1"), in: first, isPrivate: true, inBackground: true, id: privIDs[1])
+                _ = store.open(url("priv1"), in: first, isPrivate: true, opener: pIDs[3], inBackground: true, id: privIDs[1])
                 _ = store.open(url("priv2"), in: first, isPrivate: true, inBackground: true, id: privIDs[2])
-                _ = store.open(url("win2a"), in: secondWindow, id: w2IDs[0])
-                _ = store.open(url("win2b"), in: secondWindow, inBackground: true, id: w2IDs[1])
-                _ = store.open(url("win2c"), in: secondWindow, inBackground: true, id: w2IDs[2])
+                _ = store.open(url("win2a"), in: second, id: w2IDs[0])
+                _ = store.open(url("win2b"), in: second, opener: pIDs[3], inBackground: true, id: w2IDs[1])
+                _ = store.open(url("win2c"), in: second, inBackground: true, id: w2IDs[2])
                 store.select(pIDs[0])
             }
-            let toClose = [pIDs[0], w2IDs[0], privIDs[0], wIDs[1], emptyID, pIDs[1], w2IDs[1], pIDs[0]]
+            let toClose = [pIDs[0], w2IDs[0], privIDs[1], wIDs[1], emptyID, pIDs[1], w2IDs[1], pIDs[0]]
             batchStore.close(toClose)
-            for id in [pIDs[0], w2IDs[0], privIDs[0], wIDs[1], emptyID, pIDs[1], w2IDs[1]] {
+            for id in [pIDs[0], w2IDs[0], privIDs[1], wIDs[1], emptyID, pIDs[1], w2IDs[1]] {
                 seqStore.close(id)
             }
             #expect(batchStore.windows == seqStore.windows)
             #expect(batchStore.tabs == seqStore.tabs)
-            #expect(batchStore.selectedTabID(in: batchStore.windows[0].id) == pIDs[2])
-            #expect(batchStore.selectedTabID(in: secondWindow) == w2IDs[2])
+            #expect(batchStore.fallbackTabIDs == seqStore.fallbackTabIDs)
+            #expect(batchStore.emptyHalfTabIDs == seqStore.emptyHalfTabIDs)
+            #expect(!batchStore.fallbackTabIDs.contains(emptyID))
+            #expect(batchStore.selectedTabID(in: first) == pIDs[2])
+            #expect(batchStore.selectedTabID(in: second) == w2IDs[2])
             // Regular non-empty closed tabs appear in (window, index) order.
             let recorded = batchStore.recentlyClosed.last?.tabs.map(\.entry.id) ?? []
             #expect(recorded == [pIDs[0], pIDs[1], wIDs[1], w2IDs[0], w2IDs[1]])
+        }
+
+        // 6. Start-page pane orientations [nil, X] and [X, nil] collapse to [nil] when last closes.
+        for panesTemplate in [[nil, true], [true, nil]] {
+            let w = WindowID()
+            let x = TabID()
+            let y = TabID()
+            let panes: [TabID?] = panesTemplate.map { $0 == true ? x : nil }
+            let entries = [
+                TabEntry(id: x, url: url("x"), createdAt: clock.now),
+                TabEntry(id: y, url: url("y"), createdAt: clock.now),
+            ]
+            let (batchStore, seqStore) = makeSeededPair(
+                windows: [WindowSession(id: w, tabIDs: [x, y], panes: panes, focusedPane: 0)],
+                tabs: entries
+            )
+            batchStore.close([x, y])
+            seqStore.close(x)
+            seqStore.close(y)
+            #expect(batchStore.windows == seqStore.windows)
+            #expect(batchStore.windows[0].panes == [nil])
+            #expect(batchStore.windows[0].focusedPane == 0)
+        }
+
+        // 7. Malformed duplicate IDs in tabIDs fall back cleanly to sequential replacement semantics.
+        do {
+            let a = TabID(), b = TabID(), c = TabID(), d = TabID()
+            let entries = [
+                TabEntry(id: a, url: url("a"), createdAt: clock.now),
+                TabEntry(id: b, url: url("b"), createdAt: clock.now),
+                TabEntry(id: a, url: url("a"), createdAt: clock.now),
+                TabEntry(id: c, url: url("c"), createdAt: clock.now),
+                TabEntry(id: d, url: url("d"), createdAt: clock.now),
+            ]
+            let (batchStore, seqStore) = makeSeededPair(windows: [], tabs: entries)
+            let batchWin = batchStore.windows[0].id
+            let seqWin = seqStore.windows[0].id
+            batchStore.select(b)
+            seqStore.select(b)
+            batchStore.close([b, d])
+            seqStore.close(b)
+            seqStore.close(d)
+            #expect(batchStore.selectedTabID(in: batchWin) == seqStore.selectedTabID(in: seqWin))
+            #expect(batchStore.windows[0].tabIDs == seqStore.windows[0].tabIDs)
         }
     }
 }

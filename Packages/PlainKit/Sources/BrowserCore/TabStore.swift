@@ -1600,66 +1600,7 @@ public final class TabStore {
             touchedWindowIndices.append(target.windowIndex)
         }
 
-        // Batch removal assumes every existing valid split in touched windows is already seated
-        // (adjacent in its list), which `TabStore` maintains after every mutation. If an unseated
-        // split is present (e.g. a hand-crafted session), fall back to sequential `remove`.
-        let allSplitsSeated = touchedWindowIndices.allSatisfy { wi in
-            let window = windows[wi]
-            guard !window.splits.isEmpty else { return true }
-            var privatePositions: [TabID: Int]?
-            for split in window.splits {
-                guard split.tabs.count == 2,
-                      canPair(split.tabs[0], split.tabs[1], in: window.id),
-                      let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
-                      left.isPinned == right.isPinned
-                else { continue }
-                let first: Int?
-                let second: Int?
-                if left.isPrivate {
-                    let map: [TabID: Int]
-                    if let cached = privatePositions {
-                        map = cached
-                    } else {
-                        var built: [TabID: Int] = [:]
-                        built.reserveCapacity(window.privateTabIDs.count)
-                        for (pos, tabID) in window.privateTabIDs.enumerated() where built[tabID] == nil {
-                            built[tabID] = pos
-                        }
-                        privatePositions = built
-                        map = built
-                    }
-                    first = map[left.id]
-                    second = map[right.id]
-                } else {
-                    let map: [TabID: Int]
-                    if let cached = regularPositionsByWindow[wi] {
-                        map = cached
-                    } else {
-                        var built: [TabID: Int] = [:]
-                        built.reserveCapacity(window.tabIDs.count)
-                        for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
-                            built[tabID] = pos
-                        }
-                        regularPositionsByWindow[wi] = built
-                        map = built
-                    }
-                    first = map[left.id]
-                    second = map[right.id]
-                }
-                if let first, let second, second != first + 1 {
-                    return false
-                }
-            }
-            return true
-        }
-
-        if !allSplitsSeated {
-            for target in targets {
-                remove(target.id, windowIndex: target.windowIndex)
-            }
-        } else {
-            removeBatch(targets, touchedWindows: touchedWindowIndices)
-        }
+        removeBatch(targets, touchedWindows: touchedWindowIndices, regularPositionsByWindow: &regularPositionsByWindow)
 
         let closed = Set(targets.map(\.id))
         clearOpeners(of: closed)
@@ -1669,7 +1610,7 @@ public final class TabStore {
         return closed
     }
 
-    /// Per-window O(1)-unlink working state used by `removeBatch(_:touchedWindows:)`.
+    /// Per-window O(1)-unlink working state used by `removeBatch(_:touchedWindows:regularPositionsByWindow:)`.
     /// Regular tabs are linked within each profile bucket and private tabs in their own list, so
     /// finding a closing pane's next/previous same-profile replacement is O(1) worst-case.
     /// Reference type to avoid Copy-on-Write array copies when mutating through the per-window map.
@@ -1680,10 +1621,19 @@ public final class TabStore {
         var nextNode: [Int]
         var nodeOfTab: [TabID: Int]
         var liveSplitByTab: [TabID: TabSplit]
+        /// Tabs belonging to a valid split that is not currently adjacent in its list (e.g. after
+        /// opening a background child tab inside a split or moving a tab). As long as none of these
+        /// tabs is shown or promoted onto screen during the batch, `seat` never runs and the O(N)
+        /// pass stays bit-for-bit identical; if one does enter `panes`, this window flushes its
+        /// removals so far and delegates remaining targets in this window to sequential `remove`.
+        var unseatedSplitTabs: Set<TabID>
+        var closed: Set<TabID> = []
+        var fellBackToSequential = false
 
         init(
             window: TabWindow, nodeIDs: [TabID], prevNode: [Int], nextNode: [Int],
-            nodeOfTab: [TabID: Int], liveSplitByTab: [TabID: TabSplit]
+            nodeOfTab: [TabID: Int], liveSplitByTab: [TabID: TabSplit],
+            unseatedSplitTabs: Set<TabID>
         ) {
             self.window = window
             self.nodeIDs = nodeIDs
@@ -1691,12 +1641,19 @@ public final class TabStore {
             self.nextNode = nextNode
             self.nodeOfTab = nodeOfTab
             self.liveSplitByTab = liveSplitByTab
+            self.unseatedSplitTabs = unseatedSplitTabs
         }
     }
 
     /// Removes `targets` in order in O(N + K) time while preserving exact per-step pane refill,
-    /// opener fallback, two-pane collapse, and split-promotion semantics.
-    private func removeBatch(_ targets: [(id: TabID, windowIndex: Int)], touchedWindows: [Int]) {
+    /// opener fallback, two-pane collapse, and split-promotion semantics. Per-window fallback to
+    /// sequential `remove` handles malformed duplicate list entries or an unseated split that
+    /// actually needs `seat` on screen mid-batch, without penalizing other windows or parked splits.
+    private func removeBatch(
+        _ targets: [(id: TabID, windowIndex: Int)],
+        touchedWindows: [Int],
+        regularPositionsByWindow: inout [Int: [TabID: Int]]
+    ) {
         var states: [Int: BatchRemoveState] = [:]
         states.reserveCapacity(touchedWindows.count)
 
@@ -1712,9 +1669,14 @@ public final class TabStore {
             nextNode.reserveCapacity(total)
             nodeOfTab.reserveCapacity(total)
 
+            var hasDuplicateInList = false
             var lastByProfile: [ProfileID: Int] = [:]
             for tabID in window.tabIDs {
-                guard let profile = tabs[tabID]?.profileID, nodeOfTab[tabID] == nil else { continue }
+                if nodeOfTab[tabID] != nil {
+                    hasDuplicateInList = true
+                    break
+                }
+                guard let profile = tabs[tabID]?.profileID else { continue }
                 let node = nodeIDs.count
                 let prev = lastByProfile[profile] ?? -1
                 nodeIDs.append(tabID)
@@ -1725,22 +1687,34 @@ public final class TabStore {
                 nodeOfTab[tabID] = node
             }
 
-            var lastPrivate = -1
-            for tabID in window.privateTabIDs {
-                guard nodeOfTab[tabID] == nil else { continue }
-                let node = nodeIDs.count
-                nodeIDs.append(tabID)
-                prevNode.append(lastPrivate)
-                nextNode.append(-1)
-                if lastPrivate >= 0 { nextNode[lastPrivate] = node }
-                lastPrivate = node
-                nodeOfTab[tabID] = node
+            if !hasDuplicateInList {
+                var lastPrivate = -1
+                for tabID in window.privateTabIDs {
+                    if nodeOfTab[tabID] != nil {
+                        hasDuplicateInList = true
+                        break
+                    }
+                    let node = nodeIDs.count
+                    nodeIDs.append(tabID)
+                    prevNode.append(lastPrivate)
+                    nextNode.append(-1)
+                    if lastPrivate >= 0 { nextNode[lastPrivate] = node }
+                    lastPrivate = node
+                    nodeOfTab[tabID] = node
+                }
+            }
+
+            if hasDuplicateInList {
+                // Malformed duplicate list membership: delegate only this window to sequential `remove`.
+                continue
             }
 
             var liveSplitByTab: [TabID: TabSplit] = [:]
+            var unseatedSplitTabs = Set<TabID>()
             if !window.splits.isEmpty {
                 var used = Set<TabID>()
                 var splitIDs = Set<UUID>()
+                var privatePositions: [TabID: Int]?
                 liveSplitByTab.reserveCapacity(window.splits.count * 2)
                 for split in window.splits {
                     guard split.tabs.count == 2, canPair(split.tabs[0], split.tabs[1], in: window.id),
@@ -1750,7 +1724,55 @@ public final class TabStore {
                     used.formUnion(split.tabs)
                     liveSplitByTab[split.tabs[0]] = split
                     liveSplitByTab[split.tabs[1]] = split
+
+                    if let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
+                       left.isPinned == right.isPinned {
+                        let first: Int?
+                        let second: Int?
+                        if left.isPrivate {
+                            let map: [TabID: Int]
+                            if let cached = privatePositions {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.privateTabIDs.count)
+                                for (pos, tabID) in window.privateTabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                privatePositions = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        } else {
+                            let map: [TabID: Int]
+                            if let cached = regularPositionsByWindow[wi] {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.tabIDs.count)
+                                for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                regularPositionsByWindow[wi] = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        }
+                        if let first, let second, second != first + 1 {
+                            unseatedSplitTabs.insert(left.id)
+                            unseatedSplitTabs.insert(right.id)
+                        }
+                    }
                 }
+            }
+
+            // If an unseated split is already shown on screen at batch entry, the very first
+            // `settleSplits` would reseat it; delegate only this window to sequential `remove`.
+            if !unseatedSplitTabs.isEmpty,
+               window.panes.compactMap({ $0 }).contains(where: { unseatedSplitTabs.contains($0) }) {
+                continue
             }
 
             states[wi] = BatchRemoveState(
@@ -1759,23 +1781,55 @@ public final class TabStore {
                 prevNode: prevNode,
                 nextNode: nextNode,
                 nodeOfTab: nodeOfTab,
-                liveSplitByTab: liveSplitByTab
+                liveSplitByTab: liveSplitByTab,
+                unseatedSplitTabs: unseatedSplitTabs
             )
         }
 
-        var closedByWindow: [Int: Set<TabID>] = [:]
-        for wi in touchedWindows {
-            closedByWindow[wi] = Set<TabID>()
+        func flushBatchWindow(_ wi: Int, _ state: BatchRemoveState) {
+            guard !state.closed.isEmpty else { return }
+            state.window.tabIDs.removeAll { state.closed.contains($0) }
+            state.window.privateTabIDs.removeAll { state.closed.contains($0) }
+            state.closed.removeAll(keepingCapacity: true)
+            windows[wi] = state.window
+            settleSplits(wi)
         }
 
         for target in targets {
             let id = target.id
             let wi = target.windowIndex
-            guard let entry = tabs[id], let state = states[wi] else { continue }
+            guard let state = states[wi], !state.fellBackToSequential else {
+                remove(id, windowIndex: wi)
+                continue
+            }
+            guard let entry = tabs[id] else { continue }
+
+            // If closing this on-screen tab would promote an unseated split onto screen (which
+            // invokes `seat` and reorders the physical list), flush prior removals for this window
+            // and let sequential `remove` handle this target and any remaining targets in this window.
+            if !state.unseatedSplitTabs.isEmpty,
+               let pane = state.window.panes.firstIndex(of: id) {
+                let willRefill = !(state.window.panes.count == 2 && state.window.panes[1 - pane] != nil)
+                if willRefill {
+                    let node = state.nodeOfTab[id]
+                    let beforeNode = node.map { state.prevNode[$0] } ?? -1
+                    let afterNode = node.map { state.nextNode[$0] } ?? -1
+                    let candidate = batchReplacement(
+                        after: afterNode, before: beforeNode, in: state, opener: entry.openerID,
+                        isPrivate: entry.isPrivate, profile: entry.profileID
+                    )
+                    if let candidate, state.unseatedSplitTabs.contains(candidate) {
+                        state.fellBackToSequential = true
+                        flushBatchWindow(wi, state)
+                        remove(id, windowIndex: wi)
+                        continue
+                    }
+                }
+            }
 
             fallbackTabIDs.remove(id)
             emptyHalfTabIDs.remove(id)
-            closedByWindow[wi]?.insert(id)
+            state.closed.insert(id)
 
             var beforeNode = -1
             var afterNode = -1
@@ -1791,7 +1845,10 @@ public final class TabStore {
             tabs[id] = nil
             windowOfTab[id] = nil
             if let dead = state.liveSplitByTab.removeValue(forKey: id) {
-                for member in dead.tabs { state.liveSplitByTab.removeValue(forKey: member) }
+                for member in dead.tabs {
+                    state.liveSplitByTab.removeValue(forKey: member)
+                    state.unseatedSplitTabs.remove(member)
+                }
             }
 
             if let pane = state.window.panes.firstIndex(of: id) {
@@ -1854,11 +1911,8 @@ public final class TabStore {
         }
 
         for wi in touchedWindows {
-            guard let state = states[wi], let closed = closedByWindow[wi], !closed.isEmpty else { continue }
-            state.window.tabIDs.removeAll { closed.contains($0) }
-            state.window.privateTabIDs.removeAll { closed.contains($0) }
-            windows[wi] = state.window
-            settleSplits(wi)
+            guard let state = states[wi], !state.fellBackToSequential, !state.closed.isEmpty else { continue }
+            flushBatchWindow(wi, state)
         }
     }
 

@@ -665,10 +665,10 @@ import UIKit
 
     /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
     /// makes every chat judge its covers, so the send must cost what it changed there too (the
-    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: at 3,000 it does 599 to
-    /// 608 million instructions more than at 60 (medians, 13 runs on test Mac 2, 2026-12-15; a
-    /// run under heavy load coalesced model changes and did less), about 5.3 history walks; dev
-    /// before the index 869 to 876 (4a06400dc, 3 runs). In CPU time against 60 it read 2.9x under
+    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: at 3,000 it does at most
+    /// 608 million instructions more than at 60 (medians of 28 runs on test Mac 2, 2026-12-15:
+    /// 596 to 608, or 469 to 537 where heavy load let model changes coalesce), about 5.3 history
+    /// walks; dev before the index 869 to 876 (4a06400dc, 3 runs). In CPU time against 60 it read 2.9x under
     /// load and 4.4x to 4.6x on a quieter Mac, so its old 3.5x guard failed every quiet merge gate
     /// and passed on the retry. A regression guard at what it reached, 660 million: about 9% over
     /// the most measured, and dev before the index fails it. The rest of the send's walk is in

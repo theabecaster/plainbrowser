@@ -597,7 +597,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Hold Send's menu at `now`: the presets; dimmed under the reason's line while blocked.
     func holdSendElements(at now: Date) -> [UIMenuElement] {
         let pick: (Int) -> Void = { [weak self] seconds in
-            guard let self, self.canSend || !self.trimmed.isEmpty else { return }
+            // A menu left open while someone else's started sends nothing as a countdown.
+            guard let self, self.countdownStart == .allowed, self.canSend || !self.trimmed.isEmpty else { return }
             Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "hold \(seconds / 60)")
             self.pendingCountdown = seconds
             self.send()
@@ -614,8 +615,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         let image = UIImage(systemName: "timer")
         guard let line = countdownBlockedLine(at: now) else {
             return UIMenu(title: CountdownWording.countdown, image: image, children: presets { [weak self] seconds in
+                guard let self, self.countdownStart == .allowed else { return }
                 Signposts.signposter.emitEvent(Signposts.messagesCountdownAttach, "plus \(seconds / 60)")
-                self?.setPendingCountdown(seconds)
+                self.setPendingCountdown(seconds)
             })
         }
         let row = UIAction(title: CountdownWording.countdown, image: image, attributes: .disabled) { _ in }

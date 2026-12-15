@@ -195,13 +195,13 @@ import Testing
         let second = entry(11, at: 1_200_000, durationS: 600, sender: sender)
         let kept = [first, second]
         #expect(CountdownTimeline.voided(kept).isEmpty)
-        let replacing = CountdownTimeline.replacements(of: first, before: UInt64.max, in: kept)
-        #expect(replacing == [e(11, 1_200_000, sender, .replacedBy)])
-        let foldedFirst = CountdownTimeline.fold(origin, events: replacing)
+        let replacers = CountdownTimeline.replacers(kept)
+        #expect(replacers[10] == e(11, 1_200_000, sender, .replacedBy))
+        let foldedFirst = CountdownTimeline.fold(origin, events: replacers[10].map { [$0] } ?? [])
         #expect(foldedFirst.terminal == .replaced)
         #expect(foldedFirst.phase(now: 1_200_000) == .replaced)
-        // The second replaces nothing of its own.
-        #expect(CountdownTimeline.replacements(of: second, before: UInt64.max, in: kept).isEmpty)
+        // Nothing replaces the second.
+        #expect(replacers[11] == nil)
     }
 
     /// The group case: A's runs, B's start meanwhile is void, A replaces their own, and B's

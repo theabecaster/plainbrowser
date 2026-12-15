@@ -606,6 +606,15 @@ import UserNotifications
         #expect(marks == Set(["old"]))
     }
 
+    /// The extension's caller runs the removal for a cancel and for a newer countdown (it
+    /// replaces its sender's own), never for a `+5` (Codex review, fix-countdown-blocked-state:
+    /// the caller still let only a cancel through).
+    @Test func presenterRunsRemovalForCancelAndNewerCountdownOnly() {
+        #expect(NotificationPresenter.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: true)))
+        #expect(!NotificationPresenter.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: false)))
+        #expect(NotificationPresenter.mayRemoveReminders(.countdown(key: "n", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)))
+    }
+
     /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.
     @Test func categoryButtonsOptions() {
         let category = CountdownNotifications.categories.first { $0.identifier == CountdownNotifications.category }

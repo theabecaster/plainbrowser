@@ -411,8 +411,9 @@ final class MessagesServiceModel: MessagesUIModel {
     nonisolated struct RunningInWindow: Equatable, Sendable {
         let end: Date
         let isMine: Bool
+        /// The sender's name as the window has it (empty from the store: looked up by `sender`).
         let name: String
-        /// The sender's account, when the store said it (the name is looked up again while empty).
+        /// The sender's account.
         var sender: UUID?
     }
 
@@ -425,7 +426,9 @@ final class MessagesServiceModel: MessagesUIModel {
         for m in messages {
             // A send the server refused never started a countdown anywhere.
             guard let c = m.countdown, c.phase == .running, m.delivery != .failed else { continue }
-            if latest.map({ c.end > $0.end }) ?? true { latest = RunningInWindow(end: c.end, isMine: c.isMine, name: m.sender.name) }
+            if latest.map({ c.end > $0.end }) ?? true {
+                latest = RunningInWindow(end: c.end, isMine: c.isMine, name: m.sender.name, sender: m.sender.id)
+            }
         }
         return latest
     }
@@ -637,7 +640,7 @@ final class MessagesServiceModel: MessagesUIModel {
         // it, owner 2026-12-15); the engine's acked server end refines it once stored.
         let optimisticEnd = Date().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
-        runningCountdowns[conversation] = RunningInWindow(end: optimisticEnd, isMine: true, name: me.name)
+        runningCountdowns[conversation] = RunningInWindow(end: optimisticEnd, isMine: true, name: me.name, sender: me.id)
         countdownStateSettled.insert(conversation)
         scheduleCountdownEndTimer(for: conversation, end: optimisticEnd)
         return UUID(uuidString: id) ?? UUID()
@@ -655,7 +658,11 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let self else { return }
             let fresh = await self.service.runningCountdown(conversationID: chat)
             guard self.countdownStateGeneration[conversation] == generation else { return }
-            let live = fresh.flatMap { $0.end > Date() ? self.runningInWindow($0, in: conversation) : nil }
+            let live = fresh.flatMap { running -> RunningInWindow? in
+                guard running.end > Date() else { return nil }
+                let sender = UUID(uuidString: running.sender)
+                return RunningInWindow(end: running.end, isMine: sender != nil && sender == self.me.id, name: "", sender: sender)
+            }
             if self.runningCountdowns[conversation] != live {
                 self.runningCountdowns[conversation] = live
             }
@@ -685,15 +692,16 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// The store's running countdown as the composer needs it: this account's own or not, and
-    /// the sender's name from the chat's members (the window's name until they are read).
-    private func runningInWindow(_ running: RunningCountdown, in conversation: UUID) -> RunningInWindow {
-        let sender = UUID(uuidString: running.sender)
-        let isMine = sender != nil && sender == me.id
-        let member = memberLists[conversation]?.first { $0.person.id == sender }?.person.name
-        let window = (threads[conversation]?.derived?.output as? Converted)?.runningCountdown ?? converted[conversation]?.runningCountdown
-        let name = isMine ? me.name : (member ?? (window?.isMine == false ? window?.name : nil) ?? "")
-        return RunningInWindow(end: running.end, isMine: isMine, name: name, sender: sender)
+    /// The first name to show for `sender`'s countdown in `conversation`: from the chat's members,
+    /// else the loaded window's countdown by the same account, else a one-to-one chat's title;
+    /// empty when none is known yet (the line then shows the time alone).
+    private func countdownSenderName(_ sender: UUID?, in conversation: UUID, window: RunningInWindow?) -> String {
+        guard let sender else { return "" }
+        if let member = memberLists[conversation]?.first(where: { $0.person.id == sender }) { return member.person.name }
+        if let window, window.sender == sender, !window.name.isEmpty { return window.name }
+        let chat = Self.string(conversation)
+        if let row = service.conversations.first(where: { $0.id == chat }), row.kind == .dm { return row.title }
+        return ""
     }
 
     /// Whether a new countdown can start in `conversation`, and if not, why (owner, 2026-12-15:
@@ -719,17 +727,22 @@ final class MessagesServiceModel: MessagesUIModel {
         let stored = runningCountdowns[conversation]
         // The store's answer, by the exact server offset, decides once it is in; the loaded
         // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
-        let active: RunningInWindow? = countdownStateSettled.contains(conversation) ? stored : (stored ?? derived)
+        // Before it lands, someone else's in the window wins over the user's own stored one: a
+        // peer's start that just came in dims Countdown at once (the server would skip a new one).
+        let active: RunningInWindow?
+        if countdownStateSettled.contains(conversation) {
+            active = stored
+        } else if let derived, !derived.isMine, derived.end > now {
+            active = derived
+        } else {
+            active = stored ?? derived
+        }
         if let active, active.end > now {
             if countdownEndTimerDates[conversation] != active.end {
                 scheduleCountdownEndTimer(for: conversation, end: active.end)
             }
             guard !active.isMine else { return .allowed }
-            // The members may have been read after the store's answer: their name, once known.
-            let name = active.name.isEmpty
-                ? (active.sender.flatMap { id in memberLists[conversation]?.first { $0.person.id == id }?.person.name } ?? "")
-                : active.name
-            return .othersRunning(until: active.end, name: name)
+            return .othersRunning(until: active.end, name: countdownSenderName(active.sender, in: conversation, window: derived))
         }
         if let stored, stored.end <= now, countdownExpiredRefreshed[conversation] != stored.end {
             countdownExpiredRefreshed[conversation] = stored.end

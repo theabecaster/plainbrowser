@@ -174,6 +174,9 @@ extension MessagesEngine {
         var sentAtMs: UInt64
         var unsent: Bool
         var failed: Bool = false
+        /// Own and on its way, and a later own send in this chat, also on its way, replaces it
+        /// (owner, 2026-12-15): no `state` yet, shown and treated as replaced.
+        var provisionalReplaced: Bool = false
         var state: CountdownTimeline.State?
         /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
@@ -297,7 +300,16 @@ extension MessagesEngine {
                 """,
             arguments: [conversationRow, StoredMessageState.failed.rawValue]
         )
+        var syntheticSeqs: [Int64: UInt64] = [:]
         if !unackedRows.isEmpty {
+            // Synthetic seqs go above every stored event of the chat, reactions too: a replace
+            // must never share a seq with an answer, which the fold would take first and drop the
+            // replace as a duplicate (Codex review, fix-countdown-blocked-state).
+            if let top = try Int64.fetchOne(
+                db, sql: "SELECT max(seq) FROM countdown_event WHERE conversation_id = ? AND seq IS NOT NULL", arguments: [conversationRow]
+            ), top > 0, UInt64(top) > maxAckedSeq {
+                maxAckedSeq = UInt64(top)
+            }
             // The server judges by acceptance time, and an unacked row cannot be accepted before now.
             let nowFloor = serverNowMs ?? wallNowMs ?? 0
             var combined = ackedEntries
@@ -319,6 +331,7 @@ extension MessagesEngine {
                     seq: synthSeq, at: at, durationS: durationS, sender: sender, events: [], unsentWithoutSeq: unsent
                 ))
                 syntheticToMessage.append((seq: synthSeq, message: messageID))
+                syntheticSeqs[messageID] = synthSeq
             }
             let combinedVoid = CountdownTimeline.voided(combined)
             for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
@@ -327,6 +340,8 @@ extension MessagesEngine {
             // An own send unsent before the server took it never reached anyone: it replaces nothing.
             keptForReplace = combined.filter { !combinedVoid.contains($0.seq) && !($0.seq > maxAckedSeq && $0.unsentWithoutSeq) }
         }
+        let replacers = CountdownTimeline.replacers(keptForReplace)
+        let keptBySeq = Dictionary(keptForReplace.map { ($0.seq, $0) }, uniquingKeysWith: { a, _ in a })
         let meID = ID16(uuidString: me)
         let ownDeviceString = ownDevice?.uuidString
         var out = [Int64: CountdownRead]()
@@ -360,6 +375,12 @@ extension MessagesEngine {
                 line: (r["line"] as Int64?).map(Int.init), origin: nil, sentAtMs: UInt64(r["sent_at"] as Int64), unsent: unsent, failed: failed,
                 state: nil, myAnswer: nil, orderFold: nil, actions: actions, cutLc: cutLc, journalEntries: keyJournalEntries
             )
+            // Own and on its way: replaced at once when a later own send in this chat, also on its
+            // way, replaces it (two quick sends; the server will end it the same way).
+            if let synth = syntheticSeqs[messageID], let r = replacers[synth], let entry = keptBySeq[synth] {
+                let origin = CountdownTimeline.Origin(seq: entry.seq, at: entry.at, durationS: entry.durationS, sender: entry.sender)
+                read.provisionalReplaced = CountdownTimeline.fold(origin, events: [r]).terminal == .replaced
+            }
             if let seq = r["seq"] as Int64?, let at = r["server_at"] as Int64? {
                 let origin = CountdownTimeline.Origin(seq: UInt64(seq), at: UInt64(at), durationS: duration, sender: sender)
                 read.origin = origin
@@ -404,9 +425,7 @@ extension MessagesEngine {
                 }
                 // Same-sender replacement (§14 L1; owner, 2026-12-15): a later kept countdown by
                 // the same sender ends this one as replaced if it still ran then.
-                if let mine = keptForReplace.first(where: { $0.seq == UInt64(seq) }) {
-                    events += CountdownTimeline.replacements(of: mine, before: UInt64.max, in: keptForReplace)
-                }
+                if let r = replacers[UInt64(seq)] { events.append(r) }
                 if unsent {
                     // Use the stored retract `seq` when present so events before it fold in server
                     // order; legacy rows without `unsent_seq` still end the fold at `UInt64.max`.
@@ -579,12 +598,13 @@ extension MessagesEngine {
         people: [String: MessageItem.Sender], members: Set<String>
     ) -> MessageCountdown? {
         let isMine = read.sender.uuidString == me
-        // Own and on its way: provisional, from the tap (§14 P1).
+        // Own and on its way: provisional, from the tap (§14 P1); replaced by a later own send on
+        // its way too.
         guard let state = read.state else {
             guard isMine, !read.unsent else { return nil }
             let end = read.sentAtMs + read.durationS * 1000
             return MessageCountdown(
-                key: read.key, phase: now < end ? .running : .ended, end: Date(timeIntervalSince1970: TimeInterval(wall(end)) / 1000),
+                key: read.key, phase: read.provisionalReplaced ? .replaced : now < end ? .running : .ended, end: Date(timeIntervalSince1970: TimeInterval(wall(end)) / 1000),
                 durationS: Int(read.durationS), extensions: 0, answers: [], myAnswer: nil, isMine: true, isProvisional: true
             )
         }
@@ -2774,7 +2794,7 @@ extension MessagesEngine {
             var span: (start: UInt64, end: UInt64)?
             if let state = read.state, let origin = read.origin {
                 if state.isRunning(now: serverNow) { span = (origin.at, state.end) }
-            } else if read.state == nil, read.sender == me, !read.unsent, !read.failed {
+            } else if read.state == nil, read.sender == me, !read.unsent, !read.failed, !read.provisionalReplaced {
                 // On its way: the composer's question goes by the server's clock; the row shows
                 // exactly what its bubble shows (`countdownItem` counts from the tap).
                 let at = exactClock ? estimatedServerMs(read.sentAtMs, serverNowMs: serverNow, wallNowMs: wallNow) : read.sentAtMs

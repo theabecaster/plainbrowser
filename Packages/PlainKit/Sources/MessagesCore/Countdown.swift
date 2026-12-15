@@ -390,6 +390,10 @@ public enum CountdownTimeline {
         let maxExtendMs = UInt64(MessagesRules.countdownMaxExtensions) * MessagesRules.countdownExtendSeconds * 1000
         var kept: [Entry] = []
         var void = Set<UInt64>()
+        // Each kept countdown's replacement by its sender's next kept one, built as `kept` grows
+        // (every replacer kept so far has a `seq` below the countdown being judged).
+        var replacer: [UInt64: Event] = [:]
+        var lastBySender: [ID16: UInt64] = [:]
         for c in entries.sorted(by: { $0.seq < $1.seq }) {
             var blockedByRunning = false
             for p in kept where !p.unsentWithoutSeq && p.sender != c.sender {
@@ -404,7 +408,7 @@ public enum CountdownTimeline {
                 }
                 let origin = Origin(seq: p.seq, at: p.at, durationS: p.durationS, sender: p.sender)
                 var prior = p.events.filter { $0.seq < c.seq }
-                prior += replacements(of: p, before: c.seq, in: kept)
+                if let r = replacer[p.seq] { prior.append(r) }
                 if fold(origin, events: prior).isRunning(now: c.at) {
                     blockedByRunning = true
                     break
@@ -414,19 +418,24 @@ public enum CountdownTimeline {
                 void.insert(c.seq)
             } else {
                 kept.append(c)
+                if let p = lastBySender[c.sender] { replacer[p] = Event(seq: c.seq, at: c.at, account: c.sender, kind: .replacedBy) }
+                lastBySender[c.sender] = c.seq
             }
         }
         return void
     }
 
-    /// The `replacedBy` events `p` gets from its own sender's later non-void countdowns (`kept`)
-    /// with `seq` below `before` (all of them: pass `UInt64.max`). The fold applies one only while
-    /// `p` still runs at its `at`.
-    public static func replacements(of p: Entry, before: UInt64, in kept: [Entry]) -> [Event] {
-        kept.compactMap { n in
-            // A later unsend of `n` does not bring `p` back: the server ended `p` when `n` came.
-            guard n.sender == p.sender, n.seq > p.seq, n.seq < before else { return nil }
-            return Event(seq: n.seq, at: n.at, account: n.sender, kind: .replacedBy)
+    /// For each kept (non-void) countdown, by `seq`, the `replacedBy` event from its own sender's
+    /// next kept countdown in the chat. Only the next matters: the fold applies it only while the
+    /// countdown still runs at its `at`, and a later one comes later still. A later unsend of the
+    /// replacer does not bring the first back: the server ended it when the replacer came.
+    public static func replacers(_ kept: [Entry]) -> [UInt64: Event] {
+        var out: [UInt64: Event] = [:]
+        var lastBySender: [ID16: UInt64] = [:]
+        for n in kept.sorted(by: { $0.seq < $1.seq }) {
+            if let p = lastBySender[n.sender] { out[p] = Event(seq: n.seq, at: n.at, account: n.sender, kind: .replacedBy) }
+            lastBySender[n.sender] = n.seq
         }
+        return out
     }
 }

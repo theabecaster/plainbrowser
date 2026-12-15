@@ -1,0 +1,345 @@
+#if DEBUG
+import XCTest
+
+/// A held countdown looks as it does in the chat (owner, 2026-12-15: "when i hold a message with a
+/// countdown the countdown text acts weird and disappears"). The ring and the time are part of the
+/// message, so they lift with it, stay inside its outline and keep counting under the menu; the
+/// answers row stays in the row with the rest of its furniture.
+///
+/// The app reports what the held message's time shows (`-PlainHoldProbe`, `plainHoldProbe`):
+/// whether it lifted with the message and sits inside its outline, its words, its opacity and
+/// where it is drawn on the screen; the test reads the screen there too.
+///
+/// With `PLAIN_CAPTURE=1`, `testCaptureHeldCountdowns` holds a countdown of every kind and state
+/// (`-PlainMessagesDesign countdownKinds`), with shots at rest, lifted, 2 s and 5 s into the menu,
+/// dismissing and landed, and prints each moment for a recording made alongside
+/// (`scripts/matrix.sh --record`).
+@MainActor
+final class CountdownHoldTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    /// Game night: Ana's running countdown, held. Under the menu its time is in the lifted
+    /// message, inside its outline, drawn, and it counts down at least two seconds in the same
+    /// place; after the menu it is back in its row.
+    func testAHeldCountdownKeepsCounting() throws {
+        let app = launch("countdown")
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
+        XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
+        let ana = bubble(saying: "Squads in 10", and: "minutes left", in: app)
+        XCTAssertTrue(ana.waitFor(timeout: 5) && ana.waitForStableFrame(timeout: 5), "Ana's countdown is at rest")
+        let rest = ana.frame
+
+        hold(ana, own: false, in: app, showing: "chat.menu.countdown.in")
+        // Up: the lift's own motion has ended (the probe reads the drawn opacity, not the model's).
+        let first = try XCTUnwrap(probe(in: app, until: { $0.menu && $0.lifted && $0.seconds != nil }), "the probe reads the held countdown")
+        XCTAssertTrue(first.inLift, "the time lifts with the message: \(first.raw)")
+        XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
+        XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")
+        let shotFirst = XCUIScreen.main.screenshot().image
+        attach(shotFirst, "held-countdown-first")
+        XCTAssertGreaterThan(ink(in: first.frame, of: shotFirst), 0.25, "the time shows on the lifted bubble: \(first.raw)")
+
+        // Two ticks later, under the same menu.
+        let seconds = try XCTUnwrap(first.seconds)
+        let later = try XCTUnwrap(
+            probe(in: app, timeout: 8, until: { $0.menu && ($0.seconds ?? .max) <= seconds - 2 }),
+            "the time counts down under the menu (from \(first.raw))"
+        )
+        let shotLater = XCUIScreen.main.screenshot().image
+        attach(shotLater, "held-countdown-later")
+        XCTAssertTrue(later.inLift && later.inPath, "still in the lifted message: \(later.raw)")
+        XCTAssertGreaterThan(later.alpha, 0.95, "still drawn: \(later.raw)")
+        XCTAssertEqual(later.frame.minX, first.frame.minX, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
+        XCTAssertEqual(later.frame.minY, first.frame.minY, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
+        XCTAssertEqual(later.frame.width, first.frame.width, accuracy: 0.5, "the time keeps its width: \(first.raw) then \(later.raw)")
+        XCTAssertGreaterThan(ink(in: later.frame, of: shotLater), 0.25, "the time still shows: \(later.raw)")
+        XCTAssertGreaterThan(difference(shotFirst, shotLater, in: later.frame), 1, "the drawn time changed: \(first.raw) then \(later.raw)")
+
+        closeMenu(in: app)
+        let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && !$0.lifted }), "the message lands")
+        XCTAssertTrue(landed.inLift, "the time is part of the message in its row: \(landed.raw)")
+        XCTAssertTrue(rest.insetBy(dx: -1, dy: -1).contains(landed.frame), "the time is back on the row: \(landed.raw) in \(rest)")
+        let shotLanded = XCUIScreen.main.screenshot().image
+        attach(shotLanded, "held-countdown-landed")
+        XCTAssertGreaterThan(ink(in: landed.frame, of: shotLanded), 0.25, "the time shows in the row: \(landed.raw)")
+        XCTAssertTrue(capsule.exists, "the answers stayed in the row")
+    }
+
+    /// Every kind and state of countdown, held, for the sheets and a recording made alongside.
+    func testCaptureHeldCountdowns() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        var app = launch("countdownKinds")
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30))
+        // Leo's countdown reaches zero about 25 s after the made-up world is built: it is held a
+        // few seconds before, so the menu is up as the time turns to "Now".
+        let built = Date()
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
+        let leo = bubble(saying: "On in 1 min", and: "Countdown", in: app)
+        XCTAssertTrue(leo.waitFor(timeout: 10))
+        let wait = built.addingTimeInterval(18).timeIntervalSinceNow
+        if wait > 0 { pause(wait) }
+        capture(leo, "1to1-theirs-to-now", own: false, menuFor: 10, in: app)
+        for (text, name, own) in [
+            ("Long one", "1to1-own-long-running", true), ("Table's set", "1to1-theirs-photo-running", false),
+            ("Meet at the trailhead", "1to1-own-link-running", true), ("Last round's score", "1to1-theirs-photo-ended", false),
+            ("This one instead", "1to1-theirs-link-ended", false), ("Movie at 8", "1to1-own-cancelled", true),
+            ("Pizza in 20", "1to1-theirs-replaced", false),
+        ] {
+            guard let row = row(saying: text, in: app) else {
+                print("hold-mark skipped \(name)")
+                continue
+            }
+            capture(row, name, own: own, menuFor: 5, in: app)
+        }
+        // The hidden one: its cover lifts, nothing of the countdown shows.
+        if let hidden = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Hidden")).allElementsBoundByIndex.last {
+            capture(hidden, "1to1-theirs-hidden", own: false, menuFor: 2, in: app)
+        }
+        app.terminate()
+
+        app = launch("countdownKinds")
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch.waitFor(timeout: 10))
+        for (text, name, own) in [
+            ("Squads in 10", "group-theirs-running", false), ("I'm on", "group-own-running", true),
+            ("Round two?", "group-own-now", true), ("Rocket League at 9", "group-own-ended", true),
+            ("Long one", "group-own-long-running", true), ("Table's set", "group-theirs-photo-running", false),
+            ("Meet at the trailhead", "group-own-link-running", true), ("Last round's score", "group-theirs-photo-ended", false),
+            ("This one instead", "group-theirs-link-ended", false), ("Movie at 8", "group-own-cancelled", true),
+            ("Pizza in 20", "group-theirs-replaced", false),
+        ] {
+            guard let row = row(saying: text, in: app) else {
+                print("hold-mark skipped \(name)")
+                continue
+            }
+            capture(row, name, own: own, menuFor: name.contains("running") ? 5 : 2.5, in: app)
+        }
+    }
+
+    // MARK: Holding
+
+    /// At rest, held (its press and lift in the recording), 2 s and `menuFor` s into the menu,
+    /// dismissing, and landed: a shot of each and a printed moment for the recording.
+    private func capture(_ row: XCUIElement, _ name: String, own: Bool, menuFor: TimeInterval, in app: XCUIApplication) {
+        _ = row.waitForStableFrame(timeout: 3)
+        shot("\(name)-0-rest")
+        mark(name, "press", app)
+        hold(row, own: own, in: app, showing: nil)
+        mark(name, "lift", app)
+        shot("\(name)-1-lift")
+        pause(2)
+        mark(name, "plus2", app)
+        shot("\(name)-2-plus2s")
+        if menuFor > 2 {
+            pause(menuFor - 2)
+            mark(name, "plus\(Int(menuFor))", app)
+            shot("\(name)-3-menu-end")
+        }
+        mark(name, "dismiss", app)
+        closeMenu(in: app)
+        shot("\(name)-4-dismissing")
+        pause(1.2)
+        mark(name, "landed", app)
+        shot("\(name)-5-landed")
+    }
+
+    private func mark(_ name: String, _ moment: String, _ app: XCUIApplication) {
+        let probe = app.descendants(matching: .any)["plainHoldProbe"].firstMatch
+        let value = probe.exists ? (probe.value as? String ?? "") : "no probe"
+        print(String(format: "hold-mark %@ %@ %.3f %@", name, moment, Date().timeIntervalSince1970, value))
+    }
+
+    /// Presses the message's text until its menu is up (`item`, or any item of a message's menu).
+    private func hold(_ row: XCUIElement, own: Bool, in app: XCUIApplication, showing item: String?, file: StaticString = #filePath, line: UInt = #line) {
+        let menu = item.map { app.descendants(matching: .any)[$0].firstMatch }
+            ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let height = row.frame.height
+        let x = own ? row.frame.width - 44 : 16 + 28 + 6 + 24
+        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.9)
+            _ = menu.waitFor(timeout: 3)
+        }
+        XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line)
+    }
+
+    /// A tap on the dimmed conversation, clear of the lifted message and its menu.
+    private func closeMenu(in app: XCUIApplication) {
+        let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        for dy in [0.12, 0.3, 0.2] where any.exists {
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+            _ = any.waitForAbsence(timeout: 3)
+        }
+        XCTAssertFalse(any.exists, "the menu closes")
+    }
+
+    // MARK: The probe
+
+    struct Probe {
+        let raw: String
+        let menu: Bool, lifted: Bool, inLift: Bool, inPath: Bool
+        let alpha: Double
+        let frame: CGRect
+        let text: String
+
+        /// The time's seconds left ("9:42", "1:05:00"); nil for any other words.
+        var seconds: Int? {
+            let parts = text.split(separator: ":").map { Int($0) }
+            guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+            return parts.compactMap(\.self).reduce(0) { $0 * 60 + $1 }
+        }
+
+        init?(_ raw: String) {
+            self.raw = raw
+            let words = raw.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            func value(_ key: String) -> String? {
+                guard let i = words.firstIndex(of: key), i + 1 < words.count else { return nil }
+                return words[i + 1]
+            }
+            guard let frameAt = words.firstIndex(of: "frame"), frameAt + 4 < words.count,
+                  let textAt = raw.range(of: " text ") else { return nil }
+            let f = words[(frameAt + 1)...(frameAt + 4)].compactMap(Double.init)
+            guard f.count == 4 else { return nil }
+            menu = value("menu") == "1"
+            lifted = value("lifted") == "1"
+            inLift = value("inLift") == "1"
+            inPath = value("inPath") == "1"
+            alpha = Double(value("alpha") ?? "") ?? 0
+            frame = CGRect(x: f[0], y: f[1], width: f[2], height: f[3])
+            text = String(raw[textAt.upperBound...])
+        }
+    }
+
+    /// The probe once `until` holds, polled; nil when it never did.
+    private func probe(in app: XCUIApplication, timeout: TimeInterval = 5, until: (Probe) -> Bool) -> Probe? {
+        let element = app.descendants(matching: .any)["plainHoldProbe"].firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: String?
+        repeat {
+            if element.exists, let raw = element.value as? String {
+                last = raw
+                if let p = Probe(raw), until(p) { return p }
+            }
+            // A poll's interval inside a bounded wait: the probe changes once a second.
+            pause(0.2)
+        } while Date() < deadline
+        print("hold-probe last: \(last ?? "none")")
+        return nil
+    }
+
+    // MARK: Reading the screen
+
+    /// The spread of light under `rect` (points), 0 to 1: dark words on a light bubble, or light
+    /// on dark, read high; a bare plate or a blur reads low.
+    private func ink(in rect: CGRect, of image: UIImage) -> Double {
+        let lights = pixels(of: rect, in: image).map { 0.2126 * $0[0] + 0.7152 * $0[1] + 0.0722 * $0[2] }
+        guard let low = lights.min(), let high = lights.max() else { return 0 }
+        return high - low
+    }
+
+    /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
+    private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {
+        let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
+        let scale = image.scale
+        guard let cut = image.cgImage?.cropping(to: CGRect(
+            x: rect.minX * scale, y: rect.minY * scale, width: CGFloat(width) * scale, height: CGFloat(height) * scale
+        )) else { return [] }
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.interpolationQuality = .medium
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return stride(from: 0, to: data.count, by: 4).map { [Double(data[$0]) / 255, Double(data[$0 + 1]) / 255, Double(data[$0 + 2]) / 255] }
+    }
+
+    /// The mean difference per channel, 0 to 255, of two shots under `rect`.
+    private func difference(_ a: UIImage, _ b: UIImage, in rect: CGRect) -> Double {
+        let p = pixels(of: rect, in: a), q = pixels(of: rect, in: b)
+        guard p.count == q.count, !p.isEmpty else { return 0 }
+        var total = 0.0
+        for (x, y) in zip(p, q) { total += abs(x[0] - y[0]) + abs(x[1] - y[1]) + abs(x[2] - y[2]) }
+        return total / Double(p.count * 3) * 255
+    }
+
+    // MARK: Helpers
+
+    private func launch(_ scenario: String) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainHoldProbe"]
+        app.launch()
+        return app
+    }
+
+    private func open(_ title: String, in app: XCUIApplication) -> Bool {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        guard list.waitFor(timeout: 30) else { return false }
+        pause(1)
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let match = NSPredicate(format: "label BEGINSWITH %@", title)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
+        for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {
+            list.swipeUp()
+            pause(0.5)
+        }
+        if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    /// The message whose spoken label has `text` and, after it, `more`.
+    private func bubble(saying text: String, and more: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", text, more)).firstMatch
+    }
+
+    /// A message's row by its words, scrolled whole into view (further up when not loaded yet).
+    private func row(saying text: String, in app: XCUIApplication) -> XCUIElement? {
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
+        ).firstMatch
+        for _ in 0..<8 where !row.waitFor(timeout: 2) {
+            history.swipeDown(velocity: .slow)
+            pause(0.8)
+        }
+        guard row.exists else { return nil }
+        for _ in 0..<4 where !history.frame.insetBy(dx: 0, dy: 60).contains(row.frame) {
+            if row.frame.minY < history.frame.minY + 60 { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+            pause(0.8)
+        }
+        return row.exists ? row : nil
+    }
+
+    private func attach(_ image: UIImage, _ name: String) {
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+#endif

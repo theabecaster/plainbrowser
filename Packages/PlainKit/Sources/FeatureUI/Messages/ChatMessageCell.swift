@@ -953,6 +953,31 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     #if DEBUG
+    /// The countdown's parts, when this row has made them (`ChatMessageLiftTests`): the ring and
+    /// the time (or the record) in the bubble, and the answers row under it.
+    var countdownPartsForTest: (ring: CountdownRingView, time: UILabel, answers: [UIView])? {
+        guard hasCountdownViews else { return nil }
+        return (countdownRing, countdownTime, countdownCapsules + [answersButton, countdownMore])
+    }
+
+    /// What a held countdown shows, for a UI test (`-PlainHoldProbe`): whether the message is
+    /// lifted out of its row, whether the time is a part of what lifts and inside its outline,
+    /// its words and opacity, and where it is drawn on the screen (points, the scene's space).
+    func countdownHoldProbe() -> String {
+        guard hasCountdownViews, !countdownTime.isHidden, let window = countdownTime.window else { return "time none" }
+        let lifted = liftView.superview !== body
+        let inLift = countdownTime.isDescendant(of: liftView)
+        let center = countdownTime.convert(CGPoint(x: countdownTime.bounds.midX, y: countdownTime.bounds.midY), to: liftView)
+        let inPath = inLift && (liftPath()?.path.contains(center) ?? false)
+        let space: UICoordinateSpace = window.windowScene?.coordinateSpace ?? window
+        let screen = countdownTime.convert(countdownTime.bounds, to: space)
+        let drawn = countdownTime.layer.presentation()?.opacity ?? countdownTime.layer.opacity
+        return String(
+            format: "lifted %d inLift %d inPath %d alpha %.2f frame %.1f %.1f %.1f %.1f text %@",
+            lifted ? 1 : 0, inLift ? 1 : 0, inPath ? 1 : 0, drawn, screen.minX, screen.minY, screen.width, screen.height, countdownTime.text ?? ""
+        )
+    }
+
     /// Each caption hold of this row, as set up (`HiddenRevealCaptionTests`).
     var debugCaptionHolds: [String] = []
 

@@ -1776,7 +1776,8 @@ import UIKit
             }
 
             model.holdsGalleryReads = false
-            try await until(controller, "fresh read lands with both pins", each: {
+            // Timed out once in 11 loaded runs (2026-12-15): the message says which part never came.
+            try await until(controller, "fresh read lands with both pins: reading \(controller.readingForTest), refreshing \(controller.refreshingForTest), pin moves \(controller.pinMovesAppliedForTest) of more than \(movesBefore), first pinned \(controller.listedForTest.contains { $0.id == firstPin.id && $0.isPinned }), second pinned \(controller.listedForTest.contains { $0.id == secondPin.id && $0.isPinned }), held reads \(model.holdsGalleryReads)", each: {
                 controller.view.layoutIfNeeded()
                 controller.collectionView.layoutIfNeeded()
             }) {

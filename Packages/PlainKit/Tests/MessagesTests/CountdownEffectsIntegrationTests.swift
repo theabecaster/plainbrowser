@@ -5793,6 +5793,19 @@ import Testing
         let secondPostedIndex = try #require(secondPostedIndexOpt)
         #expect(firstPostedIndex < secondPostedIndex)
 
+        // Each answer lands in `countdown_event` with its seq when its own echo comes back; the
+        // settled answers above can be read before the earlier one's echo (1 of 8 full runs
+        // under load, 2026-12-15): wait for both to land.
+        try await eventually("both answers land with a seq") {
+            let landed = try? await benStore.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: "SELECT count(*) FROM countdown_event WHERE account = ? AND target_client = ? AND seq IS NOT NULL",
+                    arguments: [benAccountStr, msgID1.bytes]
+                ) ?? 0
+            }
+            return (landed ?? 0) >= 2
+        }
         let landedEvents = try await benStore.read { db in
             try Row.fetchAll(
                 db,

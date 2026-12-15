@@ -18,6 +18,10 @@ public enum Motion {
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
+    /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
+    /// (the load bar).
+    public static let quickSpring = Spring(duration: 0.15, bounce: 0.15)
     /// The private cover and the locked screen leaving once the private tabs may show: a short
     /// fade, no movement, so the page appears where it was (Safari's blur clears the same way).
     public static let privateUncover = Animation.easeOut(duration: 0.25)
@@ -113,6 +117,9 @@ public enum Motion {
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
+    /// `reflow`'s curve as a Core Animation spring (`animate(spring:)`): snappy is a spring with a
+    /// bounce of 0.15. For a layout pass a later change may cut (the bar's shape beside the pill).
+    public static let reflowSpring = Spring(duration: 0.3, bounce: 0.15)
     /// Sign-in opening its next part in place (the email field, the code, the profile): the room
     /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
     /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").

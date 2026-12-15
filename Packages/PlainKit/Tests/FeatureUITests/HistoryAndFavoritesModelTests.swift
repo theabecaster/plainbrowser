@@ -296,7 +296,8 @@ actor GatedHistory: HistoryStoring {
         model.rowAppeared(model.days.first!.rows.first!)
         #expect(await store.queries.count == 1, "only the last row loads more")
         model.rowAppeared(model.days.last!.rows.last!)
-        try await Task.sleep(for: .milliseconds(100))
+        // The page load's own end, not 100 ms: a loaded Mac took longer (4 of 12 full runs).
+        await model.searchSettled()
         #expect(model.days.flatMap(\.rows).count == many.count)
     }
 

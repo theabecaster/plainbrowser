@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
+  TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
+  TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the
+  message a hold lifts (`liftView`), so the bubble lifted without them and they stayed bare in the
+  row under the blur, the same kind of bug as the sender's face (2026-12-09, Done). Now they lift
+  with the message and keep counting under the menu; the answers row stays in the row, with the
+  rest of its furniture (docs/decisions.md, "A held countdown lifts whole"). The review of the
+  rest of a held message, and what it found: see the lane's report in this item once merged.
+
 - **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
   devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
   want to remove the messages as i think that a major feature that needs a way to go into it easy,

@@ -977,9 +977,13 @@ final class ChatMessageCell: UICollectionViewCell {
         // Lifted, the system draws `liftView` through a mirror of it in its menu (a portal): the
         // time is seen there, so its place on the screen is read through that mirror.
         let mirror = Self.mirror(of: liftView)
-        let screen = mirror.map { countdownTime.convert(countdownTime.bounds, to: liftView) }
-            .map { mirror!.convert($0, to: mirror!.window?.windowScene?.coordinateSpace ?? space) }
-            ?? countdownTime.convert(countdownTime.bounds, to: space)
+        let screen: CGRect
+        if let mirror {
+            let inLiftView = countdownTime.convert(countdownTime.bounds, to: liftView)
+            screen = mirror.convert(inLiftView, to: mirror.window?.windowScene?.coordinateSpace ?? space)
+        } else {
+            screen = countdownTime.convert(countdownTime.bounds, to: space)
+        }
         let drawn = countdownTime.layer.presentation()?.opacity ?? countdownTime.layer.opacity
         return String(
             format: "mirror %d inLift %d inPath %d alpha %.2f frame %.1f %.1f %.1f %.1f text %@",

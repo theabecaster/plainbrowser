@@ -16001,6 +16001,35 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
   the face's color from the screen under the menu and after it; a direct conversation's two
   sides land in rows that look as they did. It fails on dev's code.
 
+## A held countdown lifts whole (2026-12-15, fix-countdown-hold-lift)
+
+- **The bug:** the owner, on TestFlight b77: "when i hold a message with a countdown the countdown
+  text acts weird and disappears". The countdown's ring and time are drawn inside the bubble but
+  were subviews of the row (`body`), not of `ChatMessageCell.liftView`. The menu shows the lifted
+  message through a mirror of `liftView` (the view itself never leaves its row: under the menu it
+  is still in the conversation's window, still a visible cell, still ticking), cut to its outline.
+  So the bubble lifted without its countdown, and the ring and time stayed in the row, bare
+  where the bubble had been, then blurred, then came back under the landed bubble (probe on the
+  iPhone 17 simulator, dev code: `inLift 0`, the time at the row's place, counting).
+- **Chosen:** the ring and the time (or the settled record: ended, cancelled, replaced) belong to
+  the message: they sit in `liftView`, over the bubble and its text and under the reactions' pill
+  and any cover (so a cover's reveal mask cuts them too). The answers row under the bubble (the
+  capsules for someone else's countdown, the answer faces for your own, "+N") stays in the row,
+  with the name, the face, the footer and the seen faces: it is under the bubble, outside the
+  lifted outline, and the menu offers the same answers. Only the message lifts, as before.
+- **Zero under the menu:** the time flips to "Now" in the lifted message; the bubble's pulse is
+  left out while it is held, since the menu shows it cut to its outline at rest and a pulse would
+  be cut at the edge. Out of the menu the pulse plays as before.
+- **Not chosen:** a snapshot of the countdown laid over the lifted message: it would stop
+  counting, and the cause (the parts in the wrong view) would stay.
+- **Tests:** `ChatMessageLiftTests` (package, iOS): the ring and time are in `liftView` and inside
+  the outline, the answers are the row's furniture; a lifted view moved to another window keeps
+  ticking and filling and comes back in place; zero while held flips without a pulse.
+  `CountdownHoldTests/testAHeldCountdownKeepsCounting` (UI): holds Ana's running countdown, reads
+  the app's probe (`-PlainHoldProbe`: where the system's mirror draws the time) and the screen
+  there, waits two ticks: the time is in the lifted message, drawn, lower, in the same place and
+  width; after the menu it is back on the row. It fails on dev.
+
 ## A new device without the account key: the ask, Start Fresh, and a phone that keeps looking (2026-12-09, new-device-keys lane)
 
 The owner signed in to an existing account on a phone whose iCloud Keychain does not hold the

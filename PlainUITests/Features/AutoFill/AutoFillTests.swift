@@ -417,6 +417,15 @@ final class AutoFillTests: XCTestCase {
             XCTFail("the keyboard stayed up after three Hide taps: \(keyboard.frame), keys \(app.keyboards.buttons.allElementsBoundByIndex.map(\.label).prefix(8))", file: file, line: line)
             return
         }
+        // A freshly reset simulator's keyboard first shows its slide-to-type introduction over the
+        // keys and the Done bar (iPhone 17, 2026-12-14, lane fix-autofill-private-keyboard).
+        let slide = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        // Its Continue has no identifier.
+        let close = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", "Continue", "")).firstMatch
+        if slide.exists, close.exists {
+            close.tap()
+            XCTAssertTrue(slide.waitForAbsence(timeout: 5), "the keyboard's introduction stayed", file: file, line: line)
+        }
         let done = app.buttons["Done"].firstMatch
         if done.waitFor(timeout: 2) { done.tap() } else { app.webViews.firstMatch.swipeDown() }
         XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 5))

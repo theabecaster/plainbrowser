@@ -47,9 +47,8 @@ final class NoticesTests: XCTestCase {
             "-PlainOpen", "http://\(server.address("/a"))",
         ]
         app.launch()
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 5), "the tabs button is ready")
-        tabs.tap()
+        XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 5), "the bar is ready")
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened")
         func releaseReads() {
@@ -74,7 +73,7 @@ final class NoticesTests: XCTestCase {
         XCTAssertTrue(firstToast.waitForAbsence(timeout: 8), "the toast hides")
 
         // Opening and closing the gallery again in the same open shows neither removal's toast.
-        tabs.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery.waitFor(timeout: 3), "the tab gallery opened again")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForAbsence(timeout: 3), "the tab gallery closed again")

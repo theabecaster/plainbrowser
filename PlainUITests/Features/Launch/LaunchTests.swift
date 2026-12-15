@@ -37,7 +37,7 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
@@ -84,7 +84,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
-        XCTAssertEqual(pill.value as? String, address("/launch"))
+        XCTAssertEqual(pill.addressShown, address("/launch"))
         // The live page takes over, still with no keyboard, and the other tab is a swipe away.
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
@@ -97,7 +97,7 @@ final class LaunchTests: XCTestCase {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -134,7 +134,7 @@ final class LaunchTests: XCTestCase {
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
         app.waitForPage("Launch Page")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, address("/launch"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, address("/launch"))
         keep(XCUIScreen.main.screenshot(), "back on the tab")
     }
 
@@ -151,9 +151,7 @@ final class LaunchTests: XCTestCase {
         // A search from it opens a new tab; the page the user came back to stays.
         field.typeText(server.address("/c") + "\n")
         app.waitForPage("Page C")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
-        XCTAssertEqual(tabs.value as? String, "2 tabs")
+        XCTAssertEqual(app.barTabCount(), "2 tabs")
     }
 
 }

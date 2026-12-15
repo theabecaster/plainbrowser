@@ -160,6 +160,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var phoneBarPillInputs: [CGFloat] = []
     /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
     let barTouches = BarTouchTracker()
+    /// Fingers anywhere on this screen: the taught swipe up never starts under one.
+    let screenTouches = ScreenTouchTracker()
+    /// The taught swipe up (`SwitcherHint`).
+    let switcherHint = SwitcherHint()
     /// Forward's place changed under a finger and was kept; the lift applies it.
     var forwardWaitsForLift = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
@@ -199,6 +203,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var crossfades = 0
     /// Where a running Reduce Motion crossfade takes the bar.
     private var crossfadeTarget: CGFloat?
+    /// The bar is on its way to a rest (a snap, or its Reduce Motion crossfade).
+    var isChromeSnapping: Bool { snap.isRunning || crossfadeTarget != nil }
     private var pullTracker = PullToRefreshTracker()
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
@@ -233,6 +239,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     // MARK: Building
 
+    override public func loadView() {
+        let root = BrowserRootView()
+        // Before a touch is hit-tested: the taught swipe up gives the page back (`SwitcherHint`).
+        root.touchLanding = { [weak self] in self?.switcherHint.touchLanding() }
+        view = root
+    }
+
     override public func viewDidLoad() {
         super.viewDidLoad()
         Paper.apply(to: view)
@@ -266,8 +279,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             barRow.addSubview(subview)
         }
         barTouches.tracked = [pill, buttonBar]
-        barTouches.onLift = { [weak self] in self?.barTouchesLifted() }
+        barTouches.onLift = { [weak self] in
+            self?.barTouchesLifted()
+            self?.tabsUI.swipe.barTouchesEnded()
+        }
+        barTouches.onDown = { [weak self] in self?.tabsUI.swipe.barTouchDown($0) }
+        barTouches.onMove = { [weak self] in self?.tabsUI.swipe.barTouchMoved($0) }
         chromeGlass.contentView.addGestureRecognizer(barTouches)
+        view.addGestureRecognizer(screenTouches)
         installPanes()
         installSidePane()
         prepareLaunch()
@@ -286,6 +305,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.searchQuery = { [weak self] url in self?.data.searchEngine.query(inResults: url) }
         pill.onLongPress = { [weak self] in
             guard let self else { return }
+            // A hold is not a swipe up: any first points of one settle back as the sheet rises.
+            self.tabsUI.swipe.endPreLift(animated: true, reason: "hold")
             self.showPageSheet(from: self.pill)
         }
         // Reload in the pill (docs/decisions.md, "Reload in the pill").
@@ -361,6 +382,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
         tabsUI.swipe.browser = self
         tabsUI.swipe.install(on: [pill, buttonBar])
+        installGrabber()
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
@@ -1625,6 +1647,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.barTranslation(progress: progress))
         let barAlpha = usesSingleRow ? ChromeGeometry.phoneBarCapsulesAlpha(progress: progress) : ChromeGeometry.barAlpha(progress: progress)
         if !isEditingAddress { buttonBar.alpha = barAlpha }
+        if usesSingleRow { applyGrabberCollapse(capsulesAlpha: barAlpha) }
     }
 
     func expandChrome(animated: Bool) {
@@ -1805,6 +1828,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === pageScrollView else { return }
+        // The reader has moved on: the taught swipe up's moment has passed.
+        switcherHint.momentPassed("scrolled")
         // The page is moving under the launch picture: the live page takes over now.
         dropLaunchCover(animated: true)
         riseFromEnd = nil
@@ -2285,7 +2310,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // own, so the places keep one row on the narrowest phone.
         if !rules.moreNewTabOpensPrivate { tail.append(.action(leavePrivateAction())) }
         tail += downloadsMenuItems().compactMap { ($0 as? UIAction).map { .action($0) } }
-        tail.append(.chips(newTabItemForMore(rules) + placesForMore()))
+        // The tabs chips first: New Tab and, where the bar's tabs slot is the grabber, Show All
+        // Tabs. Both make a row of their own (six chips do not fit one row); alone, New Tab
+        // leads the places as before.
+        let tabsChips = newTabItemForMore(rules) + showAllTabsItemForMore(rules)
+        if tabsChips.count > 1 {
+            tail.append(.chips(tabsChips))
+            tail.append(.chips(placesForMore()))
+        } else {
+            tail.append(.chips(tabsChips + placesForMore()))
+        }
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
             model.rows = tail

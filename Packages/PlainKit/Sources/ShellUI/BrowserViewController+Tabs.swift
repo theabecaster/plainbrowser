@@ -60,6 +60,13 @@ extension BrowserViewController {
         refreshTabsMenu(interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) {
             buttonBar.button(.tabs).menu = tabsMenu()
         }
+        // The phone bar: More's hold is the tabs menu where the grabber stands for Tabs.
+        let more = buttonBar.button(.more)
+        if more.menu != nil {
+            refreshTabsMenu(interactions: [more.contextMenuInteraction].compactMap { $0 }) {
+                more.menu = tabsMenu()
+            }
+        }
         refreshTabsMenu(interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) {
             barItems[.tabs]?.menu = tabsMenu()
         }
@@ -199,6 +206,18 @@ extension BrowserViewController {
         return [newTab]
     }
 
+    /// Show All Tabs beside New Tab in the page sheet, where the tabs slot is the phone bar's
+    /// grabber (`ControlRules.moreShowAllTabs`): the way to the switcher that needs neither the
+    /// swipe nor the grabber's band (lead, 2026-12-11). The tabs menu's words.
+    func showAllTabsItemForMore(_ rules: ControlRules) -> [UIAction] {
+        guard rules.moreShowAllTabs else { return [] }
+        let all = UIAction(title: "Show All Tabs", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+            self?.presentGallery(source: "sheet")
+        }
+        all.accessibilityIdentifier = "more.allTabs"
+        return [all]
+    }
+
     private func reopenClosedTabAction() -> UIAction {
         let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")
@@ -262,6 +281,8 @@ extension BrowserViewController {
             show(tab, keepingSwipeQueue: keepingSwipeQueue)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
+            // Another tab the person made (its field open: the moment will see the keyboard).
+            switcherHint.personOpenedTab(.inFront)
         }
     }
 
@@ -534,6 +555,7 @@ extension BrowserViewController {
             let new = session.tabs.newTab(opener: tab)
             new.load(url)
             show(new)
+            switcherHint.personOpenedTab(.inFront)
         case .privateTab:
             // Private before the load, so nothing of it reaches history or the regular store; no
             // opener, since its Back and its close stay in private (a dismissal or a close never
@@ -541,6 +563,7 @@ extension BrowserViewController {
             let new = session.tabs.newTab(isPrivate: true)
             new.load(url)
             show(new)
+            switcherHint.personOpenedTab(.inFront)
         case .backgroundTab:
             let new = session.tabs.newTab(opener: tab, inBackground: true)
             new.load(url)
@@ -549,7 +572,14 @@ extension BrowserViewController {
                 givePageItsRoom(for: .outside, cause: .user)
                 show(new)
             }
+            // The person put a tab behind the page: the taught swipe up's one moment.
+            switcherHint.personOpenedTab(.behind)
         }
+    }
+
+    /// The page's link menu is one of the menus things that start on their own wait for.
+    public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
+        if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
 
     public func tab(_ tab: Tab, didComplete action: LinkMenuItem, succeeded: Bool) {

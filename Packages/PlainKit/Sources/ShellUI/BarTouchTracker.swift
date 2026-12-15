@@ -12,6 +12,9 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     var tracked: [UIView] = []
     /// The last finger lifted (or its touch was cancelled: a menu took it).
     var onLift: (() -> Void)?
+    /// The first finger came down, and moved: the swipe up's first points (`TabSwipe.preLift`).
+    var onDown: ((UITouch) -> Void)?
+    var onMove: ((UITouch) -> Void)?
     private var touches = Set<UITouch>()
 
     var isDown: Bool { !touches.isEmpty }
@@ -37,8 +40,16 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if self.touches.isEmpty { BarLog.record("down") }
+        let first = self.touches.isEmpty
+        if first { BarLog.record("down") }
         self.touches.formUnion(touches)
+        if first, self.touches.count == 1, let touch = touches.first { onDown?(touch) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        // One finger only: the swipe up is a one-finger gesture.
+        guard self.touches.count == 1, let touch = touches.first else { return }
+        onMove?(touch)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }

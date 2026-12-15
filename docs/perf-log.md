@@ -286,3 +286,5 @@ Open misses, for the perf pass:
   knows them) with a revision, so the index judges only those.
 - Send under Hide Media at 2.9x: the same compare runs for each model change a send makes, and the rest of
   the send's main-thread work under Hide Media is not named yet (docs/feedback.md).
+| 2026-12-15 14:58 | d0e54400 | sim-ab | — | — | n/a | 300 | 304.3 | — | — | — | — | 304.5 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for fda6b658 (scripts/perf-ab.sh, 6 rounds on one test Mac, load 1.11-8.64) |
+| 2026-12-15 14:58 | fda6b658 | sim-ab | — | — | n/a | 300 | 304 | — | — | — | — | 303.8 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 1.11-8.64) |

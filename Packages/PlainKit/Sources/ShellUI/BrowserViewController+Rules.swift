@@ -146,7 +146,8 @@ extension BrowserViewController {
         chromeRulesChanged()
         // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
-        let tabsSlot: ControlVisibility = rules.tabsSlot == .hidden ? .hidden : .shown
+        // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
+        let tabsSlot = rules.tabsButton
         // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: dim
         // in their places, so the Messages button, selected, stays where it was and is the way
         // back to the page (design review: a lone button jumped to the bar's end).
@@ -180,6 +181,7 @@ extension BrowserViewController {
             updateSingleRowPillInsets()
         }
         applyTabsFace()
+        applyGrabber(onPage: onPage)
         applySidebarToggle()
         updateGestureMenus()
         updateVerticalBarGround()
@@ -264,6 +266,9 @@ extension BrowserViewController {
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
         buttonBar.setAccessibilityValue(value, for: .tabs)
         barItems[.tabs]?.accessibilityValue = value
+        // The phone bar's grabber stands for Tabs: the address carries the count.
+        let onPhoneBar = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs && usesSingleRow
+        pill.tabCountValue = onPhoneBar ? value : nil
     }
 }
 #endif

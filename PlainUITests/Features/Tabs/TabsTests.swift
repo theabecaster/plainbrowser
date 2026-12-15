@@ -25,9 +25,7 @@ final class TabsTests: XCTestCase {
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu(file: file, line: line)
         // Items with a subtitle read as "title, subtitle": match the start. In a regular window
         // the strip's and the sidebar's + are "New Tab" too, under the menu: not them.
         let inMenu = NSPredicate(
@@ -48,7 +46,7 @@ final class TabsTests: XCTestCase {
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
@@ -92,7 +90,7 @@ final class TabsTests: XCTestCase {
         card(gallery, "Plain Test A").tap()
         app.waitForPage("Page A")
         XCTAssertFalse(gallery.exists)
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, address("/a"))
     }
 
     /// Drags `element` up by `distance` points from its middle at `speed` pt/s, then holds for
@@ -152,7 +150,7 @@ final class TabsTests: XCTestCase {
         let app = try launch()
         openTabs(app, [("/a", "Page A"), ("/b", "Page B")])
         let pill = app.buttons["addressPill"]
-        XCTAssertEqual(pill.value as? String, address("/b"))
+        XCTAssertEqual(pill.addressShown, address("/b"))
         // The bar settles after a load (its height springs); a swipe during that is not read as a
         // swipe on the pill, and nothing on screen marks the end (measured: fails without this).
         pause(1)
@@ -160,11 +158,11 @@ final class TabsTests: XCTestCase {
         // Finger to the right: the previous tab.
         pill.swipeRight(velocity: .fast)
         app.waitForPage("Page A")
-        XCTAssertEqual(pill.value as? String, address("/a"))
+        XCTAssertEqual(pill.addressShown, address("/a"))
         // And back.
         pill.swipeLeft(velocity: .fast)
         app.waitForPage("Page B")
-        XCTAssertEqual(pill.value as? String, address("/b"))
+        XCTAssertEqual(pill.addressShown, address("/b"))
 
         // The menu way to the same thing.
         tabsMenu(app, pick: "Previous Tab")

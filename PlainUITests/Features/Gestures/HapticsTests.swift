@@ -29,9 +29,7 @@ final class HapticsTests: XCTestCase {
     }
 
     private func newTab(_ app: XCUIApplication) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch
         XCTAssertTrue(item.waitFor(timeout: 3))
         item.tap()
@@ -110,7 +108,7 @@ final class HapticsTests: XCTestCase {
     func testCardPastTheLineArmsThenClosesSoftly() throws {
         let app = try launch()
         twoTabs(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
@@ -129,7 +127,7 @@ final class HapticsTests: XCTestCase {
     func testShortCardDragIsSilent() throws {
         let app = try launch()
         twoTabs(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
@@ -144,7 +142,7 @@ final class HapticsTests: XCTestCase {
     func testGalleryReopenTaps() throws {
         let app = try launch()
         twoTabs(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
@@ -165,7 +163,7 @@ final class HapticsTests: XCTestCase {
     func testGalleryCloseAllClosesOnceAfterItsDialog() throws {
         let app = try launch()
         twoTabs(app)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
         app.buttons["galleryMenu"].waitForStableFrame()
         app.buttons["galleryMenu"].tap()
@@ -183,7 +181,7 @@ final class HapticsTests: XCTestCase {
     func testBarToastReopenTaps() throws {
         let app = try launch()
         twoTabs(app)
-        app.buttons["tabs"].press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()

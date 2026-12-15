@@ -1540,6 +1540,46 @@ public enum FixedChoices {
     /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
     /// the owner's veto; docs/decisions.md, "The SE's phone bar").
     public static let phoneBarForwardMinWidth: Double = 390
+
+    // MARK: The phone bar's grabber (owner, 2026-12-11; docs/decisions.md, "The phone bar's grabber")
+
+    /// The grabber inside the pill's glass (lead, 2026-12-11, variant B): a sheet grabber's form,
+    /// a step smaller than the search sheet's (36 by 5) so it sits above the host without
+    /// crowding it.
+    public static let pillGrabberWidth: Double = 36
+    public static let pillGrabberHeight: Double = 4
+    /// From the glass's top edge to the grabber: inside the surface, as a sheet's grabber is, clear
+    /// of the glass's curved rim. 4 pt keeps it at every text size: the host's font stops growing at
+    /// XXXL, where its line's top is 2.3 pt below the grabber (4.5 pt left 1.8, and it hid; lead,
+    /// 2026-12-11: large-text users keep the sign).
+    public static let pillGrabberInset: Double = 4.0
+    /// The least room between the grabber and the top of the host's line. Tighter, the two read
+    /// as one crowded mark: the grabber hides instead. With the 4 pt inset and the host's font
+    /// capped at XXXL no size on the phone bar reaches it; it guards a taller font.
+    public static let pillGrabberClearance: Double = 2
+    /// A finger moving up from the bar starts the page toward its card after this much travel,
+    /// before the pan's own start (about 10 pt): enough to ignore a tap's jitter, small enough
+    /// that the first movement is answered.
+    public static let barPreLiftStart: Double = 3
+    /// The taught motion (the switcher's own first points, then back): at most this many times in
+    /// all, once per launch, never again once a swipe up has opened the switcher. Three: one
+    /// glimpse can be missed; more would be a nag.
+    public static let switcherHintMaxShows = 3
+    /// How far along toward its card the taught motion takes the page, as a share of the way: the
+    /// switcher's ground and the cards' edges show behind it (lead, 2026-12-11: a bare gap teaches
+    /// nothing), well short of the swipe's commit line (`gallerySwipeCommit`, 0.3), so it never
+    /// arms and never plays the threshold haptic. About 56 pt of finger on an iPhone 17 upright.
+    public static let switcherHintProgress: Double = 0.16
+    /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
+    public static let switcherHintRise: Double = 0.32
+    /// The taught motion's one moment: this long after the menu that carried the act (Open in
+    /// Background) has gone, or the tab the act brought to the front has settled, so the screen is
+    /// still for a beat first and the motion reads as the answer to that act (lead, 2026-12-11:
+    /// right after the act, never on a later timer).
+    public static let switcherHintSettle: Double = 0.3
+    /// The longest the act's menu may take to go before the moment is lost (its dismissal takes
+    /// about 0.4 s): later than this the motion would come from nowhere, so it skips.
+    public static let switcherHintWindow: Double = 1.5
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an

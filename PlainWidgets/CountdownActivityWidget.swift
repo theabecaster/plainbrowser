@@ -98,7 +98,6 @@ private struct CountdownLockView: View {
                 // The time keeps its own width (the system's timer text otherwise reaches for all
                 // the room it can), so the title takes everything up to it.
                 CountdownTime(record: record, state: state, onIsland: false, style: .lock)
-                    .fixedSize()
                     .layoutPriority(1)
             }
             if let record, record.canAnswer, state.z != 1 {
@@ -175,6 +174,14 @@ private struct CountdownTime: View {
         return Group {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+            } else if style == .lock {
+                // Sized by a hidden template of the widest time it can show now ("0:00:00" from an
+                // hour, "00:00" below), monospaced, so the timer text never takes more.
+                Text(end.timeIntervalSince(now) >= 3600 ? "0:00:00" : "00:00")
+                    .hidden()
+                    .overlay(alignment: .trailing) {
+                        Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
+                    }
             } else {
                 Text(timerInterval: now...end, countsDown: true)
                     .foregroundStyle(style == .compact ? CountdownColors.lagoon(onIsland: true, dark: true) : ink)

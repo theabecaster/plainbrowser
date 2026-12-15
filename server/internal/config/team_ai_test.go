@@ -25,8 +25,9 @@ func TestTeamAISettings(t *testing.T) {
 		t.Fatalf("set: %+v %v", c.Team.Processors, err)
 	}
 	for want, m := range map[string]map[string]string{
-		"PLAIN_TEAM_AI_PROCESSOR_OPENAI must be": {"PLAIN_TEAM_AI_PROCESSOR_OPENAI": strings.Repeat("x", 65)},
-		"PLAIN_TEAM_AI_PROCESSOR_GEMINI must be": {"PLAIN_TEAM_AI_PROCESSOR_GEMINI": "Two\nlines"},
+		"PLAIN_TEAM_AI_PROCESSOR_OPENAI must be":     {"PLAIN_TEAM_AI_PROCESSOR_OPENAI": strings.Repeat("x", 65)},
+		"PLAIN_TEAM_AI_PROCESSOR_GEMINI must be":     {"PLAIN_TEAM_AI_PROCESSOR_GEMINI": "Two\nlines"},
+		"PLAIN_TEAM_AI_PROCESSOR_OPENAI must be the": {"PLAIN_TEAM_AI_PROCESSOR_OPENAI": "{PROVIDER}"},
 	} {
 		if _, err := Load(env(base(m))); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", want, err)

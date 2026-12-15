@@ -76,6 +76,22 @@ import Testing
     /// Upgrading from dev's last migration (`countdown-journal`) applies `m20.gallery` and
     /// `m21.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
     /// pre-existing rows.
+    /// A development build of the Plain Team branch added `message.team` and `team_send` under an
+    /// older migration name: m24.plain-team finds them and adds nothing twice.
+    @Test func plainTeamsMigrationIsIdempotent() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m23.countdown-short-label")
+        try db.bootstrapWrite { db in
+            try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT")
+            try db.execute(sql: "CREATE TABLE team_send (client_id BLOB PRIMARY KEY, state INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID")
+        }
+        try MessagesStore.migrator.migrate(db)
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "m24.plain-team")
+    }
+
     @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")

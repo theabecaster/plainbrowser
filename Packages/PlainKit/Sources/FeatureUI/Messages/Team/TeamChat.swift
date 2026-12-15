@@ -657,8 +657,9 @@ public final class TeamChat {
         var fallback = wait.fallback
         fallback.date = Date()
         settle(wait.asker)
-        append(fallback)
+        // Logged before it is appended: an append at the log's cap may trim the question.
         logShown(fallback, for: wait.asker, asked: id)
+        append(fallback)
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "1")
     }
 
@@ -689,9 +690,10 @@ public final class TeamChat {
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
         let shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
-        append(shown)
-        // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer shown").
+        // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer
+        // shown"), read before the append, which may trim the question at the log's cap.
         logShown(shown, for: wait.asker, asked: answer.inReplyTo)
+        append(shown)
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "2")
     }
 

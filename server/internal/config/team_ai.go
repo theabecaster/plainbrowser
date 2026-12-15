@@ -37,7 +37,7 @@ func loadTeamAI(get Getenv, t *Team) []string {
 		if name == "" {
 			continue
 		}
-		if utf8.RuneCountInString(name) > ProcessorNameMax || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		if utf8.RuneCountInString(name) > ProcessorNameMax || strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.ContainsAny(name, "{}") {
 			errs = append(errs, fmt.Sprintf("%s must be the company's name on one line, at most %d characters", ProcessorVar(p), ProcessorNameMax))
 			continue
 		}

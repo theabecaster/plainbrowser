@@ -202,7 +202,11 @@ func (t *Team) onLog(f *Friend, in *Incoming) error {
 		return t.fail(f, "team_log", err)
 	}
 	defer tx.Rollback()
-	if t.overLogLimit(tx, account) {
+	// The day's cap holds new questions; the answer to a question already kept
+	// is always taken, so a kept question is never left without its answer.
+	var kept int
+	tx.QueryRow(`SELECT count(*) FROM chat_log WHERE account = ? AND qid = ? AND role = 'person'`, account, e.ID).Scan(&kept)
+	if kept == 0 && t.overLogLimit(tx, account) {
 		return skip("team_log: over the day's limit")
 	}
 	// The phone showed this answer (docs/privacy.md: "the answer shown"): it is

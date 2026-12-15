@@ -201,6 +201,16 @@ func TestChatLogFromTheApp(t *testing.T) {
 	if n := len(chatTurns(t, fx, p)); n > chatLogPerDay+1 {
 		t.Fatalf("%d turns in a day", n)
 	}
+	// At the cap, a question already kept still gets the answer the phone showed.
+	kept := proto.NewV4().String()
+	fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, ?, 'person', 'kept q', '', ?, ?)`,
+		p.id.String(), kept, now*1000, fx.team.ms())
+	if err := fx.deliver(p, logBodyAI(kept, "kept q", "kept a", now)); err != nil {
+		t.Fatal(err)
+	}
+	if fx.count(`SELECT count(*) FROM chat_log WHERE qid = ? AND role = 'ai'`, kept) != 1 {
+		t.Fatal("a kept question's answer was refused at the cap")
+	}
 }
 
 // With consent the bot keeps the question it was asked with "log": true; a

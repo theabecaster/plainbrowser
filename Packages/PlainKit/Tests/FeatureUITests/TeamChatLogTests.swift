@@ -150,7 +150,11 @@ import Testing
         #expect(question["t"] as? String == "team_q" && question["log"] as? Bool == true)
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
         #expect(chat.entries.last?.text == "That's AutoFill.")
+        // The same answer again (a repeat delivery) is no answer: nothing more goes.
+        recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
         await until("the shown answer sent") { recorder.kinds() == ["team_consent", "team_q", "team_log"] }
+        await settle()
+        #expect(recorder.kinds() == ["team_consent", "team_q", "team_log"], "one log for one answer shown")
         let log = try #require(recorder.sent.last)
         #expect(log["id"] as? String == question["id"] as? String)
         #expect(log["q"] as? String == "can I save my credit card" && log["a"] as? String == "That's AutoFill." && log["ai"] as? Bool == true)

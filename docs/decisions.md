@@ -17328,11 +17328,12 @@ running with the new values".
   update of the SAME activity (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and
   `k = B`, written after B's record, with a fresh verification stamp; then the card's tracking (seen,
   verified) moves from A to B. A pushed card: Plain keeps it, writes B's record, and while the card
-  still shows A, A's record shows B (B's words, tap and buttons; only the time waits); the server
+  still shows A, A's record shows B (B's words, tap and buttons, and B's end, which the card
+  draws in place of its own content's; the record's words follow B's hidden state); the server
   moves it (one update naming B) or ends it (its fallback). Plain never writes a pushed card's
   stamp, so no phone stamp can rise above the server's, and a fallback end is never read as the
   person swiping B's card away. The wait is bounded (`CountdownChoices.handoffWaitMs`, 2 minutes
-  from B's start): a card no push moved by then ends as before. Of several cards in a chain of
+  from B's start; Plain schedules a pass for it): a card no push moved by then ends as before. Of several cards in a chain of
   replaces read at once, the nearest to B is kept (its channel is the one a server moves). B never starts a card while it inherits one, and the core's
   start-reuse matches the shown key, so a replace never asks the system for a card.
 - **Server.** A start that replaces the sender's own running A hands A's channels to B (rows' key,

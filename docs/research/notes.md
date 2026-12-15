@@ -426,3 +426,22 @@ read 2026-12-15), for the countdown card's short label (countdown-activity-v2):
   session stops answering (make a new one).
 - Plain already uses the on-device model only (`FoundationTitleWriter`, "Short tab titles"
   above); the countdown shortener follows it and falls back to plain truncation.
+
+## Press feedback on a Live Activity's buttons (checked 2026-12-15)
+
+Owner, 2026-12-15: "the tap itself feels like nothing was pressed"; keep the slow change after.
+Apple's SwiftUI documentation (read 2026-12-15 via Context7):
+
+- **`invalidatableContent(_:)`**: "In an interactive widget a view is invalidated from the moment
+  the user interacts with a control on the widget to the moment when a new timeline update has
+  been presented"; the view changes its look while `invalidated` is in the environment. It marks
+  content as pending; it is not a press.
+- **`ButtonStyleConfiguration.isPressed`** exists on iOS 13+; a `ButtonStyle` is the documented
+  way to draw a press. Apple's documentation does not say whether a Live Activity's archived view
+  draws `isPressed` at touch-down. UNVERIFIED: settled by the device run on the test iPhone.
+- **Haptics:** no ActivityKit or WidgetKit API for a haptic from a card or its
+  `LiveActivityIntent` was found. UNVERIFIED whether the system plays its own tap haptic on a Lock
+  Screen button; settled on the device.
+- Plain's card: a `ButtonStyle` that sinks the capsule to 94% and deepens its fill while pressed
+  (`FixedChoices.messagesCountdownCardPressScale`, `…PressSeconds`), then the existing slower
+  change to the chosen state.

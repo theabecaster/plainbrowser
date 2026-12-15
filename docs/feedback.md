@@ -4,6 +4,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
+  lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
+  already sent one that's still running it simply replaces it and it's not a new activity at that
+  point just update the one we had running with the new values". This build ends the old card and
+  starts a new one. Needed: the card, widget, intents, notification service, effects runner and
+  the server channel resolve a card to its replacing countdown, with an update push in place of
+  end and start (docs/decisions.md, "Countdowns: replace your own; no caps").
+- **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
+  lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
+  millisecond can be taken by the server and refused by the phones. Compare in whole
+  milliseconds in `applyCountdownChange`, as the start does.
+
 - **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
   the live activity should open the messages with that thread open; if you have multiple ones set
   then open to messages all threads and show the countdowns in the thread list. … what if there's

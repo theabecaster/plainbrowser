@@ -1537,6 +1537,9 @@ import Testing
             return sinceA1.isSubset(of: Set(taken.compactMap { ID16($0)?.uuidString }))
         }
         #expect(await ana2.texts(in: chat).isEmpty)
+        // One receipt, parked once for each message it names.
+        let parkedTargets = try await store2.read { db in try Data.fetchAll(db, sql: "SELECT target_client_id FROM pending_effect") }
+        #expect(parkedTargets.count == 2 && Set(parkedTargets).count == 2)
 
         // The log opens: a1 comes, and the log's copy of the receipt (ana1's upload) after it.
         await server.release("/v1/history/records")
@@ -1545,6 +1548,7 @@ import Testing
         #expect(await ana2.texts(in: chat) == ["a1: hi Ben", "a2: still there?"])
         #expect(await ana2.item("a1: hi Ben", in: chat)?.delivery == .delivered)
         #expect(await ana2.item("a2: still there?", in: chat)?.delivery == .delivered)
+        #expect(try await store2.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM pending_effect") } == 0)
         await stop(ana1, ana2, ben)
     }
 

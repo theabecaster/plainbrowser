@@ -1047,7 +1047,7 @@ extension MessagesEngine {
         guard let s = scope, let startStore = s.store else { return }
         for parked in effects {
             guard s.live else { return }
-            let id = parked.id
+            let id = parked.id, seq = Int64(parked.seq), target = parked.target, bytes = parked.bytes
             if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
                let h = try? EnvelopeHeader(parsing: headerBytes), let bodyJSON = try? StrictJSON.parse(bodyBytes),
                let parsed = try? Body.parse(bodyJSON) {
@@ -1062,8 +1062,15 @@ extension MessagesEngine {
                 } catch { continue }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
-            // Lost, it is applied again at the next start, which sets the same effect again.
-            await writeStore.attempt("messages.parkedDone") { db -> Void in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+            // Lost, it is applied again at the next start, which sets the same effect again. Only
+            // this row: while the effect ran, a clear may have removed it and a newly parked
+            // effect taken its id again (Codex, fix-queue-receipt-waits round 1).
+            await writeStore.attempt("messages.parkedDone") { db -> Void in
+                try db.execute(
+                    sql: "DELETE FROM pending_effect WHERE id = ? AND seq = ? AND target_client_id = ? AND effect = ?",
+                    arguments: [id, seq, target, bytes]
+                )
+            }
         }
     }
 

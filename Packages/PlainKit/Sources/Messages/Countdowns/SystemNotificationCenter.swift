@@ -34,7 +34,8 @@ public final class SystemNotificationCenter: NotificationCenterLike, @unchecked 
         }
         return CountdownNotificationSettings(
             authorizationAllowed: allowed,
-            showPreviewsAlways: s.showPreviewsSetting == .always
+            showPreviewsAlways: s.showPreviewsSetting == .always,
+            showPreviewsWhenUnlocked: s.showPreviewsSetting == .whenAuthenticated
         )
     }
 

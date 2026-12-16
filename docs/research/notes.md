@@ -471,3 +471,49 @@ way a Live Activity's time moves with no update:
   iPhone Duo's outer screen, simulator) left the island empty or cut the time; a fixed size with
   `minimumScaleFactor` draws it whole.
 - Device checks of a card's look are not optional: a simulator can draw a card a device will not.
+
+## Private words on a Live Activity: Show Previews and `privacySensitive` (checked 2026-12-15)
+
+For the countdown card's person and message (owner, 2026-12-15). Sources: Apple's documentation
+(SwiftUI `privacySensitive(_:)`, ActivityKit "Displaying live data with Live Activities", Apple
+Platform Security "WidgetKit security", read 2026-12-15) and developer forums 741465, 716031,
+717197, 801676 (2022 to 2025, no Apple engineer reply).
+
+- **`privacySensitive(_:)`**: "SwiftUI redacts views marked with this modifier when you apply the
+  `privacy` redaction reason." Nothing more: the documentation does not say when the system applies
+  that reason to a Live Activity.
+- **Apple Platform Security, WidgetKit**: "If a user chooses to hide content they consider
+  private, WidgetKit renders a placeholder or redactions"; the user's control is Settings > Face
+  ID & Passcode > Allow Access When Locked (Lock Screen Widgets; on iPhone also Live Activities).
+  It does not mention Show Previews, which is a notification setting, or Live Activities.
+- **Forums**: `privacySensitive` had no effect on a locked Lock Screen while Allow Access When
+  Locked was on (iOS default); it redacted only after that switch was turned off, on one report
+  only with Face ID unlock also off.
+- **What follows** (documentation and reports, before the device run): the system does not tie
+  `privacySensitive` to Show Previews. Under the iOS defaults (Show Previews When Unlocked, Allow
+  Access When Locked on) it is not documented to hide anything on a locked Lock Screen.
+- **ActivityKit limits**: attributes plus content state at most 4 KB (a photo never goes there:
+  the card reads a thumbnail from the App Group); "image assets ... smaller or equal to the size of
+  the presentation", or the system may fail to start the activity; a Lock Screen card taller than
+  160 pt may be cut. No documented memory figure for the widget extension; a forum report (thread
+  853355) saw a WidgetKit extension killed at 30 MB.
+- **Device (test iPhone 14 Pro, iOS 27.2, 2026-12-15, Release build of countdown-card-person):**
+  not observable there. devicectl's `lockState` said `passcodeRequired: false` for the whole
+  6-minute run and the phone never locked (screenshots every 15 s), so no locked Lock Screen could
+  be seen; devicectl cannot lock a phone or open the cover sheet. Seen: a card whose record Plain
+  wrote shows the sender's initial on its wash inside the 24 pt compact ring (so this phone's Show
+  Previews is not Never; Always and When Unlocked cannot be told apart unlocked); a card the server
+  started while Plain was closed has no record and shows the ring alone.
+- **Real path on the device (2026-12-15, 19:08 and 19:10, Debug Plain Dev signed in to its own
+  account, no probe):** a countdown sent from another account while Plain was open drew the
+  sender's name, the message and the sender's initial in the ring on the Lock Screen card (cover
+  sheet) and in the expanded island. Plain writes the record, so this is the card's normal path;
+  a card the server starts while Plain is closed still has no record (part 2).
+- **When Unlocked, real path (2026-12-15, 19:45):** the test iPhone's Show Previews is Always
+  (read in Settings); for the proof Plain Dev's own setting was set to When Unlocked, a countdown
+  came from another account (`plain-friends smoke`, with a profile photo) while Plain Dev was
+  open, and the Lock Screen card (cover sheet) showed the photo in the ring, the name and the
+  message; Plain Dev's setting was then put back to Always (Default). The phone has no passcode, so
+  a truly locked phone was not seen: the rule there is the code's (words and face are written under
+  Always and When Unlocked, never under Never or for a hidden message; `CountdownCardPersonTests`).
+

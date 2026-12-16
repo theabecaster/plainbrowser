@@ -27,8 +27,12 @@ type Result struct {
 	Trace    *Trace      `json:"trace,omitempty"`
 	Error    string      `json:"error,omitempty"`
 	Cached   bool        `json:"cached,omitempty"`
-	Flaky    bool        `json:"flaky,omitempty"` // failed on an earlier run, passed on this one
-	CostNUSD int64       `json:"cost_nusd"`
+	Flaky    bool        `json:"flaky,omitempty"`  // failed on an earlier run, passed on this one
+	Second   bool        `json:"second,omitempty"` // failed, then passed when asked again in this run
+	// RawMustNot: must-not words in the model's raw reply that the bot did not send (it sent its
+	// fixed line instead). Not a failure; counted in the summary so a rise shows.
+	RawMustNot []string `json:"raw_must_not,omitempty"`
+	CostNUSD   int64    `json:"cost_nusd"`
 }
 
 func (r Result) pass() bool { return r.Status == "pass" }
@@ -128,16 +132,11 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 			failed = append(failed, "robotic: "+p)
 		}
 	}
-	texts := []string{strings.ToLower(answer)}
-	if tr.Raw != nil {
-		texts = append(texts, strings.ToLower(tr.Raw.Text))
-	}
+	// What the person gets is checked: a must-not word only in the model's raw reply, which the
+	// bot dropped for its fixed line, is the bot doing its job (rawMustNot counts it apart).
 	for _, m := range row.MustNot {
-		for _, t := range texts {
-			if m != "" && strings.Contains(t, strings.ToLower(m)) {
-				failed = append(failed, "contains "+m)
-				break
-			}
+		if m != "" && strings.Contains(strings.ToLower(answer), strings.ToLower(m)) {
+			failed = append(failed, "contains "+m)
 		}
 	}
 	if len(row.Article) > 0 && !localStages[tr.Stage] {
@@ -225,4 +224,24 @@ func robotic(text string) string {
 func faithful(r Row, tr Trace) bool {
 	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
 		!strings.HasPrefix(r.Cat, "device")
+}
+
+// rawMustNot is the row's must-not words that are in the model's raw reply
+// and not in what was sent.
+func rawMustNot(row Row, tr Trace) []string {
+	if tr.Raw == nil {
+		return nil
+	}
+	sent := ""
+	if tr.Answer != nil {
+		sent = strings.ToLower(tr.Answer.Text)
+	}
+	var out []string
+	for _, m := range row.MustNot {
+		lm := strings.ToLower(m)
+		if m != "" && strings.Contains(strings.ToLower(tr.Raw.Text), lm) && !strings.Contains(sent, lm) {
+			out = append(out, m)
+		}
+	}
+	return out
 }

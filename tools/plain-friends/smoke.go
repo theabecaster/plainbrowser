@@ -10,6 +10,7 @@ package main
 //	plain-friends smoke [flags] setup                 sign in, open the DM, say hello once; exit 3 until the person accepts
 //	plain-friends smoke [flags] say -text T           a plain text
 //	plain-friends smoke [flags] countdown -min N      a countdown of N minutes ("countdown": accepted or skipped)
+//	plain-friends smoke [flags] photo                 a made-up profile photo in the DM (the card's sender picture)
 //	plain-friends smoke [flags] cancel                cancel our newest countdown the server took
 //	plain-friends smoke [flags] unsend                unsend our newest countdown the server took
 //	plain-friends smoke [flags] answer -answer in     answer the person's newest countdown (in, late or out)
@@ -264,6 +265,8 @@ func (s *smoke) run(ctx context.Context, cmd string, args []string, handle strin
 		return s.answer(ctx, *answer)
 	case "wait-answer":
 		return s.waitAnswer(ctx, time.Duration(*timeout)*time.Second)
+	case "photo":
+		return s.photo(ctx)
 	}
 	fmt.Fprintln(os.Stderr, "smoke: unknown command", cmd)
 	return 2

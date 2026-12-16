@@ -1161,8 +1161,15 @@ enum ProductMapping {
             isMine: false
         )
         setRecordSelection(&out, r.sel)
+        if showWords { out.face = modelFace }
         return out
     }
+
+    /// The face the product writes with the words for the model's fold (sender "S", account "s",
+    /// no photo, one-to-one, Show Previews Always); "s" is no UUID, so its wash is 0.
+    private static let modelFace = CountdownRecordFace(
+        photo: nil, initial: "S", wash: 0, group: nil, sensitive: false
+    )
 
     private static func mapDrawn(
         _ d: Drawn, accountTag: String, key: String, startServerMs: UInt64, tickMs: UInt64
@@ -1186,6 +1193,7 @@ enum ProductMapping {
             isMine: false
         )
         setRecordSelection(&out, d.sel)
+        if showWords { out.face = modelFace }
         return out
     }
 

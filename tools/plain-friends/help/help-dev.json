@@ -3690,6 +3690,7 @@
     "en": [
      "more",
      "menu",
+     "more menu",
      "three dots",
      "page menu",
      "options",
@@ -3933,11 +3934,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.",
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.",
     "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "body": {
-    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
     "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
    },
    "changed": []
@@ -5412,11 +5413,11 @@
    "since": 2612091530,
    "answer": {
     "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.",
-    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga."
+    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
    },
    "body": {
-    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other.",
-    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga."
+    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.",
+    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
    },
    "changed": []
   },
@@ -7897,8 +7898,6 @@
      "tabs menu",
      "hold tabs",
      "long press tabs",
-     "hold more",
-     "long press more",
      "previous tab",
      "next tab",
      "show all tabs",
@@ -7936,8 +7935,8 @@
     ]
    },
    "context": {
-    "en": "Touch and hold More (Tabs on iPad): shortcuts for new, previous, next and close.",
-    "es": "Mantén presionado More (Tabs en iPad): atajos para nueva, anterior, siguiente y cerrar."
+    "en": "The tabs menu: shortcuts for new, previous, next and close.",
+    "es": "El menú de pestañas: atajos para nueva, anterior, siguiente y cerrar."
    },
    "asks": {
     "en": [
@@ -9690,6 +9689,11 @@
    "order": 0,
    "version": "0.1.0",
    "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "The Lock Screen and Dynamic Island card shows who sent the countdown: their photo, their name and the message."
+    },
     {
      "kind": "Fixed",
      "article": "countdown",

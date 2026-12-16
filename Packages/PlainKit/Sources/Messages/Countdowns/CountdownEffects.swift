@@ -154,11 +154,13 @@ public enum CountdownEffects {
     }
 
     /// Computes the App Group record for one held countdown (ports `Derived.computeRecord`, §13.4,
-    /// §14.8 R17, G9). Lock Screen words require both `!isHidden` and `showPreviewsAlways`.
+    /// §14.8 R17, G9). The words and the sender's face follow Show Previews, as a notification's
+    /// preview does: Always, shown; When Unlocked, written and marked to show only while the phone
+    /// is unlocked (`CountdownCardFace.sensitive`); Never, none. A hidden message never has them.
     static func computeRecord(_ fold: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent {
-        let showWords = !fold.isHidden && ctx.showPreviewsAlways
+        let showWords = !fold.isHidden && (ctx.showPreviewsAlways || ctx.showPreviewsWhenUnlocked)
         let words: CountdownWordsVisibility = showWords ? .full : .redacted
-        return CountdownRecordContent(
+        var record = CountdownRecordContent(
             rev: rev,
             accountTag: ctx.signedInAccountTag ?? "",
             key: fold.key,
@@ -175,6 +177,29 @@ public enum CountdownEffects {
             isMine: fold.isMine,
             shortLabel: showWords ? fold.shortLabel : nil
         )
+        if showWords {
+            record.face = CountdownRecordFace(
+                photo: fold.senderPhoto,
+                initial: CountdownCardFace.initial(of: fold.senderName),
+                wash: CountdownCardFace.wash(forAccount: fold.senderAccountID),
+                // A group with no name of its own has the sender's as its title: none then.
+                group: fold.isGroup && !fold.title.isEmpty && fold.title != fold.senderName ? fold.title : nil,
+                sensitive: !ctx.showPreviewsAlways
+            )
+        }
+        return record
+    }
+
+    /// The record without its words and face (Show Previews Never, with no fold to compute from).
+    static func redacted(_ record: CountdownRecordContent) -> CountdownRecordContent {
+        var r = record
+        r.words = .redacted
+        r.label = nil
+        r.senderName = nil
+        r.shortLabel = nil
+        r.goingNames = []
+        r.face = nil
+        return r
     }
 
     /// True when the stored App Group record matches the newly computed record ignoring `rev`
@@ -831,6 +856,15 @@ public enum CountdownEffects {
         if !desired.needRecord, let existing = input.record,
            mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
             return .deleteRecord(key: input.key)
+        }
+        // A record kept with no fold to compute from (an unmatched pushed card waiting for a
+        // drain, a store read that failed) loses its words and face once Show Previews is Never,
+        // and its card is redrawn without them.
+        if !desired.needRecord, let existing = input.record, existing.words == .full,
+           !ctx.showPreviewsAlways, !ctx.showPreviewsWhenUnlocked {
+            var redacted = Self.redacted(existing)
+            redacted.rev += 1
+            return .writeRecord(key: input.key, content: redacted)
         }
         if desired.start, let f = input.fold {
             let staleWall = staleWallMs(ctx, endServerMs: f.endServerMs) ?? f.endServerMs

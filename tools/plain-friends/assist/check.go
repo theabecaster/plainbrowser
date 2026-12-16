@@ -359,7 +359,7 @@ func textProblem(text string, h *Help, versions []string) string {
 	if reDate.MatchString(t) {
 		return "names a date"
 	}
-	if reOutcome.MatchString(t) {
+	if promisesOutcome(t) {
 		return "promises an outcome"
 	}
 	if name := UnknownControl(t, h); name != "" {
@@ -565,7 +565,7 @@ func UnknownControl(text string, h *Help) string {
 				}
 			default:
 				name := strings.Trim(strings.TrimSpace(part), namePunct)
-				if !h.hasName(name) {
+				if !h.hasName(name) && !twoPaths(part, h) {
 					if name == "" {
 						return "(empty step)"
 					}
@@ -587,7 +587,45 @@ func splitSentences(text string) []string {
 	if last < len(text) {
 		out = append(out, text[last:])
 	}
+	// A › right after a sentence's end mark ("Clear… › Last Hour", the
+	// menu item's own dots) goes on with that sentence's path.
+	for i := len(out) - 1; i > 0; i-- {
+		if strings.HasPrefix(strings.TrimSpace(out[i]), "›") {
+			out[i-1] += out[i]
+			out = append(out[:i], out[i+1:]...)
+		}
+	}
 	return out
+}
+
+// reOutcomeDoubt is what before an outcome in its sentence makes it a
+// question, not a promise: "I can't tell whether your appeal will work".
+var reOutcomeDoubt = regexp.MustCompile(`(?i)(^|[^\p{L}])(whether|(tell|sure|know|say|promise) if|no s[ée] si|(saber|decir|prometer) si)([^\p{L}]|$)`)
+
+// promisesOutcome reports an outcome promised (reOutcome), unless a doubt
+// phrase governs it: in the same clause (no comma or semicolon between), at
+// most three words before it ("I can't tell whether your appeal will work";
+// "Whether or not you appeal, your account will be restored" still promises).
+func promisesOutcome(t string) bool {
+	for _, sentence := range splitSentences(t) {
+		for _, m := range reOutcome.FindAllStringIndex(sentence, -1) {
+			if !doubtGoverns(sentence[:m[0]]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func doubtGoverns(before string) bool {
+	if i := strings.LastIndexAny(before, ",;:"); i >= 0 {
+		before = before[i+1:]
+	}
+	loc := reOutcomeDoubt.FindAllStringIndex(before, -1)
+	if len(loc) == 0 {
+		return false
+	}
+	return len(strings.Fields(before[loc[len(loc)-1][1]:])) <= 3
 }
 
 // firstStep returns the candidates for the step before a ›, shortest first:
@@ -624,7 +662,9 @@ func firstStep(part string) []string {
 	var cands []string
 	for n := 1; n <= len(run); n++ {
 		part := run[len(run)-n:]
-		if connectors[strings.ToLower(part[0])] {
+		// A name may start with a capitalised connector ("On My iPhone",
+		// "On Other Devices"); a lower-case one is the sentence's word.
+		if connectors[part[0]] {
 			continue
 		}
 		cands = append(cands, strings.Join(part, " "))
@@ -664,4 +704,22 @@ func lastStep(part string) string {
 		}
 	}
 	return strings.Join(run, " ")
+}
+
+// twoPaths reports whether a middle step is the end of one path and the
+// start of the next ("More › History, then tap Clear… › Last Hour"): a comma
+// or semicolon parts them, the name before it ends the first path and the
+// name at its end starts the second; both must be names the build has.
+func twoPaths(part string, h *Help) bool {
+	i := strings.LastIndexAny(part, ",;")
+	if i < 0 {
+		return false
+	}
+	if end := lastStep(part[:i]); end == "" || !h.hasName(end) {
+		return false
+	}
+	// The whole name that starts the second path, never a known word at its
+	// end ("then Secret Settings › Search Engine" is not Settings).
+	cands := firstStep(part[i+1:])
+	return len(cands) > 0 && h.hasName(cands[len(cands)-1])
 }

@@ -205,7 +205,7 @@ func TestLastRetrievalKeepsOtherModes(t *testing.T) {
 func TestRetrievalGate(t *testing.T) {
 	g := &Gates{Thresholds: map[string]float64{"retrieval": 0.98}}
 	rec := func(mode string, rate float64, help string) LastRetrieval {
-		return LastRetrieval{Modes: map[string]RetrievalRecord{mode: {Rate: rate, Hit: int(rate * 100), Rows: 100, AnswerHash: help, Date: "2026-12-10"}}}
+		return LastRetrieval{Modes: map[string]RetrievalRecord{mode: {Rate: rate, Hit: int(rate * 100), Rows: 100, AnswerHash: help, BotHash: assist.BotHash(), Date: "2026-12-10"}}}
 	}
 	cases := []struct {
 		name string
@@ -222,7 +222,7 @@ func TestRetrievalGate(t *testing.T) {
 	}
 	for _, c := range cases {
 		g.ProductionRetrieval = c.prod
-		got := retrievalGate(g, c.last, "h")
+		got := retrievalGate(g, c.last, "h", assist.BotHash())
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}
@@ -242,7 +242,7 @@ func TestRetrievalGate(t *testing.T) {
 		t.Fatalf("no record: %d %s", code, se.String())
 	}
 	h, _ := currentHashes("../../help/help-dev.json")
-	writeLastRetrieval(last, "bm25", RetrievalRecord{Rate: 1, Hit: 10, Rows: 10, AnswerHash: h.AnswerHash})
+	writeLastRetrieval(last, "bm25", RetrievalRecord{Rate: 1, Hit: 10, Rows: 10, AnswerHash: h.AnswerHash, BotHash: assist.BotHash()})
 	if code := runRetrievalGate([]string{"-gates", gates, "-last-retrieval", last, "-help", "../../help/help-dev.json"}, e); code != exitPass {
 		t.Fatalf("pass: %d %s", code, se.String())
 	}

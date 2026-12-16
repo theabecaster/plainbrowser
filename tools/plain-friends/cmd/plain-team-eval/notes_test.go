@@ -55,7 +55,7 @@ func TestRecordNotes(t *testing.T) {
 	if err := json.Unmarshal(b, &n); err != nil {
 		t.Fatal(err)
 	}
-	allow := evalgate.NoteAllowed(&n, h.AnswerHash)
+	allow := evalgate.NoteAllowed(&n, h.AnswerHash, assist.BotHash())
 	shipped := 0
 	for _, r := range h.Releases {
 		if r.Build > 0 {
@@ -65,7 +65,7 @@ func TestRecordNotes(t *testing.T) {
 			}
 		}
 	}
-	if n.AnswerHash != h.AnswerHash || len(n.Notes) != shipped || n.Rows != 1 || n.Passed != 1 {
+	if n.AnswerHash != h.AnswerHash || n.BotHash != assist.BotHash() || len(n.Notes) != shipped || n.Rows != 1 || n.Passed != 1 {
 		t.Fatalf("record %+v", n)
 	}
 }

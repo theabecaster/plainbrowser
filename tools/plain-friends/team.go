@@ -418,6 +418,11 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 	if err := t.markWrote(from); err != nil {
 		return t.fail(f, "wrote", err)
 	}
+	if strings.HasPrefix(b.T, "team_") {
+		if err := t.markAnchored(h.SenderDevice); err != nil {
+			return t.fail(f, "team_devices", err)
+		}
+	}
 	switch b.T {
 	case "team_report":
 		return t.onReport(ctx, f, in)
@@ -606,7 +611,10 @@ func (t *Team) onLegacyText(ctx context.Context, f *Friend, in *Incoming) error 
 	}
 	rep := Report{ID: in.Header.ClientID.String(), Account: in.Header.SenderAccount, Device: in.Header.SenderDevice,
 		Conv: in.Header.ConversationID, Legacy: true, Subject: legacySubject, Words: words}
-	return t.file(ctx, f, rep)
+	if err := t.file(ctx, f, rep); err != nil {
+		return err
+	}
+	return t.oldBuildLine(in.Header.SenderAccount, in.Header.SenderDevice, words)
 }
 
 // onQuestion answers a team_q through the assistant (§4.5, §18): a team_a

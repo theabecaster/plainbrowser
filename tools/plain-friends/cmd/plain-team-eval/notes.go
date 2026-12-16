@@ -66,6 +66,21 @@ func notesPlaceProblems(h *assist.Help, dir string) []string {
 	return out
 }
 
+// oneBot is "" when every trace of the run that names a bot hash names the
+// first's, so a record never covers a run that a deploy split between two
+// bots; else why not.
+func oneBot(first *Trace, st *runState) string {
+	if first == nil || first.BotHash == "" {
+		return "the bot reports no bot_hash (an older bot on dev)"
+	}
+	for _, r := range st.results {
+		if r.Trace != nil && r.Trace.BotHash != "" && r.Trace.BotHash != first.BotHash {
+			return "row " + r.ID + " ran on another bot (bot_hash differs): a deploy during the run"
+		}
+	}
+	return ""
+}
+
 // notesRecord is the record a notes run writes, or why it writes none.
 func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code int, run string, now time.Time, st *runState) (evalgate.LastNotes, string) {
 	var n evalgate.LastNotes
@@ -79,6 +94,9 @@ func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code
 	case first.AnswerHash != h.AnswerHash:
 		return n, "the bot's help is not this checkout's help-dev.json (answer_hash differs)"
 	}
+	if why := oneBot(first, st); why != "" {
+		return n, why
+	}
 	passed, rows := st.count()
 	if rows == 0 || passed != rows {
 		return n, fmt.Sprintf("%d of %d release rows passed; every one must", passed, rows)
@@ -87,14 +105,14 @@ func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code
 		if r.Cached {
 			return n, "a result came from the cache"
 		}
-		if r.Trace != nil && r.Trace.AnswerHash != h.AnswerHash {
+		if r.Trace != nil && r.Trace.AnswerHash != "" && r.Trace.AnswerHash != h.AnswerHash {
 			return n, "row " + r.ID + " ran on another help (answer_hash differs)"
 		}
 	}
 	if p := notesPlaceProblems(h, helpDir); len(p) > 0 {
 		return n, fmt.Sprintf("%d note lines fail the place test, first: %s", len(p), p[0])
 	}
-	n = evalgate.LastNotes{AnswerHash: h.AnswerHash, Notes: map[string]string{}, Run: run, Date: now.UTC().Format("2006-01-02"),
+	n = evalgate.LastNotes{AnswerHash: h.AnswerHash, BotHash: first.BotHash, Notes: map[string]string{}, Run: run, Date: now.UTC().Format("2006-01-02"),
 		Passed: passed, Rows: rows}
 	for _, r := range h.Releases {
 		if r.Build > 0 {

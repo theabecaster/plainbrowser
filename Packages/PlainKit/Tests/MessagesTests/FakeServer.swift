@@ -1722,6 +1722,7 @@ final class ClockHold: Sendable {
         guard let holds = condition.withLock({ $0 }) else { return }
         let deadline = ContinuousClock.now + bound
         while ContinuousClock.now < deadline, !Task.isCancelled, await holds() {
+            // A poll's interval, inside a bounded wait that ends as soon as the hold is over.
             try? await Task.sleep(for: .milliseconds(5))
         }
     }

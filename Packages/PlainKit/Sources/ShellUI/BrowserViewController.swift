@@ -844,6 +844,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Motion.animate(spring: Motion.reflowSpring) { self.view.layoutIfNeeded() }
     }
 
+    /// Full Keyboard Access moving into the side pane with the search sheet up closes the sheet,
+    /// as a touch there does (`SidePaneTouchWatcher`): a control acted on without a touch never
+    /// acts under a sheet left open over the page.
+    override public func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        sidePaneTookFocus(context.nextFocusedItem)
+    }
+
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         // A pane's width follows the safe area: say so before the web views hear of it.

@@ -71,8 +71,8 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
         faceIndexCount = faces.count
         shadowIndices = try buffer(shadows)
         shadowIndexCount = shadows.count
-        warmUp()
         buildTime = CACurrentMediaTime() - start
+        warmUp()
     }
 
     /// One tiny frame with every pipeline, drawn here, off the main thread: Metal finishes a

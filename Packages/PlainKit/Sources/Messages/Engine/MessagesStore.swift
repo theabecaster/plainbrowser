@@ -734,6 +734,14 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("m25.empty-chat-list-time") { db in
+            // m15 left a hole: a chat whose only message was deleted for me, or whose only send
+            // was taken back, kept that message's time in the list, above chats with newer
+            // messages. Every list time is read again (`MessagesEngine.listTime`): an empty chat
+            // takes the time it was made here. Once, inside the open, before the list reads
+            // anything; idempotent.
+            try MessagesEngine.repairListTimes(in: db)
+        }
         return m
     }
 

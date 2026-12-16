@@ -14001,6 +14001,31 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
+- **One face per person, and answers in words (owner's reports and design lead, 2026-12-15,
+  fix-seen-face-twice).** The owner: "group chat I see someone viewed the message twice it's
+  after a countdown message", then on b81 in a DM: "now it shows the old read icon and the new
+  one after a message". The data was right (`placeFaces` gives each member one place); the
+  screen showed one answer up to three times (the answer's 👍 chip, a face with no mark that
+  read as "seen", and Read), and kept the face under a cancelled countdown for ever. Now an
+  answer shows once, in words: a DM says "Gab is in" ("You're late" on theirs) in Read's place
+  on that message; a group puts each answer's word before its faces ("In", "Late", "Can't",
+  "+N" each), so they never read as seen faces. Only while it runs and at "Now"; a settled one's
+  record names who was in, a cancelled or replaced one says only that. The seen strip leaves out
+  everyone whose answer face shows under that countdown (`ChatRowLayout.seenPeople`); "Seen by"
+  and VoiceOver keep the whole `seenBy`; a cover takes the answers away, so it brings them back
+  at once (`coveredSeen`). When a reader answers, their face glides from the strip into the
+  answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
+  the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
+  capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
+  it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
+  reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
+  chip on the countdown (`MessagesEngine.withoutAnswers`): matched by each person's answer, not
+  by the stored `reaction.answer` column, so a reaction restored from the history log (which
+  carries no answer) counts the same. Other reactions stay, and the same emoji from someone whose
+  answer is another. Changing the answer swaps the reaction, so the new one is left out the same
+  way; taking it back removes the reaction. Nothing changes on the wire: an older build of Plain
+  still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
+  countdowns shows the chip and the "⏱" line.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 

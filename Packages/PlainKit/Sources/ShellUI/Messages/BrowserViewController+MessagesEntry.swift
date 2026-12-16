@@ -109,10 +109,11 @@ extension BrowserViewController {
             // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the
             // image swapped, every second tap of a fast run did nothing; `isSelected` and the
             // badge cost no tap). A symbol transition (`setSymbolImage`) loses it too.
-            if item.isSelected != selected { item.isSelected = selected }
+            // Through the bars' gate: never under a press or an open menu (`BarItemGate`).
+            barGate.update(.selected(.messages), current: { item.isSelected }, to: selected) { item.isSelected = $0 }
             let dot = unread.showsDot && !selected
-            if (item.badge != nil) != dot { item.badge = dot ? .indicator() : nil }
-            if item.accessibilityValue != unread.spoken { item.accessibilityValue = unread.spoken }
+            barGate.update(.badge(.messages), current: { item.badge != nil }, to: dot) { item.badge = $0 ? .indicator() : nil }
+            barGate.update(.value(.messages), current: { item.accessibilityValue }, to: unread.spoken) { item.accessibilityValue = $0 }
         }
         sidePaneUI.controller?.setMessagesUnread(unread)
     }

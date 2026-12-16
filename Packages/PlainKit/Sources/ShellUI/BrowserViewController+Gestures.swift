@@ -47,8 +47,8 @@ extension BrowserViewController {
         gestureUI.historyMenus = state
         for (kind, hasList) in [(PageButton.back, back), (.forward, forward)] {
             let menu = hasList ? (kind == .forward ? historyMenu(forward: true) : backMenu(withForward: forwardInBack)) : nil
-            buttonBar.button(kind).menu = menu
-            barItems[kind]?.menu = menu
+            barGate.apply(.buttonMenu(kind)) { [buttonBar] in buttonBar.button(kind).menu = menu }
+            if let item = barItems[kind] { barGate.apply(.menu(kind)) { item.menu = menu } }
         }
     }
 

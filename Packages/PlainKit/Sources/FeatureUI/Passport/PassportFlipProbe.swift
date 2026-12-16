@@ -2,6 +2,7 @@
 import Darwin
 import QuartzCore
 import SwiftUI
+import Synchronization
 
 /// What a Passport card turn costs the main thread, for the passport-flip-mesh lane's before and
 /// after (`-PlainFlipProbe`, Debug builds only). From the touch's handler to the landing: the main

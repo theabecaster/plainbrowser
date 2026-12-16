@@ -538,6 +538,38 @@ to end. `PLAIN_TEAM_ACCOUNT` stays unset on the production `plain-server`, and t
    Send to Abraham and a reply, and deleting the chat.
 3. The production AI gate's records are green (step 9: `plain-team check-config` exits 0).
 
+**The production account, only after the end-to-end run has passed** (lead). Today's `@plain.team`
+in production is the App Review bot's account (made by `review setup`, with that bot's own keys),
+so it is made new with the team seeds' key. Each step has its check and its way back:
+1. **Nobody but the reviewer is its friend.** `railway ssh --service plain-server -- ./plain-server
+   review status`: `@plain.team` friends only with `@plain.review`. If anyone else is, stop and ask
+   the owner.
+2. **Stop the App Review bot** (its LaunchAgent on test Mac 2, `launchagent.sh --review`). Check:
+   the process is gone. Back: load the LaunchAgent again.
+3. **Delete `@plain.team`**: Delete Account through the API, signed in with
+   `PLAIN_REVIEW_TEAM_CODE` and re-checked with it, as `scripts/review-account.sh reset` does for the
+   reviewer (it does the reviewer only today: a `reset team` is the small script change this
+   needs). Check: `review status` says the team has no account. Back: none needed; step 4 makes it.
+4. **Make it again**: `./plain-server review setup`. Check: `@plain.team` with a new account id,
+   friends with `@plain.review`, no keys yet. Write the new id in the lead's private notes as the
+   value of `PLAIN_TEAM_ACCOUNT` and `PLAIN_TEAM_ACCOUNT_ID`. The old id never goes into an anchor.
+5. **The anchor**: with the production seed set on `plain-team` (step 4 of the list below), and
+   `PLAIN_TEAM_ACCOUNT_ID` set to the new id: `railway ssh --service plain-team -- plain-team
+   public-key` (once the image has it; it needs no database or network, and prints only the id and
+   the public key). Check: two lines, `account_id` the new id. These two values go into
+   `FixedChoices.plainTeam(for: .prod)`.
+6. **Leave `PLAIN_TEAM_ACCOUNT` unset on `plain-server`** until the conditions above hold and the
+   bot is started. Setting it makes every sign-up Plain Team's friend at once.
+
+What App Review loses meanwhile: from step 2 the reviewer's chat with `@plain.team` gets no
+answers, and from step 3 that chat and its history are gone (the account they talked to was
+deleted). From step 4 `@plain.team` is a friend again, an empty one, with no chat. It comes back
+when the bot runs: the reviewer then writes to Plain Team like anyone. The reviewer, whose Messages
+keys are older than the new account, is never greeted (only a first identity is, and the backfill
+skips review accounts): a reviewer account made new with `scripts/review-account.sh reset` and
+`review setup` gets the welcome like any new account. The App Review guide is rewritten for this
+before the next submission.
+
 The help assistant account's bot (`docs/research/team-friend-design.md` §8) as its own Railway
 service. Do these by hand, in this order; nothing here is created by the branch. Values never go
 in a file, a commit, a log or a chat: generate them locally and pipe them into

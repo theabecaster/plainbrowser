@@ -62,6 +62,9 @@ final class CountdownActivityShotsTests: XCTestCase {
                 springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
                 settle(1.5)
                 shot("\(name)-\(mode)-expanded")
+                // A shot without the card (a press that opened Control Center, a card not up yet)
+                // fails the test: a sheet must never pass with an empty cell.
+                XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)
                 settle(1)
                 // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
@@ -87,6 +90,7 @@ final class CountdownActivityShotsTests: XCTestCase {
                     settle(5)
                 }
                 shot("\(name)-\(mode)-lock")
+                XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)
@@ -122,6 +126,15 @@ final class CountdownActivityShotsTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Whether the probe's card is on screen: an element naming its headline (the probe's made-up
+    /// senders, "You", or "Countdown" without the words).
+    private func cardShows(in springboard: XCUIApplication) -> Bool {
+        let headline = NSPredicate(
+            format: "label CONTAINS 'Ana' OR label CONTAINS 'Leo' OR label CONTAINS 'Marta' OR label BEGINSWITH 'You' OR label CONTAINS 'Countdown'"
+        )
+        return springboard.descendants(matching: .any).matching(headline).firstMatch.waitFor(timeout: 3)
+    }
 
     private func show(_ style: String) -> XCUIApplication {
         let app = phase("show", extra: ["-PlainActivityProbeStyle", style])

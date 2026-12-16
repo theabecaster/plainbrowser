@@ -261,9 +261,14 @@ struct PassportCardFront: View {
             let shape = RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
             ZStack {
                 shape.strokeBorder(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5 * unit)
+                    .frame(width: size.width, height: size.height)
+                // The glint laid on the card's own frame first, so the outline's mask lines up.
                 glint(size, strength: 0.9)
-                    .mask { shape.strokeBorder(lineWidth: 1.5 * unit) }
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .mask { shape.strokeBorder(lineWidth: 1.5 * unit).frame(width: size.width, height: size.height) }
             }
+            .frame(width: size.width, height: size.height)
         }
     }
 

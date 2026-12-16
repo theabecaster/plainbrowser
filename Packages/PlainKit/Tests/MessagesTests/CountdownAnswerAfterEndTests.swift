@@ -127,7 +127,9 @@ import Testing
         let ben = try await person("ben", server: server, clock: clock, phoneSkewMs: 3_600_000)
         let g = try await group(ana, [ben])
         let id = await countdown(ana, seconds: 600, in: g)
-        try await eventually("Ben has it") { await item(ben, id, g)?.countdown?.phase == .running }
+        // His phone reads the countdown by its own clock until a server sample (here, its
+        // display may already say ended); the decisions below are the server's.
+        try await eventually("Ben has it") { await item(ben, id, g)?.countdown != nil }
         try await ben.engine.answerCountdown(.going, messageID: id, conversationID: g)
         try await eventually("Ana sees Ben in") { await isIn(ana, "ben", id, g) }
         try await ben.engine.react(emoji: "👍", messageID: id, conversationID: g)

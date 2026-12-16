@@ -385,11 +385,13 @@ the iPhone 17 simulator's test process, `aSendShowsUnderHideMedia`, extra 621 mi
 
 | Where | Share of the send's main-thread samples | Why it walks the history |
 |---|---|---|
-| `HiddenIndex.changedRows` (from `HiddenIndex.update`, `hiddenModelChanged`, `modelChanged`) | 61% | On every model change the send makes, it compares every loaded row on what hiding reads (mark, kind, media, quote), because the model does not say which rows changed. A send makes several: the optimistic row, sent, delivered (docs/feedback.md, 2026-12-15). Each comparison copies the `ChatMessage` (outlined copies alone are about 15% of the samples): a field added to `ChatMessage` is paid here once per row per change. |
-| The rest of `HiddenIndex.update` (`judgeAll`, `judgeHiding`, `step`) | about 24% | Judging what the changed rows now hide; `judgeAll` passes over the rows again. |
+| `HiddenIndex.changedRows` (from `HiddenIndex.update`, `hiddenModelChanged`, `modelChanged`) | 61% | On every model change the send makes, it compares every loaded row on what hiding reads (mark, kind, media, quote), because the model does not say which rows changed. A send makes several: the optimistic row, sent, delivered (docs/feedback.md, 2026-12-15). It compares in place through pointers, but reads optional values out of each row (the quote's id, hidden flag and text, the file, the card): those copies are about 15% of the samples. A field added to `ChatMessage`, or to what this compares, is paid here once per row per change. |
+| The rest of `HiddenIndex.update` (`step`, `judgeHiding`, `judgeAll`) | about 24% | Matching the new rows to the old (`step`) and judging the changed ones; `judgeAll` (about 5%) judges every row when the index starts over instead of stepping. |
 | The rest of `modelChanged` (the title, `summary`) | about 12% | Per change, not per row. |
 
 The cut, in order: (1) the model hands the rows its conversion did not reuse, with a revision
 (`MessagesServiceModel.convert(_:reusing:)` knows them), so `changedRows` reads only those; (2)
-until then, `changedRows` compares rows in place, without copying each `ChatMessage`; (3) `judgeAll`
-only when the marks or Hide Media changed. Goal: the send's extra flat, within 2x of 60.
+until then, each row keeps a small hiding key (mark, kind, media, file, card, quote's id, flag and
+text hash) built once when the row converts, so `changedRows` compares one value per row instead
+of reading optional values out of every message; (3) find why the index starts over (`judgeAll`)
+during a send, and step instead. Goal: the send's extra flat, within 2x of 60.

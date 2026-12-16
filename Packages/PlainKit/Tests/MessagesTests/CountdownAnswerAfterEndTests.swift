@@ -163,6 +163,9 @@ import Testing
     /// reaction everyone sees.
     @Test func theRunnerStoresAKeptAnswerAsIgnored() async throws {
         let server = FakeServer()
+        // The server's clock moves with the runner's, so the new 👍 is stamped after the end.
+        let serverClock = TestClock()
+        await server.useClock(serverClock)
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-after-end-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let ana = try await person("ana", server: server)
@@ -191,6 +194,7 @@ import Testing
 
         // The taps' own server moment is past the end.
         clock.advanceServer(byMs: 120_000)
+        serverClock.advance(120)
         _ = await runner.handlePlainReaction(key: key, payload: CountdownPlainReactionPayload(emoji: nil, remove: true))
         await runner.waitUntilSettled()
         let tag = try #require(await ben.engine.countdownAccountTag())

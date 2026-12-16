@@ -107,10 +107,10 @@ import Testing
         try await ana.engine.changeCountdown(messageID: msgID, conversationID: group, change: .cancel, words: "Cancelled the countdown")
         try await eventually("Ben sees it cancelled") { await item(ben, msgID, in: group)?.countdown?.phase == .cancelled }
 
-        func benIn(_ d: TestDevice) async -> Bool {
+        @Sendable func benIn(_ d: TestDevice) async -> Bool {
             await item(d, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true
         }
-        func thumbs(_ d: TestDevice) async -> Int {
+        @Sendable func thumbs(_ d: TestDevice) async -> Int {
             await item(d, msgID, in: group)?.reactions.first { $0.emoji == "👍" }?.count ?? 0
         }
         // Settled: Ben's answer is not his reaction in the menus.

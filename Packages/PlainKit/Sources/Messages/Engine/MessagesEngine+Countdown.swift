@@ -1890,7 +1890,10 @@ extension MessagesEngine {
         guard let current, let client = storedClient.flatMap({ ID16($0) }) else { return nil }
         guard let read = try readCountdowns([messageRow], conversationRow: conversationRow, me: me.uuidString, in: db)[messageRow],
               let state = read.state, ended || state.terminal == .cancelled || state.terminal == .replaced,
-              state.countedClientIDs.contains(client)
+              state.countedClientIDs.contains(client),
+              // The counted reaction stands as the answer (a plain reaction counted before the end
+              // clears an answer: that one is an ordinary reaction).
+              state.answers[me]?.emoji == current
         else { return nil }
         if tapped == nil { return .keep }
         return tapped == current ? .fresh : nil

@@ -4187,7 +4187,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the tap on the server's clock.
     static func shownReaction(of message: ChatMessage, now: Date = Date()) -> String? {
         let mine = message.reactions.first { $0.isMine }?.emoji
-        if let c = message.countdown, !c.isMine, !c.isRunning(at: now), let answer = c.myAnswer, mine == answer.emoji { return nil }
+        // Only a row read while it ran (its phase still says so): once read after the end, the
+        // engine already left the answer out, and a 👍 sent since is the user's own again.
+        if let c = message.countdown, !c.isMine, c.phase == .running, !c.isRunning(at: now), let answer = c.myAnswer, mine == answer.emoji {
+            return nil
+        }
         return mine
     }
 

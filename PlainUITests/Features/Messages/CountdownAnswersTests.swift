@@ -70,9 +70,9 @@ final class CountdownAnswersTests: XCTestCase {
         try strip(.light)
     }
 
-    func testCaptureFirstTimeStripDark() throws {
-        try strip(.dark)
-    }
+    // Dark comes from the matrix's dark rows (simctl sets the simulator's appearance there): the
+    // device appearance set here does not reach this scene, and a "dark" strip that shows light
+    // would prove nothing.
 
     private func strip(_ appearance: XCUIDevice.Appearance) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

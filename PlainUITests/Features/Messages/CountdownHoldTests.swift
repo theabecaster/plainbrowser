@@ -89,6 +89,19 @@ final class CountdownHoldTests: XCTestCase {
         let wait = built.addingTimeInterval(18).timeIntervalSinceNow
         if wait > 0 { pause(wait) }
         capture(leo, "1to1-theirs-to-now", own: false, menuFor: 10, in: app)
+        // Zero came under the menu: once the message has landed its row closes up, In, Late,
+        // Can't gone (state-rules: only while it runs), and the row stays at the bottom.
+        let capsules = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.countdown.answer.'"))
+        let gone = NSPredicate { _, _ in
+            // The message and the band under it where its answers row sits.
+            let row = leo.frame.union(leo.frame.offsetBy(dx: 0, dy: 50))
+            return !capsules.allElementsBoundByIndex.contains { $0.exists && $0.frame.intersects(row) }
+        }
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5), .completed,
+            "no answers beside Now"
+        )
+        shot("1to1-theirs-to-now-6-closed-up")
         for (text, name, own) in [
             ("Long one", "1to1-own-long-running", true), ("Table's set", "1to1-theirs-photo-running", false),
             ("Meet at the trailhead", "1to1-own-link-running", true), ("Last round's score", "1to1-theirs-photo-ended", false),

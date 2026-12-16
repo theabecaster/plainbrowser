@@ -196,5 +196,35 @@ import UIKit
         let prependedRef = referenceFresh(old: oldLayouts, new: prependedLayouts)
         #expect(prependedPlan.freshCount == prependedRef.count && prependedPlan.freshNewest == prependedRef.newest && prependedPlan.freshOwn == prependedRef.own)
     }
+
+    /// Someone else's countdown at zero (fix-countdown-hold-lift, 2026-12-15): the cached row was
+    /// the running one, so In, Late, Can't stayed beside "Now". The cache keys a row on its
+    /// countdown's phase: a tick within a phase measures nothing, zero measures the row again and
+    /// its capsules go, and settle again for the record.
+    @Test func aCountdownsRowIsMeasuredAgainWhenItsPhaseChangesNotOnATick() throws {
+        let start = MessagesFixtureModel.referenceNow
+        var message = ChatMessage(id: MessagesFixtureModel.id(951), sender: people[0], isOwn: false, text: "On in 1 min", date: start)
+        message.countdown = ChatCountdown(key: "phase", phase: .running, start: start, end: start.addingTimeInterval(60), answers: [], isMine: false)
+        let rows = rows([message])
+        var cache = ChatMeasureCache()
+        func layout(at seconds: TimeInterval) throws -> ChatRowLayout {
+            let all = ChatMeasurer.measure(rows, width: 390, isGroup: true, fonts: fonts, cache: &cache, now: start.addingTimeInterval(seconds))
+            return try #require(all.first { $0.id.message == message.id })
+        }
+        let running = try layout(at: 10)
+        #expect(running.answerCapsules.count == 3, "running: the capsules")
+        _ = try layout(at: 11)
+        #expect(cache.misses == 0, "a tick measures nothing")
+        let atZero = try layout(at: 61)
+        #expect(cache.misses == 1, "zero measures the row again")
+        #expect(atZero.answerCapsules.isEmpty, "no capsules beside Now")
+        #expect(atZero.height < running.height, "the row closes up where the capsules were")
+        #expect(atZero.countdownRing != nil && atZero.countdownRecord == nil, "Now keeps the ring and the time's place")
+        _ = try layout(at: 62)
+        #expect(cache.misses == 0, "a tick at Now measures nothing")
+        let settled = try layout(at: 60 + Double(FixedChoices.messagesCountdownSettle) + 1)
+        #expect(cache.misses == 1, "settle measures it again")
+        #expect(settled.countdownRecord != nil, "then the record")
+    }
 }
 #endif

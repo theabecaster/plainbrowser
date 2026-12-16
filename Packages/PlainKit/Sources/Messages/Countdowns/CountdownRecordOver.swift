@@ -73,15 +73,17 @@ public enum CountdownRecordCleaning {
         var result = Result()
         // A +5 first, on every slot that shows its countdown (its own and its stand-ins), so a
         // late one still extends rather than finds the old end passed (codex 2a-final F2, F3).
+        // At most the three +5 a countdown takes (a fourth is refused by every fold but still
+        // arrives as a message), and only the end the record is kept to: a stand-in's drawn end
+        // is not moved, its card is moved by the server (codex 2a-final2).
         if let extend = push.extend {
             for (slot, record) in records where record.accountTag == accountTag && record.key == extend.key
-                && !record.extendSeqs.contains(extend.seq) {
+                && !record.extendSeqs.contains(extend.seq) && record.extendSeqs.count < FixedChoices.messagesCountdownMaxExtensions {
                 guard let over = record.overServerMs else { continue }
                 let step = UInt64(FixedChoices.messagesCountdownExtendStep) &* 1_000
                 var moved = record
                 moved.extendSeqs.append(extend.seq)
                 moved.overServerMs = over &+ step
-                moved.shownEndServerMs = record.shownEndServerMs.map { $0 &+ step }
                 rev += 1
                 moved.rev = rev
                 records[slot] = moved
@@ -122,9 +124,20 @@ public enum CountdownRecordCleaning {
         _ record: CountdownRecordContent, push: Push, marked: Set<String>, wallNowMs: UInt64
     ) -> Bool {
         if record.isOver(wallNowMs: wallNowMs) || marked.contains(record.key) { return true }
-        if let cancel = push.cancel, cancel.key == record.key, cancel.conversationID == record.conversationID { return true }
+        // A cancel counts only before zero (a later one is refused by every fold): never during
+        // the "Now" it would cut short (codex 2a-final2).
+        if let cancel = push.cancel, cancel.key == record.key, cancel.conversationID == record.conversationID,
+           beforeZero(record, wallNowMs: wallNowMs) {
+            return true
+        }
         if let new = push.newCountdown, replaced(record, by: new) { return true }
         return false
+    }
+
+    /// Before the record's zero (its end less the 15 minutes of "Now"), on its own offset.
+    static func beforeZero(_ record: CountdownRecordContent, wallNowMs: UInt64) -> Bool {
+        let zero = Int64(clamping: record.effectiveOverServerMs) &- Int64(FixedChoices.messagesCountdownSettle) &* 1_000
+        return Int64(clamping: wallNowMs) &+ record.serverMinusWallMs < zero
     }
 
     /// A newer countdown of the record's own sender in its chat (started at or after it) takes

@@ -248,19 +248,7 @@ public protocol CountdownRecordStoreLike: Sendable {
 public final class CountdownWriteGate: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
-    /// Every gate not closed yet in this process, so the extension's expiry
-    /// (`serviceExtensionTimeWillExpire`) closes them before it hands its notification back.
-    private static let registryLock = NSLock()
-    nonisolated(unsafe) private static var open: [ObjectIdentifier: CountdownWriteGate] = [:]
-
-    public init() {
-        Self.registryLock.withLock { Self.open[ObjectIdentifier(self)] = self }
-    }
-
-    /// Closes every open gate (each waits for a write already inside it).
-    public static func closeAll() {
-        for gate in registryLock.withLock({ Array(open.values) }) { gate.close() }
-    }
+    public init() {}
 
     public var isClosed: Bool { lock.withLock { closed } }
 
@@ -271,10 +259,7 @@ public final class CountdownWriteGate: @unchecked Sendable {
         return closed ? nil : body()
     }
 
-    public func close() {
-        lock.withLock { closed = true }
-        Self.registryLock.withLock { Self.open[ObjectIdentifier(self)] = nil }
-    }
+    public func close() { lock.withLock { closed = true } }
 }
 
 public extension CountdownRecordStoreLike {

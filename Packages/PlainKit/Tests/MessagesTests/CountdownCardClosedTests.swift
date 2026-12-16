@@ -417,7 +417,36 @@ import Testing
         #expect(store.record(for: "k3")?.overServerMs == over + 300_000)
         #expect(store.record(for: "k1")?.key == "k3")
         #expect(store.record(for: "k1")?.overServerMs == over + 300_000)
-        #expect(store.record(for: "k1")?.shownEndServerMs == Self.nowMs + 5_000 + 300_000 + 300_000)
+        // The stand-in's drawn end stays: the server moves its card (codex 2a-final2).
+        #expect(store.record(for: "k1")?.shownEndServerMs == Self.nowMs + 5_000 + 300_000)
+    }
+
+    /// A fourth +5 (refused by every fold, still a message) and a cancel after zero (refused too)
+    /// change nothing: never kept past, nor cut during, the real end (codex 2a-final2).
+    @Test func aRefusedPlusFiveOrLateCancelChangesNothing() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        let over = store.record(for: "k1")?.overServerMs ?? 0
+        for seq in UInt64(10)...13 {
+            _ = await Self.push(Self.chatPush(.change(targetKey: "k1", sender: Self.sender, seq: seq, isCancel: false)), store: store, atMs: Self.nowMs)
+        }
+        #expect(store.record(for: "k1")?.overServerMs == over + 3 * 300_000)
+        let zero = over + 3 * 300_000 - UInt64(CountdownChoices.settleSeconds) * 1_000
+        let cancel = Self.chatPush(.change(targetKey: "k1", sender: Self.sender, seq: 20, isCancel: true))
+        #expect(await Self.push(cancel, store: store, atMs: zero) == .nothing)
+        #expect(store.record(for: "k1") != nil)
+    }
+
+    /// Plain, running, keeps a record the extension wrote for a countdown it has not read yet
+    /// (no fold, no card yet: its push-to-start card may come first), and deletes it once over.
+    @Test func plainKeepsAnUnreadRecordUntilItIsOver() async {
+        let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
+        #expect(await Self.apply(Self.plan(), store: env.recordStore) == .wrote)
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1") != nil)
+        env.clock.advanceServer(byMs: Self.overAtMs - Self.nowMs + 1_000)
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1") == nil)
     }
 
     /// Always when written, When Unlocked just after: the new record and its stand-ins are both

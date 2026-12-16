@@ -929,8 +929,13 @@ public enum CountdownEffects {
         // Delete own record once no card is live (`Effects.swift:362`), and always delete a
         // leftover foreign-account record immediately even while an own unmatched pushed card
         // waits for a drain (`Properties.swift:245-250` `signedOutClean`, G12).
+        // Not one the notification extension wrote for a countdown Plain has not read yet (no fold
+        // at all) that is not over: its push-to-start card may come before the message does
+        // (codex 2a-final2); it goes once it is over (`CountdownRecordContent.isOver`).
         if !desired.needRecord, let existing = input.record,
-           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
+           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx),
+           !(input.fold == nil && input.recordFold == nil && belongsToSignedInAccount(existing.accountTag, ctx)
+               && !existing.isOver(wallNowMs: ctx.wallNowMs)) {
             return .deleteRecord(key: input.key)
         }
         // The replaced countdown's card changes in place to this one (its record is written first).

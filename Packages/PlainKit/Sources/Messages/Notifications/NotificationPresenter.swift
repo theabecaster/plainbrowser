@@ -16,6 +16,9 @@ public enum NotificationPresenter {
         var secrets: (any SecretStore)? = nil
         var fetch: NotificationProcessor.Fetch? = nil
         var nowMs: (@Sendable () -> UInt64)? = nil
+        /// The request's record gate: the extension closes it when it hands the notification
+        /// back, on either path (its expiry included), so no record write runs after.
+        var gate: CountdownWriteGate? = nil
         #if DEBUG
         var testCenter: TestCenter? = nil
         #endif
@@ -25,9 +28,10 @@ public enum NotificationPresenter {
     /// decide, and build what iOS shows.
     public static func process(
         _ original: UNNotificationContent,
-        environment: MessagesSharedEnvironment? = nil
+        environment: MessagesSharedEnvironment? = nil,
+        gate: CountdownWriteGate? = nil
     ) async -> UNNotificationContent {
-        await runProcess(original, ProcessDependencies(environment: environment))
+        await runProcess(original, ProcessDependencies(environment: environment, gate: gate))
     }
 
     #if DEBUG
@@ -162,7 +166,8 @@ public enum NotificationPresenter {
             let plan: NotificationPlan? = if case .show(let p) = decision { p } else { nil }
             await writeCountdownCard(
                 plan: plan, accountTag: accountTag, session: session, environment: environment, processor: processor,
-                deadline: startedAt + .seconds(NotificationChoices.countdownRecordDeadlineSeconds)
+                deadline: startedAt + .seconds(NotificationChoices.countdownRecordDeadlineSeconds),
+                gate: deps.gate ?? CountdownWriteGate()
             )
         }
         return shown
@@ -173,7 +178,7 @@ public enum NotificationPresenter {
     /// record (it redraws the card; the extension cannot, it sees no Live Activities).
     private static func writeCountdownCard(
         plan: NotificationPlan?, accountTag: String?, session: MessagesSessionFile?, environment: MessagesSharedEnvironment,
-        processor: NotificationProcessor, deadline: ContinuousClock.Instant
+        processor: NotificationProcessor, deadline: ContinuousClock.Instant, gate: CountdownWriteGate
     ) async {
         #if os(iOS)
         let deps = environment.countdownRemoval ?? .live()
@@ -196,7 +201,6 @@ public enum NotificationPresenter {
         // waits on nothing else).
         let budget = Duration.milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs))
         let bound = min(deadline, ContinuousClock.now + budget)
-        let gate = CountdownWriteGate()
         let done = CountdownNSERecordDone()
         Task.detached(priority: .userInitiated) {
             let outcome = await CountdownNSERecord.apply(

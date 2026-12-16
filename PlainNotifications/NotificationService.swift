@@ -10,16 +10,21 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     private var deliver: ((UNNotificationContent) -> Void)?
     private var fallback: UNNotificationContent?
     private var work: Task<Void, Never>?
+    /// This request's countdown record gate, closed at the hand-back on either path: no record
+    /// write, and no hold of its lock, after it (SharedFileLock).
+    private var gate: CountdownWriteGate?
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         nonisolated(unsafe) let original = request.content
         nonisolated(unsafe) let handler = contentHandler
+        let gate = CountdownWriteGate()
         lock.withLock {
             deliver = handler
             fallback = NotificationPresenter.unopened(original)
+            self.gate = gate
         }
         work = Task { [weak self] in
-            nonisolated(unsafe) let content = await NotificationPresenter.process(original)
+            nonisolated(unsafe) let content = await NotificationPresenter.process(original, gate: gate)
             self?.finish(content)
         }
     }
@@ -27,18 +32,17 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
-        // No countdown card record write may hold its lock past the hand-back (SharedFileLock):
-        // closing waits only for one already inside, milliseconds.
-        CountdownWriteGate.closeAll()
         finish(nil)
     }
 
     /// Calls the handler once, with `content` or the fallback.
     private func finish(_ content: UNNotificationContent?) {
-        let (handler, fallback) = lock.withLock {
+        let (handler, fallback, gate) = lock.withLock {
             defer { deliver = nil }
-            return (deliver, self.fallback)
+            return (deliver, self.fallback, self.gate)
         }
+        // Closing waits only for a record write already inside (milliseconds of file work).
+        gate?.close()
         guard let handler, let content = content ?? fallback else { return }
         handler(content)
     }

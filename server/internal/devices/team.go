@@ -192,7 +192,8 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 		if m == team {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`,
+		// welcomed_at: done by Plain Team's own message (the backfill job's proof).
+		if _, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2, welcomed_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`,
 			m, now); err != nil {
 			return false, err
 		}
@@ -523,9 +524,7 @@ func (s *Service) BackfillJob(ctx context.Context) error {
 	var proved bool
 	if err := s.Pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND in_list AND signed_out_at IS NULL)
-			AND EXISTS (SELECT 1 FROM team_greetings g JOIN conversation_members m ON m.account_id = g.account_id
-				JOIN team_dms d ON d.conversation_id = m.conversation_id
-				WHERE g.state = 'done' AND d.first_at = g.done_at)`, team).Scan(&proved); err != nil || !proved {
+			AND EXISTS (SELECT 1 FROM team_greetings WHERE state = 'done' AND welcomed_at IS NOT NULL)`, team).Scan(&proved); err != nil || !proved {
 		return err
 	}
 	res, err := s.Backfill(ctx, nil, false)

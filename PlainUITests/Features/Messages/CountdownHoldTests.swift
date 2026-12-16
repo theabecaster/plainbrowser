@@ -77,6 +77,9 @@ final class CountdownHoldTests: XCTestCase {
     /// Every kind and state of countdown, held, for the sheets and a recording made alongside.
     func testCaptureHeldCountdowns() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // A walk for the sheets: a message it cannot reach on one screen is a failure, and the
+        // walk goes on to the next.
+        continueAfterFailure = true
         var app = launch("countdownKinds")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
@@ -367,7 +370,10 @@ final class CountdownHoldTests: XCTestCase {
         for step in 0..<26 {
             if row.waitFor(timeout: 1) {
                 let frame = row.frame
-                if room.contains(frame) { return row }
+                // Whole in view, or as much as there is room for (a photo in the Duo's side pane
+                // is taller than the room between its bars).
+                let whole = history.frame.insetBy(dx: 0, dy: 8)
+                if room.contains(frame) || (frame.height > room.height && whole.contains(CGPoint(x: frame.midX, y: frame.midY))) { return row }
                 if frame.minY < room.minY { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
             } else if step < 4 {
                 history.swipeUp()

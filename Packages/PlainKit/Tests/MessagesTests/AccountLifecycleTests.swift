@@ -4413,6 +4413,17 @@ import UserNotifications
         await phone.probe.stop()
     }
 
+    /// A same-account successor's prekeys once its upkeep has run. The upkeep the sign-in starts
+    /// deletes the first session's private prekeys (orphans now) and tops up; under load it
+    /// finished after an earlier read, so later checks saw a set the engine had rightly changed.
+    /// Read after one full upkeep, the set is the successor's own.
+    static func settledPrekeys(_ phone: TestDevice, _ secrets: InMemorySecretStore) async throws -> Set<ID16> {
+        try await eventually("the successor's prekey upkeep is idle") { await phone.engine.prekeyUpkeep == false }
+        await phone.engine.maintainPrekeys()
+        try await eventually("the successor's prekey upkeep is idle again") { await phone.engine.prekeyUpkeep == false }
+        return try Set(secrets.prekeyIDs())
+    }
+
     /// C5 (F1): a stale Delete Account answer for the SAME account whose initiating session was
     /// replaced by a same-account re-sign-in records account-only debt with `localErased = true`
     /// (with no prior incomplete record). Across activation and a restart, the successor's
@@ -4475,10 +4486,7 @@ import UserNotifications
                 // under load it finished after this read, so the checks below saw a set the
                 // engine had rightly changed. Taken after one full upkeep, the set is the
                 // successor's own; the stale delete must leave exactly it.
-                try await eventually("the successor's prekey upkeep is idle") { await phone.engine.prekeyUpkeep == false }
-                await phone.engine.maintainPrekeys()
-                try await eventually("the successor's prekey upkeep is idle again") { await phone.engine.prekeyUpkeep == false }
-                prekeys2 = try Set(secrets.prekeyIDs())
+                prekeys2 = try await Self.settledPrekeys(phone, secrets)
                 #expect(!prekeys2.isEmpty)
                 #expect(await phone.engine.deletingAccount == false)
 
@@ -4619,7 +4627,7 @@ import UserNotifications
                 token2 = try #require(await phone.engine.token)
                 token2Raw = try #require(try secrets.read(.session))
                 deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
-                prekeys2 = try Set(secrets.prekeyIDs())
+                prekeys2 = try await Self.settledPrekeys(phone, secrets)
 
                 let gateAccountKeyDelete: @Sendable (SecretItem) -> Bool = { item in
                     switch item {
@@ -5291,7 +5299,7 @@ import UserNotifications
             token2 = try #require(await phone.engine.token)
             token2Raw = try #require(try secrets.read(.session))
             deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
-            prekeys2 = try Set(secrets.prekeyIDs())
+            prekeys2 = try await Self.settledPrekeys(phone, secrets)
 
             // Pause Keychain account-key deletion so the recorded PendingDelete stays on disk for inspection.
             let gateDelete: @Sendable (SecretItem) -> Bool = { item in

@@ -204,6 +204,41 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-tap-4-full-width")
     }
 
+    /// A drag on the divider's handle with the sheet up closes the sheet as it starts and moves
+    /// the pane in the same drag (the handle sits outside the pane's view, so the sheet lets it
+    /// through by itself).
+    func testOneDragOnTheDividerWithTheSheetUpMovesThePane() throws {
+        let (app, searchField, searchRows, _) = try launchWithPaneAndStartPageSearchSheet()
+
+        let pane = app.otherElements["sidePane"].firstMatch
+        XCTAssertTrue(pane.waitFor(timeout: 5), "sidePane was not present before the drag")
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        XCTAssertTrue(divider.waitFor(timeout: 5), "sidePane.divider did not show on the seam")
+        divider.waitForStableFrame()
+        pane.waitForStableFrame()
+        let widthBefore = pane.frame.width
+        let window = app.windows.firstMatch.frame
+        // Toward the pane's far edge when there is room, else toward the page: either way it moves.
+        let paneAtTrailing = abs(pane.frame.maxX - window.maxX) <= 1
+        let dx: CGFloat = widthBefore > window.width * 0.45 ? (paneAtTrailing ? 160 : -160) : (paneAtTrailing ? -160 : 160)
+
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
+                    withVelocity: XCUIGestureVelocity(600), thenHoldForDuration: 0.25)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "searchField still held keyboard focus after the drag on sidePane.divider"
+        )
+        XCTAssertTrue(waitUntil(timeout: 5) { !searchRows.exists }, "search.rows did not disappear after the drag")
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { abs(pane.frame.width - widthBefore) > 20 },
+            "the pane did not move from the one drag (before \(widthBefore), now \(pane.frame.width))"
+        )
+        pane.waitForStableFrame()
+        shot("pane-tap-5-divider-drag")
+    }
+
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
         app: XCUIApplication,
         searchField: XCUIElement,

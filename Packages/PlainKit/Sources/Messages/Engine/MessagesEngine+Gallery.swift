@@ -617,6 +617,9 @@ extension MessagesEngine {
             for op in await pendingSettings() { Self.apply(op, to: &record) }
             let currentPins = (record["gallery_pins"] as? [String: Any]) ?? [:]
             let alreadySynced = (currentPins[chat] as? [String])?.contains(key) == true
+            #if DEBUG
+            if let hook = galleryPinBeforeClockForTest { await hook() }
+            #endif
             let now = nextGalleryPinMs()
             pinAt = now
             if !alreadySynced && !Self.addGalleryPin(key, in: chat, at: now, to: &record) {

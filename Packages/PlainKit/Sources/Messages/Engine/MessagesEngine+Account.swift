@@ -1410,7 +1410,7 @@ extension MessagesEngine {
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
-        lastGalleryPinMs = 0
+        s.lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
             s.trust[account] = pin

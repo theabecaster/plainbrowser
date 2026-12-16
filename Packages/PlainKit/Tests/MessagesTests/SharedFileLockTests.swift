@@ -546,13 +546,14 @@ import Testing
 
         // MARK: A start that comes late
 
-    /// 64 async waiters while the system's answer takes 2 s: nobody is parked on the start, all are
-    /// served by one assertion (the f9 pool starvation on iOS, where the start needs a pool thread).
+    /// 64 async waiters while the system's answer takes 700 ms (inside the start's own bound,
+    /// `sharedLockAssertionStartMs`): nobody is parked on the start, all are served by one
+    /// assertion (the f9 pool starvation on iOS, where the start needs a pool thread).
     @Test func slowStartServesEveryWaiter() async throws {
         let dir = try tempDir("slow-start")
         defer { try? FileManager.default.removeItem(at: dir) }
         let port = RecordingPort(root: dir)
-        port.startDelay = .seconds(2)
+        port.startDelay = .milliseconds(700)
         let lock = CountdownEffectLock(lockDirectory: dir)
         let served = await SharedFileLock.withAssertionPort(port) {
             await withTaskGroup(of: Bool.self) { group in
@@ -589,6 +590,24 @@ import Testing
         }
         #expect(port.asks >= 1)
         expectBalanced(port.events)
+    }
+
+    /// A start slower than its own bound: the waiters time out (the work stays owed, as for a busy
+    /// lock), no thread is parked, and the late answer, with nobody left, is ended at once.
+    @Test func startPastItsBoundTimesOutAndEndsLate() async throws {
+        let dir = try tempDir("start-past-bound")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        port.startDelay = .milliseconds(Int(CountdownChoices.sharedLockAssertionStartMs) + 800)
+        let lock = CountdownEffectLock(lockDirectory: dir)
+        await SharedFileLock.withAssertionPort(port) {
+            await #expect(throws: CountdownEffectLock.Failure.timedOut) {
+                try await lock.withLock(key: "a:k", deadlineMs: 50) { 1 }
+            }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while port.events.filter({ $0.hasPrefix("end") }).isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        }
+        #expect(port.events == ["begin", "end"])
     }
 
     /// A start that answers after its only waiter gave up is ended at once: nothing leaks, and the

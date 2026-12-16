@@ -555,6 +555,9 @@ struct PassportCard: View {
                 .accessibilityHidden(!showsBack)
         }
         .frame(width: size.width, height: size.height)
+        // The card takes touches whoever draws it: under the renderer both live faces are clear,
+        // and SwiftUI does not hit-test clear views.
+        .contentShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
         // The alert's glass lets the card's sheen under it tint its buttons (17-ax3, se-ax3).
         .saturation(quiet ? 0 : 1)
         .animation(Motion.crossfadeAnimation, value: quiet)

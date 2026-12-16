@@ -120,6 +120,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   same card changes to the new message and time on the sender's phone and on recipients' (no end,
   no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
   changes the Live Activity in place").
+- **Countdown card photos and taps (Codex review of the merge of lanes `countdown-replace-in-place`
+  and `countdown-card-person`, 2026-12-15, not from the merge, not blockers):** the card photos'
+  prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
+  removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
+  card's tap opens `openChat` with no account, so after an account switch a chat both accounts
+  share opens under the other one (`CountdownActivityWidget.tapURL`, `AppMessages`). Answers are
+  already scoped by account tag.
 - **Tests: `CountdownEffectsPropertyTests` seeded walks hit their 60 s limit under a plain
   `swift test --filter` (lane `countdown-replace-in-place`, 2026-12-15, not a blocker):** on test
   Mac 2 the walks time out alone, on origin/dev too (d0e544000), and the cut-off walk then records a

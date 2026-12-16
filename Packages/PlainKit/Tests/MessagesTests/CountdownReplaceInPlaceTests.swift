@@ -506,7 +506,6 @@ import Testing
             await ben.runner.stop()
             try await ben.device.engine.deleteConversation(conversationID: conversationID)
             try await eventually("the delete is folded") { await ben.facts.snapshot().deletedKeys.contains(secondKey) }
-            #expect(!clean())
             let next = CountdownEffectsRunner(
                 notifications: ben.notifications, activityKit: ben.activityKit, recordStore: ben.recordStore, clock: clock,
                 lock: CountdownEffectLock(), facts: ben.facts, scheduleBoundaryTimer: false

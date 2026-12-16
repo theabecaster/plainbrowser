@@ -175,7 +175,7 @@ func TestModerationScoresInTheTrace(t *testing.T) {
 	}
 	tr := &Trace{}
 	tr.moderationScores("in", m.Scores)
-	if got := tr.ModerationScores["in"]; len(got) != 2 || got["illicit"] != 0.6123 || got["violence"] != 0.002 {
+	if got := tr.ModerationScores["in"]; len(got) != 2 || got["illicit"] != 6123 || got["violence"] != 20 {
 		t.Fatalf("scores %v", got)
 	}
 	// Through the service: a flagged question's scores are kept, and so are a sent reply's.
@@ -190,7 +190,7 @@ func TestModerationScoresInTheTrace(t *testing.T) {
 	s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = mod })
 	consent(t, s, evalAcct, 1)
 	out, _ := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
-	if !out.Send || out.Trace.ModerationScores["in"]["illicit"] != 0.12 || out.Trace.ModerationScores["out"]["illicit"] != 0.01 {
+	if !out.Send || out.Trace.ModerationScores["in"]["illicit"] != 1200 || out.Trace.ModerationScores["out"]["illicit"] != 100 {
 		t.Fatalf("sent %v scores %v", out.Send, out.Trace.ModerationScores)
 	}
 }

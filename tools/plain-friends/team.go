@@ -140,6 +140,9 @@ type AssistOutcome struct {
 	// (assist.Outcome.Flag); Meta the answer's metadata (team_flags.go).
 	Flag string
 	Meta *AssistFlagMeta
+	// Stop is where a question stopped (assist.Outcome.Stop), for the line
+	// when nothing is sent.
+	Stop string
 }
 
 // AssistDevice is optional: device details on request (assist/device.go).

@@ -350,6 +350,19 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	}
 	if answered {
 		t.noteAnswer(q, flagQID, out)
+	} else if err == nil {
+		// No answer sent: the line says where it stopped (lead, batch 7: a question in the
+		// first seconds after a start got a trace and no answer, and no line said why).
+		why := out.Stop
+		switch {
+		case out.Send && !authorized:
+			why = "consent or the chat ended during the call"
+		case out.Send:
+			why = "past its deadline before delivery"
+		case why == "":
+			why = "no answer"
+		}
+		t.log.Printf("team_q %s: no answer sent: %s", q.ID, why)
 	}
 	select {
 	case t.sendWake <- struct{}{}:

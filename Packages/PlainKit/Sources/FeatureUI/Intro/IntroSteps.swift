@@ -195,14 +195,14 @@ struct StepView: View {
 /// their room stays, so the button does not move.
 struct BrowseForMeButtons: View {
     @Bindable var model: IntroModel
-    /// The step arrived with Apple Intelligence off: the line and Not Now keep their room after.
-    @State private var keepsRoom: Bool?
+    /// Apple Intelligence was off on this step: the line and Not Now keep their room after.
+    @State private var keepsRoom = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let turnOn = model.browseForMe == .turnOn
         // At the accessibility sizes the room goes to the step above, which scrolls there.
-        let room = turnOn || ((keepsRoom ?? false) && !typeSize.isAccessibilitySize)
+        let room = turnOn || (keepsRoom && !typeSize.isAccessibilitySize)
         VStack(spacing: 4) {
             if room {
                 // Where the switch is: with the button that goes there, so it is on screen at
@@ -234,7 +234,7 @@ struct BrowseForMeButtons: View {
             }
         }
         .animation(IntroMotion.crossfade, value: turnOn)
-        .onAppear { if keepsRoom == nil { keepsRoom = turnOn } }
+        .onChange(of: turnOn, initial: true) { if turnOn { keepsRoom = true } }
     }
 }
 
@@ -512,9 +512,14 @@ struct BrowseForMeLines: View {
         // step's height never changes as it turns ready, so nothing above it moves (and the
         // step keeps the same one of its two layouts).
         ZStack {
-            Text("Written on this device, with every source cited.")
-                .hidden()
-                .accessibilityHidden(true)
+            // Every status line, unseen: the tallest one's room, at any width and text size.
+            Group {
+                availableLine
+                gettingReadyLine
+                readyLine
+            }
+            .hidden()
+            .accessibilityHidden(true)
             status
         }
         .font(.subheadline)
@@ -546,33 +551,45 @@ struct BrowseForMeLines: View {
     @ViewBuilder private var status: some View {
         switch model.browseForMe {
         case .gettingReady:
-            HStack(spacing: 8) {
-                // A still mark: the line itself is what changes, once the model is ready.
-                Image(systemName: "arrow.down.circle")
-                    .accessibilityHidden(true)
-                Text("Apple Intelligence is getting ready…")
-            }
-            .opacity(0.72)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introAIGettingReady")
+            gettingReadyLine
+                .accessibilityIdentifier("introAIGettingReady")
         case .ready where model.aiBecameReady:
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color(uiColor: Palette.accentOnPaper))
-                    .accessibilityHidden(true)
-                Text("Apple Intelligence is ready.")
-            }
-            .fontWeight(.semibold)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introAIReady")
+            readyLine
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
+                .accessibilityIdentifier("introAIReady")
         case .ready, .turnOn, nil:
             // Off, the same line: the button below says what to do, and the route sits with it.
-            Text("Written on this device, with every source cited.")
-                .opacity(0.72)
+            availableLine
                 .accessibilityIdentifier("introAIAvailableLine")
         }
+    }
+
+    private var availableLine: some View {
+        Text("Written on this device, with every source cited.")
+            .opacity(0.72)
+    }
+
+    private var gettingReadyLine: some View {
+        HStack(spacing: 8) {
+            // A still mark: the line itself is what changes, once the model is ready.
+            Image(systemName: "arrow.down.circle")
+                .accessibilityHidden(true)
+            Text("Apple Intelligence is getting ready…")
+        }
+        .opacity(0.72)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var readyLine: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color(uiColor: Palette.accentOnPaper))
+                .accessibilityHidden(true)
+            Text("Apple Intelligence is ready.")
+        }
+        .fontWeight(.semibold)
+        .accessibilityElement(children: .combine)
     }
 }
 

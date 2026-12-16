@@ -133,6 +133,7 @@ import Testing
         #expect(model.browseForMe == .ready)
         model.browseForMeMainTapped()
         #expect(opened == 1, "ready: the tap goes on and Settings does not open again")
+        #expect(model.step != .browseForMe, "ready: the tap goes on")
     }
     #endif
 }

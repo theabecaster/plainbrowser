@@ -289,7 +289,7 @@ struct PassportHomeView: View {
     @State private var tilt = PassportTilt()
     /// Sign Out's or Delete Account's confirmation, when one is up: one at a time, and never
     /// beside Start Fresh's confirmation or the code alert (`ask(_:)`).
-    @State private var confirming: PassportLeaveConfirmation?
+    @State private var leaveQuestion = PassportLeaveQuestion()
     /// Start Fresh's button is on the screen: its confirmation hangs on it.
     @State private var startFreshShown = false
     /// Start Fresh was asked from outside while its button was off the screen: asked when it
@@ -303,7 +303,9 @@ struct PassportHomeView: View {
     @State private var signOutAsAlert: Bool?
     @State private var deleteAsAlert: Bool?
     /// Plain's own question is up (any of the three): the Passport's colors go quiet under it.
-    private var questionIsUp: Bool { startFreshAsAlert == true || signOutAsAlert == true || deleteAsAlert == true }
+    private var questionIsUp: Bool {
+        startFreshAsAlert == true || (leaveQuestion.up == .signOut && signOutAsAlert == true) || (leaveQuestion.up == .delete && deleteAsAlert == true)
+    }
     @State private var cardWidth: CGFloat = 354
     /// The last account on the card, for the moment the screen leaves after a sign-out.
     @State private var leavingAccount: MessagesAccount?
@@ -480,6 +482,9 @@ struct PassportHomeView: View {
                     .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {
                         Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
                     }
+                    // Whether its control is on the screen (`PassportLeaveQuestion`).
+                    .onAppear { leaveQuestion.shown(.signOut) }
+                    .onDisappear { leaveQuestion.left(.signOut) }
                 } footer: {
                     // Delete Account (owner, 2026-12-09: "more elegant… a text-only button… the text
                     // can be red"): quiet red words, last on the screen and apart from Sign Out,
@@ -506,6 +511,8 @@ struct PassportHomeView: View {
                         .accessibleQuestion(PassportHomeModel.deleteMessage, isPresented: confirmationBinding(.delete), asAlert: $deleteAsAlert) {
                             Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                         }
+                        .onAppear { leaveQuestion.shown(.delete) }
+                        .onDisappear { leaveQuestion.left(.delete) }
                         if let line = home.leaveLine {
                             Text(line)
                                 .font(.footnote)
@@ -529,19 +536,36 @@ struct PassportHomeView: View {
             // alert stays on the screen: the system centers an alert.
             .task(id: home.wantsStartFresh) {
                 guard home.wantsStartFresh else { return }
-                // The sheet's own arrival first.
+                let canStartFresh = home.setup == .keyMissing || home.setup == .tooManyDevices
+                // Sign Out's or Delete Account's question is up: the list is never scrolled away
+                // from under it, and the ask from outside is dropped, as it is when it finds
+                // that question up later.
+                if leaveQuestion.up != nil {
+                    home.showStartFreshIfWanted(othersAsk: true)
+                    return
+                }
+                // A button counted as shown may sit under the top bar or past the bottom edge (a
+                // row counts as shown while it is in the list's bounds), and one the list has not
+                // made yet may come only on its first layout: the least scroll brings it wholly
+                // in sight (none when it is), during the wait below, so the question comes from
+                // a whole button (iPhone SE at the largest text, 2026-12-10: it came over a
+                // button cut at the bottom). Never from under another question.
+                if canStartFresh, !home.asksStartFresh, !home.asksForEmailCode {
+                    withAnimation(PassportMotion.layout(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID) }
+                }
+                // The sheet's own arrival first (and that scroll).
                 try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                 guard !Task.isCancelled else { return }
                 // Asked from outside (the Messages list): from Start Fresh's button. When the list
                 // was moved off it, it scrolls there and the question waits for the button
                 // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to
                 // come from, never lost on the way, never over another question.
-                if !startFreshShown, home.setup == .keyMissing || home.setup == .tooManyDevices {
+                if !startFreshShown, canStartFresh {
                     startFreshPending = true
                     withAnimation(PassportMotion.layout(reduceMotion: reduceMotion)) { proxy.scrollTo(Self.startFreshID, anchor: .top) }
                     return
                 }
-                home.showStartFreshIfWanted(othersAsk: confirming != nil)
+                home.showStartFreshIfWanted(othersAsk: leaveQuestion.up != nil)
             }
         }
         .placeMarkScrolling(coordinator.placeMark)
@@ -621,8 +645,11 @@ struct PassportHomeView: View {
     /// Sign Out or Delete Account tapped: its confirmation, unless another question is up or one
     /// of them, or Start Fresh, is running.
     private func ask(_ confirmation: PassportLeaveConfirmation) {
-        guard confirming == nil, !home.asksStartFresh, !home.asksForEmailCode, home.leaving == nil, !home.isSettingUpAgain else { return }
-        confirming = confirmation
+        guard !home.asksStartFresh, !home.asksForEmailCode, home.leaving == nil, !home.isSettingUpAgain else { return }
+        let stale = leaveQuestion.asked
+        guard leaveQuestion.ask(confirmation) else { return }
+        // A question taken down with its control was never answered: its form is let go too.
+        if stale == .signOut { signOutAsAlert = nil } else if stale == .delete { deleteAsAlert = nil }
     }
 
     /// Start Fresh running holds the fresh sign-in and its code alert: no Delete Account or Sign
@@ -630,7 +657,7 @@ struct PassportHomeView: View {
     private var leavesDisabled: Bool { home.leaving != nil || home.isSettingUpAgain }
 
     private func confirmationBinding(_ confirmation: PassportLeaveConfirmation) -> Binding<Bool> {
-        Binding(get: { confirming == confirmation }, set: { if !$0, confirming == confirmation { confirming = nil } })
+        Binding(get: { leaveQuestion.asked == confirmation }, set: { if !$0 { leaveQuestion.answered(confirmation) } })
     }
     private var deviceName: String { isPad ? "iPad" : "iPhone" }
 
@@ -659,7 +686,7 @@ struct PassportHomeView: View {
             startFreshPlain(stalled: stalled)
         case .keyMissing:
             startFreshAsking(
-                Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
+                Button { home.startFreshTapped(othersAsk: leaveQuestion.up != nil) } label: {
                     PassportButtonLabel(title: MessagesWording.startFresh, isBusy: home.isSettingUpAgain)
                 }
                 .passportMainButton()
@@ -681,7 +708,7 @@ struct PassportHomeView: View {
     /// Start Fresh as the quiet choice under the main button.
     private func startFreshPlain(stalled: Bool) -> some View {
         startFreshAsking(
-            Button { home.startFreshTapped(othersAsk: confirming != nil) } label: {
+            Button { home.startFreshTapped(othersAsk: leaveQuestion.up != nil) } label: {
                 HStack(spacing: Spacing.s) {
                     if home.isSettingUpAgain { ProgressView().controlSize(.small) }
                     Text(MessagesWording.startFresh)
@@ -725,7 +752,7 @@ struct PassportHomeView: View {
                     // The choice went meanwhile (the key came): nothing left to ask.
                     guard home.wantsStartFresh, home.setup == .keyMissing || home.setup == .tooManyDevices else { return }
                     // Scrolled away again meanwhile: it waits for the next time it shows.
-                    if startFreshShown { home.showStartFreshIfWanted(othersAsk: confirming != nil) } else { startFreshPending = true }
+                    if startFreshShown { home.showStartFreshIfWanted(othersAsk: leaveQuestion.up != nil) } else { startFreshPending = true }
                 }
             }
             .onDisappear {
@@ -758,6 +785,37 @@ struct PassportHomeView: View {
 
 /// The Passport's leave rows' confirmations (`PassportHomeView.ask(_:)`).
 enum PassportLeaveConfirmation: Equatable { case signOut, delete }
+
+/// Which of Sign Out's and Delete Account's questions is asked, and whether its control is on the
+/// screen. The question hangs on its control (on a wide screen a popover pointing at it), and a
+/// control the list takes off the screen (scrolled away, the window resized) can take its question
+/// down without a word: the question stays asked with nothing to answer. Such a question is not
+/// up: it never blocks another (`ask` replaces it, and Start Fresh asks past it). Nothing here
+/// ever takes a question down: one whose control comes back shows again with it.
+struct PassportLeaveQuestion: Equatable {
+    private(set) var asked: PassportLeaveConfirmation?
+    private var gone: Set<PassportLeaveConfirmation> = []
+
+    /// The question up and answerable: asked, its control on the screen.
+    var up: PassportLeaveConfirmation? { asked.flatMap { gone.contains($0) ? nil : $0 } }
+
+    /// Asks `confirmation` unless another question is up; one asked whose control left is
+    /// replaced. Whether it was asked.
+    mutating func ask(_ confirmation: PassportLeaveConfirmation) -> Bool {
+        guard up == nil else { return false }
+        asked = confirmation
+        gone.remove(confirmation)
+        return true
+    }
+
+    /// Answered or cancelled.
+    mutating func answered(_ confirmation: PassportLeaveConfirmation) {
+        if asked == confirmation { asked = nil }
+    }
+
+    mutating func shown(_ confirmation: PassportLeaveConfirmation) { gone.remove(confirmation) }
+    mutating func left(_ confirmation: PassportLeaveConfirmation) { gone.insert(confirmation) }
+}
 
 /// An email account's fresh sign-in (docs/messages-auth.md §4A), for Delete Account and Set Up
 /// on This iPhone: the code, then the action. Put it on the screen, outside anything `.disabled`:

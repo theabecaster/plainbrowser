@@ -2400,9 +2400,11 @@ func (s *Service) redrawGate(ctx context.Context, j countdownJob, key string, no
 	if at := startDone.Add(countdowns.RedrawAfterStart); now.Before(at) {
 		return "", at, nil
 	}
+	// An update, zero or end sent since the start, or one waiting to go, redraws the card itself.
 	var updated bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1
-		AND kind IN ('update', 'zero', 'end') AND done_at >= $2 AND outcome = 'sent')`, key, *startDone).Scan(&updated); err != nil {
+		AND kind IN ('update', 'zero', 'end')
+		AND ((done_at >= $2 AND outcome = 'sent') OR (done_at IS NULL AND due_at <= $3)))`, key, *startDone, now).Scan(&updated); err != nil {
 		return "", time.Time{}, fmt.Errorf("countdown redraw updated: %w", err)
 	}
 	if updated {

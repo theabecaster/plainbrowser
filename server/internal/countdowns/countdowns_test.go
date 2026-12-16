@@ -111,28 +111,44 @@ func TestPayloads(t *testing.T) {
 		},
 		{
 			name:  "update_running",
-			got:   UpdatePayload(end, false, w),
+			got:   UpdatePayload(end, false, w, ""),
 			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":0,"w":1796400000},"stale-date":1796401200}}`,
 			wantZ: 0,
 			wantW: float64(w),
 		},
 		{
+			// A countdown that inherited a replaced one's channel names itself
+			// in "k" (owner, 2026-12-15: the card changes in place).
+			name:  "update_handed",
+			got:   UpdatePayload(end, false, w, key),
+			want:  `{"aps":{"timestamp":1796400000,"event":"update","content-state":{"e":1796401200,"z":0,"w":1796400000,"k":"2IjN394M6ZDurAcUIrF4gA"},"stale-date":1796401200}}`,
+			wantZ: 0,
+			wantW: float64(w),
+		},
+		{
+			name:  "end_handed",
+			got:   EndPayload(now, end, true, reusedW, key),
+			want:  `{"aps":{"timestamp":1796399995,"event":"end","content-state":{"e":1796401200,"z":1,"w":1796399995,"k":"2IjN394M6ZDurAcUIrF4gA"},"dismissal-date":1796400000}}`,
+			wantZ: 1,
+			wantW: float64(reusedW),
+		},
+		{
 			name:  "update_zero",
-			got:   UpdatePayload(end, true, bumpedW),
+			got:   UpdatePayload(end, true, bumpedW, ""),
 			want:  `{"aps":{"timestamp":1796400001,"event":"update","content-state":{"e":1796401200,"z":1,"w":1796400001},"stale-date":1796401200}}`,
 			wantZ: 1,
 			wantW: float64(bumpedW),
 		},
 		{
 			name:  "end_cancelled",
-			got:   EndPayload(now, end, false, bumpedW),
+			got:   EndPayload(now, end, false, bumpedW, ""),
 			want:  `{"aps":{"timestamp":1796400001,"event":"end","content-state":{"e":1796401200,"z":0,"w":1796400001},"dismissal-date":1796400000}}`,
 			wantZ: 0,
 			wantW: float64(bumpedW),
 		},
 		{
 			name:  "end_zero_reused_stamp",
-			got:   EndPayload(now, end, true, reusedW),
+			got:   EndPayload(now, end, true, reusedW, ""),
 			want:  `{"aps":{"timestamp":1796399995,"event":"end","content-state":{"e":1796401200,"z":1,"w":1796399995},"dismissal-date":1796400000}}`,
 			wantZ: 1,
 			wantW: float64(reusedW),
@@ -152,7 +168,14 @@ func TestPayloads(t *testing.T) {
 			}
 			aps := top["aps"].(map[string]any)
 			cs := aps["content-state"].(map[string]any)
-			if len(cs) != 3 {
+			wantKeys := 3
+			if _, ok := cs["k"]; ok {
+				wantKeys = 4
+				if cs["k"] != key {
+					t.Fatalf("k = %#v", cs["k"])
+				}
+			}
+			if len(cs) != wantKeys {
 				t.Fatalf("content-state keys: %v", cs)
 			}
 			if _, ok := cs["e"]; !ok {

@@ -33,15 +33,21 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// `aps.timestamp`; local: verification stamp `w` or initial `w - 1`; §13.4 Stamps).
         /// Optional on decode so pre-L2 cards without `w` still decode. The view never reads `w`.
         public var w: Int64?
+        /// The countdown this card shows now when it is not `attributes.c`: a sender's new
+        /// countdown replaced the one the card started for, and the same card changed in place to
+        /// it (owner, 2026-12-15). Absent on every other card, and on builds before b77, which
+        /// ignore it. Read only through `key(for:)`.
+        public var k: String?
 
-        public init(e: Double, z: Int? = nil, w: Int64? = nil) {
+        public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil) {
             self.e = e
             self.z = z
             self.w = w
+            self.k = k
         }
 
         private enum CodingKeys: String, CodingKey {
-            case e, z, w
+            case e, z, w, k
         }
 
         public init(from decoder: any Decoder) throws {
@@ -49,6 +55,15 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             e = try container.decode(Double.self, forKey: .e)
             z = try container.decodeIfPresent(Int.self, forKey: .z)
             w = try container.decodeIfPresent(Int64.self, forKey: .w)
+            // A pointer of the wrong shape is ignored, never a failed decode: the card then shows
+            // the countdown it started for.
+            k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        /// The key of the countdown this card shows: the pointer when there is one, else the
+        /// card's own `c`.
+        public func key(for attributes: CountdownActivityAttributes) -> String {
+            k ?? attributes.c
         }
 
         /// Converts server-time `e` (Unix seconds) to this phone's wall clock using the App Group
@@ -142,14 +157,19 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var shortLabel: String?
     /// Who the card is from, drawn in its ring: only with the words, nil without them.
     public var face: CountdownCardFace?
+    /// Only on the record of a replaced countdown whose card waits for its server to move it to
+    /// `key` (owner, 2026-12-15): `key`'s end, Unix seconds on the server's clock. The card draws
+    /// it instead of its own content's `e`, which is still the replaced countdown's.
+    public var end: Double?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
         rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
         shortLabel: String? = nil,
-        face: CountdownCardFace? = nil
+        face: CountdownCardFace? = nil, end: Double? = nil
     ) {
         self.shortLabel = shortLabel
+        self.end = end
         self.face = face
         self.key = key
         self.conversationID = conversationID
@@ -167,7 +187,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face, end
     }
 
     public init(from decoder: any Decoder) throws {
@@ -189,6 +209,20 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         // A face of the wrong shape is dropped, never a failed decode: the card then shows the
         // ring alone.
         face = (try? c.decodeIfPresent(CountdownCardFace.self, forKey: .face)) ?? nil
+        end = try? c.decodeIfPresent(Double.self, forKey: .end)
+    }
+
+    /// The content state a card draws with this record: its own, except on a card that still
+    /// shows a replaced countdown (`key` is another countdown) while it waits to be moved, which
+    /// draws `key`'s end and running.
+    public func drawnState(
+        _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes
+    ) -> CountdownActivityAttributes.ContentState {
+        guard let end, key != state.key(for: attributes) else { return state }
+        var shown = state
+        shown.e = end
+        shown.z = 0
+        return shown
     }
 
     /// The card's title: the short text when the message is too long, else the message.

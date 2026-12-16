@@ -189,6 +189,8 @@ enum CountdownActivityProbe {
         // (the island's gradient is sized when drawn; the digits must stay whole at its trailing edge).
         case "tenmin": [Card(label: "On in 10", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 10 * 60 + 8, zero: false, photo: 0.58)]
         case "hour": [Card(label: "On in an hour", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 3600 + 8, zero: false, photo: 0.58)]
+        // The narrow island's minutes only: 100:08 to 99:5x.
+        case "hundredmin": [Card(label: "Later", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 100 * 60 + 8, zero: false, photo: 0.58)]
         case "two": [answer, mine]
         default: [answer]
         }

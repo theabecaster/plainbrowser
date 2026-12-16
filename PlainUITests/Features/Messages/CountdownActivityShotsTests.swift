@@ -117,8 +117,9 @@ final class CountdownActivityShotsTests: XCTestCase {
             shot("ticks-\(icon)-b")
             app.terminate()
         }
-        // Across a digit boundary: drawn at 10:0x and 1:00:0x, shot again after 9:59 and 59:59.
-        for style in ["tenmin", "hour"] {
+        // Across a digit boundary: drawn at 10:0x, 1:00:0x and (narrow) 100:0x, shot again after
+        // 9:59, 59:59 and 99:59.
+        for style in ["tenmin", "hour", "hundredmin"] {
             let app = show("\(style)@Dawn")
             XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
             settle(2)

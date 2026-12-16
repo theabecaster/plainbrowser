@@ -389,7 +389,9 @@ struct CountdownGradientTime: View {
             .overlay {
                 LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
                     .mask(alignment: .trailing) {
+                        // Its digits at the trailing edge, whatever the parent aligns (narrow centres).
                         Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
+                            .multilineTextAlignment(.trailing)
                     }
             }
             .accessibilityRepresentation {

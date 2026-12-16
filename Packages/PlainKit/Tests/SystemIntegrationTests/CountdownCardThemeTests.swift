@@ -154,18 +154,34 @@ import Testing
         var masks: [String] = []
         let banned = ["Gradient", "gradient", ".mask", "drawingGroup", "compositingGroup"]
         for file in files {
-            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            // Code only: comments (whole-line and trailing) go, so words in them count for nothing.
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n").map { line -> String in
+                guard let r = line.range(of: "//") else { return line }
+                return String(line[..<r.lowerBound])
+            }
+            func isBlank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespaces).isEmpty }
             var owner = ""
             for (n, line) in lines.enumerated() {
-                if let r = line.range(of: "struct ") { owner = String(line[r.upperBound...].prefix { $0.isLetter || $0.isNumber }) }
+                if line.hasPrefix("struct ") || line.hasPrefix("private struct ") || line.hasPrefix("final class ") {
+                    owner = String(line.split(separator: " ").drop { $0 != "struct" && $0 != "class" }.dropFirst().first?.prefix { $0.isLetter || $0.isNumber } ?? "")
+                }
                 guard line.contains("Text(timerInterval:") || line.contains("style: .timer") || line.contains("style: .relative") else { continue }
-                // The statement: this line and the modifier lines that follow it (they start with ".").
+                // The statement: from this line to its closing parenthesis, and the modifier lines
+                // that follow it (they start with "."), blank lines skipped.
                 var statement = [line]
+                var depth = line.filter { $0 == "(" }.count - line.filter { $0 == ")" }.count
                 var k = n + 1
-                while k < lines.count, lines[k].trimmingCharacters(in: .whitespaces).hasPrefix(".") { statement.append(lines[k]); k += 1 }
+                while k < lines.count, depth > 0 {
+                    statement.append(lines[k]); depth += lines[k].filter { $0 == "(" }.count - lines[k].filter { $0 == ")" }.count; k += 1
+                }
+                while k < lines.count, isBlank(lines[k]) || lines[k].trimmingCharacters(in: .whitespaces).hasPrefix(".") {
+                    statement.append(lines[k]); k += 1
+                }
                 if banned.contains(where: { statement.joined(separator: "\n").contains($0) }) { offenders.append("\(file.lastPathComponent):\(n + 1)") }
-                // A timer text that masks: the line before opens a `.mask`.
-                if n > 0, lines[n - 1].contains(".mask") { masks.append("\(owner) \(file.lastPathComponent):\(n + 1)") }
+                // A timer text that masks: the code line before it opens a `.mask`.
+                var p = n - 1
+                while p >= 0, isBlank(lines[p]) { p -= 1 }
+                if p >= 0, lines[p].contains(".mask") { masks.append("\(owner) \(file.lastPathComponent):\(n + 1)") }
             }
         }
         #expect(offenders.isEmpty, "timer text with a gradient style or a group: \(offenders)")

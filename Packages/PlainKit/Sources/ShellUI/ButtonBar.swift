@@ -365,7 +365,11 @@ final class ButtonBar: UIView {
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
         guard button.alpha != alpha else { return }
-        if window == nil || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+        // A button that gives up its slot is hidden: Core Animation never runs, and so never ends,
+        // an animation on a hidden layer, and UIKit's animation state stayed open until the button
+        // came back. XCUITest then waited 60 s before every step (iPad, the launch search beside
+        // the side pane, -PlainIdleProbe 2026-12-16). Hidden, the alpha is set at once.
+        if window == nil || button.isHidden || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
             button.alpha = alpha
         } else {
             // A Core Animation spring, cut cleanly by the next change: as a SwiftUI animation UIKit

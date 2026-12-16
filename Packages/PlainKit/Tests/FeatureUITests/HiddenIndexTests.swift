@@ -128,7 +128,8 @@ import Testing
             )
             var changes: MessageChanges?
             if tells {
-                let changed = raw.lazy.filter { self.lastRaw[$0.id] != $0 }.map(\.id)
+                let last = lastRaw
+                let changed = raw.filter { last[$0.id] != $0 }.map(\.id)
                 changes = MessageChanges(revision: steps, changed: Set(changed))
                 lastRaw = Dictionary(raw.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             }

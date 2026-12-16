@@ -434,6 +434,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var answerTexts: [(text: String, frame: CGRect)] = []
     /// A DM's answer line shows: it says they saw it, so no Delivered or Read under it.
     var answerLine = false
+    /// Where the row's countdown stood when it was measured: a row shown again after its
+    /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
+    var countdownPhase: ChatMeasureCache.CountdownPhase = .none
 
     var id: ChatTimeline.RowID { row.id }
 
@@ -781,6 +784,7 @@ nonisolated enum ChatMeasurer {
         expanded: Bool, editsShown: Bool, now: Date = Date()
     ) -> ChatRowLayout {
         var layout = ChatRowLayout(row: row)
+        layout.countdownPhase = ChatMeasureCache.CountdownPhase.of(row, at: now)
         switch row {
         case .separator(_, let text), .notice(_, let text):
             let isNotice = if case .notice = row { true } else { false }
@@ -1239,7 +1243,14 @@ nonisolated extension ChatMeasurer {
             let wordSize = (word as NSString).size(withAttributes: fonts.footerStrongAttrs)
             var texts = [(word, CGRect(x: 0, y: (side - lineHeight) / 2, width: ceil(wordSize.width), height: lineHeight))]
             let start = ceil(wordSize.width) + wordGap
-            let shown = min(people.count, FixedChoices.messagesSeenFaces)
+            // Fewer faces when a piece would not fit on its own line (the largest text): the
+            // rest go into "+N", never past the column.
+            var shown = min(people.count, FixedChoices.messagesSeenFaces)
+            while shown > 1 {
+                let more = people.count > shown ? 4 + ceil((MessagesWording.seenMore(people.count - shown) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) : 0
+                if start + side + CGFloat(shown - 1) * step + more <= room { break }
+                shown -= 1
+            }
             let faces = (0..<shown).map { i in (answer, people[i], CGRect(x: start + CGFloat(i) * step, y: 0, width: side, height: side)) }
             var end = start + side + CGFloat(shown - 1) * step
             if people.count > shown {

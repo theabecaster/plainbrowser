@@ -256,5 +256,50 @@ import UIKit
             }
         }
     }
+    /// VoiceOver: everyone else by name, the user's own apart, each once; a settled one says its
+    /// record; a cancelled one no answers.
+    @Test func voiceOverSaysEachAnswerOnce() throws {
+        let ana = crew[0], leo = crew[1]
+        var c = countdown([(ana, .going), (me, .going), (leo, .late)], mine: false, myAnswer: .going)
+        c.answers[1].isMe = true
+        #expect(CountdownWording.answersSpoken(c) == "\(ana.name) in, \(leo.name) late")
+        let squads = message(from: ana, countdown: c, seenBy: [])
+        let row = try #require(layout(of: squads, in: [squads]))
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: row.height))
+        cell.configure(row, fonts: fonts, pictures: ChatPictures())
+        let label = cell.accessibilityLabel ?? ""
+        #expect(!label.contains(me.name), "the user is never named")
+        #expect(label.components(separatedBy: CountdownWording.yourAnswer(.going)).count == 2, "their answer once")
+
+        let start = now.addingTimeInterval(-7200)
+        let ended = ChatCountdown(key: "k", phase: .ended, start: start, end: start.addingTimeInterval(600), answers: [.init(person: ana, answer: .going)], isMine: true)
+        let old = message(from: me, countdown: ended, seenBy: [])
+        let endedRow = try #require(layout(of: old, in: [old]))
+        let endedCell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: endedRow.height))
+        endedCell.configure(endedRow, fonts: fonts, pictures: ChatPictures())
+        let record = try #require(endedRow.countdownRecord)
+        #expect((endedCell.accessibilityLabel ?? "").contains(record), "the record, with who was in")
+        #expect((endedCell.accessibilityLabel ?? "").components(separatedBy: ana.name).count == 2, "Ana once")
+    }
+
+    /// The largest text on a narrow column: one answer with many faces never runs past the
+    /// column; fewer faces show and "+N" counts the rest.
+    @Test func aWidePieceFitsTheColumn() throws {
+        let games = message(from: me, countdown: countdown(crew.map { ($0, .out) }, mine: true), seenBy: [])
+        let row = try #require(layout(of: games, in: [games], width: 320, fonts: ChatFonts(category: .accessibilityExtraExtraExtraLarge)))
+        let shown = row.answerFaces.count
+        #expect(shown >= 1)
+        #expect(row.answerTexts.last?.text == MessagesWording.seenMore(crew.count - shown))
+        for f in row.answerFaces.map(\.frame) + row.answerTexts.map(\.frame) { #expect(f.minX >= 0 && f.maxX <= 320) }
+    }
+
+    /// A row measured while it ran, shown again after it settled, knows it is stale.
+    @Test func theMeasuredPhaseIsKept() throws {
+        let leo = crew[0]
+        let games = message(from: me, countdown: countdown([(leo, .going)], mine: true), seenBy: [])
+        let row = try #require(layout(of: games, in: [games]))
+        #expect(row.countdownPhase == .running)
+        #expect(ChatMeasureCache.CountdownPhase.of(row.row, at: now.addingTimeInterval(7200)) != row.countdownPhase)
+    }
 }
 #endif

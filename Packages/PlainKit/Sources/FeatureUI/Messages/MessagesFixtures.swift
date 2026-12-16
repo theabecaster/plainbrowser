@@ -749,7 +749,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
             c.myAnswer = answer
             c.answers.removeAll { $0.person.id == me.id }
-            if let answer { c.answers.append(.init(person: me, answer: answer)) }
+            if let answer { c.answers.append(.init(person: me, answer: answer, isMe: true)) }
             c.answers.sort { (CountdownAnswer.allCases.firstIndex(of: $0.answer)!, $0.person.name) < (CountdownAnswer.allCases.firstIndex(of: $1.answer)!, $1.person.name) }
             m.countdown = c
         }
@@ -924,7 +924,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
             m.countdown = ChatCountdown(
                 key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
             )
-            if phase == .running { m.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false)] }
+            // The answer's own emoji, as the answer arrives (its reaction, for older builds).
+            if phase == .running { m.reactions = [ChatReaction(emoji: answer.answer.emoji, count: 1, isMine: false)] }
             return m
         }
         if let dad = people["ramon"] {

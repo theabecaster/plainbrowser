@@ -112,7 +112,8 @@ nonisolated public enum CountdownWording {
     public static func answersSpoken(_ c: ChatCountdown) -> String {
         var parts: [String] = []
         for a in CountdownAnswer.allCases {
-            let names = c.answers.filter { $0.answer == a }.map(\.person.name)
+            // The user's own is said apart ("Your answer: I'm In"), never by their name.
+            let names = c.answers.filter { $0.answer == a && !$0.isMe }.map(\.person.name)
             guard !names.isEmpty else { continue }
             let list = ListFormatter.localizedString(byJoining: names)
             switch a {

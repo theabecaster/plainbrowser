@@ -723,12 +723,17 @@ final class ChatMessageCell: UICollectionViewCell {
             if layout.answerLine, let line = layout.answerTexts.first?.text {
                 after.append(line)
             } else if !layout.answerFaces.isEmpty {
+                // Everyone else by name, then the user's own: each once.
                 let answers = CountdownWording.answersSpoken(c)
                 if !answers.isEmpty { after.append(answers) }
                 if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
             }
             spokenAround = (spoken, after)
-            spoken += [CountdownWording.spoken(c, at: now)] + after
+            // Settled: the record says when it ended and who was in.
+            let state = c.phase == .ended || (c.phase == .running && !c.isRunning(at: now) && !c.isNow(at: now))
+                ? layout.countdownRecord.map { "\(CountdownWording.countdown), \($0)" } ?? CountdownWording.spoken(c, at: now)
+                : CountdownWording.spoken(c, at: now)
+            spoken += [state] + after
         }
         if let byline = layout.bylineText { spoken.append(byline) }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")

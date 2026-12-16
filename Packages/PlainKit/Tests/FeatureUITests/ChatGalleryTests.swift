@@ -618,10 +618,13 @@ import UIKit
         #expect(!late.isPlaying)
         #expect(!late.playShownForTest)
 
-        // Shown again while allowed (another item, or the cover lifted): Play is back.
+        // Shown again while allowed (another item, or the cover lifted): Play is back, and plays.
         gate.allowed = true
         late.show(video, pictures: pictures, host: host)
         #expect(late.playShownForTest)
+        late.playForTest()
+        #expect(late.isPlaying, "a page shown again uncovered plays")
+        late.stop()
     }
 
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready

@@ -968,10 +968,9 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
                 return
             }
             guard pictures.mayStart?(item.media.id) ?? true else {
+                // Covered meanwhile: the picture goes, and a video playing by now stops with Play.
                 ticket.invalidate()
-                self.fullTicket = nil
-                self.fullTicketMediaID = nil
-                self.imageView.image = nil
+                self.clearCovered()
                 #if DEBUG
                 pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
                 #endif
@@ -999,10 +998,9 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             }
             guard self.shownKey == key, self.fullTicket === ticket else { return }
             guard pictures.mayStart?(item.media.id) ?? true else {
+                // Covered meanwhile: the picture goes, and a video playing by now stops with Play.
                 ticket.invalidate()
-                self.fullTicket = nil
-                self.fullTicketMediaID = nil
-                self.imageView.image = nil
+                self.clearCovered()
                 #if DEBUG
                 pictures.noteViewerFullDecodeRefusedForTest(item.media.id)
                 #endif
@@ -1078,6 +1076,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         controller.didMove(toParent: host)
         player = controller
         playButton.isHidden = true
+        Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "play")
         controller.player?.play()
     }
 

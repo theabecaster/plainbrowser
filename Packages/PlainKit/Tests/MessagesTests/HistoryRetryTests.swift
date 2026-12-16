@@ -49,9 +49,18 @@ import Testing
             guard let store = await ana.engine.store else { return false }
             return ((try? await store.read { db in try db.engineValue("history.cursor") }) ?? nil) != nil
         }
+        // Nothing but the test starts a history pass from here: in the foreground the stream's
+        // `history` event (ana's own upload announced back to her) starts one whenever it comes,
+        // and one that ran between the rewind and the removal below stored the cursor again on
+        // the live file, so the passes after the removal had nothing to write and nothing failed
+        // (b93's full set on a loaded test Mac). In the background no stream runs; a pass still
+        // running is waited for.
+        await ana.engine.setActive(false)
+        _ = await ana.engine.readHistory()
         // Rewind the cursor so the next pass reads those records again and must store it.
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.setEngineValue("history.cursor", nil) }
+        let passesAtRewind = await ana.engine.historyReadPassesForTest()
 
         let before = await ana.engine.historyRetryDelaysRecorded().count
         // Remove the database files under the running engine, as a store deleted under it.
@@ -59,6 +68,10 @@ import Testing
         for name in ["messages.sqlite-wal", "messages.sqlite-shm"] {
             try? FileManager.default.removeItem(at: root.appending(path: name))
         }
+        // No pass ran between the rewind and the removal: the next one must store the cursor, so
+        // it meets the removed file.
+        let passesAtRemoval = await ana.engine.historyReadPassesForTest()
+        try #require(passesAtRemoval == passesAtRewind, "a history pass ran between the rewind and the removal")
         _ = await ana.engine.readHistory()
         _ = await ana.engine.readHistory()
 
@@ -74,8 +87,7 @@ import Testing
         #expect(await ana.engine.historyRetryStoppedForTest(), "history never failed and stopped after the file was removed")
         #expect(await ana.engine.historyRetryTerminalForTest())
 
-        // The app goes to the background and comes back: a terminal stop stays stopped.
-        await ana.engine.setActive(false)
+        // The app comes back to the foreground: a terminal stop stays stopped.
         await ana.engine.setActive(true)
         #expect(await ana.engine.historyRetryStoppedForTest(), "a terminal stop resumed in the foreground")
         #expect(await ana.engine.historyRetryDelaysRecorded().count == later)

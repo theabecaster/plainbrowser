@@ -1546,7 +1546,9 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
         }
         if c.isNow(at: now) {
-            guard !countdownSaidNow else { return false }
+            // Shown already at "Now" but from a layout measured while it ran (configured after
+            // zero, or a measure that crossed it): the answers row must still go.
+            guard !countdownSaidNow else { return layout?.answerCapsules.isEmpty == false }
             countdownSaidNow = true
             Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
             // One announcement at zero, only for a chat on screen (§14 A1).

@@ -86,6 +86,11 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
         let leo = bubble(saying: "On in 1 min", and: "Countdown", in: app)
         XCTAssertTrue(leo.waitFor(timeout: 10))
+        let leoCapsules = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.countdown.answer.'"))
+        XCTAssertTrue(
+            leoCapsules.allElementsBoundByIndex.contains { $0.exists && $0.frame.intersects(leo.frame.union(leo.frame.offsetBy(dx: 0, dy: 50))) },
+            "Leo's countdown offers its answers while it runs"
+        )
         let wait = built.addingTimeInterval(18).timeIntervalSinceNow
         if wait > 0 { pause(wait) }
         capture(leo, "1to1-theirs-to-now", own: false, menuFor: 10, in: app)

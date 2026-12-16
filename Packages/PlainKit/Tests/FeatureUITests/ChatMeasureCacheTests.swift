@@ -209,7 +209,7 @@ import UIKit
         var cache = ChatMeasureCache()
         func layout(at seconds: TimeInterval) throws -> ChatRowLayout {
             let all = ChatMeasurer.measure(rows, width: 390, isGroup: true, fonts: fonts, cache: &cache, now: start.addingTimeInterval(seconds))
-            return try #require(all.first { $0.id.message == message.id })
+            return try #require(all.first { $0.row.messageID == message.id })
         }
         let running = try layout(at: 10)
         #expect(running.answerCapsules.count == 3, "running: the capsules")

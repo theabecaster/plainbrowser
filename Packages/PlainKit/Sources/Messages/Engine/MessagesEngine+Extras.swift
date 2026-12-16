@@ -732,26 +732,153 @@ extension MessagesEngine {
         }
     }
 
-    private func downloadCardImage(messageID: Int64, conversation: ID16) async {
+    /// What one fetch of a card's picture came to.
+    enum CardPictureOutcome: Equatable {
+        /// Fetched, or settled for good (gone, refused, not a picture): the server id it was for.
+        case settled(String)
+        /// A passing failure (network, timeout, 429, 5xx) of this server id's picture: tried again
+        /// (`scheduleCardImageRetry`).
+        case transient(id: String, retryAfter: TimeInterval?)
+        /// Nothing waited (fetched already, unsent, its session ended).
+        case nothing
+    }
+
+    /// `retrying`: a retry's own wake (`scheduleCardImageRetry`); any other caller leaves a
+    /// picture whose wait is running to that wait, its one owner.
+    private func downloadCardImage(messageID: Int64, conversation: ID16, retrying: Bool = false) async {
         await withSession(orElse: ()) {
+            guard let s = scope else { return }
+            if !retrying, let entry = s.cardImageRetries[messageID], entry.task != nil {
+                // Its wait owns it, unless an edit gave the message another picture since.
+                guard let waiting = await waitingCardImageID(messageID), waiting != entry.serverID else { return }
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+            }
             guard cardImageLoads.insert(messageID).inserted else { return }
-            let fetched = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
+            let outcome = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
             cardImageLoads.remove(messageID)
-            // A card edit gave the message another picture while this one was on its way: it goes now.
-            guard let fetched, let store else { return }
-            let newer = (try? await store.read { db in
-                try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
-            }) ?? nil
-            if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+            guard s.live else { return }
+            switch outcome {
+            case .transient(let id, let retryAfter):
+                scheduleCardImageRetry(messageID: messageID, conversation: conversation, serverID: id, retryAfter: retryAfter)
+            case .nothing:
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+            case .settled(let fetched):
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+                // A card edit gave the message another picture while this one was on its way: it goes now.
+                guard let store else { return }
+                let newer = (try? await store.read { db in
+                    try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
+                }) ?? nil
+                if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+            }
         }
     }
 
-    /// One fetch of the waiting picture; returns the server id it fetched (nil: none waited).
-    private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> String? {
-        guard let s = scope, let startStore = s.store, let token = s.token else { return nil }
+    /// A passing failure: the picture is tried again after the next of
+    /// `FixedChoices.messagesCardPictureRetryDelays` (with jitter; a 429's Retry-After if longer),
+    /// while Plain is in front. After the last, or in the background, it waits without a timer
+    /// for the next connect (the network or Plain back: `retryWaitingCardImages`).
+    private func scheduleCardImageRetry(messageID: Int64, conversation: ID16, serverID: String, retryAfter: TimeInterval?) {
+        guard let s = scope, s.live else { return }
+        // Another picture (an edit) starts with a fresh count.
+        var entry = s.cardImageRetries[messageID].flatMap { $0.serverID == serverID ? $0 : nil }
+            ?? CardImageRetry(serverID: serverID, attempts: 0, notBeforeMs: 0, task: nil)
+        s.cardImageRetries[messageID]?.task?.cancel()
+        entry.task = nil
+        // The server's own wait is never shortened: jitter moves only Plain's.
+        if let retryAfter { entry.notBeforeMs = max(entry.notBeforeMs, nowMs + UInt64(retryAfter * 1000)) }
+        let delays = FixedChoices.messagesCardPictureRetryDelays
+        guard active, entry.attempts < delays.count else {
+            s.cardImageRetries[messageID] = entry
+            return
+        }
+        let jitter = FixedChoices.messagesCardPictureRetryJitter
+        let ownWait = delays[entry.attempts] * Double.random(in: (1 - jitter)...(1 + jitter))
+        let wait = max(ownWait, retryAfter ?? 0)
+        entry.attempts += 1
+        let sleep = config.sleep
+        let key = s.key
+        entry.task = Self.$bound.withValue(key) {
+            Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) {
+                    await self.cardImageRetryWoke(messageID: messageID, conversation: conversation)
+                }
+            }
+        }
+        s.cardImageRetries[messageID] = entry
+    }
+
+    private func cardImageRetryWoke(messageID: Int64, conversation: ID16) async {
+        guard let s = scope, s.live, s.cardImageRetries[messageID] != nil else { return }
+        s.cardImageRetries[messageID]?.task = nil
+        // Gone to the background meanwhile: the next connect tries it.
+        guard active else { return }
+        await downloadCardImage(messageID: messageID, conversation: conversation, retrying: true)
+    }
+
+    /// At a connect (the network or Plain came back): each picture waiting without a timer is
+    /// tried once more; a picture still failing then waits for the next connect.
+    func retryWaitingCardImages() async {
+        guard let s = scope, s.live, active, !s.cardImageRetries.isEmpty, let store = s.store else { return }
+        // A stream's routine reconnects ask at most once a minute (the last retry's own wait).
+        let now = nowMs
+        let spacing = UInt64((FixedChoices.messagesCardPictureRetryDelays.last ?? 60) * 1000)
+        guard now - min(now, s.cardImageConnectTryAt) >= spacing else { return }
+        s.cardImageConnectTryAt = now
+        let waiting = s.cardImageRetries.filter { $0.value.task == nil && $0.value.notBeforeMs <= now }.map(\.key)
+        guard !waiting.isEmpty else { return }
+        let rows = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT m.id, c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id IN (\(waiting.map { _ in "?" }.joined(separator: ",")))",
+                arguments: StatementArguments(waiting)
+            ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["id"] as Int64, $0) } }
+        }) ?? []
+        for (message, conversation) in rows where s.live && active {
+            // Claimed by a wait since (a fresh failure): that wait owns it.
+            guard s.cardImageRetries[message]?.task == nil else { continue }
+            await downloadCardImage(messageID: message, conversation: conversation, retrying: true)
+        }
+    }
+
+    /// Plain leaves the front: the retries' waits stop (nothing held in the background); the
+    /// pictures wait for the next connect.
+    func pauseCardImageRetries() {
+        guard let s = scope else { return }
+        for (message, entry) in s.cardImageRetries where entry.task != nil {
+            entry.task?.cancel()
+            s.cardImageRetries[message]?.task = nil
+        }
+    }
+
+    /// The server id of the picture `messageID` waits for, if one does.
+    private func waitingCardImageID(_ messageID: Int64) async -> String? {
+        guard let store else { return nil }
+        return (try? await store.read { db in
+            try String.fetchOne(db, sql: "SELECT server_id FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0", arguments: [messageID])
+        }) ?? nil
+    }
+
+    /// Card picture retries armed now (tests).
+    var cardImageRetriesArmed: Int { scope?.cardImageRetries.values.filter { $0.task != nil }.count ?? 0 }
+
+    /// One fetch of the waiting picture.
+    private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> CardPictureOutcome {
+        guard let s = scope, let startStore = s.store, let token = s.token else { return .nothing }
         struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
         let read = try? await startStore.read { db -> Pending? in
-            try Row.fetchOne(
+            // Never for an unsent or hidden message: its picture is not fetched (again).
+            guard let m = try Row.fetchOne(
+                db, sql: "SELECT m.client_id, c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND m.state != ?",
+                arguments: [messageID, StoredMessageState.unsent.rawValue]
+            ) else { return nil }
+            if let client = ID16(blob: m["client_id"] as Data), let chat = ID16(uuidString: m["server_id"] as String),
+               try db.int("SELECT 1 FROM hidden_mark WHERE conversation = ? AND message = ?", [chat.uuidString, client.uuidString]) != nil {
+                return nil
+            }
+            return try Row.fetchOne(
                 db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
             ).flatMap { r in
@@ -759,7 +886,7 @@ extension MessagesEngine {
                 return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
-        guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
+        guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return .nothing }
         let now = nowMs
         func record(state: Int64, file: String?) async {
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
@@ -779,34 +906,38 @@ extension MessagesEngine {
         guard pending.size > 0, pending.size <= 25 << 20, pending.expiresAt > Int64(now) else {
             await record(state: 4, file: nil)
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            return pending.id
+            return .settled(pending.id)
         }
         let key = s.key
         // Keep signed object-storage responses separate from authenticated Messages API refusals (C3/A3).
         enum BucketError: Error {
-            case transient
+            case transient(retryAfter: TimeInterval?)
             case failed
         }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard s.live else { return nil }
-            guard let url = URL(string: answer.url) else { throw BucketError.transient }
+            guard s.live else { return .nothing }
+            guard let url = URL(string: answer.url) else { throw BucketError.transient(retryAfter: nil) }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first (round 2 security minor).
             let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
-            guard s.live else { return nil }
+            guard s.live else { return .nothing }
             guard response.statusCode == 200 else {
-                throw response.statusCode >= 500 || response.statusCode == 429 ? BucketError.transient : BucketError.failed
+                guard response.statusCode >= 500 || response.statusCode == 429 else { throw BucketError.failed }
+                let wait = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init).flatMap(MessagesAPI.retryAfter)
+                throw BucketError.transient(retryAfter: wait)
             }
             let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
-            // Never trusted as an image until ImageIO reads its size.
-            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw BucketError.transient }
+            // Never trusted as an image until ImageIO reads its size; a picture that does not
+            // decode is final (fetching it again gives the same bytes).
+            guard Self.pixelSize(plain) != nil else { throw BucketError.failed }
+            guard let directory = attachmentsDirectory() else { throw BucketError.transient(retryAfter: nil) }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
-            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return .nothing }
             // A request's card shows its picture in the request's row too, which reads the lists.
             let inRequest = try? await readStore.read { db in
                 try db.int(
@@ -815,20 +946,29 @@ extension MessagesEngine {
                 )
             }
             if inRequest != nil { await publishAll() }
-        } catch BucketError.transient {
-            // The stand-in stays and the row keeps waiting: the next run tries again
-            // (`resumeCardImages`).
+        } catch BucketError.transient(let retryAfter) {
+            // The stand-in stays and the row keeps waiting: tried again in this run
+            // (`scheduleCardImageRetry`), and at the next start (`resumeCardImages`).
+            return .transient(id: pending.id, retryAfter: retryAfter)
         } catch BucketError.failed {
             await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
-            // The stand-in stays and the row keeps waiting: the next run tries again
-            // (`resumeCardImages`).
+            return .transient(id: pending.id, retryAfter: nil)
+        } catch let error as APIError where error.status == 429 {
+            if case .http(_, _, _, let retryAfter) = error { return .transient(id: pending.id, retryAfter: retryAfter) }
+            return .transient(id: pending.id, retryAfter: nil)
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+            // Bigger than the card said: final, never fetched again.
+            await record(state: 3, file: nil)
+        } catch is URLError {
+            // The bucket's fetch had no answer (no network, a timeout): a passing failure.
+            return .transient(id: pending.id, retryAfter: nil)
         } catch {
-            if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return nil }
+            if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return .nothing }
             await record(state: 3, file: nil)
         }
-        guard s.live else { return nil }
+        guard s.live else { return .nothing }
         emit(.messagesChanged(conversationID: conversation.uuidString))
-        return pending.id
+        return .settled(pending.id)
     }
 }

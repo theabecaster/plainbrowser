@@ -330,10 +330,16 @@ public enum CountdownCardPhotos {
             try? fm.removeItem(at: directory)
             return !fm.fileExists(atPath: directory.path)
         }
+        // A folder that cannot be listed is never taken for empty: nothing in it is removed, and
+        // the caller owes it (a photo a record still uses must never go).
+        guard let tags = try? fm.contentsOfDirectory(atPath: directory.path) else { return false }
         var clean = true
-        for tag in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !tag.hasPrefix(".") {
+        for tag in tags where !tag.hasPrefix(".") {
             let folder = directory.appending(path: tag, directoryHint: .isDirectory)
-            let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            guard let files = try? fm.contentsOfDirectory(atPath: folder.path) else {
+                clean = false
+                continue
+            }
             var left = 0
             for file in files {
                 let id = file.hasSuffix(".jpg") ? String(file.dropLast(4)) : ""

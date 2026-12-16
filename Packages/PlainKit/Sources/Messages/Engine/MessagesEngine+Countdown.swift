@@ -3119,6 +3119,10 @@ public enum CountdownChoices {
     /// A woken Plain's countdown pass (push-to-start, or the extension's word that it wrote a
     /// record): 20 s to read, write and redraw, then the background task ends whatever is left.
     public static let backgroundPassSeconds: Double = 20
+    /// How long a background launch waits for a countdown card to be listed before it lets
+    /// Messages stay asleep: the push-to-start's card came within about a second of the launch
+    /// on the test iPhone; 10 s leaves room on a slow phone and costs nothing when none comes.
+    public static let backgroundCardWaitSeconds: Double = 10
     /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
     /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
     /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out

@@ -258,6 +258,24 @@ import Testing
 
     // MARK: Owed photos (owner's item 3)
 
+    /// A folder that cannot be listed is not taken for empty: its photo stays and is owed.
+    @Test func anUnlistableFolderIsNeverPruned() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-list-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let folder = dir.appending(path: "acctA", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let photo = folder.appending(path: "keep.jpg")
+        try Data([1]).write(to: photo)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let clean = CountdownCardPhotos.prune(in: dir, keeping: [CountdownCardPhotoName(accountTag: "acctB", photo: "other")])
+        #expect(!clean)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        #expect(FileManager.default.fileExists(atPath: photo.path))
+    }
+
     @Test func aPhotoThatCouldNotBeRemovedIsOwedAndRetried() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-owed-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

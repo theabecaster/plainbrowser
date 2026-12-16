@@ -8,12 +8,23 @@ import Testing
         .newTab, .newPrivateTab, .showTabs,
         .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: "00000000-0000-4000-8000-000000009005"),
         .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: nil),
+        .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: "00000000-0000-4000-8000-000000009005", accountTag: "AbC-12_x"),
         .openMessages,
     ])
     func everyCommandRoundTrips(_ command: PlainCommand) {
         let url = PlainLink.url(for: command)
         #expect(url.scheme == "plainbrowser")
         #expect(PlainLink.command(from: url) == command)
+    }
+
+    /// A countdown card's tap names its account; a tag of any other shape opens the list, never
+    /// the chat unchecked (countdown-card-closed).
+    @Test func aCardsTapCarriesItsAccount() {
+        let chat = "00000000-0000-4000-8000-000000000113"
+        let url = PlainLink.url(for: .openChat(conversationID: chat, messageID: nil, accountTag: "tag_1"))
+        #expect(PlainLink.command(from: url) == .openChat(conversationID: chat, messageID: nil, accountTag: "tag_1"))
+        #expect(PlainLink.command(from: URL(string: "\(PlainLink.scheme)://chat?c=\(chat)&a=../x")!) == .openMessages)
+        #expect(PlainLink.command(from: URL(string: "\(PlainLink.scheme)://chat?c=\(chat)&a=")!) == .openMessages)
     }
 
     @Test func webLinksOpen() {

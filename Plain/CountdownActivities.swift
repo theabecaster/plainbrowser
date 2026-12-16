@@ -112,6 +112,22 @@ enum CountdownActivities {
         !Activity<CountdownActivityAttributes>.activities.isEmpty
     }
 
+    /// A background launch can come before its card is listed (measured: the launch saw no card,
+    /// the card came a moment later): Messages starts when a countdown card appears within
+    /// `CountdownChoices.backgroundCardWaitSeconds`, then the wait ends.
+    static func startMessagesWhenACardAppears(_ start: @escaping @MainActor () -> Void) {
+        let watch = Task { @MainActor in
+            for await _ in Activity<CountdownActivityAttributes>.activityUpdates {
+                start()
+                return
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(CountdownChoices.backgroundCardWaitSeconds))
+            watch.cancel()
+        }
+    }
+
     /// Triggers 5–6 (l2-design-plan §5.2): a Live Activity card button (`CountdownAnswerIntent`
     /// through `CountdownActivityActions`) revalidates the signed-in account tag against the card's
     /// `attributes.a` (§13.4) before routing through `CountdownEffectsRunner`.

@@ -243,11 +243,21 @@ extension AppServices {
     /// waits for the window and the account before opening the chat (scrolled to `messageID` when
     /// given) or the Messages list.
     func openMessagesFromLink(
-        conversationID: String?, messageID: String?, browser: BrowserViewController, ticket: IntentGate.Ticket
+        conversationID: String?, messageID: String?, accountTag: String? = nil, browser: BrowserViewController, ticket: IntentGate.Ticket
     ) {
         let service = startMessages()
         let target = notificationTargets.begin(browser: browser, ticket: ticket)
-        openFromNotification(conversationID, messageID: messageID, service: service, target: target)
+        guard let accountTag else {
+            openFromNotification(conversationID, messageID: messageID, service: service, target: target)
+            return
+        }
+        // A countdown card's tap: the chat only under the card's own account (two accounts can
+        // share a chat); after an account switch, the list. As the card's answers check it.
+        Task { @MainActor [weak self] in
+            let signedIn = await service.countdownAccountTag()
+            let same = CountdownActivityRecord.matchesAccountTag(signedIn, cardAccountTag: accountTag)
+            self?.openFromNotification(same ? conversationID : nil, messageID: same ? messageID : nil, service: service, target: target)
+        }
     }
 
     /// A notification's tap (or a Messages link from a Live Activity). On a cold launch the tap

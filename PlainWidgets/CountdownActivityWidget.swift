@@ -61,7 +61,7 @@ struct CountdownActivityWidget: Widget {
 
     private static func tapURL(for record: CountdownActivityRecord?) -> URL {
         guard let record else { return PlainLink.url(for: .openMessages) }
-        return PlainLink.url(for: .openChat(conversationID: record.conversationID, messageID: record.messageID))
+        return PlainLink.url(for: .openChat(conversationID: record.conversationID, messageID: record.messageID, accountTag: record.accountTag))
     }
 }
 

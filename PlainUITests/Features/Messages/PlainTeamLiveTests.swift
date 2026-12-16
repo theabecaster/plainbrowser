@@ -35,7 +35,9 @@ final class PlainTeamLiveTests: XCTestCase {
         let app = launch(handle)
         signUp(app, handle: handle)
 
-        // 2. The welcome, without a push: a Plain Team row with its unread dot, seconds after sign-up.
+        // 2. The welcome, without a push: a Plain Team row with its unread dot, seconds after sign-up,
+        // in the list already open (the thread comes after the list, without a restart: the case of
+        // every account that had the app open before Plain Team).
         let row = plainTeamRow(app)
         let started = Date()
         XCTAssertTrue(row.waitFor(timeout: 60), "the Plain Team thread arrives")
@@ -88,10 +90,13 @@ final class PlainTeamLiveTests: XCTestCase {
         tapStill(send, in: app)
         let sent = app.descendants(matching: .any)["team.report.state"].firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 30), "the report shows Sent (the server took it)")
-        note("report", "subject=\(subject) state=\(sent.label) handle=\(handle) — host step: reply as Abe with text containing \(run)")
+        note("report", "subject=\(subject) state=\(sent.label) handle=\(handle)")
+        // On a line of its own, for the lead who replies as Abe (`plain-team feedback reply`), with
+        // the run's tag in the words.
+        print("PLAINTEAM-REPORT \(subject) handle=\(handle) reply-with=\(run)")
         shot("07-report-sent")
         let reply = text(containing: run, in: app, excludingOwn: true)
-        XCTAssertTrue(reply.waitFor(timeout: 600), "Abe's reply comes back (the host step replies)")
+        XCTAssertTrue(reply.waitFor(timeout: 180), "Abe's reply comes back (the lead replies, words with \(run))")
         shot("07-abe-reply")
 
         // 8. AI Answers off: the next question is the phone's, no dots, no consent card.

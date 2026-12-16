@@ -372,11 +372,14 @@ final class AssertionHub: @unchecked Sendable {
         let id = ObjectIdentifier(hold)
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                var displaced: CheckedContinuation<Void, Never>?
                 let resumeNow = mutex.withLock { () -> Bool in
                     guard case .pending = hold.hubState, !Task.isCancelled else { return true }
-                    answerWaiters[id] = continuation
+                    // One waiter per hold: a second one (never done by the callers) frees the first.
+                    displaced = answerWaiters.updateValue(continuation, forKey: id)
                     return false
                 }
+                displaced?.resume()
                 if resumeNow {
                     continuation.resume()
                 } else if let deadline {

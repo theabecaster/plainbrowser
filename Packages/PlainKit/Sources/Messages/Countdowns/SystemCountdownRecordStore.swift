@@ -143,6 +143,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated func writeFile(_ data: Data, _ url: URL) throws {
+        // Right before the write: a lock dropped at expiry writes nothing (owed).
+        try ensureLockIntact()
         #if DEBUG
         try writeFileHook(data, url)
         #else
@@ -151,6 +153,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated func removeFile(_ url: URL) throws {
+        try ensureLockIntact()
         #if DEBUG
         try removeFileHook(url)
         #else
@@ -665,6 +668,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if FileManager.default.fileExists(atPath: url.path) {
                 do {
                     try removeFile(url)
+                } catch let lockError as LockError {
+                    throw lockError
                 } catch {
                     if !Self.isFileNotFoundError(error) {
                         throw WriteError.deleteFailed
@@ -708,6 +713,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
         do {
             try writeFile(data, url)
+        } catch let lockError as LockError {
+            throw lockError
         } catch {
             throw WriteError.writeFailed
         }
@@ -794,6 +801,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let keep = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
         for tag in tags where CountdownEffects.matchesSignOutTarget(artifactAccountTag: tag, signOutTag: signOutTag, signedInAccountTag: keep) {
             do {
+                try ensureLockIntact()
                 try fm.removeItem(at: photosURL.appending(path: tag, directoryHint: .isDirectory))
             } catch {
                 if !Self.isFileNotFoundError(error) { throw SignOutDeleteError.deleteFailed }

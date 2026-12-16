@@ -109,4 +109,75 @@ final class PassportFlipTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Crash safety (the card's renderer: its display link, drawables and thread)
+
+    /// Leaving the app in the middle of a turn and of a tilt, and coming back: the card is whole
+    /// and still turns. (Locking the phone takes the same path: the app leaves the foreground.)
+    func testLeavingTheAppMidTurnAndMidTilt() {
+        let (app, card) = launch(["-PlainTiltReplay"])
+        pause(1)
+        card.tap()
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        app.activate()
+        XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back mid-turn")
+        let face = card.value as? String ?? ""
+        card.tap()
+        waitForFace(card, face == "Code" ? "Front" : "Code", "the card did not turn after coming back")
+        // The replay sways from 2 s after the motion starts again.
+        pause(2.5)
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        app.activate()
+        XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back mid-tilt")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// Closing the Passport in the middle of a turn, and opening and closing it ten times quickly,
+    /// some before its pictures are made.
+    func testClosingMidTurnAndOpeningTenTimes() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "installed"]
+        app.launch()
+        for i in 0..<10 {
+            let row = app.buttons["settings.passport"].firstMatch
+            if !row.exists {
+                let field = app.textFields["searchField"]
+                if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+                XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+                app.buttons["more"].tap()
+                XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+                app.buttons["menu.settings"].tap()
+            }
+            XCTAssertTrue(row.waitFor(timeout: 10), "Settings' Passport row (\(i))")
+            row.tap()
+            let card = app.descendants(matching: .any)["passportCard"].firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 10), "no card (\(i))")
+            if i % 2 == 0 { pause(1) }
+            card.tap()
+            let passport = app.descendants(matching: .any)["passport"].firstMatch
+            passport.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// A memory warning in the middle of a turn, Low Power Mode (no motion), and the screen turning
+    /// while the card turns.
+    func testMemoryWarningLowPowerAndRotationMidTurn() {
+        let (app, card) = launch(["-PlainCardMemoryWarningInTurn", "-PlainLowPower"])
+        pause(1)
+        card.tap()
+        waitForFace(card, "Code", "a turn with a memory warning in it did not land")
+        card.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(1)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(card.waitFor(timeout: 5))
+        waitForFace(card, "Front", "a turn with the screen turning did not land")
+        card.tap()
+        waitForFace(card, "Code", "the card did not turn after a memory warning")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 }

@@ -17978,3 +17978,69 @@ person has already set a countdown".
 **What Share sends.** Checked field by field against the approved privacy sentence ("your Plain and iOS versions, your iPhone or iPad model and your language", kept with that day's questions and sent to the provider with the question): Share sent one more field, the kind of device (`phone-small`, `phone-large`, `tablet`), which is neither a row of the card nor in the policy. It no longer goes: `TeamBodies.device` sends version, build, iOS, model and language; the bot reads past an older build's `device`, never keeps it and never puts it in the model's `<device>` block. The model says the screen class anyway. The build number is part of the card's version row ("Plain 1.3 (2612101200)"). Send to Abe's card still shows and sends the kind of device, as its own sentence says.
 
 **An answer that names the shared model (lead ruling, 2026-12-15, Codex r40).** An answer such as "On your iPhone 17 Pro…" repeats a detail the person shared. It is not filtered: the person tapped Share; the approved policy says the details go to the provider with the question, and that the answer shown is kept 30 days for Plain's owner; an answer that names the model is that answer. The reply moderation sees it as it sees any answer. Only a build that sends `team_q` `can: ["device-rows"]` is asked (Codex r40): an older card's Share also sent the kind of device.
+
+
+## Passport: the card turns as paper (owner, 2026-12-15, passport-flip-mesh)
+
+Owner: "the passport animation flip should be remade more performant like the intro folding one
+works and just as performant with the caching etc", then "the passport card redesign should also
+improve the shine moving to be more performer so the whole thing overall the whole card".
+
+**The decision.** The Passport card is drawn by the splash's Metal parts from pictures made once,
+at rest and in the turn (`FeatureUI/Splash/PaperCard*.swift`, `PaperMetal.swift`;
+`FeatureUI/Passport/PassportCardPictures.swift`, `PassportCard` and `PassportCardTurn` in
+`PassportCardView.swift`). The live SwiftUI card stays in place under it: VoiceOver reads it, and it
+is what shows until the pictures for exactly this card are ready.
+
+- **What is shared with the splash, and what is not touched.** One helper (`PaperMetal`) now makes
+  the splash's pipelines, depth states, samplers, textures, multisampled targets and the fold's grid
+  indices, with the same descriptors and calls as before; the card uses it too, and its pipelines go
+  in the same binary-archive cache (kind "card"). The paper light (the dive's Lambert light, flat
+  paper exactly 1) is one snippet the dive's shader and the card's both interpolate. The splash's two
+  shader sources are byte for byte what they were (a test pins their SHA-256), so its archives, look
+  and cost do not change.
+- **The pictures.** The front without its sheen (BGRA), its ink's coverage (R8, what lies over the
+  sheen), the sheen's gradient as one row, the back (BGRA), and each face's drop shadow alone (R8,
+  with mips). SwiftUI draws its views only on the main thread (`ImageRenderer`): those steps run one
+  per run-loop turn, 0.6 s after the Passport opens; the mark is a Core Animation drawing
+  (`StemMarkView`), so Core Animation's own renderer (`CARenderer`) draws it; the QR code, the pixel
+  work and the upload run on a utility queue. Under the card, where the live picture shows paper, the
+  shadow is drawn by Core Graphics; elsewhere it is the live picture's pixels.
+- **The key** (`PassportCardArtKey`): handle, member since, number, stamp, the code's link, the app
+  icon, light or dark, contrast, text size, card width, display scale. The card shows no photo. The
+  renderer draws only pictures whose key is the card's now (`PassportCard.usesRenderer`): after any
+  change the live card shows at once, never an old code or handle, until the new pictures are in.
+  One entry, kept for the next opening while the key matches; freed on a memory warning or when the
+  app goes to the background (after the turn, if one is under way).
+- **The turn.** An ID-1 card's thickness (0.76/85.6 of its width), its edge a lit band round the
+  rounded outline, both faces lit by the paper light, the back read from its own side (never
+  mirrored), perspective as before (`rotation3DEffect`'s 0.45), a bow of at most 0.3% of the width
+  mid-turn. At 0 and 180 degrees every vertex lands on its own pixel: the frame is the pictures. The
+  shadow is the card's own, each point dropped to the page by how far the turn lifts it (6 pt per
+  48 pt of height) and softened by smaller mips, the two faces' shadows crossing over mid-turn.
+- **The sheen** is drawn in the shader under the ink, placed and blended as the live overlay does
+  (multiply by day, plus lighter by night), the same light at rest and in the turn, so it runs on
+  through a flip. Motion samples arrive on their own queue and go straight to the renderer; the
+  render thread draws at the display's rate between the two latest samples (one sample behind).
+  Below a quarter pixel of movement nothing is drawn, and the display link stops 0.5 s later. Motion
+  stops with the Passport closed, the back up, the app in the background, Reduce Motion, Low Power
+  Mode, and a serious thermal state. A turn leaving the back starts it, so the front comes up lit
+  where the hand holds it.
+- **Behaviour.** A tap turns, always the same way; a drag follows the finger 1:1 either way (before,
+  a left drag turned the card as a right one did), and a drag that changes its mind passes through
+  rest without a jump; the face that comes up is the same either way. A drag caught in the middle
+  takes the angle on screen. A release goes to the face a flick points at, else the nearer one, on
+  `Motion.sidePaneSettle` with the finger's speed. The quarter-turn haptic latch, Reduce Motion (the
+  live crossfade, the drag does nothing), the quiet grey (`passportQuiet`), VoiceOver's label, actions,
+  value and identifier, and the `passport.flip` signpost stay. A turn makes one SwiftUI update, as it
+  lands (the face VoiceOver reads); none during it, none for the sheen.
+- **Fallback.** Without Metal, before the pictures are ready, after a key change until the new ones
+  are, and under Reduce Motion, the live card turns as before (`rotation3DEffect`), the known path
+  that needs nothing made ahead. A turn never changes method in the middle: pictures that arrive
+  during a live turn come in as it lands.
+- **Ownership and stopping** (`PaperCardRenderer`): it owns the layer, its drawables, the targets
+  and the display link. The link and every later drawable belong to its render thread; the main
+  thread takes a drawable only for the frame that swaps the live card out, with the link removed
+  first (a layer a link drives gives no other drawable: the first after-run crashed on that). The
+  link goes when the layer hides, the app leaves the foreground (`suspend`: nothing encoded or
+  committed after it returns) or the Passport closes (`stop`).

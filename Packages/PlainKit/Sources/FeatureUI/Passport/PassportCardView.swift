@@ -306,8 +306,9 @@ final class PassportTilt {
         feed.onPublish = { [weak self] value in self?.value = value }
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
-            UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
-            .NSProcessInfoPowerStateDidChange, UIAccessibility.reduceMotionStatusDidChangeNotification,
+            UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification,
+            .NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification,
+            UIAccessibility.reduceMotionStatusDidChangeNotification,
         ]
         observers = names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -337,7 +338,15 @@ final class PassportTilt {
 
     /// Whether motion is wanted now: someone shows a front, and the phone may spend on it.
     static var allowed: Bool {
-        !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let process = ProcessInfo.processInfo
+        #if DEBUG
+        // Crash-safety runs: Low Power Mode or a hot phone, which a simulator cannot set.
+        if PassportCardDebug.arguments.contains("-PlainLowPower") || PassportCardDebug.arguments.contains("-PlainThermalSerious") {
+            return false
+        }
+        #endif
+        return !UIAccessibility.isReduceMotionEnabled && !process.isLowPowerModeEnabled
+            && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
             && UIApplication.shared.applicationState != .background
     }
 
@@ -651,6 +660,8 @@ final class PassportCardTurn {
     @ObservationIgnored private var pending: PaperCardArt?
     @ObservationIgnored private var opened: CFTimeInterval?
     @ObservationIgnored private var attached = false
+    @ObservationIgnored private var lifecycle: [NSObjectProtocol] = []
+    @ObservationIgnored private var releaseOnLanding = false
     /// This turn started the phone's motion (it left the back).
     @ObservationIgnored private var tiltHeld = false
 
@@ -667,6 +678,17 @@ final class PassportCardTurn {
         attached = true
         if opened == nil { opened = CACurrentMediaTime() }
         PassportCardArtCache.shared.onMemoryWarning = { [weak self] in self?.release() }
+        if lifecycle.isEmpty {
+            let center = NotificationCenter.default
+            lifecycle = [
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.renderer?.suspend() }
+                },
+                center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.renderer?.resume() }
+                },
+            ]
+        }
         connectTilt()
     }
 
@@ -683,12 +705,19 @@ final class PassportCardTurn {
         renderer?.stop()
         renderer = nil
         tilt?.feed.sink = nil
+        lifecycle.forEach(NotificationCenter.default.removeObserver)
+        lifecycle = []
         opened = nil
     }
 
     /// Gives the pictures back (a memory warning, the Passport closing): the live card shows.
     func release() {
-        guard !turning else { return }
+        // Mid-turn the pictures go as it lands: the live card never comes up mid-turn.
+        guard !turning else {
+            releaseOnLanding = true
+            return
+        }
+        releaseOnLanding = false
         renderer?.setArt(nil)
         PassportCardArtCache.shared.empty()
         artKey = nil
@@ -814,6 +843,15 @@ final class PassportCardTurn {
         turning = true
         // Leaving the back: the phone's motion runs again before the front comes up, so its sheen
         // is where the hand holds it, not where it was when the back went up.
+        #if DEBUG
+        // Crash-safety runs: a memory warning in the middle of a turn.
+        if PassportCardDebug.arguments.contains("-PlainCardMemoryWarningInTurn") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+            }
+        }
+        #endif
         if rest == 180, let tilt, !tiltHeld {
             tilt.start()
             tiltHeld = true
@@ -850,6 +888,10 @@ final class PassportCardTurn {
         if tiltHeld {
             tilt?.stop()
             tiltHeld = false
+        }
+        if releaseOnLanding {
+            pending = nil
+            release()
         }
         if let pending, let renderer {
             self.pending = nil

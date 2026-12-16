@@ -201,6 +201,15 @@ nonisolated struct PaperCardState: Sendable {
 /// transaction when the card goes from the live view to this one (`presentFirstFrame`); every
 /// other frame is the render thread's.
 ///
+/// Ownership, in one place: this renderer owns its `CAMetalLayer`, the layer's drawables, the
+/// multisampled targets and the `CAMetalDisplayLink`. The link and every drawable after the first
+/// frame belong to the render thread; the main thread takes a drawable only in
+/// `presentFirstFrame`, with the link removed first (a layer a link drives gives no other
+/// drawable). What stops them: `setLinked(false)` (the layer hidden, a first frame coming),
+/// `suspend()` (the app leaving the foreground: no GPU work in the background), `stop()` (the
+/// Passport closing: the thread ends, the link is invalidated, the targets freed). A frame is
+/// worked out, encoded and committed under `drawing`, so none is in flight once these return.
+///
 /// `@unchecked Sendable`: the Metal targets and the link belong to the render thread once it runs;
 /// `state` sits behind a mutex; `art` is swapped under it.
 nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
@@ -210,6 +219,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     private let artBox = Mutex<PaperCardArt?>(nil)
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
+    /// The app is not in the foreground: nothing is drawn or committed.
+    private let suspended = Atomic(false)
     private var link: CAMetalDisplayLink?
     private var msaa: MTLTexture?
     private var depth: MTLTexture?
@@ -226,8 +237,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// A turn's first frame was drawn: its target time (main thread), for the probe.
     var onFirstFrame: (@MainActor (CFTimeInterval) -> Void)?
     private let firstFramePending = Atomic(false)
-    /// Frames drawn, for tests and the probe.
+    /// Frames drawn, for tests and the probe: this renderer's, and every renderer's.
     let frames = Atomic(0)
+    static let allFrames = Atomic(0)
 
     /// Below this many pixels of sheen movement a frame is not drawn: a phone lying still on a
     /// table reads a few thousandths of a radian of noise.
@@ -319,6 +331,25 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         depth = nil
     }
 
+    /// The app is leaving the foreground (main thread): the link goes, and once this returns no
+    /// frame is being encoded or committed. iOS ends an app that uses the GPU in the background.
+    @MainActor
+    func suspend() {
+        suspended.store(true, ordering: .relaxed)
+        setLinked(false, wait: true)
+        drawing.lock()
+        drawing.unlock()
+    }
+
+    /// Back in the foreground: a layer on screen is drawn again (a turn cut off lands at once).
+    @MainActor
+    func resume() {
+        guard suspended.exchange(false, ordering: .relaxed) else { return }
+        guard !layer.isHidden else { return }
+        state.withLock { $0.dirty = true }
+        setLinked(true)
+    }
+
     /// Attaches or removes the display link, on the render thread. A layer a display link drives
     /// gives no drawable to anyone else, so the main thread's first frame needs it gone (the
     /// splash's order: first frame, then the link). `wait`: returns once done (at most 0.1 s).
@@ -327,7 +358,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         let queued = loop.withLock { loop -> Bool in
             guard let loop else { return false }
             CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [self] in
-                if on, self.link == nil, self.wanted.load(ordering: .relaxed) {
+                if on, self.link == nil, self.wanted.load(ordering: .relaxed), !self.suspended.load(ordering: .relaxed) {
                     let link = CAMetalDisplayLink(metalLayer: self.layer)
                     link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
                     link.delegate = self
@@ -349,7 +380,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         guard wanted.load(ordering: .relaxed) else { return }
         // The main thread is presenting a first frame with its transaction: that one is on its way.
-        guard !layer.presentsWithTransaction else { return }
+        guard !layer.presentsWithTransaction, !suspended.load(ordering: .relaxed) else { return }
         drawing.lock()
         defer { drawing.unlock() }
         let now = update.targetPresentationTimestamp
@@ -364,6 +395,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         cb.present(update.drawable)
         cb.commit()
         frames.add(1, ordering: .relaxed)
+        Self.allFrames.add(1, ordering: .relaxed)
         if firstFramePending.exchange(false, ordering: .relaxed), let report = onFirstFrame {
             DispatchQueue.main.async { MainActor.assumeIsolated { report(now) } }
         }
@@ -506,7 +538,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// paused or before it starts. False when there was nothing to draw with.
     @MainActor
     func presentFirstFrame() -> Bool {
-        guard art != nil else { return false }
+        guard art != nil, !suspended.load(ordering: .relaxed) else { return false }
         setLinked(false, wait: true)
         drawing.lock()
         defer { drawing.unlock() }
@@ -522,6 +554,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         cb.waitUntilScheduled()
         drawable.present()
         frames.add(1, ordering: .relaxed)
+        Self.allFrames.add(1, ordering: .relaxed)
         // Back to the render thread's own presents once this transaction is committed (the next
         // turn of the main run loop).
         DispatchQueue.main.async { [self] in

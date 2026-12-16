@@ -27,6 +27,7 @@ final class PassportFlipProbe {
     /// The front's and the back's body evaluations, counted while measuring.
     @ObservationIgnored var bodies = 0
     @ObservationIgnored private var bodiesAtStart = 0
+    @ObservationIgnored private var framesAtStart = 0
     @ObservationIgnored private var windowEnd: Task<Void, Never>?
 
     @ObservationIgnored private var kind: Kind?
@@ -51,6 +52,7 @@ final class PassportFlipProbe {
         guard Self.isEnabled, self.kind == nil else { return }
         self.kind = kind
         bodiesAtStart = bodies
+        framesAtStart = PaperCardRenderer.allFrames.load(ordering: .relaxed)
         start = CACurrentMediaTime()
         movedAt = nil
         firstFrame = nil
@@ -120,7 +122,7 @@ final class PassportFlipProbe {
             + " mainMI p50=\(String(format: "%.3f", pct(frameInstructions, 0.5))) max=\(String(format: "%.3f", frameInstructions.max() ?? 0))"
             + " totalMs=\(ms(frameBusy.reduce(0, +))) mainMsPerS=\(String(format: "%.2f", frameBusy.reduce(0, +) * 1000 / span))"
             + " missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
-            + " bodies=\(bodies - bodiesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
+            + " bodies=\(bodies - bodiesAtStart) cardFrames=\(PaperCardRenderer.allFrames.load(ordering: .relaxed) - framesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
         lines.append(line)
         let text = lines.joined(separator: "\n")
         // Shown a little later, so updating the label is no part of the turn.

@@ -478,8 +478,8 @@ func run(ctx context.Context, args []string, e env) int {
 				if first.AnswerHash == "" || first.BotHash == "" {
 					return fail("-record-smoke: the bot reports no answer_hash or bot_hash (an older bot on dev): nothing written")
 				}
-				if first.BotHash != assist.BotHash() {
-					return fail("-record-smoke: the bot on dev runs other answer code than this checkout (bot_hash): deploy this commit, nothing written")
+				if why := oneBot(first, st); why != "" {
+					return fail("-record-smoke: " + why + ": nothing written")
 				}
 				if err := writeJSONFile(*lastSmokePath, lastSmoke{PromptHash: promptHash, Model: model, HelpHash: helpHash, AnswerHash: first.AnswerHash, BotHash: first.BotHash,
 					Run: runID, Date: e.now().UTC().Format("2006-01-02"), Passed: passed, Rows: n}); err != nil {

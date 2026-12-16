@@ -96,7 +96,7 @@ func (v aiGateVerdict) line() string {
 // and the records in PLAIN_TEAM_EVAL_DIR (default defaultEvalDir).
 func aiGate(getenv func(string) string) aiGateVerdict {
 	trim := func(k string) string { return strings.TrimSpace(getenv(k)) }
-	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), BotHash: assist.BotHash(),
+	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), BotHash: botHash(),
 		Reasons: []string{}}
 	provider := trim("PLAIN_TEAM_AI_PROVIDER")
 	v.Model = trim("PLAIN_TEAM_AI_MODEL")

@@ -39,6 +39,24 @@ func TestEveryFileIsClassified(t *testing.T) {
 			t.Errorf("%s is listed but not in the package", n)
 		}
 	}
+	// The embedded files are exactly answerFiles.
+	embedded, err := botFiles.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inEmbed := map[string]bool{}
+	for _, e := range embedded {
+		inEmbed[e.Name()] = true
+	}
+	for _, n := range answerFiles {
+		if !inEmbed[n] {
+			t.Errorf("%s is in answerFiles but not in the go:embed line", n)
+		}
+		delete(inEmbed, n)
+	}
+	for n := range inEmbed {
+		t.Errorf("%s is embedded but not in answerFiles", n)
+	}
 	if len(BotHash()) != 64 {
 		t.Fatal("no bot hash")
 	}

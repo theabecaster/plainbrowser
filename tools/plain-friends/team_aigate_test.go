@@ -85,7 +85,7 @@ func (g *gateFixture) notes(t *testing.T, h map[string]any, builds ...int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := evalgate.LastNotes{AnswerHash: ph.AnswerHash, BotHash: assist.BotHash(), Notes: map[string]string{}, Date: "2026-12-16"}
+	n := evalgate.LastNotes{AnswerHash: ph.AnswerHash, BotHash: botHash(), Notes: map[string]string{}, Date: "2026-12-16"}
 	for _, r := range ph.Releases {
 		for _, want := range builds {
 			if r.Build == want {
@@ -108,12 +108,12 @@ func (g *gateFixture) writeJSON(t *testing.T, name string, v any) {
 // this prompt, model and help.
 func (g *gateFixture) pass(t *testing.T) {
 	g.retrieval(t, "bm25", 0.98, g.helpHash)
-	g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: g.helpHash, BotHash: assist.BotHash(), Date: "2026-12-10"})
+	g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: g.helpHash, BotHash: botHash(), Date: "2026-12-10"})
 }
 
 func (g *gateFixture) retrieval(t *testing.T, mode string, rate float64, help string) {
 	g.writeJSON(t, evalgate.LastRetrievalFile, evalgate.LastRetrieval{Modes: map[string]evalgate.RetrievalRecord{
-		mode: {Rate: rate, Hit: int(rate*1000 + 0.5), Rows: 1000, AnswerHash: help, BotHash: assist.BotHash(), Date: "2026-12-10"}}})
+		mode: {Rate: rate, Hit: int(rate*1000 + 0.5), Rows: 1000, AnswerHash: help, BotHash: botHash(), Date: "2026-12-10"}}})
 }
 
 func TestAIGate(t *testing.T) {
@@ -134,11 +134,11 @@ func TestAIGate(t *testing.T) {
 		}, aiGateShut, "the help's articles, places or lines changed since retrieval bm25 was last measured"},
 		{"stale smoke help", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
-			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: "old", BotHash: assist.BotHash()})
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: "old", BotHash: botHash()})
 		}, aiGateShut, "the help's articles, places or lines changed since the last passing smoke eval"},
 		{"a smoke record from before the answer hash", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
-			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", HelpHash: g.helpHash, BotHash: assist.BotHash()})
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", HelpHash: g.helpHash, BotHash: botHash()})
 		}, aiGateShut, "the help's articles, places or lines changed since the last passing smoke eval"},
 		{"the answer code changed (smoke)", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
@@ -155,7 +155,7 @@ func TestAIGate(t *testing.T) {
 		}, aiGateShut, "the model (gpt-6.1-terra) is not the one"},
 		{"another prompt", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
-			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: "old", Model: "gpt-6-luna", AnswerHash: g.helpHash, BotHash: assist.BotHash()})
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: "old", Model: "gpt-6-luna", AnswerHash: g.helpHash, BotHash: botHash()})
 		}, aiGateShut, "the prompt changed"},
 		{"rate under the bar", func(t *testing.T, g *gateFixture) {
 			g.pass(t)

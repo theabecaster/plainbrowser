@@ -375,7 +375,7 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 				otherHelp(results, assist.AnswerHashOf(helpData)))
 		default:
 			rec := RetrievalRecord{Rate: sum.rate(), Hit: sum.Hit, Rows: sum.Rows, ByLang: sum.ByLang, K: k, HelpHash: assist.HashBytes(helpData),
-				AnswerHash: assist.AnswerHashOf(helpData), BotHash: assist.BotHash(),
+				AnswerHash: assist.AnswerHashOf(helpData), BotHash: firstBot(results),
 				Run: runID, Date: e.now().UTC().Format("2006-01-02")}
 			if err := writeLastRetrieval(o.last, mode, rec); err != nil {
 				return fail("-record: %v", err)
@@ -491,12 +491,22 @@ func writeLastRetrieval(path, mode string, rec RetrievalRecord) error {
 	return writeJSONFile(path, l)
 }
 
+// firstBot is the bot hash of the first row with a trace ("" for none).
+func firstBot(rows []RetrievalRow) string {
+	for _, r := range rows {
+		if r.Error == "" && r.ID != "" && r.BotHash != "" {
+			return r.BotHash
+		}
+	}
+	return ""
+}
+
 // otherHelp counts the rows with a trace whose bot searched another help
 // than answerHash (an older bot without answer_hash counts too).
 func otherHelp(rows []RetrievalRow, answerHash string) int {
 	n := 0
 	for _, r := range rows {
-		if r.Error == "" && r.ID != "" && (r.AnswerHash != answerHash || r.BotHash != assist.BotHash()) {
+		if r.Error == "" && r.ID != "" && (r.AnswerHash != answerHash || r.BotHash == "" || r.BotHash != firstBot(rows)) {
 			n++
 		}
 	}
@@ -508,9 +518,9 @@ func otherHelp(rows []RetrievalRow, answerHash string) int {
 // (gates.json production_retrieval) has a recorded rate at the current help,
 // at or above thresholds.retrieval. It returns "" when it passes, else why
 // production's AI would stay off. It never blocks a TestFlight build.
-func retrievalGate(g *Gates, last LastRetrieval, answerHash string) string {
+func retrievalGate(g *Gates, last LastRetrieval, answerHash, botHash string) string {
 	mode := assist.ParseRetrieval(g.ProductionRetrieval)
-	if why := evalgate.RetrievalReason(last, mode, answerHash, assist.BotHash(), g.Thresholds["retrieval"]); why != "" {
+	if why := evalgate.RetrievalReason(last, mode, answerHash, botHash, g.Thresholds["retrieval"]); why != "" {
 		return "Production AI stays off: " + why
 	}
 	return ""
@@ -541,7 +551,10 @@ func runRetrievalGate(args []string, e env) int {
 		fmt.Fprintln(e.stderr, "plain-team-eval retrieval-gate:", err)
 		return exitUsage
 	}
-	if why := retrievalGate(g, last, h.AnswerHash); why != "" {
+	// The bot's answer code is only known to the bot (plain-team check-config
+	// compares it); this preview checks the help and the rate.
+	recBot := last.Modes[assist.ParseRetrieval(g.ProductionRetrieval)].BotHash
+	if why := retrievalGate(g, last, h.AnswerHash, recBot); why != "" {
 		fmt.Fprintln(e.stderr, why)
 		return exitFail
 	}

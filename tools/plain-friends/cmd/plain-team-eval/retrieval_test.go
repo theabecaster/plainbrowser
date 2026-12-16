@@ -222,7 +222,7 @@ func TestRetrievalGate(t *testing.T) {
 	}
 	for _, c := range cases {
 		g.ProductionRetrieval = c.prod
-		got := retrievalGate(g, c.last, "h")
+		got := retrievalGate(g, c.last, "h", assist.BotHash())
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: %q", c.name, got)
 		}

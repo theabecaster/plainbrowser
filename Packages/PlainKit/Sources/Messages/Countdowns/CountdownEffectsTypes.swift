@@ -130,6 +130,11 @@ public struct CountdownRecordContent: Hashable, Sendable {
     /// The +5 pushes already counted into `overServerMs` (their row seq), so a push delivered
     /// twice moves the end once. Not compared by `matchesIgnoringRev`.
     public var extendSeqs: [UInt64] = []
+    /// Written by the notification extension (Plain's own writes clear it): Plain keeps such a
+    /// record it has not been able to read yet (no fold, no stop, no full read of its queue since
+    /// it first saw it), as its push-to-start card can come before the message. Not compared by
+    /// `matchesIgnoringRev`.
+    public var fromExtension = false
 
     public init(
         rev: Int,
@@ -1143,6 +1148,10 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// countdown's fold, which this key's record shows meanwhile, so the card's words, tap and
     /// buttons are already the new countdown's (only its time waits for the push).
     var recordFold: CountdownFoldSnapshot? = nil
+    /// The `nextLc` when Plain first saw this key's extension record with no fold (runner memory,
+    /// not stored: after a relaunch it is seen anew): the record is kept until a full read of the
+    /// queue reaches past it (`CountdownEffects.keepsUnreadRecord`).
+    var recordSeenLc: Int64? = nil
     /// On the countdown that replaced another: that one's card, which changes in place to this
     /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
     /// the server a pushed one.

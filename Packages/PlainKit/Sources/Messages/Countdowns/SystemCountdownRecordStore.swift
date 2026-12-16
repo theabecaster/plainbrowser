@@ -755,6 +755,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             }
             records[key]?.senderID = rec.senderID
             records[key]?.extendSeqs = rec.extendSeqs ?? []
+            records[key]?.fromExtension = rec.fromExtension == true
             if showWords, let face = rec.face {
                 records[key]?.face = CountdownRecordFace(
                     photo: face.photo.map { CountdownPhotoRef(id: $0) },
@@ -838,6 +839,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             encoded[key]?.over = content.overServerMs.map { Double($0) / 1_000 }
             encoded[key]?.senderID = content.senderID
             encoded[key]?.extendSeqs = content.extendSeqs.isEmpty ? nil : content.extendSeqs
+            encoded[key]?.fromExtension = content.fromExtension ? true : nil
         }
         let data: Data
         do {

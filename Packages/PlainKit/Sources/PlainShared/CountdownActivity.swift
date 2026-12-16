@@ -183,6 +183,8 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var senderID: String?
     /// The +5 pushes counted into `over` (row seqs), so one delivered twice counts once.
     public var extendSeqs: [UInt64]?
+    /// Written by the notification extension, not yet by Plain.
+    public var fromExtension: Bool?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
@@ -210,7 +212,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face, end
-        case over, senderID, extendSeqs
+        case over, senderID, extendSeqs, fromExtension
     }
 
     public init(from decoder: any Decoder) throws {
@@ -236,6 +238,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         over = try? c.decodeIfPresent(Double.self, forKey: .over)
         senderID = try? c.decodeIfPresent(String.self, forKey: .senderID)
         extendSeqs = try? c.decodeIfPresent([UInt64].self, forKey: .extendSeqs)
+        fromExtension = try? c.decodeIfPresent(Bool.self, forKey: .fromExtension)
     }
 
     /// Past its card's own end (the end it draws, then the 15 minutes of "Now"), on the server's

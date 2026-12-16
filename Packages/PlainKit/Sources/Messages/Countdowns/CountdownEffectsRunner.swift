@@ -472,6 +472,9 @@ public actor CountdownEffectsRunner {
     private var lastDrawnByCardID: [String: LastDrawnKey] = [:]
     private var inFlightRedrawByCardID: [String: LastDrawnKey] = [:]
     private var attemptedCatchUpThisPass = false
+    /// The `nextLc` when each key's extension record without a fold was first seen in this run
+    /// (`CountdownKeyInput.recordSeenLc`; memory only: after a relaunch it is seen anew).
+    private var recordSeenLcByKey: [String: Int64] = [:]
     /// R5: keys with an in-flight local Live Activity start, and FIFO taps queued behind it.
     private var localStartInFlightKeys = Set<String>()
     private var waitingTaps: [String: [WaitingTap]] = [:]
@@ -1669,6 +1672,20 @@ public actor CountdownEffectsRunner {
             }
         }
 
+        // An extension record Plain has not read yet (`keepsUnreadRecord`): one catch-up read, so
+        // it is matched with its message or, once a full read passes it with none, deleted.
+        if !attemptedCatchUpThisPass, !Task.isCancelled, !isStopped,
+           snap.allInputs.contains(where: { CountdownEffects.keepsUnreadRecord($0, snap.ctx) }) {
+            attemptedCatchUpThisPass = true
+            let readBefore = snap.ctx.fullReadLc
+            _ = await facts.requestCatchUp()
+            if !Task.isCancelled, !isStopped {
+                let postSnap = await captureSnapshot()
+                if postSnap.ctx.fullReadLc > readBefore { dirty = true }
+                snap = postSnap
+            }
+        }
+
         // Step 6: reschedule single boundary task for the earliest future effect or retention boundary (F1).
         let effectBoundary = CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config)
         let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs].compactMap { $0 }.min()
@@ -2042,7 +2059,14 @@ public actor CountdownEffectsRunner {
                 conversationDeleted: factsSnap.deletedKeys.contains(key) || ownRecordDeleted,
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
+            if let record = records[key], record.fromExtension, factsSnap.foldsByKey[key] == nil {
+                if recordSeenLcByKey[key] == nil { recordSeenLcByKey[key] = ctx.nextLc }
+                inputsByKey[key]?.recordSeenLc = recordSeenLcByKey[key]
+            } else {
+                recordSeenLcByKey[key] = nil
+            }
         }
+        recordSeenLcByKey = recordSeenLcByKey.filter { keySet.contains($0.key) }
         // A replaced countdown's card that changes in place to the countdown that replaced it
         // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
         // never ends it and the new one never starts a second card. Several replaces read in one

@@ -226,6 +226,22 @@ public enum CountdownEffects {
         return input.fold.map { withEnd(computeRecord($0, ctx, rev: rev), $0) }
     }
 
+    /// A record the notification extension wrote that Plain has not been able to read yet: no
+    /// fold for it, no stop (chat left or deleted, sender blocked, a stop of the key), not over,
+    /// and no full read of the queue since Plain first saw it (`recordSeenLc`). Its
+    /// push-to-start card can come before the message, so it is kept, not deleted; once a full
+    /// read passes it with no fold, or any stop, it goes at once (lead, 2026-12-16).
+    static func keepsUnreadRecord(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
+        guard let record = input.record, record.fromExtension, input.fold == nil, input.recordFold == nil,
+              belongsToSignedInAccount(record.accountTag, ctx), ctx.signOutOpenForAccountTag == nil,
+              !record.isOver(wallNowMs: ctx.wallNowMs),
+              !CountdownOrder.stopActive(local: input.local), !conversationLeft(input),
+              !input.conversationDeleted, !input.senderBlocked,
+              let seen = input.recordSeenLc, ctx.fullReadLc < seen
+        else { return false }
+        return true
+    }
+
     /// The record with its end and sender (for the deletion at the next run once it is over, and
     /// the extension's replace), from the fold it shows; written with every record Plain writes.
     static func withEnd(_ record: CountdownRecordContent, _ fold: CountdownFoldSnapshot) -> CountdownRecordContent {
@@ -953,7 +969,8 @@ public enum CountdownEffects {
         // leftover foreign-account record immediately even while an own unmatched pushed card
         // waits for a drain (`Properties.swift:245-250` `signedOutClean`, G12).
         if !desired.needRecord, let existing = input.record,
-           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
+           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx),
+           !keepsUnreadRecord(input, ctx) {
             return .deleteRecord(key: input.key)
         }
         // The replaced countdown's card changes in place to this one (its record is written first).

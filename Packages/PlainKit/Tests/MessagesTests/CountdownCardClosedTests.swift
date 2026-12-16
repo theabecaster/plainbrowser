@@ -437,6 +437,32 @@ import Testing
         #expect(store.record(for: "k1") != nil)
     }
 
+    /// Both at once (lead, 2026-12-16): a fresh extension record Plain has not read yet (one chat)
+    /// stays, one in a chat deleted meanwhile (another chat) goes at once; once a full read of the
+    /// queue passes the fresh one with no message for it, it goes too.
+    @Test func plainKeepsOnlyAnUnreadRecordAndDeletesOnAStop() async throws {
+        let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
+        func record(_ key: String, chat: String) -> CountdownRecordContent {
+            var r = CountdownRecordContent(
+                rev: 1, accountTag: Self.tag, key: key, conversationID: chat, messageID: "m-\(key)", words: .full,
+                label: "L", senderName: "Ana", startServerMs: Self.nowMs, selection: nil, buttons: true,
+                serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+            r.overServerMs = Self.overAtMs
+            r.fromExtension = true
+            return r
+        }
+        try await env.recordStore.write(revCounter: 2, records: ["k1": record("k1", chat: "c1"), "k2": record("k2", chat: "c2")])
+        env.facts.mutate { $0.deletedConversationIDs.insert("c2") }
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1") != nil)
+        #expect(env.recordStore.record(for: "k2") == nil)
+        // A full read reaches past it and brings no message: it goes.
+        await env.facts.completeFullQueueDrain()
+        await env.runner.runPassAndWait()
+        #expect(env.recordStore.record(for: "k1") == nil)
+    }
+
     /// Always when written, When Unlocked just after: the new record and its stand-ins are both
     /// marked private (codex 2a-final F7).
     @Test func aLateMarkReachesTheStandIns() async {

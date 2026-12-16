@@ -62,6 +62,7 @@ public enum CountdownNSERecord {
         )
         record.overServerMs = CountdownRecordContent.overServerMs(endServerMs: endMs)
         record.senderID = senderID.uuidString.lowercased()
+        record.fromExtension = true
         // Only a picture already in the App Group (the trust snapshot's copy, named by its
         // SHA-256): never fetched here; without one, the initial.
         var photo: CountdownPhotoRef?

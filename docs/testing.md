@@ -78,15 +78,21 @@ PLAIN_REMOTE_KIND=build ~/.claude/scripts/plain-remote.zsh mac2 <lane> 'scripts/
 `scripts/check.sh` sets it itself when every run of its job is macOS package tests (tier 1 with no
 UI or iOS package tests). A host may cap its simulator jobs: `PLAIN_SIM_SLOTS="mac2=1 local=1"` in
 the main checkout's `scripts/local.env` gives test Mac 2 (16 GB, it swaps with two simulators) and
-this Mac (`local`) one simulator slot and one slot for build jobs only. A build job takes the
-build-only slot first and goes past an older simulator job that waits for the simulator slot. When
-unsure, leave the default: a simulator job marked build would put a second simulator on a capped
+this Mac (`local`) one simulator slot and one slot for build jobs only. On such a host a build job
+runs only in the build-only slot, never in the simulator slot, and goes past an older simulator job
+that waits for the simulator slot. So a simulator job never waits behind a build while a slot is
+free. The cost: two build jobs on that host run one after the other, even when the simulator slot
+is idle; send the second to the other test Mac. When unsure, leave the default: a simulator job marked build would put a second simulator on a capped
 host.
 
 The time limit a
 caller puts on a queued job counts its wait: give it at least 6 hours. Exit 142 is the caller's
-alarm, not a test result. A job stopped while it waited never ran; one that had started may still
-be running on the host (the host's queue log gets its line when it ends). How it works: `docs/development.md`, "Test
+alarm, not a test result. A job stopped while it waited never ran. A job stopped while it runs
+ends on the host too: kill its `plain-remote.zsh` client (TERM, INT, HUP or KILL, or its ssh dies)
+and the host stops the job's whole process tree (TERM, KILL 30 s later) and frees its slot, at
+once (within 5 s for KILL). A network drop does not stop it: only 10 minutes without a word from
+the client do. Clients from before 2026-12-15 lack this: their jobs keep running until killed on
+the host by pid. How it works: `docs/development.md`, "Test
 Macs".
 
 ## The plans

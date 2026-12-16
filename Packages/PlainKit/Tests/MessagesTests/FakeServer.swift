@@ -1712,19 +1712,28 @@ final class TestClock: @unchecked Sendable {
 /// on, as a real phone's clock would, so a stuck upload never hangs a test.
 final class ClockHold: Sendable {
     private let condition = Mutex<(@Sendable () async -> Bool)?>(nil)
+    private let held = Mutex(0)
     private let bound: Duration
 
     init(bound: Duration = .seconds(20)) { self.bound = bound }
 
     func set(_ holds: @escaping @Sendable () async -> Bool) { condition.withLock { $0 = holds } }
 
-    func wait() async {
-        guard let holds = condition.withLock({ $0 }) else { return }
+    /// Waits held right now: a test sees a wait reach the hold.
+    var holding: Int { held.withLock { $0 } }
+
+    /// Returns whether the wait was held.
+    @discardableResult
+    func wait() async -> Bool {
+        guard let holds = condition.withLock({ $0 }), await holds() else { return false }
+        held.withLock { $0 += 1 }
+        defer { held.withLock { $0 -= 1 } }
         let deadline = ContinuousClock.now + bound
         while ContinuousClock.now < deadline, !Task.isCancelled, await holds() {
             // A poll's interval, inside a bounded wait that ends as soon as the hold is over.
             try? await Task.sleep(for: .milliseconds(5))
         }
+        return true
     }
 }
 

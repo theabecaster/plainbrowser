@@ -231,8 +231,10 @@ struct TestDevice: Sendable {
     /// A card of this device waits for its picture's upload: its outbox row is held, never tried
     /// yet, until the wait `FixedChoices.messagesCardUploadWait` set ends (or the upload's end
     /// makes it due at once). A row that failed a try (`attempts` > 0) waits out a retry instead.
-    func cardWaitsForItsPicture(now: Int64) async -> Bool {
-        guard let store = await engine.store else { return false }
+    static func cardWaitsForItsPicture(_ engine: MessagesEngine, now: Int64) async -> Bool {
+        // Asked from any engine's wait: read outside that engine's session binding, or the other
+        // engine's store reads as none (`MessagesEngine.scope`).
+        guard let store = await MessagesEngine.$bound.withValue(nil, operation: { await engine.store }) else { return false }
         return ((try? await store.read { db in
             try db.int(
                 """
@@ -331,6 +333,8 @@ struct Pair {
     let sleeps: Sleeps
     let clock: TestClock
     let sleep: @Sendable (TimeInterval) async -> Void
+    /// Holds the engines' waits while a card waits for its picture's upload (`make`).
+    var pictureWait = ClockHold()
 
     static let base = URL(string: "https://fake.invalid")!
 
@@ -349,7 +353,9 @@ struct Pair {
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             if let beforeSleep { await beforeSleep(seconds) }
             sleeps.record(seconds)
-            await pictureWait.wait()
+            // A wait cancelled while held moves no time: its end would pass a card's wait still
+            // held (a replaced retry's wake, say).
+            if await pictureWait.wait(), Task.isCancelled { return }
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
@@ -362,9 +368,13 @@ struct Pair {
         // ShareSendTests, "timed out waiting for Ben's card picture", 2026-12-10 to 12-16). The
         // test clock stands still while a card waits for its picture, as a real minute would
         // while an upload takes milliseconds.
-        pictureWait.set { [ana, ben] in
+        // The engines are held weakly: the engines hold this sleep, so a strong hold would keep
+        // every pair's engines and stores alive for the whole run.
+        pictureWait.set { [weak anaEngine = ana.engine, weak benEngine = ben.engine] in
             let now = Int64(clock.now)
-            for device in [ana, ben] where await device.cardWaitsForItsPicture(now: now) { return true }
+            for engine in [anaEngine, benEngine].compactMap({ $0 }) where await TestDevice.cardWaitsForItsPicture(engine, now: now) {
+                return true
+            }
             return false
         }
         try await ana.signUp(name: "ana", handle: "ana")
@@ -379,7 +389,7 @@ struct Pair {
         }
         let friend = try await ana.engine.lookUp(handle: "ben")
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
-        return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock, sleep: sleep)
+        return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock, sleep: sleep, pictureWait: pictureWait)
     }
 
     /// What a stalled test needs to see.

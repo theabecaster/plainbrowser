@@ -180,10 +180,21 @@ import Testing
         let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
         let ana = pair.ana.engine, conversation = pair.conversation
         let send = Task { await ana.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation) }
-        try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
-        // The outbox looks now, with the card's row waiting for its picture.
-        await ana.wakeOutbox()
-        try await eventually("the outbox asked to wait for the card") { pair.sleeps.all.contains { $0 > 30 } }
+        do {
+            try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
+            // The outbox looks now, with the card's row waiting for its picture: its wait for the
+            // card reaches the hold, or (with no hold) ends and sends the card bare.
+            await ana.wakeOutbox()
+            try await eventually("the outbox waits for the card, or sent it") {
+                pair.pictureWait.holding > 0 || (await shown(id, on: pair.ben, pair)) != nil
+            }
+            // Ben's own waits (his session's tasks) see Ana's card wait too: the clock is shared.
+            let benKey = await pair.ben.engine.currentSessionKey, now = Int64(pair.clock.now)
+            #expect(await MessagesEngine.$bound.withValue(benKey) { await TestDevice.cardWaitsForItsPicture(pair.ana.engine, now: now) })
+        } catch {
+            await pair.server.release("PUT /bucket/")
+            throw error
+        }
         await pair.server.release("PUT /bucket/")
         #expect(await send.value)
         try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }

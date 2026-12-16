@@ -5,7 +5,8 @@
 #   compare.py MAC.json RUN1 [RUN2 ...]
 #
 # MAC.json: `xcrun xcresulttool get test-results tests --path <bundle>` of the Mac's run.
-# RUNn: x86sim results.json files of one run, joined by commas when a run was split over phones.
+# RUNn: x86sim results.json files of one run (joined by commas when split over phones), or the
+# RESULT lines scripts/linux-sim/remote-run.sh printed (any other file name).
 # Prints one row per target: tests, same, fail only on the box, pass only on the box (worst:
 # it would hide a bug), flaky on the box. Details of every row that is not "same" go to
 # compare-detail.tsv in the current folder.
@@ -38,6 +39,14 @@ def mac(path):
 def x86(paths):
     m, fails = {}, {}
     for p in paths.split(','):
+        if not p.endswith('.json'):
+            # remote-run.sh's stream: RESULT pass|fail|skip|notrun <id> <seconds>
+            for l in open(p):
+                w = l.split()
+                if len(w) >= 3 and w[0] == 'RESULT':
+                    m[norm(w[2])] = (w[1], float(w[3]) if len(w) > 3 else 0)
+                    if w[1] == 'fail': fails[norm(w[2])] = ''
+            continue
         d = json.load(open(p))
         for t in d['targets']:
             for x in t.get('tests', []):

@@ -242,8 +242,10 @@ t0=$(date +%s)
 for k in $(seq 0 $((n - 1))); do
   pxr=$(dirname "$xr")/.linux-p$k-$(basename "$xr")
   [ -f "$out/p$k.share" ] || continue
+  # The hang guard per test: 240 s, not test.sh's 120 s, as a test here takes about 1.6 times a
+  # Mac's time and up to 4 times with 6 phones busy (2026-12-16); never over the 300 s cap.
   ( $X test "${booted[$k]}" --xctestrun "$pxr" \
-      --test-timeouts-enabled YES --default-test-execution-time-allowance 120 \
+      --test-timeouts-enabled YES --default-test-execution-time-allowance 240 \
       --maximum-test-execution-time-allowance 300 --out "$out/p$k" >"$out/p$k.log" 2>&1
     echo "$?" >"$out/p$k.rc" ) 8>&- &
 done

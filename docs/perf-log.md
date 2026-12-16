@@ -307,9 +307,10 @@ measured on a settled app (`-PlainPassportOpenAfter 4`), from the present. Motio
 | Lying still: body evaluations / frames drawn in 3 s | 86 / (live, 30 Hz) | 0 / 0 | 0 / 0 |
 | Opening: longest main-thread frame, ms (no card in its place), same host | 448-1012 (446-483) | 451-1130 (418-1042) | not worse than today |
 | Tap turn: longest main-thread frame, ms | 8-19 | 3-12 | under 16 |
-| First turn of a launch (Duo inner, real fold), ms | (one 1 s stall before the warm-up) | 11.1, no hold | under 16 |
+| First turn of a launch (Duo inner, real fold), ms | (one 1 s stall before the warm-up) | 5.9, 7.1, 11.0 (load 59-113), no hold | under 16 |
+| First turn of a launch (iPhone 17, test Mac 1 at load 58-125), main-thread frame | | 12-48 ms wall, 38-76 M instructions | at most ~75 M instructions |
 | Drag turn: longest main-thread frame, ms | 8-82 | 5-10 | under 16 |
-| Touch to the first moved frame, ms | 32 | 32 (Duo inner first turn 23) | today's |
+| Touch to the first moved frame, ms | 32 | 45-48 (the display link draws it: the main thread no longer waits for a drawable) | today's |
 | Body evaluations while a turn moves | 0-6 | 0 | 0 |
 | A drag's change on the main thread, instructions | (a body evaluation) | 2,400 | |
 | Memory (footprint), MB | 53-66 | 60-62 (pictures 9.4 MB at 3x) | bounded |
@@ -329,6 +330,11 @@ Passport's whole list evaluated again for every new code (one 100 ms frame at th
 back and at each renewal: the card now reads the code itself); and Metal finishing a pipeline's
 compile on its first use, which landed in the first turn's main-thread frame (a second on the Duo's
 inner screen): the kit now draws one off-screen frame with every pipeline as it is built.
+The main thread never waits for the renderer in a turn (2026-12-16). Timed on iPhone 17, the old
+first frame drawn on the main thread waited 0 ms for the display link to go, 0 ms for the drawing
+lock and 1.2 ms for the GPU's schedule, but 32.9 ms for `nextDrawable` and the encode. A turn's
+first frame is now the display link's, and `setCode` re-encodes a frame instead of waiting for it.
+The cost: touch to first frame 45-48 ms instead of 32.
 ||||||| c17c83de3
 
 ## Shared file lock cost, 2026-12-15 (lane `fix-suspend-lock`)

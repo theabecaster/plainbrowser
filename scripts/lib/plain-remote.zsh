@@ -82,6 +82,16 @@
 #                          take a host's build-only slot (PLAIN_SIM_SLOTS, below), and on a host
 #                          that has one it takes only that slot. Default sim: a job that does not
 #                          say so may run a simulator and takes a simulator slot.
+# A job ends with its client (2026-12-15): while it runs, the client sends a heartbeat on the job's
+# stdin (the ssh connection), and a watchdog beside the job on the host stops the job's whole
+# process tree (its own process group, and every process started under it, by pid) when that
+# stdin closes (the client or its ssh ended: TERM, INT, HUP, KILL, the connection closed) or stays
+# silent for 10 minutes (PLAIN_REMOTE_GRACE). It sends TERM, then KILL 30 s later; the slot, lease,
+# build note and log line go as for any job that ends. A short network loss does not stop a job:
+# TCP holds the connection through it, and only 10 minutes of silence count, longer than any drop
+# seen on the test Macs' network (seconds to a minute) and as long as the ssh client's own keepalive
+# limit, so a client and its job give up on a dead connection at about the same time. The job's
+# command reads no stdin (/dev/null). This Mac's slots work the same way.
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_SIM_SLOTS="mac2=1"  how many of a host's slots run simulator jobs (alias=1 or 2; local is
 #                          this Mac). A host it does not name: all of them. With 1, the second slot
@@ -224,6 +234,13 @@ sshk=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6
 # test Macs always use /tmp), the polling interval, and the age at which a ticket is dead.
 qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOTE_STALE:-90}
 [[ $poll == <1-> && $stale == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_POLL and PLAIN_REMOTE_STALE are whole seconds" >&2; exit 2; }
+# The heartbeat while a job runs, every $beat seconds, and the silence after which its watchdog
+# stops it (see the top; the tests shorten both).
+beat=${PLAIN_REMOTE_BEAT:-5} grace=${PLAIN_REMOTE_GRACE:-600}
+[[ $beat == <1-> && $grace == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_BEAT and PLAIN_REMOTE_GRACE are whole seconds" >&2; exit 2; }
+# The heartbeat: a byte every $beat seconds while this client lives. When the client ends (even by
+# KILL) it stops within $beat seconds and the pipe closes; a write after its reader went ends it.
+beats() { local me=$$; while kill -0 $me 2>/dev/null; do print -n .; sleep $beat; done; }
 # This job's place in line: a ticket (an empty file) in <tmp>/plain-queue (this Mac's own slots:
 # <tmp>/plain-queue/local, a line of their own) on every host it may run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
 # the first three fields, compared as numbers, order every waiter the same way on every host.
@@ -391,6 +408,30 @@ rm -f "$n"; exit $r'
 # ssh was slow) never brings back the ticket of a job that is running or done.
 put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && { [ -e "$q/.used.$1" ] || touch "$q/$1"; }'
 
+# The watchdog (perl, beside a running job; inner starts it): $1 the job's pid, also its process
+# group, $2 the grace. It reads the heartbeat on stdin and ends when the job's group is gone. When
+# stdin closes or is silent for the grace, it stops the job: TERM to the group and to every process
+# under the job (by pid, taken from ps before the TERM: some leave the group), then KILL to those
+# left after 30 s. It never stops anything else.
+dog='use strict; my ($job, $grace) = @ARGV; my $last = time; my $why = "";
+while (kill 0, -$job) {
+  my $rin = ""; vec($rin, 0, 1) = 1;
+  if (select(my $r = $rin, undef, undef, 1) > 0) {
+    my $k = sysread(STDIN, my $b, 4096);
+    if (!$k) { $why = "its client is gone"; last }
+    $last = time; next;
+  }
+  if (time - $last >= $grace) { $why = "no word from its client for ${grace}s"; last }
+}
+exit 0 unless $why;
+my %kids; for (`ps -A -o pid=,ppid=`) { my ($p, $pp) = split; push @{$kids{$pp}}, $p if defined $pp }
+my @t = ($job); for (my $i = 0; $i < @t; $i++) { push @t, @{$kids{$t[$i]} || []} }
+print STDERR "plain-remote: $why; stopping its job\n";
+kill "TERM", -$job; kill "TERM", @t;
+for (1 .. 30) { last unless kill(0, -$job) || grep { kill 0, $_ } @t; sleep 1 }
+kill "KILL", -$job; kill "KILL", grep { kill 0, $_ } @t;
+exit 1'
+
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
 # It never exits 75 itself, so a 75 from lockf around it always means "slot taken, nothing ran":
@@ -420,7 +461,10 @@ if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
   echo $$ $(ps -o lstart= -p $$) >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
   rm -f "$own.build.$$"
 fi
-unset plain_gate plain_pool plain_cap plain_kind plain_colock
+# With a watchdog (plain_watch, the grace, and plain_dog, its code; a queue copy from before
+# 2026-12-15 sends neither): the command runs in a process group of its own, the watchdog beside it.
+watch=${plain_watch:-} dog=${plain_dog:-}
+unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -445,16 +489,27 @@ done_job() {
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
   echo "plain-remote: $h slot $slot: waited $((start - queued))s, ran $((end - start))s, exit $1" >&2
 }
-trap "done_job 129; exit 129" HUP
-trap "done_job 130; exit 130" INT
-trap "done_job 143; exit 143" TERM
+jp="" dp=""
+stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; jp="" dp=""; }
+trap "stop_job; done_job 129; exit 129" HUP
+trap "stop_job; done_job 130; exit 130" INT
+trap "stop_job; done_job 143; exit 143" TERM
 if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ]; then
   mkdir -p "$HOME/plain-lanes/.leases"
   lease=$HOME/plain-lanes/.leases/$lane.$$
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
-zsh -lc "$cmd"; r=$?
+if [ -n "$watch" ] && [ -n "$dog" ]; then
+  exec 3<&0
+  perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$cmd" </dev/null 3<&- & jp=$!
+  perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
+  exec 3<&-
+  wait "$jp"; r=$?
+  kill "$dp" 2>/dev/null; jp="" dp=""
+else
+  zsh -lc "$cmd"; r=$?
+fi
 [ $r -eq 75 ] && touch "$ran.rc" 2>/dev/null
 trap - HUP INT TERM
 done_job $r
@@ -642,7 +697,7 @@ run_local() {
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ) < <(beats); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
@@ -780,7 +835,9 @@ while true; do
     running_traps
     # A record name of its own for every try: an answer is only ever read for the try it is about.
     ran=plain-queue-rec.$lane.$queued.$$.$(( ++tries ))
-    ssh -o ConnectTimeout=30 "$h" "stale=$stale plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    # The heartbeat goes on its stdin (see the top). ssh gives up on a dead connection after about
+    # the same grace as the watchdog.
+    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then

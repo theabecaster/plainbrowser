@@ -46,6 +46,8 @@ stop_all() {
   wait_for '! alive_any' 15
   for f in $T/pid.*(N) ; do kill $(<$f) 2>/dev/null; done
   for p in $pids; do kill $p 2>/dev/null; done
+  # Children the BG=1 jobs started, by their recorded pid, if a test left one running.
+  for f in $T/child.*(N) $T/cmdpid.*(N); do kill $(<$f) 2>/dev/null; done
   wait 2>/dev/null
   pids=()
 }
@@ -117,9 +119,25 @@ if [[ -e $T/drop-ack && "\$*" == *"echo ran"* ]]; then
   env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" >/dev/null 2>&1
   exit 255
 fi
+# A job's run (it carries plain_watch=) gets its stdin through relay, the connection: while
+# mute.<host> exists nothing passes (a network loss), and cut.<host> closes it (a dead connection).
+if [[ "\$*" == *plain_watch=* ]]; then
+  exec env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*" < <(perl $T/bin/relay $T/mute.\$h $T/cut.\$h)
+fi
 exec env HOME=\$root/home PLAIN_REMOTE_TMP=\$root/tmp /bin/zsh -fc "\$*"
 EOF
 chmod +x $T/bin/ssh
+cat >$T/bin/relay <<'EOF'
+use strict; my ($mute, $cut) = @ARGV;
+while (1) {
+  exit 0 if -e $cut;
+  my $rin = ""; vec($rin, 0, 1) = 1;
+  next unless select(my $r = $rin, undef, undef, 0.2) > 0;
+  my $k = sysread(STDIN, my $b, 4096); exit 0 unless $k;
+  next if -e $mute;
+  syswrite(STDOUT, $b) or exit 0;
+}
+EOF
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
 unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK
@@ -152,13 +170,15 @@ dead_soon() { export PLAIN_REMOTE_STALE=6; }
 # job <name> <host> [VAR=value ...]: queues a job in lane <name> (the lane is the part before a
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
 # exits with $T/exit.<name> (default 0). Leading QUEUE=<file> runs that copy of the queue, DIR=<dir>
-# runs it from that checkout (default $T/repo), PRE=<shell> runs that just before the exit. Its exit status lands in rc.<name>, its pid in pid.<name>.
+# runs it from that checkout (default $T/repo), PRE=<shell> runs that just before the exit, BG=1
+# starts a child first (its pid in child.<name>, the command's in cmdpid.<name>). Its exit status
+# lands in rc.<name>, its pid in pid.<name>.
 job() {
-  local name=$1 h=$2 q=$queue d=$T/repo pre=true; shift 2
-  while [[ ${1:-} == (QUEUE|DIR|PRE)=* ]]; do
-    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; esac; shift
+  local name=$1 h=$2 q=$queue d=$T/repo pre=true bg=""; shift 2
+  while [[ ${1:-} == (QUEUE|DIR|PRE|BG)=* ]]; do
+    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; BG=*) bg="sleep 300 & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; " ;; esac; shift
   done
-  local cmd="echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
+  local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
   # wait also returns (145, SIGSTOP) when the job is stopped (stopped_waiter): then its status at its end.
   ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & local p=$! r; print $p >$T/pid.$name
     wait $p; r=$?; while kill -0 $p 2>/dev/null; do sleep 0.1; done; (( r == 145 )) && { wait $p; r=$?; }; print $r >$T/rc.$name ) &
@@ -176,9 +196,9 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS
+  unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE
   export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
+  [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/mute.* $T/cut.* $T/child.* $T/cmdpid.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
 }
 
@@ -500,6 +520,56 @@ test_build_local() {
   check "logged as slot local-2" eval "[[ \$(cut -f3 $T/hosts/local/home/Library/Logs/plain-queue.log 2>/dev/null) == local-2 ]]"
 }
 
+# A client that ends while its job runs ends that job on the host, its whole process tree, and
+# frees its slot, lease and build note; the job is logged. A short silence on the connection does
+# not (the grace, here 6 s, the heartbeat every second).
+job_gone() { [[ -s $T/cmdpid.$1 && -s $T/child.$1 ]] && ! kill -0 $(<$T/cmdpid.$1) 2>/dev/null && ! kill -0 $(<$T/child.$1) 2>/dev/null; }
+leases() { find $T/hosts/$1/home/plain-lanes/.leases -type f 2>/dev/null | wc -l | tr -d ' '; }
+logged() { cut -f1 $2 2>/dev/null | grep -qx $1; }
+test_client_gone() {
+  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_GRACE=6 PLAIN_SIM_SLOTS="mac2=1"
+  local log1=$T/hosts/fake1/home/plain-lanes/.queue.log log2=$T/hosts/fake2/home/plain-lanes/.queue.log
+  # TERM to the client of a build job (it has a build note).
+  job ct mac2 BG=1 PLAIN_REMOTE_KIND=build
+  check "TERM: the job runs" wait_for "started ct && [[ -s $T/child.ct && -e $T/hosts/fake2/tmp/plain-sim-2.lock.build ]]" 30
+  kill -TERM $(<$T/pid.ct)
+  check "TERM: the command and its child end" wait_for "job_gone ct" 30
+  check "TERM: its slot is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/fake2/tmp/plain-sim-2.lock true" 30
+  check "TERM: no lease, build note or ticket left; the job is logged" wait_for "[[ \$(leases fake2)\$(tickets fake2) == 00 && ! -e $T/hosts/fake2/tmp/plain-sim-2.lock.build ]] && logged ct $log2" 30
+  # KILL: no trap runs in the client.
+  job ck mac1 BG=1
+  check "KILL: the job runs" wait_for "started ck && [[ -s $T/child.ck ]]" 30
+  kill -KILL $(<$T/pid.ck)
+  check "KILL: the command and its child end" wait_for "job_gone ck" 30
+  check "KILL: its slot is free, no lease" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/fake1/tmp/plain-sim-1.lock true && [[ \$(leases fake1) == 0 ]] && logged ck $log1" 30
+  # The connection dies (the client lives).
+  job cc mac1 BG=1
+  check "cut: the job runs" wait_for "started cc && [[ -s $T/child.cc ]]" 30
+  : >$T/cut.fake1
+  check "cut: the command and its child end" wait_for "job_gone cc" 30
+  check "cut: the client ends, not with 0" wait_for "finished cc && [[ \$(rc_of cc) != 0 ]]" 30
+  rm -f $T/cut.fake1
+  # A silence shorter than the grace: the job lives and ends normally.
+  job cs mac1 BG=1
+  check "short loss: the job runs" wait_for "started cs && [[ -s $T/child.cs ]]" 30
+  : >$T/mute.fake1; sleep 3; rm -f $T/mute.fake1; sleep 2
+  check "short loss: the job is still running" eval "kill -0 \$(<$T/cmdpid.cs) 2>/dev/null && ! finished cs"
+  go cs
+  check "short loss: it ends with 0" wait_for "finished cs && [[ \$(rc_of cs) == 0 ]]" 30
+  # A silence longer than the grace: the job ends.
+  job cl mac1 BG=1
+  check "long loss: the job runs" wait_for "started cl && [[ -s $T/child.cl ]]" 30
+  : >$T/mute.fake1
+  check "long loss: the command and its child end" wait_for "job_gone cl" 40
+  rm -f $T/mute.fake1
+  # This Mac's slots: the same.
+  job cx local BG=1
+  check "local: the job runs" wait_for "started cx && [[ -s $T/child.cx ]]" 30
+  kill -TERM $(<$T/pid.cx)
+  check "local: the command and its child end" wait_for "job_gone cx" 30
+  check "local: its slot is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/local/tmp/plain-local.lock true" 30
+}
+
 # PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
 # The sync is held until the limit has passed for sure: the job was queued before its sync began.
 # A job that reaches its limit before it syncs (a very loaded Mac) ends the same way with its sync
@@ -818,7 +888,7 @@ test_killed_run() {
   [[ -d $nest ]] && { chmod -R u+w $nest; rm -rf $nest; } 2>/dev/null
 }
 
-all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
+all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

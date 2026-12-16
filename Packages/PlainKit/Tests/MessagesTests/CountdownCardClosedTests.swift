@@ -312,6 +312,196 @@ import Testing
         #expect(wrote == true)
     }
 
+    // MARK: Deleted after it ends, the next time Plain or the extension runs
+
+    /// The moment the card's own end passes (zero, then 15 minutes of "Now", on the server's
+    /// clock through the record's offset), relative to `nowMs`.
+    static let overAtMs = nowMs - 1_000 + 600_000 + UInt64(CountdownChoices.settleSeconds) * 1_000
+
+    static func chatPush(_ countdown: CountdownPush? = nil, sender id: ID16 = sender) -> NotificationPlan {
+        var p = NotificationPlan(title: "Ana", body: "hi", subtitle: nil, sound: true, passive: true)
+        p.conversation = conversation
+        p.messageID = message
+        p.sender = .init(accountID: id, handle: "ana", name: "Ana", avatar: nil)
+        p.countdown = countdown
+        return p
+    }
+
+    static func push(
+        _ plan: NotificationPlan?, store: any CountdownRecordStoreLike, atMs: UInt64,
+        previews: CountdownNSERecord.Previews = whenUnlocked, marked: Set<String> = [], tag: String = tag
+    ) async -> CountdownNSERecord.Outcome {
+        await CountdownNSERecord.apply(
+            plan: plan, accountTag: tag, store: store, gate: CountdownWriteGate(), previews: { previews },
+            sameSession: { true }, stillShows: { true }, markedKeys: { marked }, avatars: nil,
+            wallNowMs: atMs, lockWait: .seconds(1)
+        )
+    }
+
+    /// The extension's record carries its card's own end and its sender.
+    @Test func theRecordKeepsItsEndAndSender() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        #expect(store.record(for: "k1")?.overServerMs == Self.overAtMs)
+        #expect(store.record(for: "k1")?.senderID == Self.sender.uuidString.lowercased())
+    }
+
+    /// Any push of the account after the end deletes the record; one before it does not, and
+    /// takes no lock when there is nothing to do.
+    @Test func anyPushAfterTheEndDeletesIt() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        store.clearWriteAttempts()
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.overAtMs - 1) == .nothing)
+        #expect(store.record(for: "k1") != nil)
+        #expect(store.writeAttempts == 0)
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.overAtMs) == .cleaned)
+        #expect(store.record(for: "k1") == nil)
+    }
+
+    /// Plain never opened: two countdowns in a row. The second push deletes the first one's
+    /// record (over by then) and writes its own.
+    @Test func plainNeverOpenedTheSecondCountdownDeletesTheFirst() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        let later = Self.overAtMs + 60_000
+        var second = Self.plan()
+        second.countdown = .countdown(key: "k2", durationS: 600, senderTs: later, sender: Self.sender, seq: 9)
+        #expect(await Self.push(second, store: store, atMs: later) == .wrote)
+        #expect(store.record(for: "k1") == nil)
+        #expect(store.record(for: "k2")?.label == "Game at 9")
+    }
+
+    /// A newer countdown of the same sender in the chat replaces theirs at once (before its end);
+    /// another sender's stays.
+    @Test func aReplaceDeletesTheReplacedRecord() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        let other = ID16(uuidString: "7f1c2a90-1d2e-4c3b-8a9f-0123456789ab")!
+        var theirs = Self.plan()
+        theirs.sender = .init(accountID: other, handle: "bo", name: "Bo", avatar: nil)
+        theirs.countdown = .countdown(key: "k2", durationS: 600, senderTs: Self.nowMs, sender: other, seq: 4)
+        #expect(await Self.push(theirs, store: store, atMs: Self.nowMs) == .wrote)
+        #expect(store.record(for: "k1") != nil)
+        var replacing = Self.plan()
+        replacing.countdown = .countdown(key: "k3", durationS: 600, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
+        #expect(await Self.push(replacing, store: store, atMs: Self.nowMs + 5_000) == .wrote)
+        #expect(store.record(for: "k1") == nil)
+        #expect(store.record(for: "k2") != nil && store.record(for: "k3") != nil)
+    }
+
+    /// A cancel deletes its countdown's record; so does the extension's cancel or replace mark.
+    @Test func aCancelOrAMarkDeletesTheRecord() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        let cancel = Self.chatPush(.change(targetKey: "k1", sender: Self.sender, seq: 4, isCancel: true))
+        #expect(await Self.push(cancel, store: store, atMs: Self.nowMs) == .cleaned)
+        #expect(store.record(for: "k1") == nil)
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.nowMs, marked: ["k1"]) == .cleaned)
+        #expect(store.record(for: "k1") == nil)
+    }
+
+    /// A +5 moves the end by five minutes, once for a push delivered twice: never early.
+    @Test func aPlusFiveMovesTheEndOnce() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        let plus = Self.chatPush(.change(targetKey: "k1", sender: Self.sender, seq: 6, isCancel: false))
+        #expect(await Self.push(plus, store: store, atMs: Self.nowMs) == .cleaned)
+        #expect(await Self.push(plus, store: store, atMs: Self.nowMs) == .nothing)
+        #expect(store.record(for: "k1")?.overServerMs == Self.overAtMs + 300_000)
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.overAtMs) == .nothing)
+        #expect(store.record(for: "k1") != nil)
+    }
+
+    /// Only this account's records: another account's over record waits for its own account.
+    @Test func anotherAccountsRecordsAreLeft() async throws {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store, tag: "acctB") == .wrote)
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.overAtMs + 1) == .nothing)
+        #expect(store.record(for: "k1")?.accountTag == "acctB")
+    }
+
+    /// Under Never the push also deletes what is over.
+    @Test func neverAlsoDeletesWhatIsOver() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: Self.overAtMs, previews: .never) == .redacted)
+        #expect(store.record(for: "k1") == nil)
+    }
+
+    /// The record's offset places the end: a phone clock 2 minutes behind the server's deletes
+    /// 2 minutes earlier on its own clock.
+    @Test func overUsesTheRecordsOffset() {
+        var r = CountdownRecordContent(
+            rev: 1, accountTag: "a", key: "k", conversationID: "c", messageID: "m", words: .full, label: "L",
+            senderName: "S", startServerMs: 0, selection: nil, buttons: true, serverMinusWallMs: 120_000,
+            goingNames: [], isMine: false
+        )
+        r.overServerMs = 1_000_000
+        #expect(!r.isOver(wallNowMs: 1_000_000 - 120_001))
+        #expect(r.isOver(wallNowMs: 1_000_000 - 120_000))
+        // No end of its own (an older record): its card's longest life.
+        r.overServerMs = nil
+        #expect(!r.isOver(wallNowMs: 8 * 3_600_000 - 120_001))
+        #expect(r.isOver(wallNowMs: 8 * 3_600_000))
+    }
+
+    /// Plain's own records carry their end (the fold's, +5s counted) and sender.
+    @Test func plainsRecordsKeepTheirEnd() {
+        let fold = CountdownFoldSnapshot(
+            key: "k", conversationID: "c", messageID: "m", thread: nil, title: "T", senderName: "Ana",
+            senderAccountID: "6F1C2A90-1D2E-4C3B-8A9F-0123456789AB", isGroup: false, label: "L", seq: 1,
+            startServerMs: 0, endServerMs: 900_000, state: .running, held: true, void: false, member: true,
+            deleted: false, isMine: false, provisional: false, senderLeft: false, goingNames: [], isHidden: false,
+            isMuted: false, senderBlocked: false, historyIncomplete: false
+        )
+        let r = CountdownEffects.withEnd(
+            CountdownRecordContent(
+                rev: 1, accountTag: "a", key: "k", conversationID: "c", messageID: "m", words: .full, label: "L",
+                senderName: "Ana", startServerMs: 0, selection: nil, buttons: true, serverMinusWallMs: 0,
+                goingNames: [], isMine: false
+            ), fold
+        )
+        #expect(r.overServerMs == 900_000 + UInt64(CountdownChoices.settleSeconds) * 1_000)
+        #expect(r.senderID == "6f1c2a90-1d2e-4c3b-8a9f-0123456789ab")
+    }
+
+    /// The real store: a deleted record's thumbnail goes, one another live record still names
+    /// stays.
+    @Test func aPictureStillNamedByALiveRecordStays() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-pic-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
+        let photos = try #require(store.photosURL)
+        let id = String(repeating: "a", count: 64)
+        let file = try #require(CountdownCardPhotos.url(in: photos, accountTag: Self.tag, photo: id))
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: file)
+        func record(_ key: String, over: UInt64) -> CountdownRecordContent {
+            var r = CountdownRecordContent(
+                rev: 1, accountTag: Self.tag, key: key, conversationID: "c", messageID: "m", words: .full, label: "L",
+                senderName: "Ana", startServerMs: 0, selection: nil, buttons: true, serverMinusWallMs: 0,
+                goingNames: [], isMine: false
+            )
+            r.overServerMs = over
+            r.face = CountdownRecordFace(photo: CountdownPhotoRef(id: id), initial: "A", wash: 0, group: nil, sensitive: true)
+            return r
+        }
+        _ = store.updateCheckedNow(wait: .seconds(1), gate: CountdownWriteGate(), precheck: { true }) { rev, records in
+            rev += 2
+            records["k1"] = record("k1", over: 1_000)
+            records["k2"] = record("k2", over: 5_000)
+        }
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: 1_000) == .cleaned)
+        #expect(store.peekRecords()?.keys.sorted() == ["k2"])
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(await Self.push(Self.chatPush(), store: store, atMs: 5_000) == .cleaned)
+        #expect(store.peekRecords()?.isEmpty ?? true)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func anAccountSwitchBeforeTheWriteLandsNothing() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store, signedIn: false) == .nothing)

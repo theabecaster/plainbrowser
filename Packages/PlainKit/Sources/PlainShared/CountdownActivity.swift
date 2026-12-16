@@ -175,6 +175,14 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     /// `key` (owner, 2026-12-15): `key`'s end, Unix seconds on the server's clock. The card draws
     /// it instead of its own content's `e`, which is still the replaced countdown's.
     public var end: Double?
+    /// When the countdown is over, Unix seconds on the server's clock (its card's own end: zero,
+    /// then the 15 minutes of "Now"); past it the record is deleted at the next run of Plain or
+    /// the notification extension. Nil on records written before ends were kept.
+    public var over: Double?
+    /// The sender's account ID: a newer countdown of theirs in the chat replaces this one.
+    public var senderID: String?
+    /// The +5 pushes counted into `over` (row seqs), so one delivered twice counts once.
+    public var extendSeqs: [UInt64]?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
@@ -202,6 +210,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face, end
+        case over, senderID, extendSeqs
     }
 
     public init(from decoder: any Decoder) throws {
@@ -224,6 +233,19 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         // ring alone.
         face = (try? c.decodeIfPresent(CountdownCardFace.self, forKey: .face)) ?? nil
         end = try? c.decodeIfPresent(Double.self, forKey: .end)
+        over = try? c.decodeIfPresent(Double.self, forKey: .over)
+        senderID = try? c.decodeIfPresent(String.self, forKey: .senderID)
+        extendSeqs = try? c.decodeIfPresent([UInt64].self, forKey: .extendSeqs)
+    }
+
+    /// Past its card's own end (the end it draws, then the 15 minutes of "Now"), on the server's
+    /// clock through this record's offset: the card draws no words, name or picture from it any
+    /// more, and the record waits only for its deletion.
+    public func isOver(
+        _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes, now: Date = Date()
+    ) -> Bool {
+        let end = drawnState(state, attributes: attributes).e + Double(FixedChoices.messagesCountdownSettle)
+        return now.timeIntervalSince1970 + offset >= end
     }
 
     /// The content state a card draws with this record: its own, except on a card that still
@@ -408,6 +430,26 @@ public enum CountdownActivityRecords {
     public static func record(_ key: String, accountTag cardAccountTag: String?) -> CountdownActivityRecord? {
         guard let record = read()[key], record.matches(cardAccountTag: cardAccountTag) else { return nil }
         return record
+    }
+
+    /// The record a card draws: `record(_:accountTag:)`, and none once it is over (`isOver`).
+    public static func drawn(
+        for state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes, now: Date = Date()
+    ) -> CountdownActivityRecord? {
+        guard let record = record(state.key(for: attributes), accountTag: attributes.a),
+              !record.isOver(state, attributes: attributes, now: now)
+        else { return nil }
+        return record
+    }
+
+    /// The soonest moment, on this phone's clock, when one of `records` that is not over yet will
+    /// be: Plain asks iOS to wake it then (a help, never a promise), to delete it.
+    public static func nextOver(in records: [String: CountdownActivityRecord], now: Date = Date()) -> Date? {
+        records.values.compactMap { r -> Date? in
+            guard let over = r.over else { return nil }
+            let wall = Date(timeIntervalSince1970: over - r.offset)
+            return wall > now ? wall : nil
+        }.min()
     }
 
     /// Replaces the whole set: the app writes exactly the countdowns it shows, so a record goes

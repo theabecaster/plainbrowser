@@ -337,6 +337,7 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     func clearWrittenRecords() { state.withLock { $0.writtenRecords.removeAll() } }
 
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
+    func peekRecords() -> [String: CountdownRecordContent]? { snapshot().records }
     func updateCheckedNow<T>(
         wait: Duration,
         gate: CountdownWriteGate,

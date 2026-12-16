@@ -107,6 +107,8 @@ enum CountdownActivities {
                 await runner.schedulePass()
             }
             _ = await runner.waitUntilSettled(within: CountdownChoices.backgroundPassSeconds)
+            // iOS is asked to wake Plain when a record left is over (deleted at that pass).
+            MessagesBackgroundRefresh.schedule(forCards: true)
             await MainActor.run { bg.end() }
         }
     }

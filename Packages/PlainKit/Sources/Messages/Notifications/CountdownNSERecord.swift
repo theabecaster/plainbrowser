@@ -33,6 +33,8 @@ public enum CountdownNSERecord {
         case nothing
         case wrote
         case redacted
+        /// Records that were over, cancelled or replaced went (or a +5 moved an end).
+        case cleaned
     }
 
     /// The record for a countdown this push carries, or nil when nothing may be written: no
@@ -58,6 +60,8 @@ public enum CountdownNSERecord {
             serverMinusWallMs: 0, goingNames: [], isMine: false,
             shortLabel: CountdownCardLabel.needsShortening(words) ? CountdownCardLabel.truncate(words) : nil
         )
+        record.overServerMs = CountdownRecordContent.overServerMs(endServerMs: endMs)
+        record.senderID = senderID.uuidString.lowercased()
         // Only a picture already in the App Group (the trust snapshot's copy, named by its
         // SHA-256): never fetched here; without one, the initial.
         var photo: CountdownPhotoRef?
@@ -94,68 +98,94 @@ public enum CountdownNSERecord {
         guard let tag = accountTag, !tag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(tag), sameSession() else {
             return .nothing
         }
-        let isCountdown: Bool = if case .countdown? = plan?.countdown { true } else { false }
+        let push = cleaningPush(plan)
         let now = await previews()
-        // Never: every record of this account loses its words, at every push (account-wide).
-        if !now.showsWords {
-            return redactAll(tag: tag, store: store, gate: gate, sameSession: sameSession, lockWait: lockWait) ? .redacted : .nothing
+        let record = plan.flatMap { content(plan: $0, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars) }
+        // Nothing to add, change or delete (a lock-free look): no hold at all.
+        if record == nil, now.showsWords, push.extend == nil,
+           let peek = store.peekRecords(),
+           !peek.values.contains(where: {
+               $0.accountTag == tag && CountdownRecordCleaning.removes($0, push: push, marked: [], wallNowMs: wallNowMs)
+           }),
+           markedKeys().isDisjoint(with: peek.values.filter { $0.accountTag == tag }.map(\.key)) {
+            return .nothing
         }
-        guard isCountdown, let plan,
-              let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars)
-        else { return .nothing }
-        let key = record.key
-        // What can change between the decision and the write, read again with the lock held
-        // (synchronous reads only, SharedFileLock): the session, the plan (hidden, Hide Media,
-        // blocked, the chat) and the extension's own cancel and replace marks. Show Previews,
-        // an async read, is read just before (`now`) and just after.
-        let written: CountdownRecordContent?? = store.updateCheckedNow(
-            wait: lockWait, gate: gate,
-            precheck: { sameSession() && stillShows() && !markedKeys().contains(key) }
+        // One hold: the new countdown's record first (only adds: a record Plain wrote always
+        // wins), then the account's records that are over, cancelled or replaced go (privacy
+        // policy: deleted after the countdown ends, the next time Plain or the extension runs),
+        // and under Never every record of the account loses its words. What can change between
+        // the decision and the write is read again inside (synchronous reads only,
+        // SharedFileLock): the session, the plan (hidden, Hide Media, blocked, the chat) and the
+        // extension's cancel and replace marks. Show Previews, an async read, is read just before
+        // (`now`) and just after.
+        let done: (added: CountdownRecordContent?, changed: Bool)? = store.updateCheckedNow(
+            wait: lockWait, gate: gate, precheck: { sameSession() }
         ) { rev, records in
-            guard records[key] == nil else { return nil }
-            rev += 1
-            var stamped = record
-            stamped.rev = rev
-            records[key] = stamped
-            return stamped
+            let marked = markedKeys()
+            var added: CountdownRecordContent?
+            if let record, records[record.key] == nil, !marked.contains(record.key), stillShows() {
+                rev += 1
+                var stamped = record
+                stamped.rev = rev
+                records[record.key] = stamped
+                added = stamped
+            }
+            var changed = CountdownRecordCleaning.apply(
+                to: &records, rev: &rev, accountTag: tag, push: push,
+                marked: marked.subtracting(added.map { [$0.key] } ?? []), wallNowMs: wallNowMs
+            )
+            if !now.showsWords { changed = redact(&records, rev: &rev, tag: tag) || changed }
+            return (added, changed || added != nil)
         }
-        guard case let stamped?? = written else { return .nothing }
+        guard let done, done.changed else { return .nothing }
+        guard let stamped = done.added else { return now.showsWords ? .cleaned : .redacted }
         // Switched while it wrote. Never: every record of the account loses its words. Otherwise
         // the mark follows the setting, on the record written here only while it is unchanged
         // (Plain may have written its own since). Past the deadline the gate is closed and this
         // writes nothing: Plain's next pass, or the next push, reads the setting again.
         let after = await previews()
         guard after != now else { return .wrote }
-        if !after.showsWords {
-            _ = redactAll(tag: tag, store: store, gate: gate, sameSession: sameSession, lockWait: lockWait)
-            return .wrote
-        }
         _ = store.updateCheckedNow(wait: lockWait, gate: gate, precheck: { sameSession() }) { rev, records in
-            guard var r = records[key], r == stamped else { return }
+            if !after.showsWords {
+                _ = redact(&records, rev: &rev, tag: tag)
+                return
+            }
+            guard var r = records[stamped.key], r == stamped else { return }
             rev += 1
             r.face?.sensitive = !after.always
             r.rev = rev
-            records[key] = r
+            records[stamped.key] = r
         }
         return .wrote
     }
 
+    /// What `plan` says for the account's other countdowns: a new one (it replaces its sender's
+    /// own in the chat), a cancel, or a +5.
+    static func cleaningPush(_ plan: NotificationPlan?) -> CountdownRecordCleaning.Push {
+        guard let plan, let conversation = plan.conversation?.uuidString else { return .init() }
+        switch plan.countdown {
+        case .countdown(let key, _, let senderTs, let sender, _)?:
+            return .init(newCountdown: (key, sender.uuidString.lowercased(), senderTs, conversation))
+        case .change(let target, _, _, true)?:
+            return .init(cancel: (target, conversation))
+        case .change(let target, _, let seq, false)?:
+            return .init(extend: (target, seq))
+        case nil:
+            return .init()
+        }
+    }
+
     /// Takes the words, name and photo off every record of `tag` (Show Previews is Never).
-    private static func redactAll(
-        tag: String, store: any CountdownRecordStoreLike, gate: CountdownWriteGate,
-        sameSession: @escaping @Sendable () -> Bool, lockWait: Duration
-    ) -> Bool {
-        store.updateCheckedNow(wait: lockWait, gate: gate, precheck: { sameSession() }) { rev, records in
-            var any = false
-            for (key, r) in records where r.accountTag == tag && r.words == .full {
-                any = true
-                var redacted = CountdownEffects.redacted(r)
-                rev += 1
-                redacted.rev = rev
-                records[key] = redacted
-            }
-            return any
-        } == true
+    private static func redact(_ records: inout [String: CountdownRecordContent], rev: inout Int, tag: String) -> Bool {
+        var any = false
+        for (key, r) in records where r.accountTag == tag && r.words == .full {
+            any = true
+            var redacted = CountdownEffects.redacted(r)
+            rev += 1
+            redacted.rev = rev
+            records[key] = redacted
+        }
+        return any
     }
 }
 

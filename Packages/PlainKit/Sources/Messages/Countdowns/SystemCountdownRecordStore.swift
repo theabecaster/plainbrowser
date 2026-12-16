@@ -534,6 +534,13 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return outcome.value
     }
 
+    /// The records file read without the lock (a look only: never written from); nil when it
+    /// cannot be read.
+    public nonisolated func peekRecords() -> [String: CountdownRecordContent]? {
+        guard url != nil else { return nil }
+        return readAllLockedStrict(baseRev: 0)?.records
+    }
+
     /// One read-check-write in a single synchronous hold on the calling thread: no suspension
     /// point inside it (SharedFileLock), for the notification extension, which must never hand
     /// its notification back while it holds the lock. The lock is waited for at most `wait`, and
@@ -732,6 +739,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if let end = rec.end, end.isFinite, end >= 0 {
                 records[key]?.shownEndServerMs = UInt64((end * 1_000).rounded())
             }
+            if let over = rec.over, over.isFinite, over >= 0 {
+                records[key]?.overServerMs = UInt64((over * 1_000).rounded())
+            }
+            records[key]?.senderID = rec.senderID
+            records[key]?.extendSeqs = rec.extendSeqs ?? []
             if showWords, let face = rec.face {
                 records[key]?.face = CountdownRecordFace(
                     photo: face.photo.map { CountdownPhotoRef(id: $0) },
@@ -810,6 +822,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 } : nil,
                 end: content.shownEndServerMs.map { Double($0) / 1_000 }
             )
+            encoded[key]?.over = content.overServerMs.map { Double($0) / 1_000 }
+            encoded[key]?.senderID = content.senderID
+            encoded[key]?.extendSeqs = content.extendSeqs.isEmpty ? nil : content.extendSeqs
         }
         let data: Data
         do {

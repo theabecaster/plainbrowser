@@ -24,14 +24,14 @@ import WidgetKit
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
-            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let record = CountdownActivityRecords.drawn(for: context.state, attributes: context.attributes)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
             let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             CountdownLockView(record: record, accountTag: context.attributes.a, state: state)
                 .environment(\.countdownLook, look)
                 .widgetURL(Self.tapURL(for: record))
         } dynamicIsland: { context in
-            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let record = CountdownActivityRecords.drawn(for: context.state, attributes: context.attributes)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
             let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             return DynamicIsland {

@@ -116,6 +116,17 @@ public struct CountdownRecordContent: Hashable, Sendable {
     /// Who the card is from (photo or initial, group, and whether it shows only unlocked); nil
     /// exactly when the words are not shown.
     public var face: CountdownRecordFace? = nil
+    /// When the countdown is over, server ms: its card's own end (zero, then the 15 minutes of
+    /// "Now"). Past it, Plain and the notification extension delete the record at their next run
+    /// (privacy policy; countdown-card-closed). Nil on records written before ends were kept.
+    /// Not compared by `matchesIgnoringRev`: it never changes what a card draws.
+    public var overServerMs: UInt64? = nil
+    /// The sender's account ID (lower-case UUID): the extension removes a countdown its sender
+    /// replaced (a newer one from them in the chat). Not compared by `matchesIgnoringRev`.
+    public var senderID: String? = nil
+    /// The +5 pushes already counted into `overServerMs` (their row seq), so a push delivered
+    /// twice moves the end once. Not compared by `matchesIgnoringRev`.
+    public var extendSeqs: [UInt64] = []
 
     public init(
         rev: Int,

@@ -156,7 +156,8 @@ public enum NotificationPresenter {
             }
         }
         // Last, so it can never hold the notification up: the countdown card's record for a
-        // closed Plain, or under Show Previews Never the words off every record (bounded).
+        // closed Plain, the account's records that are over, cancelled or replaced deleted, and
+        // under Show Previews Never the words off every record (bounded).
         if decision != .untouched {
             let plan: NotificationPlan? = if case .show(let p) = decision { p } else { nil }
             await writeCountdownCard(

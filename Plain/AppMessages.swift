@@ -636,6 +636,9 @@ enum MessagesBackgroundRefresh {
             MainActor.assumeIsolated {
                 schedule()
                 let service = AppServices.shared.startMessages()
+                // A countdown pass at every wake: what is over goes (a fresh start runs its
+                // launch pass already; this one is for a Plain that was running).
+                CountdownActivities.boundedPass(launch: false)
                 let work = Task { await service.backgroundRefresh() }
                 task.expirationHandler = { work.cancel() }
                 Task {
@@ -646,10 +649,21 @@ enum MessagesBackgroundRefresh {
         }
     }
 
-    static func schedule() {
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
-        try? BGTaskScheduler.shared.submit(request)
+    /// The next wake: a day from now, or sooner when a countdown card's record is over before
+    /// that (it is deleted at the wake's pass; privacy policy). iOS decides when it really runs:
+    /// a help, never a promise. One request for the identifier: each call replaces the last, so
+    /// every call reads the records (off the main thread: a file).
+    /// `forCards`: only when a record is over before the daily wake (a pass's call; signed out,
+    /// there are no records and nothing is asked).
+    static func schedule(forCards: Bool = false) {
+        Task.detached(priority: .utility) {
+            let day = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
+            let over = CountdownActivityRecords.nextOver(in: CountdownActivityRecords.read())
+            if forCards, (over ?? day) >= day { return }
+            let request = BGAppRefreshTaskRequest(identifier: identifier)
+            request.earliestBeginDate = min(day, over ?? day)
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 }
 

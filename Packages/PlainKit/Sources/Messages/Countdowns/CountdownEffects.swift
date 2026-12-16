@@ -219,11 +219,21 @@ public enum CountdownEffects {
     /// its server to move it to the replacing countdown, that countdown's (with its end).
     static func recordContent(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent? {
         if let shown = input.recordFold {
-            var r = computeRecord(shown, ctx, rev: rev)
+            var r = withEnd(computeRecord(shown, ctx, rev: rev), shown)
             r.shownEndServerMs = shown.endServerMs
             return r
         }
-        return input.fold.map { computeRecord($0, ctx, rev: rev) }
+        return input.fold.map { withEnd(computeRecord($0, ctx, rev: rev), $0) }
+    }
+
+    /// The record with its end and sender (for the deletion at the next run once it is over, and
+    /// the extension's replace), from the fold it shows; written with every record Plain writes.
+    static func withEnd(_ record: CountdownRecordContent, _ fold: CountdownFoldSnapshot) -> CountdownRecordContent {
+        var r = record
+        r.overServerMs = CountdownRecordContent.overServerMs(endServerMs: fold.endServerMs)
+        r.senderID = fold.senderAccountID.lowercased()
+        r.extendSeqs = []
+        return r
     }
 
     /// True when the stored App Group record matches the newly computed record ignoring `rev`

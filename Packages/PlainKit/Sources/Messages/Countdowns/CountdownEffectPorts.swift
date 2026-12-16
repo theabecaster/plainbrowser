@@ -236,6 +236,9 @@ public protocol CountdownRecordStoreLike: Sendable {
         precheck: () -> Bool,
         _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) -> T?
+    /// The records as they are now, read without the lock (a look before deciding whether a hold
+    /// is needed at all); nil when unknown, so the caller takes the hold.
+    func peekRecords() -> [String: CountdownRecordContent]?
 }
 
 /// The door a deadline closes on a record write (the notification extension's hand-back): the
@@ -284,6 +287,8 @@ public extension CountdownRecordStoreLike {
         precheck: () -> Bool,
         _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) -> T? { nil }
+
+    func peekRecords() -> [String: CountdownRecordContent]? { nil }
 
     /// Atomically removes every record belonging to `accountTag` (and legacy untagged records)
     /// and advances `revCounter` so any concurrent write that read prior state fails its revision

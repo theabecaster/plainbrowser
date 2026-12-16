@@ -426,7 +426,14 @@ import Testing
                         await Task.detached {
                             for _ in 0..<200 {
                                 let hold = SharedFileLock.begin(fd: fd, reason: "test")
-                                #expect(hold.tryLock() == .locked)
+                                // Another thread's start may be in flight: busy until it answers.
+                                var result = hold.tryLock()
+                                let deadline = ContinuousClock.now + .seconds(5)
+                                while result == .busy, ContinuousClock.now < deadline {
+                                    usleep(1_000)
+                                    result = hold.tryLock()
+                                }
+                                #expect(result == .locked)
                                 hold.release()
                             }
                         }.value

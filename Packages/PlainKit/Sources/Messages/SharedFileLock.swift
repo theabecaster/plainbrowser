@@ -54,6 +54,9 @@ public enum SharedFileLock {
         private var expired = false
         private var forced = false
         private var joined = false
+        /// The last `tryLock()` answered `.busy` because the assertion was still starting.
+        private var lastBusyWasStart = false
+        fileprivate var wasStarting: Bool { mutex.withLock { lastBusyWasStart } }
         private let letGo = DispatchSemaphore(value: 0)
         /// Where the hold stands in the hub; read and written only under the hub's lock.
         fileprivate var hubState: AssertionHub.HoldState = .none
@@ -82,7 +85,9 @@ public enum SharedFileLock {
             }
             if needsJoin == .busy {
                 switch hub.standing(of: self) {
-                case .pending: return .busy
+                case .pending:
+                    mutex.withLock { lastBusyWasStart = true }
+                    return .busy
                 case .refused: return .expired
                 case .joined: mutex.withLock { joined = true }
                 }
@@ -90,6 +95,7 @@ public enum SharedFileLock {
                 return needsJoin
             }
             return mutex.withLock { () -> Try in
+                lastBusyWasStart = false
                 if locked { return .locked }
                 if expired || ended { return .expired }
                 while true {
@@ -159,7 +165,8 @@ public enum SharedFileLock {
             switch hold.tryLock() {
             case .locked:
                 return .locked(hold)
-            case .busy where hold.hub.standing(of: hold) == .pending && ContinuousClock.now < deadline:
+            case .busy where hold.wasStarting && ContinuousClock.now < deadline:
+                // Still starting (a start is never a refusal): poll, not parked on the start.
                 usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
             case .busy:
                 hold.release()

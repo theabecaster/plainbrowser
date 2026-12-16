@@ -75,6 +75,23 @@ final class PassportFlipTests: XCTestCase {
         printProbe(app)
     }
 
+    /// The opening's cost with the card and with its place empty (`-PlainProbeNoCard`), on a
+    /// settled app: the difference is the card's.
+    func testTheOpeningWithAndWithoutTheCard() {
+        for empty in [false, true, false, true] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", "home", "-PlainFlipProbe", "-PlainPassportOpenAfter", "4"]
+                + (empty ? ["-PlainProbeNoCard"] : [])
+            app.launch()
+            pause(7)
+            let probe = app.descendants(matching: .any)["flipProbe"].firstMatch
+            if probe.waitFor(timeout: 5) {
+                for line in probe.label.split(separator: "\n") { print("FLIPPROBE \(empty ? "nocard" : "card") \(line)") }
+            }
+            app.terminate()
+        }
+    }
+
     /// The print in the intro's Messages step: its stamp and lines arriving (`passport.print`).
     func testThePrint() {
         let app = XCUIApplication.isolated()

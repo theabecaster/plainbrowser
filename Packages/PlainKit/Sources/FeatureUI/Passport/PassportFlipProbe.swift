@@ -20,6 +20,14 @@ final class PassportFlipProbe {
     static let isEnabled = false
     #endif
 
+    /// `-PlainProbeNoCard` (Debug): the Passport opens with the card's place empty, so the
+    /// opening's cost with and without the card can be compared.
+    #if DEBUG
+    static let withoutCard = ProcessInfo.processInfo.arguments.contains("-PlainProbeNoCard")
+    #else
+    static let withoutCard = false
+    #endif
+
     enum Kind: String { case tap, drag, open, tilt, still, print }
 
     /// One line per turn or window, newest last.

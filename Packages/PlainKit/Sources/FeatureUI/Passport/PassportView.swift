@@ -346,7 +346,10 @@ struct PassportHomeView: View {
                     VStack(spacing: Spacing.m) {
                         // Signed out, the account goes before the screen does: the card it had stays
                         // while this screen crossfades away (`PassportView.shown`), never a gap.
-                        if let account = home.account ?? leavingAccount {
+                        if PassportFlipProbe.withoutCard {
+                            // The probe's A/B of the opening: the card's place, empty.
+                            Color.clear.frame(width: cardWidth, height: PassportCardMetrics.size(width: cardWidth).height)
+                        } else if let account = home.account ?? leavingAccount {
                             PassportCard(
                                 face: PassportCardFace(account), code: home.code, environment: coordinator.environment, width: cardWidth,
                                 showsBack: $showsBack, tilt: tilt

@@ -138,6 +138,36 @@ struct TeamChatStatesTests {
         #expect(!health.isFailing())
     }
 
+    @Test func theWaitEndsWithTheRefreshNotAtTheWaitsEnd() async {
+        let transport = Stored()
+        transport.known = false
+        transport.holds = true
+        let chat = chat(transport)
+        chat.ask("why does a site look different in reader view than on my laptop")
+        await until("the dots while it waits") { chat.isWriting }
+        let released = ContinuousClock.now
+        transport.release()
+        await until("the consent card") { chat.entries.contains { $0.consent != nil } }
+        #expect(ContinuousClock.now - released < .seconds(5), "the wait ends with the refresh, not 9 s later")
+        #expect(!chat.isWriting, "no dots after it")
+    }
+
+    @Test func aFailingCloudGetsOneQuietTryAndItsAnswerHealsIt() async {
+        let health = TeamCloudHealth()
+        health.noteFailure(at: Date().addingTimeInterval(-60))
+        health.noteFailure()
+        let transport = Stored()
+        let chat = chat(transport, consent: yes(), health: health)
+        chat.ask("can I save my card")
+        await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        await until("one quiet question goes") { transport.kinds().contains("team_q") }
+        let answers = chat.entries.filter { $0.role == .assistant }.count
+        let quiet = transport.sent.first { $0["t"] as? String == "team_q" }?["id"] as? String ?? ""
+        transport.onAnswer?(TeamAnswer(inReplyTo: quiet, kind: "answer", text: "late", place: nil, ai: true))
+        #expect(!health.isFailing(), "the cloud works again")
+        #expect(chat.entries.filter { $0.role == .assistant }.count == answers, "its answer never shows")
+    }
+
     @Test func oneFailureOrOldFailuresDoNotSkipTheCloud() {
         let health = TeamCloudHealth()
         health.noteFailure()

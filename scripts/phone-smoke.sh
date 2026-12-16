@@ -8,7 +8,7 @@
 # that Plain Dev is terminated (and launched again at the end if it was running).
 #
 # Run it through the queue's device host, never by hand:
-#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--out <dir>]'
+#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]'
 #
 # Steps (each PASS, FAIL or NOT OBSERVABLE, with evidence in <out>):
 #   A  Plain Dev terminated, a message: the extension (PlainNotifications) runs.
@@ -20,6 +20,8 @@
 #   E  No crash log of Plain Dev or its extensions since the run began.
 # A run starts two countdowns (B, then D replacing it); the server has no hourly or daily cap.
 #
+# --after-zero: D comes 76 s after B's zero instead of while B runs (TestFlight b84: the owner saw
+#   two cards); B's card then shows Now (B-now.png) and D must take it over all the same.
 # --tap-in: one tap per run. After D the script asks for "I'm In" on B's countdown (notification
 #   button or the Live Activity) and waits 90 s for it; then the reminder and its verification
 #   record are checked (R), and C checks that the cancel removed it (C2).
@@ -33,12 +35,13 @@ env_to=${PLAIN_SMOKE_TO:-} env_device=${PLAIN_DEVICE:-}
 PLAIN_SMOKE_TO=${env_to:-${PLAIN_SMOKE_TO:-}} PLAIN_DEVICE=${env_device:-${PLAIN_DEVICE:-}}
 require_device
 
-TAP_IN=0 OUT="" MIN=2  # --tap-in: 4 (room for the tap before the cancel)
+TAP_IN=0 AFTER_ZERO=0 OUT="" MIN=2  # --tap-in: 4 (room for the tap before the cancel)
 while (( $# )); do
   case $1 in
     --tap-in) TAP_IN=1 ;;
+    --after-zero) AFTER_ZERO=1 ;;
     --out) OUT=${2:?--out needs a folder}; shift ;;
-    *) print -u2 "usage: scripts/phone-smoke.sh [--tap-in] [--out <dir>]"; exit 2 ;;
+    *) print -u2 "usage: scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]"; exit 2 ;;
   esac
   shift
 done
@@ -240,6 +243,12 @@ CUR_TEXT="Phone smoke B"
 if [[ -z $KB ]]; then
   result D "NOT OBSERVABLE" "B did not start"
 else
+if (( AFTER_ZERO )); then
+  # The owner's case (TestFlight b84): D 76 s after B's zero, while B's card shows Now.
+  wait_s=$(( BAT / 1000 + MIN * 60 + 76 - $(date +%s) ))
+  (( wait_s > 0 )) && { log "D: waiting ${wait_s}s to 76 s past B's zero"; sleep $wait_s; }
+  shot B-now
+fi
 DMIN=$(( MIN + 2 ))
 d=$(send countdown -min $DMIN -text "Phone smoke D")
 KD=$(jget key "$d")

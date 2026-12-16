@@ -134,6 +134,13 @@ does not exist.
   reached all its tests is collected first, then the failed ones run once more, together. A
   `swift test` run cut short (a crash) fails without the second try. On the simulator, tests a
   crash or a stopped runner kept the first run from reaching are named and join the second try.
+  The second try asks each test by its own id (a Swift Testing function keeps its parentheses,
+  even one named `test...()`). Every test it did not pass is named, failed or not run; one it
+  did not run is never counted as passed. The retry checks test by test, so a plan has one
+  configuration: a test listed twice fails the run instead of a retry. A bundle the list names
+  whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
+  when every test of it the run reports ended without failing; otherwise the whole bundle goes to
+  the second try.
 - A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
   hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
   `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the
@@ -143,13 +150,6 @@ does not exist.
   (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`). ShellUITests' process died
   this way four times (2026-12-11 to 12-16, `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]`
   on a freed view; test only: no TestFlight or device report has it).
-  The second try asks each test by its own id (a Swift Testing function keeps its parentheses,
-  even one named `test...()`). Every test it did not pass is named, failed or not run; one it
-  did not run is never counted as passed. The retry checks test by test, so a plan has one
-  configuration: a test listed twice fails the run instead of a retry. A bundle the list names
-  whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
-  when every test of it the run reports ended without failing; otherwise the whole bundle goes to
-  the second try.
 - A run that ended cleanly but where every test asked skipped itself (a test for another kind of
   screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
   asked for tests and ran none, or fewer than its list holds, is never a pass.

@@ -14021,6 +14021,10 @@ research it and use the same method." The research, with dated sources and what 
   ("Ana Reyes: In"), never "thumbs up", while it runs. A tapped capsule travels to its chip
   (`Motion.content`). Kept from before: the seen faces' rules, the record, a countdown row measured
   again when it moved on off screen; a runner tap with nothing to send is stored as ignored.
+  Such an inferred answer is written on its event the moment its person's reaction row is
+  replaced or removed (`MessagesEngine.keepLegacyAnswer`, in the same write), so a finished
+  countdown's result never moves when someone reacts otherwise later (Codex on b87). VoiceOver's
+  answer actions toggle as the menu does: the chosen one takes the answer back.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 

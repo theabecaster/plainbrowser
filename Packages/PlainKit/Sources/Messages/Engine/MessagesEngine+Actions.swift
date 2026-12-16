@@ -1099,6 +1099,7 @@ extension MessagesEngine {
             guard current != one else { return (nil, nil) }
             // A removal names the emoji it removes (the body needs one grapheme).
             guard let wire = one ?? current else { return (nil, nil) }
+            try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: me, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, me, one, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now)]

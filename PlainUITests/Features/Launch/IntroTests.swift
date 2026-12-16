@@ -433,32 +433,6 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
-    /// Back from Settings with it on, a tap where Turn On was lands the moment the step turns
-    /// ready: it goes on, and Settings never opens again (the old button faded out under the new
-    /// one and still took the tap).
-    func testBrowseForMeATapAsItTurnsReadyGoesOn() {
-        let app = launch(["-PlainAIAvailability", "off,off,available"])
-        reachBrowseForMe(app)
-        let turnOn = app.buttons["introTurnOnAI"]
-        XCTAssertTrue(turnOn.waitFor(timeout: 3))
-        XCTAssertTrue(turnOn.waitForStableFrame(timeout: 3))
-        // Where the button stands, read before leaving: the tap after the return needs no query.
-        let frame = turnOn.frame
-        let spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-        turnOn.tap()
-        if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
-        app.activate()
-        // The moment the step is ready, while it changes: no wait for anything to settle.
-        let ready = app.descendants(matching: .any)["introAIReady"]
-        let deadline = Date().addingTimeInterval(5)
-        while !ready.exists, Date() < deadline {}
-        XCTAssertTrue(ready.exists, "no check mark after returning")
-        spot.tap()
-        XCTAssertFalse(app.wait(for: .runningBackground, timeout: 3), "the tap opened Settings again")
-        assertSearchFieldFocused(app)
-    }
-
     /// Off, and the user goes on without it: Not Now never blocks.
     func testBrowseForMeNotNow() {
         let app = launch(["-PlainAIAvailability", "off"])

@@ -183,6 +183,15 @@ final class IntroModel {
     var onwardTitle: String { isLastStep ? (isUpdate ? "Done" : "Let’s Go") : "Next" }
     var onwardIdentifier: String { isLastStep ? (isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext" }
 
+    /// Opens Settings at Apple Intelligence (a test counts the calls instead).
+    @ObservationIgnored var openAppleIntelligenceSettings: () -> Void = { AppleIntelligenceSettings.open() }
+
+    /// Browse for Me's main button: Settings while Apple Intelligence is off, else on. Decided
+    /// when the tap lands, so a tap as the step turns ready goes on and never opens Settings again.
+    func browseForMeMainTapped() {
+        if browseForMe == .turnOn { openAppleIntelligenceSettings() } else { next() }
+    }
+
     /// The splash ended: show the first step.
     func start() {
         guard step == nil, !didFinish else { return }

@@ -214,9 +214,7 @@ struct BrowseForMeButtons: View {
                     .accessibilityHidden(!turnOn)
                     .accessibilityIdentifier(turnOn ? "introAITurnOnLine" : "")
             }
-            Button {
-                if model.browseForMe == .turnOn { AppleIntelligenceSettings.open() } else { model.next() }
-            } label: {
+            Button { model.browseForMeMainTapped() } label: {
                 IntroButtonLabel(title: turnOn ? "Turn On Apple Intelligence" : model.onwardTitle)
                     .contentTransition(.opacity)
             }

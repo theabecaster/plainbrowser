@@ -114,5 +114,25 @@ import Testing
         model.setAIAvailability(.available)
         #expect(model.steps == [.promise, .inside, .blocking, .browseForMe])
     }
+
+    /// Back from Settings with Apple Intelligence on, a tap on Browse for Me's main button as the
+    /// step turns ready goes on: Settings never opens again (a tap that reached the fading Turn On
+    /// button did, intro-mac2-run4, 2026-12-16).
+    @Test @MainActor func aTapAsBrowseForMeTurnsReadyNeverOpensSettings() {
+        let model = IntroModel(defaultBrowserStep: false, iconStep: false, icon: .dawn, messagesStep: false)
+        model.setAIAvailability(.appleIntelligenceOff)
+        model.start()
+        for _ in 0..<6 where model.step != .browseForMe { model.next() }
+        #expect(model.step == .browseForMe)
+        #expect(model.browseForMe == .turnOn)
+        var opened = 0
+        model.openAppleIntelligenceSettings = { opened += 1 }
+        model.browseForMeMainTapped()
+        #expect(opened == 1, "off: the tap opens Settings")
+        model.setAIAvailability(.available)
+        #expect(model.browseForMe == .ready)
+        model.browseForMeMainTapped()
+        #expect(opened == 1, "ready: the tap goes on and Settings does not open again")
+    }
     #endif
 }

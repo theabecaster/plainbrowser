@@ -1085,10 +1085,14 @@ func (s *Service) applyCountdownChange(ctx context.Context, tx pgx.Tx, c *conver
 		return false, err
 	}
 	// One update on the channels, unless one is already waiting (it reads the
-	// row when it runs). Only when the countdown has targets (channels).
+	// row when it runs). Only when the countdown has targets (channels). Never
+	// folded into a moved card's first update, which does not wait for the
+	// start job: a +5 must also reach a channel that start makes.
 	tag, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at)
 		SELECT $1, 'update', $2, $3 WHERE EXISTS (SELECT 1 FROM countdown_targets WHERE key = $1)
-		  AND NOT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'update' AND done_at IS NULL AND claimed_at IS NULL)`,
+		  AND NOT EXISTS (SELECT 1 FROM countdown_jobs w WHERE w.key = $1 AND w.kind = 'update' AND w.done_at IS NULL AND w.claimed_at IS NULL
+		    AND NOT (EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND inherits IS NOT NULL)
+		      AND w.id = (SELECT min(id) FROM countdown_jobs WHERE key = $1 AND kind = 'update')))`,
 		row.Key, now, row.ExpiresAt)
 	if err != nil {
 		return false, err

@@ -179,6 +179,7 @@
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",
+        "MenuAcrossLoadEndTests",
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",

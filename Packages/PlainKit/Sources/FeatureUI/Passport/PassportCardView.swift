@@ -106,6 +106,10 @@ struct PassportCardFront: View {
     var tilt: CGSize = .zero
     var showsSheen = true
     var picture: PassportCardPicture?
+    /// The card's light (owner, 2026-12-16: never a rainbow): which of the options it wears.
+    var light: PassportCardLight.Style = .current
+    /// The app icon whose colors the card wears; nil: the one in use.
+    var icon: AppIconChoice?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -122,13 +126,15 @@ struct PassportCardFront: View {
                 // own layout.
                 .overlay {
                     if showsSheen, picture == nil {
-                        sheen(size)
+                        Group {
+                            if light == .current { sheen(size) } else { lightLayer(size, unit: unit) }
+                        }
                             .frame(width: size.width, height: size.height)
                             .clipShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
                             .allowsHitTesting(false)
                     }
                 }
-            PassportMark(icon: AppIcons.current, size: CGSize(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit))
+            PassportMark(icon: icon ?? AppIcons.current, size: CGSize(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit))
                 .padding(18 * unit)
                 .accessibilityHidden(true)
             stamp(unit)
@@ -185,12 +191,80 @@ struct PassportCardFront: View {
             }
         }
         .frame(width: side, height: side)
-        .foregroundStyle(Style.accent)
+        .foregroundStyle(stampStyle)
         .rotationEffect(.degrees(-12))
         .opacity(0.78 * face.stamp)
         // It comes down onto the card: larger and lighter, then pressed in.
         .scaleEffect(1 + 0.5 * (1 - face.stamp))
         .accessibilityHidden(true)
+    }
+
+    private var palette: PassportCardLight.Palette { PassportCardLight.palette(icon ?? AppIcons.current) }
+
+    /// The stamp's ink: Plain's accent today; the icon's own color (or, with the foil, its gradient).
+    private var stampStyle: AnyShapeStyle {
+        let p = palette, dark = colorScheme == .dark
+        switch light {
+        case .current: return AnyShapeStyle(Style.accent)
+        case .foil: return AnyShapeStyle(LinearGradient(colors: [Color(hex: p.light), Color(hex: p.deep)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        case .satin, .wash: return AnyShapeStyle(Color(hex: dark ? p.stampNight : p.stampDay))
+        }
+    }
+
+    /// Where the band and the glint lie for the tilt, as the sheen always has.
+    private func moving<V: View>(_ view: V, _ size: CGSize, width share: CGFloat) -> some View {
+        view
+            .frame(width: size.width * share, height: size.height * 4)
+            .fixedSize()
+            .rotationEffect(.degrees(24))
+            .offset(x: size.width * (0.05 + 0.55 * tilt.width), y: size.height * 0.25 * tilt.height)
+    }
+
+    /// The narrow soft white glint that moves with the phone: what moves is mostly light.
+    private func glint(_ size: CGSize, strength: Double) -> some View {
+        moving(LinearGradient(colors: [.white.opacity(0), .white.opacity(strength), .white.opacity(0)], startPoint: .leading, endPoint: .trailing),
+               size, width: 0.16)
+    }
+
+    /// The options for the card's light (`PassportCardLight.Style`).
+    @ViewBuilder
+    private func lightLayer(_ size: CGSize, unit: CGFloat) -> some View {
+        let p = palette, dark = colorScheme == .dark
+        let light = Color(hex: p.light), deep = Color(hex: p.deep)
+        switch self.light {
+        case .current:
+            EmptyView()
+        case .satin:
+            // One hue, light to deep, wide and soft, the glint in front.
+            ZStack {
+                moving(LinearGradient(colors: [light.opacity(0), light.opacity(0.32 * p.strength), deep.opacity(0.22 * p.strength), deep.opacity(0)],
+                                      startPoint: .leading, endPoint: .trailing), size, width: 1.1)
+                    .blendMode(dark ? .plusLighter : .multiply)
+                glint(size, strength: dark ? 0.16 : 0.75)
+                    .blendMode(dark ? .plusLighter : .normal)
+            }
+        case .wash:
+            // The icon's two colors as a wash that stays put; only the glint moves.
+            ZStack {
+                LinearGradient(colors: [light.opacity(0.20 * p.strength), deep.opacity(0.14 * p.strength)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .blendMode(dark ? .plusLighter : .multiply)
+                if let hint = p.hint {
+                    // Dawn's mint, a hint at the very edge only.
+                    RadialGradient(colors: [Color(hex: hint).opacity(0.10), .clear], center: .topLeading, startRadius: 0, endRadius: size.width * 0.35)
+                        .blendMode(dark ? .plusLighter : .multiply)
+                }
+                glint(size, strength: dark ? 0.16 : 0.7)
+                    .blendMode(dark ? .plusLighter : .normal)
+            }
+        case .foil:
+            // Clean paper: the icon's gradient in the outline and the stamp, the glint over both.
+            let shape = RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
+            ZStack {
+                shape.strokeBorder(LinearGradient(colors: [light, deep], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5 * unit)
+                glint(size, strength: 0.9)
+                    .mask { shape.strokeBorder(lineWidth: 1.5 * unit) }
+            }
+        }
     }
 
     /// The sheen's colors across its band, left to right: its picture is one row of this.
@@ -214,6 +288,50 @@ struct PassportCardFront: View {
         .rotationEffect(.degrees(24))
         .offset(x: size.width * (0.05 + 0.55 * tilt.width), y: size.height * 0.25 * tilt.height)
         .blendMode(colorScheme == .dark ? .plusLighter : .multiply)
+    }
+}
+
+/// The card's light, by app icon (owner, 2026-12-16: "the shine looks like a rainbow"): only the
+/// chosen icon's own colors, at most two neighbouring hues, never warm beside green; what moves is
+/// mostly light, a narrow soft white glint, and color only tints it. Colors from the countdown
+/// card's icons (`CountdownCardTheme`), so the card and the countdown match.
+enum PassportCardLight {
+    enum Style: String, CaseIterable, Sendable {
+        /// Today's band of peach, mint and lagoon (kept until an option is chosen).
+        case current
+        /// A: one hue per icon, light to deep, wide and soft, the white glint in front.
+        case satin
+        /// B: the icon's two neighbouring colors as a wash that stays put; only the glint moves.
+        case wash
+        /// C: clean paper; the icon's gradient in the outline and the stamp, the glint over them.
+        case foil
+    }
+
+    struct Palette: Sendable {
+        var light: UInt32
+        var deep: UInt32
+        /// A hint at the very edge (Dawn's mint), the wash only.
+        var hint: UInt32?
+        /// The stamp's ink on the light card and on the dark one (AA on each).
+        var stampDay: UInt32
+        var stampNight: UInt32
+        /// How strong the tint is (Paper's is very low).
+        var strength: Double
+    }
+
+    static func palette(_ icon: AppIconChoice) -> Palette {
+        switch icon {
+        case .dawn: Palette(light: 0x8DB6FF, deep: 0x2973FF, hint: 0x33DBC7, stampDay: 0x2366F0, stampNight: 0x8DB6FF, strength: 1)
+        case .night: Palette(light: 0x7A6BE8, deep: 0x3A3FB8, hint: nil, stampDay: 0x5B3BFF, stampNight: 0x9F93FF, strength: 1)
+        case .coral: Palette(light: 0xFF9E80, deep: 0xFF6E5E, hint: nil, stampDay: 0xC2413F, stampNight: 0xFF9E80, strength: 1)
+        case .paper: Palette(light: 0xF7EAD8, deep: 0x1E3050, hint: nil, stampDay: 0x1E3050, stampNight: 0xF7EAD8, strength: 0.4)
+        }
+    }
+}
+
+private extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }
 

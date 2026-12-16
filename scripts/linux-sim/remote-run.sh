@@ -122,17 +122,24 @@ boot_pool
 # The expected tests, one by one: every test of each target a unit names, listed by x86sim on the
 # first phone. Results are checked against this list, so a class whose phone stopped after one
 # test never counts as run.
-python3 - "$xr" "$out" "$X" "${booted[0]}" <<'PY' || fail "could not list the tests"
+python3 - "$xr" "$out" "$X" "${booted[@]}" <<'PY' || fail "could not list the tests"
 import json, os, subprocess, sys
-xr, out, X, phone = sys.argv[1:5]
+xr, out, X, phones = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 units = [l.strip() for l in open(os.path.join(out, 'units.txt')) if l.strip()]
-ids = set()
-for target in sorted({u.split('/')[0] for u in units}):
+# A unit that names one test (Target/Class/test) needs no listing: it is its own expected test.
+# Targets and classes are listed by x86sim, each target on its own phone at the same time.
+ids = {u for u in units if u.count('/') >= 2}
+targets = sorted({u.split('/')[0] for u in units if u.count('/') < 2})
+procs = []
+for k, target in enumerate(targets):
     lst = os.path.join(out, 'list-' + target + '.json')
-    subprocess.run([X, 'test', phone, '--xctestrun', xr, '--only-testing', target, '--enumerate-tests',
-                    '--enumeration-format', 'json', '--enumeration-style', 'flat', '--enumeration-output', lst,
-                    '--out', os.path.join(out, 'list-' + target)],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900, check=True)
+    procs.append((target, lst, subprocess.Popen(
+        [X, 'test', phones[k % len(phones)], '--xctestrun', xr, '--only-testing', target, '--enumerate-tests',
+         '--enumeration-format', 'json', '--enumeration-style', 'flat', '--enumeration-output', lst,
+         '--out', os.path.join(out, 'list-' + target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+for target, lst, p in procs:
+    if p.wait(timeout=900) != 0:
+        raise SystemExit('listing failed for ' + target)
     found = set()
     def walk(o):
         if isinstance(o, dict):

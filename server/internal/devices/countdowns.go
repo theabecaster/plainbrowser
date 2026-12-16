@@ -2218,7 +2218,24 @@ type channelCallStep struct {
 func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, kind string, now time.Time) (payload []byte, stop string, movedTo time.Time, err error) {
 	zeroReached := row.State == "ended" || (row.State == "running" && !now.Before(row.EndsAt))
 	switch kind {
-	case "update", "redraw":
+	case "redraw":
+		// The same content with a new stamp (a card draws an update only when its stamp is
+		// newer): w = max(now, published_w + 1), stored so every later publish stays above it.
+		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
+			return nil, "superseded", time.Time{}, nil
+		}
+		w := now.Unix()
+		if row.PublishedW != nil && *row.PublishedW >= w {
+			w = *row.PublishedW + 1
+		}
+		e, z := row.EndsAt.Unix(), int16(0)
+		if _, err := tx.Exec(ctx, `UPDATE countdowns SET published_e = $2, published_z = $3, published_w = $4 WHERE key = $1`,
+			row.Key, e, z, w); err != nil {
+			return nil, "", time.Time{}, err
+		}
+		row.PublishedE, row.PublishedZ, row.PublishedW = &e, &z, &w
+		return countdowns.UpdatePayload(row.EndsAt, false, w, row.shownKey()), "", time.Time{}, nil
+	case "update":
 		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
 		}

@@ -272,9 +272,8 @@ import Testing
         await pair.stop()
     }
 
-    /// The record stored here becomes newer while a sync builds on the older one it read (as a
-    /// cache read that raced a newer store would leave it): the sync's written record is older than
-    /// the stored one. Nothing written leaves the pending list, nothing is adopted, the newer
+    /// The record stored here becomes newer while a sync builds on the older one it read: the
+    /// sync's written record is older than the stored one. Nothing written leaves the pending list, nothing is adopted, the newer
     /// record and its mark stay, and the next sync builds on it (Codex rounds 2-3 on slice B2).
     @Test func anOlderWrittenRecordNeverReplacesANewerStoredOne() async throws {
         let pair = try await Pair.make()
@@ -283,22 +282,19 @@ import Testing
         let store = try #require(await pair.ben.engine.store)
         let marked = ID16.random().uuidString
         let newer = MessagesEngine.settingsData(["gen": NSNumber(value: 1_000_000), "hidden": [c: [marked]]])
-        let once = Captured()
-        await pair.ben.engine.setLastSettingsForTests(nil)
-        // The sync's read of the record returns the older one; the newer lands right after it.
-        await pair.ben.engine.setKnownSettingsReadForTests {
-            guard await once.values.isEmpty else { return }
-            await once.add(true)
-            try? await store.write { db in
-                try db.setEngineValue("settings.record", newer)
-                try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, marked])
-            }
-        }
         // A pending pin to write, noted without the sync a change starts by itself.
         try await store.write { db in try MessagesEngine.keepSettings([.pin(c, true)], in: db) }
-        #expect(await pair.ben.engine.syncSettings() == false, "the older write is refused")
-        await pair.ben.engine.setKnownSettingsReadForTests(nil)
-        #expect(await once.values == [true], "the sync read the older record")
+        // The sync has read what it builds on and waits for the account's record; the newer record
+        // lands here meanwhile.
+        await pair.server.holdAnswers("/account/settings")
+        let sync = Task { await pair.ben.engine.syncSettings() }
+        try await eventually("the sync's read is held") { await pair.server.answersWaiting("/account/settings") >= 1 }
+        try await store.write { db in
+            try db.setEngineValue("settings.record", newer)
+            try db.execute(sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 0)", arguments: [c, marked])
+        }
+        await pair.server.releaseAnswers("/account/settings")
+        #expect(await sync.value == false, "the older write is refused")
         let after = try #require(try await store.read { db in try db.engineValue("settings.record") })
         #expect(MessagesEngine.generation(MessagesEngine.settingsJSON(after)) >= 1_000_000, "the newer stored record stays")
         #expect(try await store.read { db in try db.int("SELECT count(*) FROM hidden_mark WHERE message = ?", [marked]) } == 1)

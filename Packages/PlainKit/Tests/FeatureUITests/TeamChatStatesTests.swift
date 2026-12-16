@@ -133,7 +133,8 @@ struct TeamChatStatesTests {
         let chat = chat(transport, consent: yes(), health: health)
         chat.ask("can I save my card")
         await until("the phone's answer") { chat.entries.last?.role == .assistant }
-        #expect(!transport.kinds().contains("team_q"))
+        #expect(chat.entries.filter { $0.role == .assistant }.count == 1, "the phone's answer, at once, alone")
+        #expect(!chat.isWriting, "no dots")
         health.noteSuccess()
         #expect(!health.isFailing())
     }

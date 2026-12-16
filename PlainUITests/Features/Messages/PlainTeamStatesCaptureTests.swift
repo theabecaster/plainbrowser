@@ -30,7 +30,7 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'"))
             .firstMatch.exists, "an automatic line keeps its label")
         XCTAssertFalse(app.buttons["chat.keyChange.quietCheck"].exists, "no Check Code")
-        shot("team-untrusted")
+        shot("team-untrusted-open")
     }
 
     func testCaptureOffline() throws {

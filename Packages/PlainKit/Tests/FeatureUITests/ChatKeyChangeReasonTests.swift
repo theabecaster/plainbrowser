@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import BrowserCore
 import Foundation
 import Testing
@@ -21,3 +22,4 @@ struct ChatKeyChangeReasonTests {
         #expect(ChatKeyChangeLayout(message: friend, width: 390, isFirst: true, fonts: ChatFonts(category: .large)).quietCheck != nil, "a friend's keeps Check Code")
     }
 }
+#endif

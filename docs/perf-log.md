@@ -378,9 +378,18 @@ struct, nil everywhere outside the help chat, copied and compared with every mes
 one reference (`ChatTeamMarkBox`), the send is back where it was before the merge.
 
 Open, for the end-of-work perf pass: the send's extra at 3,000 is still about 5.3 times the cost of
-building the history's rows once (`walk` in the test, about 114 million instructions): its work
-follows the length of the chat. Known parts (docs/feedback.md, 2026-12-13 and 2026-12-15): the
-hidden index compares every loaded row on what hiding reads for each model change the send makes
-(the optimistic row, sent, delivered), as the model does not say which rows changed. The rest is
-not named yet: profile the send at 3,000 (`printSendDiagnostics`) before cutting it. Any field
-added to `ChatMessage` is paid on every one of those passes.
+building the history's rows once (`walk` in the test, about 114-116 million instructions): its work
+follows the length of the chat. Named by a profile (2026-12-16, lane `send-walks`: Time Profiler on
+the iPhone 17 simulator's test process, `aSendShowsUnderHideMedia`, extra 621 million in that run;
+59 main-thread samples on the send's path, teardown left out):
+
+| Where | Share of the send's main-thread samples | Why it walks the history |
+|---|---|---|
+| `HiddenIndex.changedRows` (from `HiddenIndex.update`, `hiddenModelChanged`, `modelChanged`) | 61% | On every model change the send makes, it compares every loaded row on what hiding reads (mark, kind, media, quote), because the model does not say which rows changed. A send makes several: the optimistic row, sent, delivered (docs/feedback.md, 2026-12-15). Each comparison copies the `ChatMessage` (outlined copies alone are about 15% of the samples): a field added to `ChatMessage` is paid here once per row per change. |
+| The rest of `HiddenIndex.update` (`judgeAll`, `judgeHiding`, `step`) | about 24% | Judging what the changed rows now hide; `judgeAll` passes over the rows again. |
+| The rest of `modelChanged` (the title, `summary`) | about 12% | Per change, not per row. |
+
+The cut, in order: (1) the model hands the rows its conversion did not reuse, with a revision
+(`MessagesServiceModel.convert(_:reusing:)` knows them), so `changedRows` reads only those; (2)
+until then, `changedRows` compares rows in place, without copying each `ChatMessage`; (3) `judgeAll`
+only when the marks or Hide Media changed. Goal: the send's extra flat, within 2x of 60.

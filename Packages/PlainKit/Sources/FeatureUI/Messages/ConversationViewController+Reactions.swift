@@ -8,8 +8,9 @@ import UIKit
 /// message's reactions change while it shows; never for the rows, so scrolling costs nothing more.
 /// It closes when its message goes, is unsent, hidden or covered, or has no reaction left.
 extension ConversationViewController {
-    /// `pill`: the reactions' pill, in `view`'s coordinates.
-    func showReactions(for message: ChatMessage, pill: CGRect) {
+    /// `pill`: the reactions' pill; `focus`: the message's bubble or photo; both in `view`'s
+    /// coordinates.
+    func showReactions(for message: ChatMessage, pill: CGRect, focus: CGRect) {
         reactionsCard?.dismiss(animated: false)
         let me = model.me
         let countdown = message.countdown != nil
@@ -23,7 +24,7 @@ extension ConversationViewController {
             self.reactionsCard = nil
         }
         reactionsCard = card
-        card.show(from: pill, in: view, own: message.isOwn)
+        card.show(from: pill, message: focus, in: view, own: message.isOwn)
         let id = message.id
         let conversation = conversationID
         MessagesObservation.track(card) { [weak self, weak card] in

@@ -45,7 +45,7 @@ import DesignSystem
     /// A conversation's stand-in: the paper, one bubble and its reactions' pill near the bottom.
     static func stage(
         width: CGFloat, height: CGFloat, own: Bool, reactions: [ChatReaction], style: UIUserInterfaceStyle = .light
-    ) -> (UIView, CGRect) {
+    ) -> (UIView, CGRect, CGRect) {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: width, height: height))
         view.overrideUserInterfaceStyle = style
         view.backgroundColor = Palette.background
@@ -76,7 +76,7 @@ import DesignSystem
         pill.layer.cornerRadius = pillFrame.height / 2
         pill.clipsToBounds = true
         view.addSubview(pill)
-        return (view, pillFrame)
+        return (view, pillFrame, bubbleFrame)
     }
 
     static var shotsFolder: URL? {
@@ -92,14 +92,18 @@ import DesignSystem
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(true) }
         for c in Self.cases {
-            let (stage, pill) = Self.stage(width: size.0, height: size.1, own: false, reactions: c.reactions)
+            let (stage, pill, bubble) = Self.stage(width: size.0, height: size.1, own: false, reactions: c.reactions)
             let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: c.countdown))
-            card.show(from: pill, in: stage, own: false)
+            card.show(from: pill, message: bubble, in: stage, own: false)
             stage.layoutIfNeeded()
             let frame = card.card.frame
             #expect(frame.width <= ChatReactionsCard.width)
             #expect(frame.minX >= 0 && frame.maxX <= size.0, "\(c.name) at \(size.0)")
             #expect(frame.minY >= 0 && frame.maxY <= size.1, "\(c.name) at \(size.0)")
+            if c.name == "five", size.1 > 800 {
+                // Room above: the card stands over the message, never on it.
+                #expect(frame.maxY <= bubble.minY, "\(c.name) at \(size.0)")
+            }
             if c.name == "twenty" {
                 let scroll = try #require(card.card.subviews.compactMap { $0 as? UIScrollView }.first)
                 #expect(scroll.contentSize.height > frame.height)
@@ -110,11 +114,11 @@ import DesignSystem
 
     @Test func removingOwnCallsBackAndCloses() throws {
         let c = Self.cases[1]
-        let (stage, pill) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
+        let (stage, pill, bubble) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
         let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
         var removed: [String] = []
         card.onRemove = { removed.append($0) }
-        card.show(from: pill, in: stage, own: false)
+        card.show(from: pill, message: bubble, in: stage, own: false)
         let mine = try #require(Self.find("chat.reactions.mine", in: card) as? UIControl)
         mine.sendActions(for: .primaryActionTriggered)
         #expect(removed == ["👍"])
@@ -122,11 +126,11 @@ import DesignSystem
 
     @Test func liveChangeFollowsAndEmptyCloses() {
         let c = Self.cases[1]
-        let (stage, pill) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
+        let (stage, pill, bubble) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
         let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
         var closed = false
         card.onDismiss = { closed = true }
-        card.show(from: pill, in: stage, own: false)
+        card.show(from: pill, message: bubble, in: stage, own: false)
         card.update(ChatReactors([ChatReaction(emoji: "😂", count: 1, isMine: false, people: [Self.p(3)])], me: Self.me, countdown: false))
         #expect(card.reactors.rows.count == 1 && !closed)
         card.update(ChatReactors([], me: Self.me, countdown: false))
@@ -142,9 +146,9 @@ import DesignSystem
             for style in [UIUserInterfaceStyle.light, .dark] {
                 for c in Self.cases where screen == "iphone17" || c.name == "five" || c.name == "twenty" {
                     let own = c.name == "countdown"
-                    let (stage, pill) = Self.stage(width: width, height: height, own: own, reactions: c.reactions, style: style)
+                    let (stage, pill, bubble) = Self.stage(width: width, height: height, own: own, reactions: c.reactions, style: style)
                     let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: c.countdown))
-                    card.show(from: pill, in: stage, own: own)
+                    card.show(from: pill, message: bubble, in: stage, own: own)
                     card.card.alpha = 1
                     card.card.transform = .identity
                     try Self.write(stage, style: style, to: folder.appending(path: "\(screen)-\(c.name)-\(style == .dark ? "dark" : "light").png"))
@@ -153,16 +157,22 @@ import DesignSystem
         }
         // Large text: the five on the iPhone 17.
         let c = Self.cases[1]
-        let (stage, pill) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
+        let (stage, pill, bubble) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
         let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
         card.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
-        card.show(from: pill, in: stage, own: false)
+        card.show(from: pill, message: bubble, in: stage, own: false)
         card.card.alpha = 1
         card.card.transform = .identity
         try Self.write(stage, style: .light, to: folder.appending(path: "iphone17-five-largetext-light.png"))
     }
 
     static func write(_ view: UIView, style: UIUserInterfaceStyle, to url: URL) throws {
+        // In a window, so the stage's colors resolve for its style.
+        let window = UIWindow(frame: view.bounds)
+        window.overrideUserInterfaceStyle = style
+        window.addSubview(view)
+        window.isHidden = false
+        defer { window.isHidden = true }
         view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2

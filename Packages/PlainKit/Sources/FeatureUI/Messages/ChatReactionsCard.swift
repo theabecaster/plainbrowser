@@ -21,8 +21,9 @@ final class ChatReactionsCard: UIView {
     /// the newest answer shows (`ConversationViewController.showReactions`).
     var watched: [ChatReaction]?
     var asks = 0
-    /// Where the card was placed from: the pill, in the container.
+    /// Where the card was placed from, in the container: the pill, and the message it sits on.
     private var anchor: CGRect = .zero
+    private var message: CGRect = .zero
     private var own = false
 
     static let width: CGFloat = 300
@@ -193,10 +194,12 @@ final class ChatReactionsCard: UIView {
 
     // MARK: Showing
 
-    /// Placed from `pill` (the message's reactions, in `container`'s coordinates): above the
-    /// message's lower edge where there is room, else below; toward the middle as the pill.
-    func show(from pill: CGRect, in container: UIView, own: Bool) {
+    /// Placed from `pill` (the message's reactions) and `message` (its bubble or photo), both in
+    /// `container`'s coordinates: above the message where there is room, else below the pill, on
+    /// the message's side, as the quick reactions stand.
+    func show(from pill: CGRect, message: CGRect, in container: UIView, own: Bool) {
         anchor = pill
+        self.message = message.union(pill)
         self.own = own
         frame = container.bounds
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -235,9 +238,9 @@ final class ChatReactionsCard: UIView {
         let width = min(Self.width, safe.width - 2 * margin)
         let maxHeight = max(Metrics.tapTarget * 2, min(safe.height * 0.6, 460))
         let size = fittingSize(width: width, maxHeight: maxHeight)
-        var x = own ? anchor.maxX - size.width : anchor.minX
+        var x = own ? message.maxX - size.width : message.minX
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
-        let above = anchor.minY - ChatMetrics.s - size.height
+        let above = message.minY - ChatMetrics.s - size.height
         let below = anchor.maxY + ChatMetrics.s
         let y: CGFloat
         if above >= safe.minY + margin {

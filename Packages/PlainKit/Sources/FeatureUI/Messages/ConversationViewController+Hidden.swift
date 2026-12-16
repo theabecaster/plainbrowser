@@ -254,9 +254,11 @@ extension ConversationViewController {
     /// Incremental form of `noteGalleryItems`: updates `galleryHidden` and the visit only for
     /// items added, changed or removed since the last note, so main-thread work is proportional
     /// to what changed even with Hide Media on over a large gallery.
-    func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>) {
+    /// `notedHidesMedia`: the chat's Hide Media when Info queued this note, which may be older
+    /// than the chat's own by now (a quick off and on); each note is judged by its own.
+    func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>, hidesMedia notedHidesMedia: Bool) {
         guard !changed.isEmpty || !removed.isEmpty else { return }
-        let hides = hidesMedia
+        let hides = notedHidesMedia
         for id in removed { galleryHidden.removeValue(forKey: id) }
         for item in changed {
             let byChat = hides && item.carriesMedia
@@ -296,7 +298,7 @@ extension ConversationViewController {
         }
         if couldAffectShowing {
             let raw = chatMessages()
-            if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
+            if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia) }
             updateHiddenHeader(raw)
         }
     }

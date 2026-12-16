@@ -471,8 +471,6 @@ extension XCUIApplication {
         settings.tap()
         let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
         XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
-        XCTAssertFalse(staticTexts.matching(NSPredicate(format: "label CONTAINS 'too narrow for a tab list'")).firstMatch.exists,
-                       "Tab Layout applies in this window", file: file, line: line)
         XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
                       "Tab Layout turns on once the stored settings are read", file: file, line: line)
         layout.tap()

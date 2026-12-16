@@ -197,6 +197,7 @@ extension BrowserViewController {
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
             dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
+            givePageItsRoom(for: .requestedTab, cause: .user)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()

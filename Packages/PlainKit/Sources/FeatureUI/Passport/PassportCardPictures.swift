@@ -81,16 +81,6 @@ enum PassportCardPictures {
               let sheen = render(PassportCardFront.sheenGradient(colorScheme: key.colorScheme), CGSize(width: width * 0.9, height: 1)),
               await slice()
         else { return nil }
-        let frontMarkRect = CGRect(x: 18 * unit, y: 18 * unit, width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
-        let backMarkRect = CGRect(x: Spacing.m, y: Spacing.m, width: 24 * MarkGeometry.aspect, height: 24)
-        lastFailure = "mark"
-        let icon = key.icon
-        let marks = await Task.detached(priority: .utility) { () -> (CGImage, CGImage)? in
-            guard let front = markImage(icon: icon, size: frontMarkRect.size, scale: scale),
-                  let back = markImage(icon: .dawn, size: backMarkRect.size, scale: scale) else { return nil }
-            return (front, back)
-        }.value
-        guard let (frontMark, backMark) = marks, !Task.isCancelled else { return nil }
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: key.colorScheme == .dark ? .dark : .light),
             UITraitCollection(accessibilityContrast: key.contrast == .increased ? .high : .normal),
@@ -101,7 +91,7 @@ enum PassportCardPictures {
         let inputs = Inputs(
             key: key.id, width: size.width, height: size.height, scale: scale,
             front: front, ink: ink, back: back, shadowFront: shadowFront, shadowBack: shadowBack, sheen: sheen,
-            frontMark: frontMark, frontMarkRect: frontMarkRect, backMark: backMark, backMarkRect: backMarkRect, code: nil,
+            code: nil,
             ground: rgb(ground), edge: rgb(ground) * 0.5 + rgb(paperField) * 0.5,
             shadowFrontColor: rgb(Palette.floatingShadow.resolvedColor(with: traits)),
             shadowBackColor: rgb(Palette.floatingShadow.resolvedColor(with: light)),
@@ -173,10 +163,6 @@ enum PassportCardPictures {
         var height: CGFloat
         var scale: CGFloat
         var front, ink, back, shadowFront, shadowBack, sheen: CGImage
-        var frontMark: CGImage
-        var frontMarkRect: CGRect
-        var backMark: CGImage
-        var backMarkRect: CGRect
         /// The code's picture, drawn whole pixels to a module, centred, as the live back shows it.
         var code: CGImage?
         var ground, edge, shadowFrontColor, shadowBackColor: SIMD3<Float>
@@ -186,9 +172,9 @@ enum PassportCardPictures {
         func pictures() -> PaperCardPictures? {
             let w = Int((width * scale).rounded()), h = Int((height * scale).rounded())
             let m = Int((PassportCardPictureLayout.shadowMargin * scale).rounded())
-            guard let frontBits = bgra(front, w, h, mark: (frontMark, frontMarkRect)),
-                  let inkBits = coverage(ink, w, h, mark: (frontMark, frontMarkRect)),
-                  let backBits = bgra(back, w, h, mark: (backMark, backMarkRect), code: code),
+            guard let frontBits = bgra(front, w, h, mark: nil),
+                  let inkBits = coverage(ink, w, h, mark: nil),
+                  let backBits = bgra(back, w, h, mark: nil, code: code),
                   let sheenBits = bgra(sheen, sheen.width, 1, mark: nil),
                   let cardCover = coverage(front, w, h, mark: nil),
                   let shadowF = shadow(shadowFront, cover: cardCover, w: w, h: h, margin: m),

@@ -67,9 +67,32 @@ struct PassportCardGround: View {
     }
 }
 
+/// The mark on the card: the splash's own drawing of it (`PassportCardPictures.markImage`), made
+/// once per icon, size and display scale. One source for the live card, its pictures and its turn,
+/// so the mark never changes as the card comes to rest.
+struct PassportMark: View {
+    var icon: AppIconChoice
+    var size: CGSize
+    @Environment(\.displayScale) private var scale
+
+    @MainActor private static var images: [String: CGImage] = [:]
+
+    var body: some View {
+        let key = "\(icon.rawValue) \(size.width) \(size.height) \(scale)"
+        let image = Self.images[key] ?? {
+            let made = PassportCardPictures.markImage(icon: icon, size: size, scale: scale)
+            Self.images[key] = made
+            return made
+        }()
+        Group {
+            if let image { Image(decorative: image, scale: scale).interpolation(.none) } else { Color.clear }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+}
+
 /// Which part of a face a picture holds (`PassportCardPictures`): the whole face without its
-/// shadow and sheen, or its ink alone (what lies over the sheen). Either way the mark's place is
-/// left empty: SwiftUI cannot draw a UIKit view into a picture; the mark is drawn in after.
+/// shadow and sheen, or its ink alone (what lies over the sheen).
 enum PassportCardPicture {
     case card, ink
 }
@@ -105,10 +128,7 @@ struct PassportCardFront: View {
                             .allowsHitTesting(false)
                     }
                 }
-            Group {
-                if picture == nil { StemMark(shadowed: false, icon: AppIcons.current) } else { Color.clear }
-            }
-                .frame(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
+            PassportMark(icon: AppIcons.current, size: CGSize(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit))
                 .padding(18 * unit)
                 .accessibilityHidden(true)
             stamp(unit)
@@ -242,10 +262,7 @@ struct PassportCardBack: View {
         let side = size.height - 2 * Spacing.l
         ZStack(alignment: .topLeading) {
             PassportCardGround(color: Color(uiColor: BrandArt.paperField), shadowed: picture == nil)
-            Group {
-                if picture == nil { StemMark(shadowed: false, icon: .dawn) } else { Color.clear }
-            }
-                .frame(width: 24 * MarkGeometry.aspect, height: 24)
+            PassportMark(icon: .dawn, size: CGSize(width: 24 * MarkGeometry.aspect, height: 24))
                 .padding(Spacing.m)
                 .accessibilityHidden(true)
             Group {

@@ -281,6 +281,9 @@ final class ChatMessageCell: UICollectionViewCell {
         body.addSubview(view)
         return view
     }()
+    /// The reaction chip's words before the latest configure of the same message, or nil.
+    private var reactionsBefore: String?
+    private var reactionsMessage: UUID?
     /// The message whose first-time sweep of light already played in this cell (once a visit).
     private var introSweptFor: UUID?
     /// An answer from VoiceOver's double tap on a button (the conversation answers as for a tap).
@@ -379,6 +382,7 @@ final class ChatMessageCell: UICollectionViewCell {
         countdownTime.alpha = 1
         capsulesShownFor = nil
         introSweptFor = nil
+        reactionsMessage = nil
         onCountdownAnswer = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
@@ -591,6 +595,9 @@ final class ChatMessageCell: UICollectionViewCell {
             quoteText.text = quote.text ?? MessagesWording.originalGone
         }
 
+        // The chip as it read before this configure (an answer's flight lands its new count).
+        reactionsBefore = reactions.isHidden || reactionsMessage != message.id ? nil : reactions.text
+        reactionsMessage = message.id
         reactions.isHidden = layout.reactions == nil
         if let frame = layout.reactions {
             reactions.frame = placed(frame)
@@ -1510,6 +1517,10 @@ final class ChatMessageCell: UICollectionViewCell {
                let emoji = capsule.emojiView.snapshotView(afterScreenUpdates: false) {
                 emoji.frame = capsule.convert(capsule.emojiView.frame, to: body)
                 body.addSubview(emoji)
+                // The chip counts the answer when the emoji lands, not before it leaves: until
+                // then it reads as it did (or is not there yet, for a first reaction).
+                let landed = reactions.text
+                if let before = reactionsBefore { reactions.text = before } else { reactions.alpha = 0 }
                 // It lands at the chip's own emoji size (the chip's font against the button's).
                 let scale = min(1, fonts.reaction.pointSize / max(1, fonts.answer.pointSize))
                 let landing = CGPoint(x: chip.minX + 8 + emoji.bounds.width * scale / 2, y: chip.midY)
@@ -1520,6 +1531,10 @@ final class ChatMessageCell: UICollectionViewCell {
                     UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                         emoji.alpha = 0
                     } completion: { _ in emoji.removeFromSuperview() }
+                    // Still the same message (a reuse mid-flight resets the chip itself).
+                    guard self.message?.id == message.id else { return }
+                    self.reactions.text = landed
+                    self.reactions.alpha = 1
                     self.reactions.transform = CGAffineTransform(scaleX: 1.15, y: 1.15)
                     Motion.animate(spring: Motion.quickSpring) { self.reactions.transform = .identity }
                 }
@@ -1596,10 +1611,11 @@ final class ChatMessageCell: UICollectionViewCell {
             move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             light.locations = [NSNumber(value: Double(to - band)), NSNumber(value: Double(to)), NSNumber(value: Double(to + band))]
             capsule.layer.addSublayer(light)
+            // Gone when the sweep ends, at whatever speed the layer runs.
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { light.removeFromSuperlayer() }
             light.add(move, forKey: "sweep")
-            DispatchQueue.main.asyncAfter(deadline: .now() + move.duration + FixedChoices.messagesCountdownIntroSweepDelay + 0.05) {
-                light.removeFromSuperlayer()
-            }
+            CATransaction.commit()
         }
     }
 

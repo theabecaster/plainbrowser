@@ -840,6 +840,7 @@
       ],
       "classes": [
         "CountdownTests",
+        "CountdownAnswersTests",
         "CountdownSeenTests",
         "CountdownHoldTests",
         "CountdownActivityProbeTests",

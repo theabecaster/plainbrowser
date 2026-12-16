@@ -101,6 +101,78 @@ struct CountdownViewTests {
         #expect(layout.answers == nil && layout.answerCapsules.isEmpty)
     }
 
+    /// countdown-answers-clear (owner, 2026-12-16): each button says its whole answer after the
+    /// emoji it becomes ("👍 I'm in"), at the text size; at least 38 pt tall; wide enough for both.
+    @Test func buttonsCarryEmojiAndWords() {
+        #expect(CountdownAnswer.allCases.map(CountdownWording.capsule) == ["I'm in", "Late", "Can't"])
+        #expect(CountdownAnswer.allCases.map(CountdownWording.emoji) == ["👍", "⏳", "👎"])
+        let fonts = ChatFonts(category: .large)
+        var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
+        _ = ChatMeasurer.answersRow(countdown(), into: &layout, below: CGRect(x: 16, y: 0, width: 200, height: 60), y: 60, own: false, fonts: fonts, width: 402, margin: 16)
+        for (answer, frame) in layout.answerCapsules {
+            #expect(frame.height >= ChatRowLayout.capsuleHeight)
+            let word = ("\(CountdownWording.emoji(answer)) \(CountdownWording.capsule(answer))" as NSString).size(withAttributes: fonts.answerAttrs).width
+            #expect(frame.width >= word + 2 * ChatRowLayout.capsuleInset - 1, "\(answer): room for the emoji and the word")
+        }
+        #expect(layout.answerIntro == nil, "no line unless it is the first time")
+    }
+
+    /// The one-time line: over the buttons, on the message's side, with the sender's first name;
+    /// the buttons move down under it; VoiceOver's group names whose countdown it is.
+    @Test func introLineOverTheButtons() {
+        let fonts = ChatFonts(category: .large)
+        let bubble = CGRect(x: 16, y: 0, width: 200, height: 60)
+        var plain = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
+        _ = ChatMeasurer.answersRow(countdown(), into: &plain, below: bubble, y: 60, own: false, fonts: fonts, width: 402, margin: 16, sender: "Ana Reyes")
+        var c = countdown()
+        c.intro = true
+        var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
+        let y = ChatMeasurer.answersRow(c, into: &layout, below: bubble, y: 60, own: false, fonts: fonts, width: 402, margin: 16, sender: "Ana Reyes")
+        #expect(layout.answerIntroText == "Ana started a countdown. Tap one to answer.")
+        let line = try! #require(layout.answerIntro)
+        #expect(line.minX == bubble.minX)
+        #expect(line.maxY <= (layout.answerCapsules.first?.frame.minY ?? 0))
+        #expect(y > (plain.answerCapsules.first?.frame.maxY ?? 0), "the row grows by the line")
+        #expect(layout.answers?.minY == line.minY, "the answers' group holds the line")
+        #expect(CountdownWording.answersGroup(sender: "Ana Reyes") == "Answer to Ana's countdown")
+        #expect(CountdownWording.intro(sender: "") == "A countdown started. Tap one to answer.")
+        // Narrow and large: the line wraps, it never runs past the room.
+        var narrow = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
+        _ = ChatMeasurer.answersRow(
+            c, into: &narrow, below: bubble, y: 60, own: false, fonts: ChatFonts(category: .accessibilityExtraExtraExtraLarge), width: 260, margin: 16,
+            sender: "Maximiliano Fernández-Okafor"
+        )
+        let wrapped = try! #require(narrow.answerIntro)
+        #expect(wrapped.maxX <= 260 - 16 + 0.5)
+        #expect(wrapped.height > ceil(ChatFonts(category: .accessibilityExtraExtraExtraLarge).answerIntro.lineHeight))
+        // Answered: neither the line nor the buttons.
+        c.myAnswer = .late
+        var answered = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
+        _ = ChatMeasurer.answersRow(c, into: &answered, below: bubble, y: 60, own: false, fonts: fonts, width: 402, margin: 16, sender: "Ana Reyes")
+        #expect(answered.answerIntro == nil && answered.answerCapsules.isEmpty)
+    }
+
+    /// Which countdown carries the line: someone else's, running, not answered, not hidden.
+    @Test func introOnlyOnAnAnswerableCountdown() {
+        let now = Date()
+        func message(_ c: ChatCountdown?) -> ChatMessage {
+            var m = ChatMessage(id: UUID(), sender: ana, isOwn: c?.isMine ?? false, text: "Squads in 10", date: now)
+            m.countdown = c
+            return m
+        }
+        #expect(ConversationViewController.introEligible(message(countdown(start: now)), now: now))
+        #expect(!ConversationViewController.introEligible(message(countdown(start: now, mine: true)), now: now))
+        #expect(!ConversationViewController.introEligible(message(countdown(start: now, phase: .cancelled)), now: now))
+        #expect(!ConversationViewController.introEligible(message(countdown(start: now.addingTimeInterval(-700))), now: now), "ended")
+        var answered = countdown(start: now)
+        answered.myAnswer = .going
+        #expect(!ConversationViewController.introEligible(message(answered), now: now))
+        let shown = [message(countdown(start: now)), message(nil)]
+        let marked = ConversationViewController.withCountdownIntro(shown, on: shown[0].id)
+        #expect(marked[0].countdown?.intro == true)
+        #expect(ConversationViewController.withCountdownIntro(shown, on: nil)[0].countdown?.intro == false)
+    }
+
     /// The sender never gets capsules.
     @Test func senderHasNoCapsules() {
         var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))

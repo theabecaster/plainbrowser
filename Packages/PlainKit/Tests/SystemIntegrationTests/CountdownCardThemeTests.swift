@@ -139,4 +139,22 @@ import Testing
         try Data("Mauve".utf8).write(to: url)
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
     }
+
+    /// The card's first-time headline (countdown-answers-clear): an account not in the file has not
+    /// had the moment; adding its tag changes the file once (then the cards redraw); other accounts
+    /// stay; a card with no tag never says it.
+    @Test func theTaughtFileAddsATagOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "countdown-taught-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: CountdownIntroFile.name)
+        #expect(!CountdownIntroFile.isTaught("tag-a", from: url), "missing file: not had")
+        #expect(CountdownIntroFile.isTaught(nil, from: url) && CountdownIntroFile.isTaught("", from: url))
+        #expect(CountdownIntroFile.add("tag-a", to: url))
+        #expect(!CountdownIntroFile.add("tag-a", to: url), "the same tag: no redraw")
+        #expect(CountdownIntroFile.add("tag-b", to: url))
+        #expect(CountdownIntroFile.isTaught("tag-a", from: url) && CountdownIntroFile.isTaught("tag-b", from: url))
+        #expect(!CountdownIntroFile.isTaught("tag-c", from: url))
+        #expect(CountdownIntroFile.tags(from: url) == ["tag-a", "tag-b"])
+    }
 }

@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"the in and countdown actions isn't obvious to my friends" (owner, TestFlight b84,
+  2026-12-15 23:30):** on branch `countdown-answers-clear`, for the build after
+  answers-as-reactions. The buttons are now "👍 I'm in", "⏳ Late", "👎 Can't", with a firm edge;
+  the first countdown a person can answer gets one line, "Ana started a countdown. Tap one to
+  answer.", and one sweep of light, once per account (docs/decisions.md, "Countdown answers you
+  can see").
 - **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
   thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
   next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock

@@ -269,6 +269,9 @@ final class ChatMessageCell: UICollectionViewCell {
     /// Answer faces left out while a seen face's copy glides to them (`SeenGlide`): someone who
     /// read the countdown answered, so their face moves from the seen strip to the answers row.
     private var heldAnswers: Set<UUID> = []
+    /// Told where a held answer face now stands (window coordinates) when the row is laid out
+    /// again mid-glide (another answer moved it): the copy flies there instead (`SeenGlide`).
+    var heldAnswerMoved: ((UUID, CGRect) -> Void)?
     /// The message and people the answer faces showed last: a face that joins them fades in.
     private var answerFacesShown: (message: UUID, people: Set<UUID>)?
     /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
@@ -369,6 +372,7 @@ final class ChatMessageCell: UICollectionViewCell {
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
         heldAnswers = []
+        heldAnswerMoved = nil
         answerFacesShown = nil
         countdown = nil
         countdownSaidNow = false
@@ -1434,6 +1438,7 @@ final class ChatMessageCell: UICollectionViewCell {
         guard !heldAnswers.isEmpty else { return }
         let held = heldAnswers
         heldAnswers = []
+        heldAnswerMoved = nil
         for (i, face) in countdownFaces.enumerated() where face.person.map(held.contains) == true {
             guard i < (layout?.answerFaces.count ?? 0) else { continue }
             face.isHidden = false
@@ -1578,8 +1583,13 @@ final class ChatMessageCell: UICollectionViewCell {
             let person = item.person.id
             face.isHidden = heldAnswers.contains(person)
             let frame = body.convert(placed(item.frame), to: answersButton)
+            let moved = face.frame != frame
             face.frame = frame
             face.show(item.person, side: frame.width)
+            if moved, heldAnswers.contains(person), window != nil {
+                layoutIfNeeded()
+                heldAnswerMoved?(person, answersButton.convert(frame, to: nil))
+            }
             // Someone's answer coming in fades in where it lands (`Motion.crossfadeDuration`);
             // one whose seen face glides here is held instead, and Reduce Motion crossfades the
             // history.

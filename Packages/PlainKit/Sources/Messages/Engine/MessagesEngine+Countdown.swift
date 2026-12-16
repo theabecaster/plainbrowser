@@ -1850,6 +1850,24 @@ extension MessagesEngine {
         return nil
     }
 
+    /// A reaction tap on a countdown whose own stored reaction is the user's answer, once the
+    /// countdown has settled, was cancelled or replaced (answers-polish, approved 2026-12-15): the
+    /// answer's emoji is no longer the user's reaction in the menus, so the same emoji sends a new,
+    /// real reaction (`fresh`), and a removal does nothing (`keep`): the tap never withdraws the
+    /// answer silently, even when the menu was opened while it still ran. Nil: the ordinary rule.
+    enum SettledAnswerTap { case fresh, keep }
+
+    nonisolated static func settledAnswerTap(
+        messageRow: Int64, conversationRow: Int64, me: ID16, current: String?, storedAnswer: String?, tapped: String?, nowMs: UInt64, in db: Database
+    ) throws -> SettledAnswerTap? {
+        guard storedAnswer != nil, let current else { return nil }
+        guard let read = try readCountdowns([messageRow], conversationRow: conversationRow, me: me.uuidString, serverNowMs: nowMs, in: db)[messageRow],
+              let state = read.state, state.terminal != nil || nowMs >= state.end
+        else { return nil }
+        if tapped == nil { return .keep }
+        return tapped == current ? .fresh : nil
+    }
+
     private nonisolated static func buildReactionOutboxPayload(
         answer: CountdownAnswer?,
         plainReaction: CountdownPlainReactionPayload? = nil,
@@ -1862,13 +1880,18 @@ extension MessagesEngine {
         let reactor = try db.contactID(ownAccount, nowMs: nowMs)
         let existing = try Row.fetchOne(
             db,
-            sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?",
+            sql: "SELECT emoji, seq, answer FROM reaction WHERE message_id = ? AND reactor_id = ?",
             arguments: [target.messageRowID, reactor]
         )
         let current: String? = existing?["emoji"]
         if let plain = plainReaction {
             let one: String? = plain.remove ? nil : plain.emoji
-            guard current != one else { return nil }
+            let settled = try settledAnswerTap(
+                messageRow: target.messageRowID, conversationRow: target.conversationRowID, me: ownAccount, current: current,
+                storedAnswer: existing?["answer"], tapped: one, nowMs: nowMs, in: db
+            )
+            if settled == .keep { return nil }
+            guard current != one || settled == .fresh else { return nil }
             guard let wire = one ?? current else { return nil }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",

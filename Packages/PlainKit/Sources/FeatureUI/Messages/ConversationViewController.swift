@@ -4181,9 +4181,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func react(_ emoji: String, to message: ChatMessage) {
+    /// `shownMine`: the user's reaction as the menu showed it when it opened.
+    private func react(_ emoji: String, to message: ChatMessage, shownMine: String?) {
         Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
-        model.toggleReaction(emoji, on: message.id, in: conversationID)
+        model.toggleReaction(emoji, shownMine: shownMine, on: message.id, in: conversationID)
     }
 
     private func copy(_ message: ChatMessage) {
@@ -4347,7 +4348,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if message.kind == .message, !failed {
             let mine = message.reactions.first { $0.isMine }?.emoji
             let quick = FixedChoices.messagesQuickReactions.map { emoji in
-                let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message) }
+                let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message, shownMine: mine) }
                 action.state = emoji == mine ? .on : .off
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
@@ -4978,7 +4979,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
         picker.onPick = { [weak self] emoji in
             guard let self else { return }
-            self.react(emoji, to: message)
+            self.react(emoji, to: message, shownMine: mine)
         }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
         tapback = picker

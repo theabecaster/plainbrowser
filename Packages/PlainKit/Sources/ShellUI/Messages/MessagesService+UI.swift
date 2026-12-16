@@ -881,6 +881,11 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.react(mine == emoji ? nil : emoji, to: item) }
     }
 
+    func toggleReaction(_ emoji: String, shownMine: String?, on message: UUID, in conversation: UUID) {
+        guard let item = item(message, in: conversation) else { return }
+        run { try await self.service.react(shownMine == emoji ? nil : emoji, to: item) }
+    }
+
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool {
         guard let item = item(message, in: conversation) else { return false }
         do {

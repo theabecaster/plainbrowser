@@ -172,7 +172,19 @@ extension ConversationViewController {
     func adopt(_ cell: ChatMessageCell) {
         guard let message = cell.message, let held = answerHolds[message.id], !answerHolders.contains(where: { $0 === cell }) else { return }
         cell.holdAnswerFaces(held)
+        cell.heldAnswerMoved = { [weak self] person, rect in self?.retarget(person, toWindowRect: rect) }
         answerHolders.append(cell)
+    }
+
+    /// A held answer face moved while its copy flies (an answer arriving mid-glide reorders the
+    /// row): the copy goes on to the new place, in the same motion (answers-polish).
+    func retarget(_ person: UUID, toWindowRect rect: CGRect) {
+        guard let collectionView, let i = moves.firstIndex(where: { $0.id == person }) else { return }
+        let target = collectionView.convert(rect, from: nil)
+        guard target != moves[i].target else { return }
+        moves[i].target = target
+        let copy = moves[i].copy
+        Motion.animate(Motion.content) { copy.frame = target }
     }
 
     /// Inside the rows' animation: the real faces wait, the copies fly, leavers and newcomers fade.

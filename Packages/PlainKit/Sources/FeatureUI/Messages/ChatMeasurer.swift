@@ -1106,6 +1106,14 @@ nonisolated enum ChatMeasurer {
             )
         }
         layout.time = MessagesDates.time(message.date)
+        // The Answers target is 44 pt tall around a smaller row (`ChatMessageCell`): the row
+        // holds all of it, so a row that ends with the answers takes taps on its whole target,
+        // the conversation's last row too (answers-polish). Room is added only when nothing under
+        // the answers (seen faces, a footer) already gives it.
+        if let answers = layout.answers, !layout.answerFaces.isEmpty || !layout.answerTexts.isEmpty {
+            let grow = max(0, (44 - answers.height) / 2)
+            y = max(y, answers.maxY + (layout.answerCapsules.isEmpty ? grow : 2 * grow))
+        }
         layout.height = y
     }
 }

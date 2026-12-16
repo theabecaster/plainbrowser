@@ -308,5 +308,19 @@ import UIKit
         #expect(row.countdownPhase == .running)
         #expect(ChatMeasureCache.CountdownPhase.of(row.row, at: now.addingTimeInterval(7200)) != row.countdownPhase)
     }
+    /// The answers as a row's last part: the row holds the whole 44 pt Answers target, so the
+    /// conversation's last row takes taps on all of it (answers-polish).
+    @Test func theRowHoldsTheAnswersTarget() throws {
+        let gab = ChatPerson(id: UUID(), name: "Gabriela Ruiz", handle: "gab")
+        let dm = message(from: me, countdown: countdown([(gab, .going)], mine: true), seenBy: [])
+        let line = try #require(layout(of: dm, in: [dm], group: false))
+        let answers = try #require(line.answers)
+        #expect(line.height >= answers.maxY + max(0, (44 - answers.height) / 2))
+        let ana = crew[0], leo = crew[1]
+        let squads = message(from: ana, countdown: countdown([(leo, .going)], mine: false), seenBy: [])
+        let row = try #require(layout(of: squads, in: [squads]))
+        let faces = try #require(row.answers)
+        #expect(row.height >= faces.maxY + 2 * max(0, (44 - faces.height) / 2), "under the capsules it grows downward only")
+    }
 }
 #endif

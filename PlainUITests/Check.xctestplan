@@ -51,9 +51,7 @@
         "FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens()",
         "AppearanceTests/testAppearanceIsSystemByDefaultAndSurvivesRelaunch()",
         "GestureTests/testLeadingEdgeSwipeReturnsToTheOpener()",
-        "SystemTests/testAColdLaunchFromALinkOpensThePage()",
-        "MessageHoldTests/testAHeldGroupMessageKeepsItsSendersFace()",
-        "CountdownHoldTests/testAHeldCountdownKeepsCounting()"
+        "SystemTests/testAColdLaunchFromALinkOpensThePage()"
       ],
       "target": {
         "containerPath": "container:Plain.xcodeproj",

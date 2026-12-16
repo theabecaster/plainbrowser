@@ -222,8 +222,9 @@ extension BrowserViewController {
                 updateButtons()
                 updateStartScreen()
                 // Not under a sheet that came up meanwhile (a Passport link at launch): its
-                // keyboard would cover the sheet on a wide screen.
-                if !isEditingAddress, presentedViewController == nil { beginAddressEditing() }
+                // keyboard would cover the sheet on a wide screen. A test that launches with no
+                // search (`skipsLaunchSearch`) gets none here either.
+                if !isEditingAddress, presentedViewController == nil, !Self.skipsLaunchSearch { beginAddressEditing() }
             }
         } else if restored != nil, currentTab === restored, isEditingAddress, launchOpensSearch,
                   (pill.textField.text ?? "").isEmpty {

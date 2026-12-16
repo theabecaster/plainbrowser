@@ -136,11 +136,16 @@ final class PassportFlipTests: XCTestCase {
     /// For the lead's eye: the drawn card held at 30, 60, 90, 120 and 150 degrees
     /// (`-PlainCardAngles`, Debug), one shot each.
     func testCaptureHeldAngles() {
-        let (app, _) = launch(["-PlainFlipProbe", "-PlainCardAngles", "30,60,90,120,150"])
-        // The angles start 1.5 s after the pictures are in, 1 s apart: the shots fall mid-second.
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCardAngles", "30,60,90,120,150"])
+        // The angles start 5 s after the pictures are in, 1 s apart; first the card turns to its
+        // back and returns, so its code is issued and on the back.
         let state = app.descendants(matching: .any)["flipProbe"].firstMatch
         XCTAssertTrue(waitUntil(timeout: 10) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
-        pause(2)
+        let drawn = Date()
+        card.tap()
+        pause(1.2)
+        card.tap()
+        pause(max(0, 5.5 - Date().timeIntervalSince(drawn)))
         for angle in [30, 60, 90, 120, 150] {
             attachMainScreen("renderer-angle-\(angle)")
             pause(1)

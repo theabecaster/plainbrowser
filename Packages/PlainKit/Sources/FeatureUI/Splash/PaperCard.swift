@@ -551,7 +551,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return PaperCardUniforms(
             view: SIMD4(Float(layerSize.width), Float(layerSize.height), eye, Float(PaperCardLook.lightShare)),
             card: SIMD4(w, h, thickness, bow),
-            turn: SIMD4(c, s, 0.5 * thickness * abs(c), 0),
+            // Pushed back as it turns, so its near edge never rises far past where the card lay (the
+            // sheet's header above it would cut it), and the face up at rest lies on the screen.
+            turn: SIMD4(c, s, 0.5 * thickness * abs(c) + Float(PaperCardLook.recede) * w / 2 * abs(s), 0),
             sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
             sheen1: SIMD4(0.9 * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
             ground: SIMD4(p.ground, quiet ? 1 : 0),
@@ -667,6 +669,9 @@ nonisolated enum PaperCardLook {
     /// would fall to 65% under the whole of it, muddy for a card held in the hand; at half it falls to
     /// 82%. The light's direction and model are the splash's.
     static let lightShare = 0.5
+    /// How far the card moves back as it turns, as a share of the near edge's rise: 0.6 leaves a
+    /// tenth of the perspective's growth (about 10 pt on a 354 pt card), the turn still reads in depth.
+    static let recede = 0.6
     /// The sheen band's slant, as the live card's.
     static let sheenAngle = 24.0
 }

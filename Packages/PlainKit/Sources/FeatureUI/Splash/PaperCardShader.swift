@@ -87,6 +87,14 @@ static float4 project(float3 p, constant Uniforms &u) {
     return float4(ndc.x, -ndc.y, (0.5 - p.z / 4000.0) * w, w);
 }
 
+// The paper under the light, at `view.w` of its swing: darker toward black, lighter toward white,
+// never another hue (a cream multiplied above 1 clips red and green first and turns yellow-green).
+// `c` is premultiplied by `a`.
+static float3 lighted(float3 c, float a, float lit, constant Uniforms &u) {
+    lit = min(1.0 - u.view.w * (1.0 - lit), 1.06);
+    return lit <= 1.0 ? c * lit : c + (a - c) * (lit - 1.0);
+}
+
 static float3 greyed(float3 c, constant Uniforms &u) {
     float l = dot(c, float3(0.2126, 0.7152, 0.0722));
     return mix(c, float3(l), u.ground.w);
@@ -149,8 +157,7 @@ fragment float4 face_fragment(FaceOut in [[stage_in]],
         }
     }
     if (c.a <= 0.002) { discard_fragment(); }
-    lit = 1.0 - u.view.w * (1.0 - lit);
-    return float4(greyed(c.rgb * min(lit, 1.06), u), c.a);
+    return float4(greyed(lighted(c.rgb, c.a, lit, u), u), c.a);
 }
 
 struct EdgeOut {
@@ -171,8 +178,7 @@ vertex EdgeOut edge_vertex(uint vid [[vertex_id]], const device float4 *outline 
 fragment float4 edge_fragment(EdgeOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     float3 n = normalize(in.n);
 \(PaperMetal.lightSource)
-    lit = 1.0 - u.view.w * (1.0 - lit);
-    return float4(greyed(u.edge.rgb * min(lit, 1.06), u), 1.0);
+    return float4(greyed(lighted(u.edge.rgb, 1.0, lit, u), u), 1.0);
 }
 
 struct ShadowOut {
@@ -188,7 +194,7 @@ vertex ShadowOut shadow_vertex(uint vid [[vertex_id]], constant Uniforms &u [[bu
     float m = u.shadow.x, hover = u.shadow.z;
     float2 size = u.card.xy + 2.0 * m;
     float2 p = (uv - 0.5) * size;
-    float z = max(-p.x * u.turn.y, -0.9 * hover);
+    float z = max(-p.x * u.turn.y - u.turn.z, -0.9 * hover);
     float2 at = float2(p.x * u.turn.x, p.y + u.shadow.y * z);
     return { project(float3(at, 0.0), u), uv, log2(1.0 + max(z, 0.0) / hover) };
 }

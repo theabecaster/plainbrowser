@@ -794,6 +794,10 @@ final class PassportCardTurn {
     private func connectTilt() {
         guard let renderer, let tilt else { return }
         tilt.feed.sink = { [weak renderer] value, time in renderer?.tilt(value, at: time) }
+        // Where the phone is now: the samples before the renderer was there are its starting point.
+        let latest = tilt.feed.latest, now = CACurrentMediaTime()
+        renderer.tilt(SIMD2(Float(latest.width), Float(latest.height)), at: now - 1)
+        renderer.tilt(SIMD2(Float(latest.width), Float(latest.height)), at: now)
     }
 
     /// Makes this card's pictures, unless the renderer already has them, and hands them over.
@@ -1050,8 +1054,9 @@ final class PassportCardTurn {
 
 #if DEBUG
 /// Proof captures (Debug builds): `-PlainCardLive` keeps the live card on screen; `-PlainCardAngles
-/// 30,60,90` holds the drawn card at each angle in turn, a second apart, from 1.5 s after its
-/// pictures are in; `-PlainTiltFixed 0.4,-0.3` holds the phone's tilt.
+/// 30,60,90` holds the drawn card at each angle (degrees from the front, the tap's way) in turn, a
+/// second apart, from 5 s after its pictures are in (time for a capture to turn the card once, so
+/// the back has its code); `-PlainTiltFixed 0.4,-0.3` holds the phone's tilt.
 enum PassportCardDebug {
     static let arguments = ProcessInfo.processInfo.arguments
     static let live = arguments.contains("-PlainCardLive")
@@ -1069,7 +1074,7 @@ enum PassportCardDebug {
     static func holdAngles(_ renderer: PaperCardRenderer) {
         guard let angles = value("-PlainCardAngles") else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(5))
             for angle in angles {
                 renderer.update { $0.drive = .rest(angle); $0.shown = (angle, 0) }
                 try? await Task.sleep(for: .seconds(1))

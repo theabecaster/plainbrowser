@@ -166,7 +166,9 @@ var (
 
 // QuestionLife is a question's deadline from its send, as the app gives one
 // from build b91 (FixedChoices.teamQuestionLifetime, 8 s).
-const QuestionLife = 8 * time.Second
+// -question-life sets it (5 s: the apps before b91), and the eval client's
+// resends follow it (PLAIN_TEAM_EVAL_QUESTION_LIFE).
+var QuestionLife = 8 * time.Second
 
 func startLive(ctx context.Context, client []string, dir string, build int64, stderr io.Writer) (*liveBot, error) {
 	cmd := exec.CommandContext(ctx, client[0], client[1:]...)

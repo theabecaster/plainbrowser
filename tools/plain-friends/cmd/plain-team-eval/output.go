@@ -67,7 +67,7 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 	if info.dry {
 		mode = "-dry (in-process fake bot: tests the runner, not a model)"
 	}
-	fmt.Fprintf(&b, "- Suite %s, tier %s, against %s\n", info.suite, info.tier, mode)
+	fmt.Fprintf(&b, "- Suite %s, tier %s, against %s; a question expires %s after its send\n", info.suite, info.tier, mode, QuestionLife)
 	fmt.Fprintf(&b, "- Model %s, grader %s\n", orDash(info.model), orDash(info.grader))
 	fmt.Fprintf(&b, "- prompt_hash %s, help_hash %s\n", orDash(info.promptHash), orDash(info.helpHash))
 	fmt.Fprintf(&b, "- Rows: %d pass, %d fail, %d error, %d waiting, %d split\n",

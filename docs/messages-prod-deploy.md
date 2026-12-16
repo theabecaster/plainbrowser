@@ -528,6 +528,16 @@ redeploy an older build (section 9, "Fix forward").
 
 ## 11. Plain Team (`plain-team`, 2026-12-09, team-friend-bot)
 
+**Production waits (owner, 2026-12-16: "just wait so people don't get confused").** Nobody in
+production gets Plain Team's thread, welcome or friendship until app, bot and AI work together end
+to end. `PLAIN_TEAM_ACCOUNT` stays unset on the production `plain-server`, and the production
+`plain-team` service stays without a source, until all three hold:
+1. The production anchor (`FixedChoices.plainTeam(for: .prod)`: the account id and its public
+   account key, from `plain-team public-key`) is in a build that is live on TestFlight.
+2. One complete run on a real iPhone: the welcome, a question, an AI answer, the consent card,
+   Send to Abraham and a reply, and deleting the chat.
+3. The production AI gate's records are green (step 9: `plain-team check-config` exits 0).
+
 The help assistant account's bot (`docs/research/team-friend-design.md` §8) as its own Railway
 service. Do these by hand, in this order; nothing here is created by the branch. Values never go
 in a file, a commit, a log or a chat: generate them locally and pipe them into

@@ -430,7 +430,7 @@ import Testing
                                 var result = hold.tryLock()
                                 let deadline = ContinuousClock.now + .seconds(5)
                                 while result == .busy, ContinuousClock.now < deadline {
-                                    usleep(1_000)
+                                    sched_yield()
                                     result = hold.tryLock()
                                 }
                                 #expect(result == .locked)

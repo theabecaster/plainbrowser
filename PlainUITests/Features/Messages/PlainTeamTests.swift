@@ -79,6 +79,24 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'I made Plain'")).firstMatch.exists, "empty")
     }
 
+    /// Plain Team is never offered for a group (New Group in New Message).
+    func testANewGroupNeverOffersPlainTeam() throws {
+        let app = launch("team")
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30), "the list")
+        if app.keyboards.firstMatch.exists { app.closeSearchSheet() }
+        app.buttons["messages.new"].firstMatch.tap()
+        let newGroup = app.buttons["messages.people.newGroup"].firstMatch
+        XCTAssertTrue(newGroup.waitFor(timeout: 10), "New Group")
+        newGroup.tap()
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 5), "the search")
+        search.tap()
+        search.typeText("plain")
+        let rows = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch.waitFor(timeout: 2), "no Plain Team in a group")
+    }
+
     /// A question is answered at once, on the phone, with the place's card.
     func testAQuestionIsAnsweredAtOnceWithItsCard() throws {
         let app = launch("team")

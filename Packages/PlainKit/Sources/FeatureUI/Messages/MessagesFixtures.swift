@@ -352,6 +352,24 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func clearFailure() { failure = nil }
 
+    /// Who reacted (the reactions' card): a fixture's reactions name no one, so the chat's other
+    /// members stand in, in the members' order, as many as each count needs.
+    public func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] {
+        var others = (membership[conversation] ?? []).filter { !$0.isMe && !$0.isBlocked }.map(\.person)
+        // A one-to-one chat keeps no members here: its other person is the one who wrote to the user.
+        if others.isEmpty {
+            others = Array(Set((history[conversation] ?? []).filter { !$0.isOwn }.map(\.sender))).sorted { $0.name < $1.name }
+        }
+        let current = history[conversation]?.first { $0.id == message.id } ?? message
+        return current.reactions.filter { $0.count > 0 }.map { reaction in
+            var reaction = reaction
+            if reaction.people.isEmpty {
+                reaction.people = Array(others.prefix(max(0, reaction.count - (reaction.isMine ? 1 : 0))))
+            }
+            return reaction
+        }
+    }
+
     /// Remove My Name on a mention card (comment mentions, design §1.4): it goes through while
     /// online, and the card's menu stops offering it; offline it fails.
     public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
@@ -743,6 +761,18 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let others = (history[conversation] ?? []).filter { $0.countdown?.isRunning(at: now) == true && $0.countdown?.isMine == false }
         guard let latest = others.max(by: { $0.countdown!.end < $1.countdown!.end }), let c = latest.countdown else { return .allowed }
         return .othersRunning(until: c.end, name: latest.sender.name)
+    }
+
+    /// The made-up account has had the countdown's one-time moment unless a test asks to see it
+    /// (`-PlainCountdownIntro`), so every other test sees the buttons as people usually do.
+    public private(set) var countdownIntroSeenCount = 0
+    private var countdownIntroTaught = !ProcessInfo.processInfo.arguments.contains("-PlainCountdownIntro")
+
+    public func countdownIntroDue() async -> Bool { !countdownIntroTaught }
+
+    public func countdownIntroSeen() {
+        countdownIntroSeenCount += 1
+        countdownIntroTaught = true
     }
 
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {

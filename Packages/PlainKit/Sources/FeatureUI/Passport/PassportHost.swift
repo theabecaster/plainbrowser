@@ -624,6 +624,19 @@ public final class PassportHost {
             entries = { Self.debugEntries }
             return
         }
+        #if DEBUG
+        // `-PlainPassportOpenAfter <seconds>`: the Passport opens on an app that has settled, as a
+        // person opens it, for the flip probe's opening (`PassportFlipProbe`).
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainPassportOpenAfter"),
+           i + 1 < ProcessInfo.processInfo.arguments.count, let delay = Double(ProcessInfo.processInfo.arguments[i + 1]) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delay))
+                PassportFlipProbe.shared.window(.open, seconds: 1.5)
+                _ = self.present()
+            }
+            return
+        }
+        #endif
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }

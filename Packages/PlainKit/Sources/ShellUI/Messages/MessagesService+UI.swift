@@ -253,6 +253,19 @@ final class MessagesServiceModel: MessagesUIModel {
         service.sessionAccountID.flatMap { UUID(uuidString: $0) } ?? me.id
     }
 
+    func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] {
+        let found = await service.reactors(
+            messageID: message.id.uuidString, author: Self.string(message.sender.id),
+            conversationID: Self.string(conversation)
+        )
+        return found.map { reaction in
+            ChatReaction(
+                emoji: reaction.emoji, count: reaction.count, isMine: reaction.includesMe,
+                people: reaction.people.filter { !$0.isMe }.map(Self.person)
+            )
+        }
+    }
+
     func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
         do {
             // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
@@ -778,6 +791,12 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.answerCountdown(answer, to: item) }
     }
 
+    func countdownIntroDue() async -> Bool { await !service.isTaught(FixedChoices.messagesCountdownIntroTopic) }
+
+    func countdownIntroSeen() {
+        run { await self.service.markTaught(FixedChoices.messagesCountdownIntroTopic) }
+    }
+
     func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         switch change {
@@ -1083,7 +1102,7 @@ final class MessagesServiceModel: MessagesUIModel {
                     )
                 }
             },
-            reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe) },
+            reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe, reactorsKey: $0.senders.hashValue) },
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
         message.notDeliveredTo = item.notDeliveredTo

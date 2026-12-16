@@ -16,6 +16,9 @@ public enum NotificationPresenter {
         var secrets: (any SecretStore)? = nil
         var fetch: NotificationProcessor.Fetch? = nil
         var nowMs: (@Sendable () -> UInt64)? = nil
+        /// The request's record gate: the extension closes it when it hands the notification
+        /// back, on either path (its expiry included), so no record write runs after.
+        var gate: CountdownWriteGate? = nil
         #if DEBUG
         var testCenter: TestCenter? = nil
         #endif
@@ -25,9 +28,10 @@ public enum NotificationPresenter {
     /// decide, and build what iOS shows.
     public static func process(
         _ original: UNNotificationContent,
-        environment: MessagesSharedEnvironment? = nil
+        environment: MessagesSharedEnvironment? = nil,
+        gate: CountdownWriteGate? = nil
     ) async -> UNNotificationContent {
-        await runProcess(original, ProcessDependencies(environment: environment))
+        await runProcess(original, ProcessDependencies(environment: environment, gate: gate))
     }
 
     #if DEBUG
@@ -155,7 +159,66 @@ public enum NotificationPresenter {
                 return signedOut(original)
             }
         }
+        // Last, so it can never hold the notification up: the countdown card's record for a
+        // closed Plain, the account's records that are over, cancelled or replaced deleted, and
+        // under Show Previews Never the words off every record (bounded).
+        if decision != .untouched {
+            let plan: NotificationPlan? = if case .show(let p) = decision { p } else { nil }
+            await writeCountdownCard(
+                plan: plan, accountTag: accountTag, session: session, environment: environment, processor: processor,
+                deadline: startedAt + .seconds(NotificationChoices.countdownRecordDeadlineSeconds),
+                gate: deps.gate ?? CountdownWriteGate()
+            )
+        }
         return shown
+    }
+
+    /// Runs `CountdownNSERecord.apply` on its own task, waits for it at most
+    /// `CountdownChoices.nseRecordBudgetMs`, and lets a running Plain know when it changed a
+    /// record (it redraws the card; the extension cannot, it sees no Live Activities).
+    private static func writeCountdownCard(
+        plan: NotificationPlan?, accountTag: String?, session: MessagesSessionFile?, environment: MessagesSharedEnvironment,
+        processor: NotificationProcessor, deadline: ContinuousClock.Instant, gate: CountdownWriteGate
+    ) async {
+        #if os(iOS)
+        let deps = environment.countdownRemoval ?? .live()
+        #else
+        guard let deps = environment.countdownRemoval else { return }
+        #endif
+        guard let store = deps.recordStore, let accountTag, let session, session.signedIn, session.accountID != nil else { return }
+        let files = environment.files
+        let signal = environment.countdownRecordNotification
+        let nseFiles = deps.nseFiles
+        let previews = deps.previews
+        let wallNowMs = deps.wallNowMs()
+        // Checked again with the record lock held: the same session (account, device and
+        // generation) is signed in, and for a write, the plan still shows (the chat, a sender
+        // not blocked, nothing hidden or Hide Media since), with a fresh trust snapshot.
+        let sameSession: @Sendable () -> Bool = { processor.activeSessionGate() == .active(session) }
+        let stillShows: @Sendable () -> Bool = { plan.map { processor.stillShows($0, session: session) } ?? false }
+        let marked: @Sendable () -> Set<String> = { nseFiles.markedKeys(accountTag: accountTag) }
+        // The wait never passes the extension's own deadline (the notification is ready and
+        // waits on nothing else).
+        let budget = Duration.milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs))
+        let bound = min(deadline, ContinuousClock.now + budget)
+        let done = CountdownNSERecordDone()
+        Task.detached(priority: .userInitiated) {
+            let outcome = await CountdownNSERecord.apply(
+                plan: plan, accountTag: accountTag, store: store, gate: gate, previews: previews,
+                sameSession: sameSession, stillShows: stillShows, markedKeys: marked, avatars: files.avatars,
+                wallNowMs: wallNowMs, lockWait: budget
+            )
+            if outcome != .nothing { DarwinNotification.post(signal) }
+            done.finish()
+        }
+        while !done.isDone, ContinuousClock.now < bound {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        // Never hand the notification back while the record lock may be held (SharedFileLock):
+        // closing the gate waits only for a write already inside it (milliseconds of file work);
+        // after that the task writes nothing and takes the lock no more. A settings read it is
+        // still waiting on holds nothing.
+        gate.close()
     }
 
     static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {
@@ -693,6 +756,17 @@ public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRem
     public func removePending(identifiers: [String]) {
         guard !identifiers.isEmpty else { return }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+}
+#endif
+
+#if os(iOS)
+extension CountdownNSERecord.Previews {
+    /// Show Previews as iOS has it now for Plain (the extension's own read; the presenter is the
+    /// extension's one place that touches the notification center).
+    public static func system() async -> Self {
+        let setting = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
+        return Self(always: setting == .always, whenUnlocked: setting == .whenAuthenticated)
     }
 }
 #endif

@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import MessagesCore
+import PlainShared
 import PlainSQLite
 
 // The account's settings record (docs/messages-account-data.md §3, protocol §9B, api §4B): Read
@@ -31,6 +32,9 @@ extension MessagesEngine {
         /// the item's name (`MessagesEngine.galleryKey`), and when it was pinned (milliseconds
         /// since 1970, nil when unpinning or from an older build). docs/research/chat-gallery-design.md §7.
         case galleryPin(String, String, Bool, at: UInt64? = nil)
+        /// A one-time moment the account has had (`taught`, owner 2026-12-16): the record keeps
+        /// every topic any device of the account had; one is never taken back.
+        case taught(String)
     }
 
     enum SettingsWire {
@@ -136,6 +140,10 @@ extension MessagesEngine {
             }
             hidden[conversation] = marks.isEmpty ? nil : marks
             record["hidden"] = hidden
+        case .taught(let topic):
+            var topics = (record["taught"] as? [String]) ?? []
+            if !topics.contains(topic) { topics.append(topic) }
+            record["taught"] = topics
         case .galleryPin(let conversation, let item, let on, let at):
             if on {
                 // A pin again moves it to the newest; past the count or record size limit a new
@@ -336,10 +344,55 @@ extension MessagesEngine {
                 }
             case .galleryPin(let conversation, let item, let on, let at):
                 try mirrorGalleryPin(conversation, item: item, on, at: at, in: db)
+            case .taught(let topic):
+                try noteTaught([topic], in: db)
             case .clear, .clearedBy, .trust, .trustAuto:
                 break
             }
         }
+    }
+
+    // MARK: One-time moments (owner, 2026-12-16, countdown-answers-clear)
+
+    /// The topics this device knows the account has had, in its store (`settings.taught`).
+    nonisolated static func taughtTopics(in db: Database) throws -> Set<String> {
+        guard let data = try db.engineValue("settings.taught"), let list = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(list)
+    }
+
+    /// Adds `topics` to the store's own list (never removes one).
+    nonisolated static func noteTaught(_ topics: [String], in db: Database) throws {
+        let known = try taughtTopics(in: db)
+        let all = known.union(topics)
+        guard all != known else { return }
+        try db.setEngineValue("settings.taught", try JSONEncoder().encode(all.sorted()))
+    }
+
+    func isTaught(_ topic: String) async -> Bool {
+        await withSession(orElse: true) {
+            guard let store else { return true }
+            return (try? await store.read { db in try Self.taughtTopics(in: db).contains(topic) }) ?? true
+        }
+    }
+
+    /// Notes the moment as had: on this device at once, and in the account's record for the others.
+    /// The Lock Screen card learns it from the App Group (`CountdownIntroFile`) and is drawn again.
+    func markTaught(_ topic: String) async {
+        let changed: Bool = await withSession(orElse: false) {
+            guard let store else { return false }
+            let known = (try? await store.read { db in try Self.taughtTopics(in: db).contains(topic) }) ?? false
+            guard !known else { return false }
+            return await noteSettings([.taught(topic)])
+        }
+        guard changed else { return }
+        await noteTaughtCards()
+    }
+
+    /// The card's first-time headline goes once the account has had the moment: the account's tag
+    /// in the App Group's list, and the cards Plain started drawn again.
+    func noteTaughtCards() async {
+        guard let tag = await countdownAccountTag(), !tag.isEmpty else { return }
+        if CountdownIntroFile.add(tag) { await countdownEffectsRunner?.redrawLiveCards() }
     }
 
     // MARK: Hidden messages
@@ -827,6 +880,8 @@ extension MessagesEngine {
             let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
             let clearedBy = ((record["cleared_by"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
             let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
+            // Topics only ever add up: another device's, and this one's not yet written.
+            try Self.noteTaught((record["taught"] as? [String]) ?? [], in: db)
             let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
@@ -879,6 +934,8 @@ extension MessagesEngine {
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }
+        // Had on another device: this one's card stops saying it too.
+        if ((record["taught"] as? [String]) ?? []).contains(FixedChoices.messagesCountdownIntroTopic) { await noteTaughtCards() }
         // Deleted on another phone: this phone's help log goes too.
         if applied?.teamHelp == true { emit(.teamChatCleared) }
         // A chat whose Hide Media or marks changed, or whose messages a delete took: its open

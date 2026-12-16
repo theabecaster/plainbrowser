@@ -335,6 +335,12 @@ a build that does not touch Messages, and it does not replace the tiers.
   process that was already there proves nothing: NOT OBSERVABLE);
   E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **T, TD: the time moves.** Shots of the island at +5, +15 and +25 s after B (T) and after D
+  (TD), with Plain closed; the time read off each (Vision OCR on the island's right half, ImageMagick
+  crop) must differ: a FAIL when two read the same (b84 to b88 froze it, a gradient on the timer
+  text), NOT OBSERVABLE when fewer than two can be read. The Lock Screen card and the expanded
+  island cannot be shown by a script (the phone stays unlocked, no long-press): there the source
+  check in `CountdownCardThemeTests` holds.
 - **`--after-zero`**: D comes 76 s after B's zero instead of while B runs (TestFlight b84, the
   owner's case: two cards). `B-now.png` shows B's card at Now before D; D passes only with one card,
   D's, and none for B, as above.
@@ -398,6 +404,34 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
+
+## The Linux test box
+
+An x86-64 Linux PC runs UI tests on Apple's iOS simulator through x86sim (github.com/x86sim/x86sim,
+GPL-3.0; Darling, an ARM64 translator and Metal on Vulkan). **Tests only.** Apple's license
+allows its simulators and Xcode's parts only on Apple computers; the owner decided on 2026-12-16 to
+run tests there and nothing else. The box compiles, signs, uploads and publishes nothing, holds no
+Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only.
+
+- Use it by name: `~/.claude/scripts/plain-remote.zsh linux <lane> 'scripts/linux-ui.sh --plan
+  Check'` (also `--plan Smoke`, `--only`, `--skip`). `auto:` never picks it. One job at a time,
+  split over the box's 6 phones (iPhone 17, iOS 27.2).
+- A job builds in the first build slot that frees, this Mac's included (the box compiles nothing),
+  copies the products and the lane's tracked sources there (tests read fixtures by `#filePath`),
+  runs what `scripts/linux-sim/tests.txt` allows, and runs on a Mac, in the same job, everything
+  that list keeps on the Macs (at the same time as the box) and then every red result and every
+  test the box did not reach. **A red on the box counts only after the Mac
+  rerun.** `build/test/summary.txt` has test.sh's lines, plus `LINUX-ONLY` for a test red on the
+  box and green on the Mac (listed, not a failure).
+- A class runs on the box only after 3 runs there gave the Mac's result for every test
+  (`scripts/linux-sim/compare.py`), and leaves at the first wrong green. Speed, cost and perf
+  tests never run there: the box is slower (UI tests about 1.6 times a Mac's time per test) and its
+  frame rate and memory differ.
+- When the box is away (in Windows, off) the queue says so within seconds and sends the same job to
+  a test Mac, where `scripts/linux-ui.sh` runs `scripts/test.sh` for the same tests.
+- Phones restart between jobs and stop after 30 idle minutes; nothing starts when the box boots.
+  `scripts/linux-sim/setup.sh` builds the box from scratch, with the pinned x86sim version and its
+  sha256.
 
 ## Plain Team's eval
 

@@ -57,21 +57,28 @@ extension BrowserViewController {
     /// agree with the keyboard shortcuts.
     func tabSwitchStateDidChange() {
         updateButtons()
-        refreshTabsMenu(interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) {
+        refreshTabsMenu(.buttonMenu(.tabs), interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) { [weak self] in
+            guard let self else { return }
             buttonBar.button(.tabs).menu = tabsMenu()
         }
         // The phone bar: More's hold is the tabs menu where the grabber stands for Tabs.
         let more = buttonBar.button(.more)
         if more.menu != nil {
-            refreshTabsMenu(interactions: [more.contextMenuInteraction].compactMap { $0 }) {
-                more.menu = tabsMenu()
+            var visible = false
+            more.contextMenuInteraction?.updateVisibleMenu { menu in
+                guard menu.identifier == Self.tabsMenuIdentifier else { return menu }
+                visible = true
+                return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
             }
+            if !visible { applyMoreMenu(refresh: true) }
         }
-        refreshTabsMenu(interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) {
+        refreshTabsMenu(.menu(.tabs), interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) { [weak self] in
+            guard let self else { return }
             barItems[.tabs]?.menu = tabsMenu()
         }
         if let sidebar = duo.sidebar {
-            refreshTabsMenu(interactions: [sidebar.allTabsMenuInteraction].compactMap { $0 }) {
+            refreshTabsMenu(.sidebarMenu, interactions: [sidebar.allTabsMenuInteraction].compactMap { $0 }) { [weak self] in
+                guard let self else { return }
                 sidebar.allTabsMenu = tabsMenu()
             }
         }
@@ -82,7 +89,7 @@ extension BrowserViewController {
 
     /// Updates a visible tabs menu in place on `interactions`; when none of them is showing the
     /// tabs menu, runs `reassign` so the next opening builds a fresh menu.
-    private func refreshTabsMenu(interactions: [UIContextMenuInteraction], reassign: () -> Void) {
+    private func refreshTabsMenu(_ key: BarItemGate.Key, interactions: [UIContextMenuInteraction], reassign: @escaping () -> Void) {
         var visible = false
         for interaction in interactions {
             interaction.updateVisibleMenu { menu in
@@ -91,7 +98,9 @@ extension BrowserViewController {
                 return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
             }
         }
-        if !visible { reassign() }
+        // Never under a press or an open menu (`BarItemGate`): the menu is built when it opens, so
+        // a held reassignment loses nothing.
+        if !visible { barGate.apply(key, reassign) }
     }
 
     /// Context menu interactions in `view`'s subtree (used for the system vertical toolbar, whose

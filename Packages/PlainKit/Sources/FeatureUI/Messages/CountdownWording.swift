@@ -28,19 +28,52 @@ nonisolated public enum CountdownWording {
 
     public static func answer(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "I'm In")
+        case .going: String(localized: "I'm in")
         case .late: String(localized: "Late")
         case .out: String(localized: "Can't")
         }
     }
 
-    /// The short label on the bubble's capsules.
+    /// The word on an answer button, after its emoji (owner, 2026-12-16, countdown-answers-clear:
+    /// "👍 I'm in", "⏳ Late", "👎 Can't"). The app is English for now; the Spanish words wait in
+    /// each comment for the catalog pass (docs/decisions.md, "Countdown answers you can see").
     public static func capsule(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "In")
-        case .late: String(localized: "Late")
-        case .out: String(localized: "Can't")
+        case .going: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")
+        case .late: String(localized: "Late", comment: "Countdown answer button. es: Tarde")
+        case .out: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")
         }
+    }
+
+    /// Someone else's answer said after their name ("Ana Reyes: In"): the short word, as the
+    /// chips' answers were always said (the buttons say "I'm in", which is the user's own voice).
+    static func spokenShort(_ a: CountdownAnswer) -> String {
+        switch a {
+        case .going: String(localized: "In", comment: "Someone's countdown answer to VoiceOver. es: Va")
+        case .late: String(localized: "Late", comment: "es: Tarde")
+        case .out: String(localized: "Can't", comment: "es: No puede")
+        }
+    }
+
+    /// The emoji on an answer button: the reaction the answer becomes (answers-as-reactions), so
+    /// the button shows what tapping it makes. VoiceOver never says it.
+    public static func emoji(_ a: CountdownAnswer) -> String { a.emoji }
+
+    /// The one-time line over the first countdown a person can answer (owner, 2026-12-16): who
+    /// started it (first name) and that the buttons are theirs to tap.
+    public static func intro(sender: String) -> String {
+        let first = sender.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty
+            ? String(localized: "A countdown started. Tap one to answer.", comment: "es: Empezó una cuenta atrás. Toca una para responder.")
+            : String(localized: "\(first) started a countdown. Tap one to answer.", comment: "es: <nombre> inició una cuenta atrás. Toca una para responder.")
+    }
+
+    /// VoiceOver's name for the three buttons together: "Answer to Ana's countdown".
+    public static func answersGroup(sender: String) -> String {
+        let first = sender.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty
+            ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
+            : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")
     }
 
     /// Why Countdown is dimmed in the composer, as its menu's second line (owner, 2026-12-15):
@@ -71,7 +104,7 @@ nonisolated public enum CountdownWording {
         return minutes == 1 ? String(localized: "Countdown, 1 minute left") : String(localized: "Countdown, \(minutes) minutes left")
     }
 
-    /// VoiceOver's value for this account's answer: "Your answer: I'm In".
+    /// VoiceOver's value for this account's answer: "Your answer: I'm in".
     public static func yourAnswer(_ a: CountdownAnswer) -> String { String(localized: "Your answer: \(answer(a))") }
 
     /// The settled record under the text: "Ended 9:20 PM · Ana, Leo in".
@@ -88,17 +121,17 @@ nonisolated public enum CountdownWording {
     }
 
     /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's
-    /// own is said apart, "Your answer: I'm In"). On screen the 👍, ⏳ and 👎 chips say it
+    /// own is said apart, "Your answer: I'm in"). On screen the 👍, ⏳ and 👎 chips say it
     /// (answers-as-reactions, owner 2026-12-15).
     public static func answersByName(_ c: ChatCountdown) -> String {
-        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(capsule($0.answer))" }.joined(separator: ", ")
+        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(spokenShort($0.answer))" }.joined(separator: ", ")
     }
 
     /// The answers row to VoiceOver: "Ana and Leo in, Sam late".
     public static func answersSpoken(_ c: ChatCountdown) -> String {
         var parts: [String] = []
         for a in CountdownAnswer.allCases {
-            // The user's own is said apart ("Your answer: I'm In"), never by their name.
+            // The user's own is said apart ("Your answer: I'm in"), never by their name.
             let names = c.answers.filter { $0.answer == a && !$0.isMe }.map(\.person.name)
             guard !names.isEmpty else { continue }
             let list = ListFormatter.localizedString(byJoining: names)

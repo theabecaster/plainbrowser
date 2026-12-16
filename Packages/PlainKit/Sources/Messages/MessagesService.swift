@@ -756,6 +756,14 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
+    /// Who reacted to a message with what, for the reactions' card: read off the main thread when
+    /// it opens, never for a conversation's rows. Only people this account may see. A backend
+    /// with no store (the preview) has nobody to name.
+    public func reactors(messageID: String, author: String, conversationID: String) async -> [MessageItem.Reaction] {
+        guard let engine = backend as? MessagesEngine else { return [] }
+        return await engine.reactors(conversationID: conversationID, messageID: messageID, author: author)
+    }
+
     /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
     /// When `countdownEffects` is attached, routes through the runner first so Can't / In / Late
     /// fast paths run at once before awaiting network work (l2-design-plan §5.2 items 5–6).
@@ -907,6 +915,10 @@ public final class MessagesService {
     }
 
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
+    /// One-time moments this account has had (`MessagesBackend.isTaught`).
+    public func isTaught(_ topic: String) async -> Bool { await backend.isTaught(topic) }
+    public func markTaught(_ topic: String) async { await backend.markTaught(topic) }
+
     public func setHidesMedia(_ on: Bool, conversationID: String) {
         let id = conversationID.lowercased(), key = "media:" + id, token = UUID()
         hidesMediaAhead[id] = on

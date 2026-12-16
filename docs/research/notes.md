@@ -517,3 +517,53 @@ Platform Security "WidgetKit security", read 2026-12-15) and developer forums 74
   a truly locked phone was not seen: the rule there is the code's (words and face are written under
   Always and When Unlocked, never under Never or for a hidden message; `CountdownCardPersonTests`).
 
+## A countdown card while Plain is closed (measured 2026-12-15, test iPhone 14 Pro, iOS 27.2.1)
+
+Probe build (throwaway, not on any branch): Plain Dev terminated, one countdown from another
+account, screenshots every ~2 s, a log in the App Group's `Library/` that devicectl can copy.
+
+- **What starts the card:** the server's push-to-start (`attributes.o == "p"`). The message's own
+  push still runs the notification extension (passive, §5.3).
+- **Order seen (one run each):** the extension started 0.6 s after the send and its record write
+  finished 13 ms later; the island's first draw (the push-to-start's expanded presentation) came
+  after it and showed the extension's words, name and face. With the extension's write delayed
+  8 s (draw first), the card drew "Countdown" and the ring alone and stayed so for the 75 s
+  watched: a record written after the first draw is not drawn until something updates the card.
+- **The extension cannot redraw:** `Activity<CountdownActivityAttributes>.activities` is empty in
+  the extension (0 both runs, with the card live), so it cannot call `update`.
+- **Plain is woken:** a `Plain` process launched in the background (`applicationState` 2) 1.5 s
+  after the send, with no launch options, and stayed running for the whole run (over 50 s). Apple
+  documents it: on a push-to-start "the system starts a new Live Activity, wakes up your app, and
+  grants it background runtime" (ActivityKit, "Starting and updating Live Activities with
+  ActivityKit push notifications"). Today that launch writes no record and redraws nothing.
+- **What redraws a drawn card:** an update from the app (`Activity.update`), or an ActivityKit
+  update push ("the system wakes the widget extension to render the UI of your Live Activity").
+  Priority-5 update pushes do not count toward the hourly push budget; priority 10 does.
+- **Order is not promised:** the message push and the push-to-start are separate APNs pushes (the
+  start is a server job after the message's commit) and the extension first fetches the row from
+  the server; Apple promises no order between them.
+- **Settings:** nothing tells any Plain process that Show Previews changed; the widget's view is
+  synchronous and cannot ask `UNUserNotificationCenter` (async) while it draws.
+- **Proofs with countdown-card-closed (When Unlocked, Plain Dev closed, 2026-12-15):**
+  extension first (20:22): the extension wrote the record at +0.2 s, before the card's first
+  draw; the card showed the photo, name and message (island and expanded), and Plain, woken in
+  the background, ran its pass and updated the card. Draw first (20:44, the extension's write held
+  8 s by a probe flag): Plain woke 22 s after the send when the card came, wrote the full record
+  from its own copy of the message at +0.5 s and updated the card twice, yet the card kept the
+  ring alone. Plain redraws a pushed card at the card's own applied stamp (`appliedStamp`, §13.4:
+  a pushed card's stamps are the server's); an update with the same timestamp is evidently not
+  drawn ("Set the `timestamp` ... to allow the system to always display the most recent", ActivityKit).
+- **Server start cap:** the server starts at most 6 cards an hour per device
+  (`DeviceStartsPerHour`); proof runs past it get the message and no card.
+- **The server's redraw (countdown-card-redraw, dev, 2026-12-15):** a priority-5 redraw sent on time
+  (21:34:15.8, 30 s after the start) was not drawn by 21:35:00 though Plain had written the record
+  at +0.6 s: Apple delivers priority 5 "based on power considerations". At priority 10 (21:49:57
+  start, Release probe build, Plain Dev closed, When Unlocked, the extension's write held 2.5 s):
+  the card drew the ring alone at 21:50:19 and the sender's photo in the ring at 21:50:35, just
+  after the redraw (due about 21:50:27), and kept it to the end of the 4 minutes watched. The
+  redraw's content state differs from the start's only in its stamp `w`; that suffices.
+- **A Debug install's extension** (devicectl install, Plain Dev launched once and closed, one plain
+  message): the extension ran its card step with the App Group, record store, account tag and
+  session all present. A run on an app installed by `xcodebuild test-without-building` wrote no
+  log line from any process; that is the test install, not the extension.
+

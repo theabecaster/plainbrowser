@@ -170,13 +170,16 @@ extension BrowserViewController {
                 // phone's bar has no room for it (Back's long press and the page sheet have it).
                 forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
-                buttonBar.setVisibility(applied, for: kind)
+                barGate.apply(.buttonVisibility(kind)) { [buttonBar] in buttonBar.setVisibility(applied, for: kind) }
             }
             guard let item = barItems[kind] else { continue }
-            if item.isHidden == applied.isVisible { item.isHidden = !applied.isVisible }
-            if item.isEnabled != applied.isEnabled { item.isEnabled = applied.isEnabled }
+            // Set only when it changes, and never under a press or an open menu (`BarItemGate`).
+            barGate.update(.hidden(kind), current: { item.isHidden }, to: !applied.isVisible) { item.isHidden = $0 }
+            barGate.update(.enabled(kind), current: { item.isEnabled }, to: applied.isEnabled) { item.isEnabled = $0 }
         }
         if phoneBar {
+            // Not through the bars' gate: the phone bar's Forward has its own wait for the finger
+            // (`placeForward`, `barTouches`), and the phone bar must stay as it is.
             placeForward(forwardInBar)
             updateSingleRowPillInsets()
         }
@@ -253,8 +256,15 @@ extension BrowserViewController {
         // A card growing into its page brings the page's buttons back with it, not after it.
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
         let items = rules.barShown && !galleryUp ? PageButton.allCases.compactMap { barItems[$0] } : []
-        guard (toolbarItems ?? []) != items else { return }
-        setToolbarItems(items, animated: true)
+        barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] items in
+            guard let self else { return }
+            // The buttons coming back (editing ended: Return, Cancel, a suggestion picked) are
+            // ready at once, never gliding in: a press the moment the page shows lands on a
+            // button, not on one still being made (lead ruling, 2026-12-16: b86, b88 lost the
+            // tabs menu on the Duo; a rebuild 200 ms into a press took it). Going away still fades.
+            let returning = (self.toolbarItems ?? []).isEmpty && !items.isEmpty
+            self.setToolbarItems(items, animated: !returning)
+        }
     }
 
     /// The tabs slot's face: always Tabs where it shows; the long press is the tabs menu.
@@ -264,8 +274,12 @@ extension BrowserViewController {
         let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
         let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
-        buttonBar.setAccessibilityValue(value, for: .tabs)
-        barItems[.tabs]?.accessibilityValue = value
+        // Set only when it changes (b88: set again on every update, under the finger too).
+        let tabs = buttonBar.button(.tabs)
+        barGate.update(.buttonValue(.tabs), current: { tabs.accessibilityValue }, to: value) { tabs.accessibilityValue = $0 }
+        if let item = barItems[.tabs] {
+            barGate.update(.value(.tabs), current: { item.accessibilityValue }, to: value) { item.accessibilityValue = $0 }
+        }
         // The phone bar's grabber stands for Tabs: the address carries the count.
         let onPhoneBar = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs && usesSingleRow
         pill.tabCountValue = onPhoneBar ? value : nil

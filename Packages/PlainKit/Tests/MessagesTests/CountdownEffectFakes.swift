@@ -337,6 +337,30 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     func clearWrittenRecords() { state.withLock { $0.writtenRecords.removeAll() } }
 
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
+    func peekRecords() -> [String: CountdownRecordContent]? { snapshot().records }
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T? {
+        gate.run { () -> T? in
+            guard precheck() else { return nil }
+            return state.withLock { s -> T? in
+                var nextRev = s.revCounter
+                var nextRecords = s.records
+                let result = transform(&nextRev, &nextRecords)
+                if nextRev != s.revCounter || nextRecords != s.records {
+                    s.writeAttempts += 1
+                    if s.failWrites { return nil }
+                    s.revCounter = nextRev
+                    s.records = nextRecords
+                    s.writtenRecords.append(contentsOf: nextRecords.values)
+                }
+                return result
+            }
+        } ?? nil
+    }
     func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async throws {
         try state.withLock { s in
             s.writeAttempts += 1
@@ -428,6 +452,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
 
     private struct State {
         var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
+        var settingsQueue: [CountdownNotificationSettings] = []
         var pendingByID: [String: CountdownRequestSnapshot] = [:]
         var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
         var deliveredUserNotifications: [DeliveredNotificationRecord] = []
@@ -464,7 +489,15 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     }
 
     func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
-    func settings() async -> CountdownNotificationSettings { state.withLock { $0.settings } }
+    func settings() async -> CountdownNotificationSettings {
+        state.withLock { s in
+            // A queued value is answered once, in order: a setting that changes between two reads.
+            if !s.settingsQueue.isEmpty { s.settings = s.settingsQueue.removeFirst() }
+            return s.settings
+        }
+    }
+    /// The next reads of `settings()` answer these, one each, then keep the last.
+    func queueSettings(_ next: [CountdownNotificationSettings]) { state.withLock { $0.settingsQueue = next } }
     func pendingRequests() async -> [CountdownRequestSnapshot] { pendingSnapshot() }
     func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] {
         let hook = state.withLock { $0.beforeDeliveredHook }

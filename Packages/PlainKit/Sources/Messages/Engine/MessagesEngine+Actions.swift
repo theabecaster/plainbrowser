@@ -241,7 +241,9 @@ extension MessagesEngine {
             do {
                 appliedCutLc = try await writeStore.write("messages.setBlocked") { db -> Int64? in
                     if blocked {
-                        try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
+                        // One spelling for every account id in the store (`ID16.uuidString`, as `contact`): the
+                        // reads compare them as they are (`NOT IN (SELECT account_id FROM block)`).
+                        try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account.uuidString, Int64(now)])
                         try Self.dropOwedAccepts(of: account.uuidString, in: db)
                         if account == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
                         if let preparedCut {
@@ -256,7 +258,7 @@ extension MessagesEngine {
                         }
                         return nil
                     } else {
-                        try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
+                        try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account.uuidString])
                         return nil
                     }
                 }
@@ -1099,6 +1101,7 @@ extension MessagesEngine {
             guard current != one else { return (nil, nil) }
             // A removal names the emoji it removes (the body needs one grapheme).
             guard let wire = one ?? current else { return (nil, nil) }
+            try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: me, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, me, one, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now)]

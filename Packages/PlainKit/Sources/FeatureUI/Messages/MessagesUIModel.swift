@@ -203,11 +203,20 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
     public var emoji: String
     public var count: Int
     public var isMine: Bool
+    /// Who else reacted with it, the first to react first (never the user: `isMine` says that).
+    /// Only people this account may see: nobody it blocked. Empty where it is not known (an old
+    /// fixture): the reactions' card then names only the user.
+    public var people: [ChatPerson]
+    /// Who reacted with it, as a number that changes when they do (the conversation's rows carry
+    /// no names): the reactions' card reads the people again when it changes.
+    public var reactorsKey: Int
 
-    public init(emoji: String, count: Int, isMine: Bool) {
+    public init(emoji: String, count: Int, isMine: Bool, people: [ChatPerson] = [], reactorsKey: Int = 0) {
         self.emoji = emoji
         self.count = count
         self.isMine = isMine
+        self.people = people
+        self.reactorsKey = reactorsKey
     }
 }
 
@@ -531,6 +540,10 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     public var isMine: Bool
     /// The sender's Nudge: who it would mention (empty: no Nudge).
     public var nudgeHandles: [String]
+    /// The one-time line over the answers shows on this one: the first countdown this account
+    /// can answer, until its first answer or until the chat closes (owner, 2026-12-16). Set by
+    /// the conversation for this visit, never by the store.
+    public var intro = false
 
     public init(
         key: String, phase: Phase, start: Date, end: Date, extensions: Int = 0, answers: [Answer] = [], myAnswer: CountdownAnswer? = nil,
@@ -693,6 +706,10 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// the account signed in at the tap (`removalAccount`), read before anything suspends; the
     /// request goes only while it is still the one signed in.
     func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool
+    /// Who reacted to `message` with what, for the reactions' card (a tap on its reactions): read
+    /// when the card opens and again when the message's reactions change, off the main thread.
+    /// The chips' order; in each, the people other than the user, the first to react first.
+    func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction]
     /// The account Remove My Name acts as: `me`'s, and the session's while banned, when `me` names
     /// no account (a banned account still removes its name, design §1.4).
     var removalAccount: UUID { get }
@@ -747,6 +764,11 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
     /// The sender's +5 Min or Cancel Countdown, §13.1.
     func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID)
+    /// Whether this account has yet to see the one-time moment over the first countdown it can
+    /// answer (owner, 2026-12-16): once per account, also for people who answered before.
+    func countdownIntroDue() async -> Bool
+    /// The moment showed and the person answered or moved on: never again on this account.
+    func countdownIntroSeen()
     /// Sends photos and videos (one message, the text as its caption) and documents (one message
     /// each; the text goes with the first message). Returns the new messages' ids, in order; each
     /// shows at once as `sending`, with its upload in `transfer(of:)`.
@@ -861,6 +883,8 @@ extension MessagesUIModel {
     public func countdownStart(in conversation: UUID) -> CountdownStart { .unavailable }
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
     public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
+    public func countdownIntroDue() async -> Bool { false }
+    public func countdownIntroSeen() {}
     public var joinAvailable: Bool { false }
     public var pendingJoinIsPad: Bool? { nil }
     public var setupProblemIsOffline: Bool? { nil }
@@ -871,6 +895,9 @@ extension MessagesUIModel {
     /// Remove My Name from an incoming mention card's menu (`MessagesService.removeMyName`):
     /// true once the server has it. A model without it says no.
     public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool { false }
+
+    /// A model that cannot name them: the chips' own reactions, the user's alone named.
+    public func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] { message.reactions }
 
     public var removalAccount: UUID { me.id }
 

@@ -667,9 +667,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             IntroMusic.commandArrived()
             let ticket = pending.ticket ?? browser.sidePaneTicket()
             switch pending.command {
-            case .openChat(let conversationID, let messageID):
+            case .openChat(let conversationID, let messageID, let accountTag):
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
-                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, browser: browser, ticket: ticket)
+                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, accountTag: accountTag, browser: browser, ticket: ticket)
             case .openMessages:
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
                 services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)

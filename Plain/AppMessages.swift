@@ -243,11 +243,21 @@ extension AppServices {
     /// waits for the window and the account before opening the chat (scrolled to `messageID` when
     /// given) or the Messages list.
     func openMessagesFromLink(
-        conversationID: String?, messageID: String?, browser: BrowserViewController, ticket: IntentGate.Ticket
+        conversationID: String?, messageID: String?, accountTag: String? = nil, browser: BrowserViewController, ticket: IntentGate.Ticket
     ) {
         let service = startMessages()
         let target = notificationTargets.begin(browser: browser, ticket: ticket)
-        openFromNotification(conversationID, messageID: messageID, service: service, target: target)
+        // A countdown card's tap names its account: the chat only under that account (two
+        // accounts can share a chat), checked right before the chat opens, after every wait;
+        // otherwise the list. As the card's answers check it.
+        var sameAccount: (@MainActor () async -> Bool)?
+        if let accountTag {
+            sameAccount = {
+                let signedIn = await service.countdownAccountTag()
+                return CountdownActivityRecord.matchesAccountTag(signedIn, cardAccountTag: accountTag)
+            }
+        }
+        openFromNotification(conversationID, messageID: messageID, service: service, target: target, sameAccount: sameAccount)
     }
 
     /// A notification's tap (or a Messages link from a Live Activity). On a cold launch the tap
@@ -260,7 +270,8 @@ extension AppServices {
     /// cold launch with no browser yet takes the first window that appears. The conversation still
     /// loads in Messages' model even when the pane effect is dropped.
     private func openFromNotification(
-        _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget
+        _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget,
+        sameAccount: (@MainActor () async -> Bool)? = nil
     ) {
         notificationOpen?.cancel()
         commentMentionRoute?.cancel()
@@ -293,9 +304,12 @@ extension AppServices {
                 try? await Task.sleep(for: .milliseconds(100))
                 if Task.isCancelled { return }
             }
+            // A card's account no longer signed in: the list, never the chat under another one.
+            let accountHolds = await sameAccount?() ?? true
+            if Task.isCancelled { return }
             guard let browser = self?.frontBrowser else { return }
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
-            let knownID = matchedConversationID()
+            let knownID = accountHolds ? matchedConversationID() : nil
             let revealMessageID = knownID != nil ? messageID : nil
             // Never capture a fresh ticket after lookup (B2): require the ticket captured at
             // receipt or on the first browser's registration before user input.
@@ -622,6 +636,9 @@ enum MessagesBackgroundRefresh {
             MainActor.assumeIsolated {
                 schedule()
                 let service = AppServices.shared.startMessages()
+                // A countdown pass at every wake: what is over goes (a fresh start runs its
+                // launch pass already; this one is for a Plain that was running).
+                CountdownActivities.boundedPass(launch: false)
                 let work = Task { await service.backgroundRefresh() }
                 task.expirationHandler = { work.cancel() }
                 Task {
@@ -632,10 +649,22 @@ enum MessagesBackgroundRefresh {
         }
     }
 
-    static func schedule() {
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
-        try? BGTaskScheduler.shared.submit(request)
+    /// The next wake: a day from now, or sooner when a countdown card's record is over before
+    /// that (it is deleted at the wake's pass; privacy policy). iOS decides when it really runs:
+    /// a help, never a promise. One request for the identifier: each call replaces the last, so
+    /// every call reads the records (off the main thread: a file).
+    /// `forCards`: only when a record is over before the daily wake (a pass's call; signed out,
+    /// there are no records and nothing is asked).
+    static func schedule(forCards: Bool = false) {
+        let identifier = identifier
+        Task.detached(priority: .utility) {
+            let day = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
+            let over = CountdownActivityRecords.nextOver(in: CountdownActivityRecords.read())
+            if forCards, (over ?? day) >= day { return }
+            let request = BGAppRefreshTaskRequest(identifier: identifier)
+            request.earliestBeginDate = min(day, over ?? day)
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 }
 

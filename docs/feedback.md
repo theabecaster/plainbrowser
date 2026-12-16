@@ -8,6 +8,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Plain Team, the warm-up's moderation call (open, next bot build; lead 2026-12-16):** on both starts after batch 10 the warm-up's moderation call ran out at its 0.8 s limit (811 and 800 ms), so it gave up just before the cold connection was up and the first person paid for it again. In the warm-up alone it may take up to 3 s (`assist.WarmUp`; the question's own limit stays 0.8 s). Goes with the first change that needs a build anyway, or as a follow-up after production.
 - **Plain Team, raise the app's wait (open, follow-up; lead 2026-12-16):** the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`); the bot stops at 4.5 s. The reply's moderation now has up to 2.5 s a try and one more try within that. Raising the app's wait (the lead's ruling allows up to 9 s) waits for the next smoke's numbers: the trace's `queue_ms`, `mod_in_ms`, `retrieval_ms`, `model_ms`, `mod_out_ms` and `moderation_failed` show where the time goes and how many replies a longer wait would save.
 - **Plain Team, REL-034 (open; batch 5 cause):** in the 0.8 fixture the dictate article is dropped (it ships in 0.9), so retrieval cannot find it, and release lines are only matched to the question through retrieved articles. The "Newer, in Plain 0.9: Dictate a search" line was in the prompt, unmatched, and the model did not tie "search by talking" to it. Possible fix: retrieve over the newer versions' articles only to mark which newer note matches, never to answer from them.
+- **"the in and countdown actions isn't obvious to my friends" (owner, TestFlight b84,
+  2026-12-15 23:30):** on branch `countdown-answers-clear`, for the build after
+  answers-as-reactions. The buttons are now "👍 I'm in", "⏳ Late", "👎 Can't", with a firm edge;
+  the first countdown a person can answer gets one line, "Ana started a countdown. Tap one to
+  answer.", and one sweep of light, once per account (docs/decisions.md, "Countdown answers you
+  can see").
+- **Countdown answers, Codex r3 leftovers (lane countdown-answers-clear, 2026-12-16, not blockers):**
+  (a) answer, take back and answer again before the first emoji lands: the first flight's emoji
+  snapshot stays until the row is reused (`ChatMessageCell`, the `answered` block; cancel flights
+  before a new token). (b) An answer that fails with no change to the message leaves the first-time
+  line up with its recheck stopped; and a recheck read still on its way holds the conversation and
+  may measure again after it closed when the line never showed (`ConversationViewController+Countdown`:
+  measure again on a failed answer; keep and cancel the read task on disappear).
 - **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
   thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
   next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
@@ -148,8 +161,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   same card changes to the new message and time on the sender's phone and on recipients' (no end,
   no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
   changes the Live Activity in place").
-- **Countdown card photos and taps (Codex review of the merge of lanes `countdown-replace-in-place`
-  and `countdown-card-person`, 2026-12-15, not from the merge, not blockers):** the card photos'
+- **DONE (countdown-card-closed, 2026-12-15): a folder that cannot be listed is never pruned and
+  its photos are owed and retried at every pass; a card's tap carries its account tag and opens the
+  chat only under that account, else the list.** Countdown card photos and taps (Codex review of
+  the merge of lanes `countdown-replace-in-place` and `countdown-card-person`, 2026-12-15, not from
+  the merge, not blockers): the card photos'
   prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
   removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
   card's tap opens `openChat` with no account, so after an account switch a chat both accounts
@@ -234,8 +250,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     Plain next runs); it is not yet shown to the owner.
 - **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
   2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
-  appropriate doc so we remember to fix it". Open until Apple grants
-  `com.apple.developer.usernotifications.filtering` (requested, pending). Then build option B of
+  appropriate doc so we remember to fix it". Closed for now: Apple refused
+  `com.apple.developer.usernotifications.filtering` (2026-12-16). Only with it, build option B of
   the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
   the notification extension drops it unless this account still answered In or Late, and residual
   R1 closes.
@@ -1206,8 +1222,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same
   batch again before the 15 s rest.
-- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
-  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** refused
+  by Apple (2026-12-16), request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". It no longer gates 1.0 (owner, 2026-12-09: "I think we can
   release now and quickly release hotfixes after"): 1.0 goes to App Review without it, and it
   ships in the first update after Apple grants it. The checklist (what to switch on, which
@@ -1240,6 +1256,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **"The passport animation flip should be remade more performant like the intro folding one
+  works", then "the whole card", the shine too (owner, 2026-12-15; lane `passport-flip-mesh`, not
+  yet in a build):** the card is drawn by the splash's Metal parts from pictures made once, at rest
+  and in the turn: no view body runs for a turn or for the sheen's motion, the sheen is interpolated
+  at the display's rate and nothing is drawn while the phone lies still; the splash's shaders are
+  unchanged. "The shine looks like a rainbow" (owner, 2026-12-16): the light now carries only the
+  chosen icon's own colors, one hue and a moving white glint ("satin", approved: "that's the one I
+  like"). Numbers and the design: docs/decisions.md, "Passport: the card turns as paper";
+  docs/perf-log.md, "Passport card".
 
 - **"Nothing shows when I hold the send button and the + button doesn't have a countdown option
   anymore" (owner, TestFlight b75, 2026-12-15; lane `fix-countdown-blocked-state`, not yet in a

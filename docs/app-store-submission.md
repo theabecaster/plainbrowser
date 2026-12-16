@@ -23,15 +23,13 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 
 Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with 9 data types), 4 (Digital Services Act, declared non-trader, active) and 5 (Free Apps Agreement active until 2027-04-07; the Paid Apps Agreement is not needed) are done. If a later change adds a data type (for example a report on an AI summary), publish App Privacy again. China mainland shows two rows with missing information (Security Assessment, AI Generated or Synthetic Content); they affect only that storefront.
 
-0. **The notification filtering entitlement: not a blocker any more, first update.** It was the
+0. **The notification filtering entitlement: refused by Apple (2026-12-16), not a blocker.** It was the
    owner's own gate for 1.0 until 2026-12-09 (owner: "I think we can release now and quickly
    release hotfixes after as we keep working on it; mainly I want to make it easy for people to
    install this app"). 1.0 goes to App Review without
-   `com.apple.developer.usernotifications.filtering` (request **N86APMPNY9**, still pending; the
-   owner watches his email and the developer portal). What ships: a notification already on
+   `com.apple.developer.usernotifications.filtering` (request **N86APMPNY9**, refused). What ships: a notification already on
    screen stays there when its message is unsent or edited, and the review notes say so
-   (NOTIFICATIONS, below). When Apple grants it, apply it with the checklist in
-   `docs/research/messages-notifications.md` §13 and ship it as the first update. What App Review
+   (NOTIFICATIONS, below). What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
    `dev` builds stay `0.1.0`; when the owner names a release candidate, set
@@ -268,7 +266,7 @@ BACKGROUND AUDIO
 Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture or on AirPlay.
 
 NOTIFICATIONS
-Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state. An update fixes it (it needs the notification filtering entitlement, which we have requested).
+Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state.
 
 AI
 Summarize Page and Browse for Me are written on the device by Apple Intelligence (Foundation Models), and show only where it is on. No page text or personal data goes to any AI service. Browse for Me sends the search to DuckDuckGo or Bing, as any search does.

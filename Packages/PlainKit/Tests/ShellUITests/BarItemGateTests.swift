@@ -1,0 +1,179 @@
+#if canImport(UIKit)
+import BrowserCore
+import Foundation
+import WebKit
+@testable import ShellUI
+import Testing
+import UIKit
+
+/// The bars' items change only off a press and off an open menu (b86 and b88 full sets, iPhone
+/// Duo: the tabs menu's lift dissolved when the bar's items were set again under the finger).
+@MainActor @Suite struct BarItemGateTests {
+    @Test func offAPressAChangeRunsAtOnce() {
+        let gate = BarItemGate()
+        var runs = 0
+        gate.apply(.hidden(.tabs)) { runs += 1 }
+        #expect(runs == 1)
+        #expect(gate.pendingCount == 0)
+    }
+
+    @Test func underAPressChangesWaitAndTheLastOfEachKindRunsOnceInOrder() async {
+        let gate = BarItemGate()
+        var log: [String] = []
+        gate.touchBegan()
+        gate.apply(.enabled(.back)) { log.append("back off") }
+        gate.apply(.value(.tabs)) { log.append("2 tabs") }
+        gate.apply(.enabled(.back)) { log.append("back on") }
+        #expect(log.isEmpty)
+        #expect(gate.pendingCount == 2)
+        gate.touchEnded()
+        #expect(log.isEmpty, "the release waits for the pressed control's touch-up")
+        await nextTurn()
+        #expect(log == ["back on", "2 tabs"])
+        #expect(!gate.isHeld)
+    }
+
+    /// A change and its undo while held leave nothing to set (a stale value never lands).
+    @Test func aChangeAndItsUndoWhileHeldSetNothing() async {
+        let gate = BarItemGate()
+        var enabled = true
+        var writes = 0
+        gate.touchBegan()
+        gate.update(.enabled(.back), current: { enabled }, to: false) { enabled = $0; writes += 1 }
+        gate.update(.enabled(.back), current: { enabled }, to: true) { enabled = $0; writes += 1 }
+        gate.touchEnded()
+        await nextTurn()
+        #expect(enabled && writes == 0)
+        // Off the hold, an unchanged value is never set either.
+        gate.update(.enabled(.back), current: { enabled }, to: true) { enabled = $0; writes += 1 }
+        #expect(writes == 0)
+    }
+
+    /// A write that sets off an update while the held changes are applied: the newer change runs
+    /// after, never under an older one.
+    @Test func aChangeSetOffByARelease() async {
+        let gate = BarItemGate()
+        var value = "a"
+        gate.touchBegan()
+        gate.apply(.value(.tabs)) {
+            value = "b"
+            gate.apply(.value(.tabs)) { value = "c" }
+        }
+        gate.touchEnded()
+        await nextTurn()
+        #expect(value == "c")
+        #expect(!gate.isHeld)
+    }
+
+    /// A new touch before the scheduled release keeps the hold.
+    @Test func aNewTouchBeforeTheReleaseKeepsTheHold() async {
+        let gate = BarItemGate()
+        var runs = 0
+        var released = 0
+        gate.onRelease = { released += 1 }
+        gate.touchBegan()
+        gate.apply(.toolbarItems) { runs += 1 }
+        gate.touchEnded()
+        gate.touchBegan()
+        await nextTurn()
+        #expect(runs == 0 && gate.isHeld)
+        gate.touchEnded()
+        await nextTurn()
+        #expect(runs == 1 && released == 1)
+    }
+
+    private func nextTurn() async {
+        await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+        await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+    }
+
+    @Test func aSecondFingerKeepsTheHoldUntilTheLastLifts() async {
+        let gate = BarItemGate()
+        var runs = 0
+        gate.touchBegan(); gate.touchBegan()
+        gate.apply(.toolbarItems) { runs += 1 }
+        gate.touchEnded()
+        await nextTurn()
+        #expect(runs == 0)
+        gate.touchEnded()
+        await nextTurn()
+        #expect(runs == 1)
+    }
+
+    @Test func anOpenMenuKeepsTheHoldAfterTheFingerLiftsUntilItCloses() async {
+        let gate = BarItemGate()
+        gate.menuCheckInterval = 0.01
+        var menuShows = true
+        var looks = 0
+        var lookedAgain: CheckedContinuation<Void, Never>?
+        gate.menuIsVisible = {
+            looks += 1
+            // The lift's look and two timer looks: the menu was seen open more than once.
+            if looks == 3 { lookedAgain?.resume(); lookedAgain = nil }
+            return menuShows
+        }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.menu(.tabs)) { runs += 1 }
+        await withCheckedContinuation { done in
+            lookedAgain = done
+            gate.touchEnded()
+        }
+        #expect(runs == 0, "applied under an open menu")
+        #expect(gate.isHeld)
+        await withCheckedContinuation { done in
+            gate.onRelease = { done.resume() }
+            menuShows = false
+        }
+        #expect(runs == 1)
+        #expect(!gate.isHeld)
+    }
+
+    @Test func leavingTheFrontLetsGoAtOnce() {
+        let gate = BarItemGate()
+        gate.menuIsVisible = { true }
+        var reset = false
+        gate.resetWatchers = { reset = true }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.buttonMenu(.tabs)) { runs += 1 }
+        gate.appLeftFront()
+        #expect(runs == 1 && reset)
+        #expect(!gate.isHeld)
+        gate.apply(.buttonMenu(.tabs)) { runs += 1 }
+        #expect(runs == 2)
+    }
+
+    /// The cost a touch adds: at its start one walk up the touched view's ancestors (its moves
+    /// cost nothing: the watcher has no `touchesMoved`). Measured on a 30-deep chain, deeper than
+    /// the bar's real one (about 15).
+    @Test func aTouchsStartCostsMicroseconds() {
+        var leaf = UIView()
+        let root = leaf
+        for _ in 0..<30 { let next = UIView(); leaf.addSubview(next); leaf = next }
+        let rounds = 20_000
+        let start = ContinuousClock.now
+        var onPage = 0
+        for _ in 0..<rounds where BarItemGate.isOnPage(leaf) { onPage += 1 }
+        let each = (ContinuousClock.now - start) / rounds
+        print("BarItemGate.isOnPage, 30 deep: \(each) per touch start")
+        #expect(onPage == 0)
+        #expect(each < .microseconds(20), "a touch's start costs \(each)")
+        _ = root
+    }
+
+    /// A touch whose end the gate never hears of holds at most `barChangeHoldLimit`, then the bar
+    /// is as it would have been anyway.
+    @Test func aMissedEndLetsGoAtTheLimit() async {
+        let gate = BarItemGate()
+        gate.holdLimitSeconds = 0.05
+        gate.menuIsVisible = { true }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.toolbarItems) { runs += 1 }
+        #expect(runs == 0)
+        await withCheckedContinuation { done in gate.onRelease = { done.resume() } }
+        #expect(runs == 1 && !gate.isHeld)
+    }
+}
+#endif

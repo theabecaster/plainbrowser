@@ -590,6 +590,7 @@ extension MessagesEngine {
                 let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [id, author])
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
+                try Self.keepLegacyAnswer(messageRow: id, reactor: author, in: db)
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     arguments: [

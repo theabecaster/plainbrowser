@@ -37,8 +37,9 @@ extension BrowserViewController {
         // In the app `SceneDelegate` routes them through `AppServices` so cold launch waits for
         // the account; handling them here too keeps direct `perform` calls consistent.
         switch command {
-        case .openChat(let conversationID, let messageID):
-            return openMessagesFromNotification(conversationID: conversationID, messageID: messageID, cause: cause)
+        case .openChat(let conversationID, let messageID, let accountTag):
+            // A card's tap names its account; this direct path cannot check it, so then the list.
+            return openMessagesFromNotification(conversationID: accountTag == nil ? conversationID : nil, messageID: accountTag == nil ? messageID : nil, cause: cause)
         case .openMessages:
             return openMessagesFromNotification(conversationID: nil, messageID: nil, cause: cause)
         default:
@@ -84,11 +85,13 @@ extension BrowserViewController {
         guard !isShowingGallery else { return }
         endAddressEditing()
         // With nothing to switch to, the gallery has no cards and stays shut: the search
-        // field, where Plain starts, is what shows.
-        if presentGallery(source: "system") == nil { beginAddressEditing() }
+        // field, where Plain starts, is what shows, once the page has its room again (the field
+        // never takes the keyboard under the full-screen Messages, fix-hold-keyboard).
+        let noCards = presentGallery(source: "system") == nil
         if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
             givePageItsRoom(for: .outside, animated: false, cause: cause)
         }
+        if noCards { beginAddressEditing() }
     }
 
     /// The saved tabs are in: a Show Tabs that waited for them runs now.

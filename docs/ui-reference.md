@@ -715,8 +715,20 @@ comparison: docs/research/chat-gallery-design.md.
   or daily limit.
 - **The bubble says it:** a thin ring and the time inside the bubble, in the bubble's own ink; "Now"
   at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
-- **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown; the message
-  menu and the notification have the same three.
+- **Answers are one tap, and look it** (countdown-answers-clear, owner 2026-12-16: "the in and
+  countdown actions isn't obvious to my friends"): three buttons under someone else's countdown,
+  each its emoji and its whole answer, "👍 I'm in", "⏳ Late", "👎 Can't": the emoji is the
+  reaction the tap makes, so the button explains itself. Subheadline semibold, the emoji at the
+  same size, 38 pt tall (44 to the finger), a quiet paper face with a firm ink edge (16% by day,
+  24% by night), no shadow (no button in the chat has one). A tap answers: the emoji flies to its
+  chip, the rest fades. The message menu and the notification have the same three.
+- **The first time, once per account** (owner, 2026-12-16): over the buttons of the first countdown
+  a person can answer, one line in the footer's ink, "Ana started a countdown. Tap one to answer."
+  (the sender's first name), and one slow sweep of light across the three buttons as the row comes
+  on screen (none under Reduce Motion). It ends at the first answer or when the chat closes,
+  never with a button; it never blocks reading, typing or scrolling. The Lock Screen card's
+  headline says "Ana started a countdown" in that time. Everybody gets it once, people who
+  answered countdowns before included.
 - **An answer is a reaction** (answers-as-reactions, owner 2026-12-15): 👍 In, ⏳ Late, 👎 Can't on
   the bubble, the same chips as any reaction; reacting with one of them is the vote. Nothing under
   the bubble but the capsules (unanswered) and the seen faces, which mean only "seen". The record
@@ -731,6 +743,8 @@ comparison: docs/research/chat-gallery-design.md.
   the time always at full size. The compact and minimal island: the ring with the photo
   inside (24 pt) and the time. Without the words (a hidden message, Show Previews Never): the ring
   alone and "Countdown" ("Your countdown" on one's own).
+  The card's answers are the chat's: "👍 I'm in", "⏳ Late", "👎 Can't"; they always stay, the chosen
+  one filled with the icon's gradient, the other two an outline, still one tap to change.
 - Wording: `CountdownWording` (FeatureUI), `CountdownWords` (notifications).
 
 ## Notices (2026-12-09, mod-notices-app lane)

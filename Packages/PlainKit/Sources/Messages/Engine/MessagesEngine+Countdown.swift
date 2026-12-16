@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -112,6 +113,23 @@ extension MessagesEngine {
             ]
         )
         return true
+    }
+
+    /// Before a person's reaction row on a message is replaced or removed: a plain 👍, ⏳ or 👎
+    /// whose countdown event was stored without an answer (before plain reactions counted) gets
+    /// that answer written on its event, once, so the fold keeps counting it after the row moves
+    /// on, and a finished countdown's result never changes (Codex on b87). Idempotent: only an
+    /// event with no answer yet; a message that is no countdown has no such event.
+    nonisolated static func keepLegacyAnswer(messageRow: Int64, reactor: Int64, in db: Database) throws {
+        guard let r = try Row.fetchOne(
+            db,
+            sql: "SELECT r.emoji, r.client_id, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.message_id = ? AND r.reactor_id = ?",
+            arguments: [messageRow, reactor]
+        ), let emoji = r["emoji"] as String?, let answer = CountdownAnswer.allCases.first(where: { $0.emoji == emoji }) else { return }
+        try db.execute(
+            sql: "UPDATE countdown_event SET answer = ? WHERE account = ? AND client_id = ? AND kind = ? AND answer IS NULL",
+            arguments: [answer.rawValue, r["account_id"] as String, r["client_id"] as Data, StoredCountdownEvent.reaction.rawValue]
+        )
     }
 
     /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
@@ -838,6 +856,7 @@ extension MessagesEngine {
             let current: String? = existing?["emoji"]
             let emoji = answer?.emoji
             guard let wire = emoji ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, reactor, emoji, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now), answer?.rawValue]
@@ -888,6 +907,13 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownSchedulePass()
         wakeOutbox()
+        // An answer from anywhere (the bubble, the card, the notification) means the person knows
+        // the buttons: the one-time moment is had (owner, 2026-12-16). On its own task, after the
+        // answer is queued and the outbox woken: the answer never waits for it.
+        if answer != nil {
+            let key = Self.bound ?? current.key
+            _ = Self.$bound.withValue(key) { Task { await self.markTaught(FixedChoices.messagesCountdownIntroTopic) } }
+        }
     }
 
     private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) async -> Bool {
@@ -1441,6 +1467,8 @@ extension MessagesEngine {
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
+        // The session this drain belongs to: a settings write it starts goes under it alone.
+        let sessionKey = scope?.key
         countdownWorkLive = true
         let isSignedIn = !signOutOpen
         let now = nowMs
@@ -1452,6 +1480,11 @@ extension MessagesEngine {
         struct TxOutcome: Sendable {
             var drainOutcome: CountdownJournalDrainOutcome
             var conversationServerID: String?
+            /// An answer (not a take-back) from the card or the notification was taken: the person
+            /// knows the buttons, so the account has had the one-time moment (countdown-answers-clear).
+            var teaches = false
+            /// Written in this transaction (else `markTaught` writes it after the commit).
+            var taughtHere = false
         }
 
         let txResult: TxOutcome? = try? await store.write { db -> TxOutcome in
@@ -1623,6 +1656,13 @@ extension MessagesEngine {
                         in: db
                     )
                     var enqueued = insertResult.enqueuedOutbox
+                    // The answer and the account's having had the one-time moment commit together:
+                    // a crash between them can never leave one without the other.
+                    let answers = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
+                    // Never at the answer's cost: a taught write that fails leaves the answer as it
+                    // is and is made again after the commit (`markTaught`, Codex r3).
+                    let teaches = answers && !((try? Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)) ?? false)
+                    let taughtHere = teaches && (try? Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db)) != nil
                     if let ordinaryReactionPayload, insertResult.inserted {
                         try Self.enqueue(
                             ordinaryReactionPayload.content,
@@ -1642,7 +1682,9 @@ extension MessagesEngine {
                             markRowAnsweredNothing: markRowAnsweredNothing,
                             enqueuedOutbox: enqueued
                         ),
-                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID
+                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID,
+                        teaches: teaches,
+                        taughtHere: taughtHere
                     )
                 }
             }
@@ -1655,6 +1697,24 @@ extension MessagesEngine {
             }
             if enqueuedOutbox {
                 wakeOutbox()
+            }
+            // Written with the answer, for the account that owns the entry: the record follows (its
+            // pending operation, under that session) and the cards drop the first-time headline.
+            // Never on the answer's time: the drain returns (and its send goes) at once; the record's
+            // sync, the cards' redraw or a taught write the transaction could not make follow on
+            // their own task, under this drain's session (a cold engine's budget is the answer's).
+            if txResult.teaches, let sessionKey, scope?.key == sessionKey {
+                let written = txResult.taughtHere
+                _ = Self.$bound.withValue(sessionKey) {
+                    Task {
+                        if written {
+                            _ = await self.syncSettings()
+                            await self.noteTaughtCards()
+                        } else {
+                            await self.markTaught(FixedChoices.messagesCountdownIntroTopic)
+                        }
+                    }
+                }
             }
         }
         return txResult.drainOutcome
@@ -1905,6 +1965,7 @@ extension MessagesEngine {
             let one: String? = plain.remove ? nil : plain.emoji
             guard current != one else { return nil }
             guard let wire = one ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",
                 arguments: [
@@ -1931,6 +1992,7 @@ extension MessagesEngine {
         }
         let emoji = answer?.emoji
         guard let wire = emoji ?? current else { return nil }
+        try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
         try db.execute(
             sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arguments: [
@@ -3155,6 +3217,20 @@ public enum CountdownChoices {
     /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
     /// the rest of the budget.
     public static let nseEffectLockDeadlineMs: UInt64 = 5_000
+    /// The notification extension writes a countdown card's record only while the countdown can
+    /// still be on screen: up to 15 minutes past its end (the "Now" a card keeps, as
+    /// `messagesCountdownSettle`); a later push draws nothing.
+    public static let nseRecordEndMarginMs: UInt64 = 15 * 60 * 1_000
+    /// The most the extension spends on that record, after the notification is decided: 3 s, a
+    /// tenth of its 30 s, so a held lock or a slow disk can never hold the notification itself up.
+    public static let nseRecordBudgetMs: UInt64 = 3_000
+    /// A woken Plain's countdown pass (push-to-start, or the extension's word that it wrote a
+    /// record): 20 s to read, write and redraw, then the background task ends whatever is left.
+    public static let backgroundPassSeconds: Double = 20
+    /// How long a background launch waits for a countdown card to be listed before it lets
+    /// Messages stay asleep: the push-to-start's card came within about a second of the launch
+    /// on the test iPhone; 10 s leaves room on a slow phone and costs nothing when none comes.
+    public static let backgroundCardWaitSeconds: Double = 10
     /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
     /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
     /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out

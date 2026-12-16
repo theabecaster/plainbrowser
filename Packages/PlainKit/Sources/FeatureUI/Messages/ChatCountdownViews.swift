@@ -105,14 +105,120 @@ final class CountdownRingView: UIView {
     }
 }
 
-/// The answers row's capsule: In, Late, Can't. Drawn at its layout's height; it takes taps 44 pt tall.
+/// An answer button under someone else's countdown: its emoji, then its word ("👍 I'm in",
+/// countdown-answers-clear, owner 2026-12-16), on a quiet paper face with a firm edge (no shadow:
+/// no button in the chat has one). Drawn at its layout's height; it takes taps 44 pt tall. The
+/// conversation's tap answers (`part(at:)`); VoiceOver activates it as a button and hears the word
+/// alone (the emoji is silent). On an answer the emoji is what flies to the reaction chip
+/// (`emojiView`, `ChatMessageCell.showCountdown`).
 final class CountdownCapsule: UIButton {
-    var answer: CountdownAnswer = .going
+    private(set) var answer: CountdownAnswer = .going
+    let emojiView = UILabel()
+    let wordView = UILabel()
+    /// VoiceOver's double tap (the view takes no touches of its own).
+    var onActivate: ((CountdownAnswer) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        for label in [emojiView, wordView] {
+            label.isAccessibilityElement = false
+            label.adjustsFontForContentSizeCategory = false
+            addSubview(label)
+        }
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 1
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// In a column the emoji and word start at the leading inset (the three line up); in a row
+    /// they sit in the middle of their own fitted width.
+    private var leading = false
+
+    func show(_ answer: CountdownAnswer, font: UIFont, leading: Bool = false) {
+        self.answer = answer
+        self.leading = leading
+        emojiView.font = font
+        wordView.font = font
+        emojiView.text = CountdownWording.emoji(answer)
+        wordView.text = CountdownWording.capsule(answer)
+        wordView.textColor = Palette.ink
+        backgroundColor = Palette.paperCard
+        accessibilityLabel = CountdownWording.capsule(answer)
+        accessibilityIdentifier = "chat.countdown.answer.\(answer.rawValue)"
+        updateEdge()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        let emoji = emojiView.sizeThatFits(bounds.size), word = wordView.sizeThatFits(bounds.size)
+        let inset = ChatRowLayout.capsuleInset
+        let wordWidth = min(word.width, bounds.width - 2 * inset - emoji.width - ChatRowLayout.capsuleEmojiGap)
+        let startX = leading ? inset : max(inset, (bounds.width - emoji.width - ChatRowLayout.capsuleEmojiGap - wordWidth) / 2)
+        let flipped = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        emojiView.frame = CGRect(x: startX, y: ((bounds.height - emoji.height) / 2).rounded(), width: emoji.width, height: emoji.height)
+        wordView.frame = CGRect(
+            x: emojiView.frame.maxX + ChatRowLayout.capsuleEmojiGap, y: ((bounds.height - word.height) / 2).rounded(),
+            width: max(0, wordWidth), height: word.height
+        )
+        // Right to left: the emoji leads from the right, the word after it.
+        if flipped {
+            for view in [emojiView, wordView] { view.frame.origin.x = bounds.width - view.frame.maxX }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateEdge()
+    }
+
+    /// The edge in the ink's own tone, firm enough to read as a button on the paper (the face
+    /// alone is 1.02:1 to the ground): 16% by day, 24% by night, more under Increase Contrast.
+    private func updateEdge() {
+        let high = traitCollection.accessibilityContrast == .high
+        let dark = traitCollection.userInterfaceStyle == .dark
+        layer.borderColor = Palette.ink.resolvedColor(with: traitCollection)
+            .withAlphaComponent(high ? 0.45 : (dark ? 0.24 : 0.16)).cgColor
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let extra = max(0, (44 - bounds.height) / 2)
         return bounds.insetBy(dx: -2, dy: -extra).contains(point)
     }
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate else { return false }
+        onActivate(answer)
+        return true
+    }
+}
+
+/// The message's own element while its answers are elements of their own: the row's actions
+/// (reply, react, the countdown's), built only when VoiceOver asks, as the row's are.
+final class CountdownSpokenElement: UIAccessibilityElement {
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { (accessibilityContainer as? UIView)?.accessibilityCustomActions }
+        set {}
+    }
+}
+
+/// The answers' group for VoiceOver: the three buttons, named as the answer to whose countdown
+/// ("Answer to Ana's countdown"), with the one-time line read before them when it shows.
+final class CountdownAnswersGroup: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityContainerType = .semanticGroup
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 #endif

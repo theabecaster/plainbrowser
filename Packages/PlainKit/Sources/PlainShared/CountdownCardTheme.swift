@@ -159,6 +159,15 @@ public enum CountdownCardTheme {
         return m(16) | m(8) | m(0)
     }
 
+    /// The widest form of the time a timer text shows for `seconds` left: the island's gradient
+    /// is sized by it, so it spans the digits ("0:00" below ten minutes, "00:00", "0:00:00" from
+    /// an hour; minutes only, "000:00" at most, when `showsHours` is false).
+    public static func timeTemplate(seconds: Double, showsHours: Bool) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        if showsHours, s >= 3600 { return s >= 36_000 ? "00:00:00" : "0:00:00" }
+        return String(repeating: "0", count: max(1, String(s / 60).count)) + ":00"
+    }
+
     /// WCAG 2 contrast ratio of two sRGB colors (1 to 21).
     public static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
         let la = luminance(a), lb = luminance(b)
@@ -200,6 +209,44 @@ public enum CountdownCardIconFile {
         guard current != icon.rawValue else { return false }
         do {
             try Data(icon.rawValue.utf8).write(to: url, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+/// The accounts that have had the countdown's one-time moment (owner, 2026-12-16,
+/// countdown-answers-clear), in the App Group: one account tag a line (`CountdownAccountTag`, never
+/// an account id), written by the app, read by the card at each draw. A card of an account not in
+/// it says who started the countdown in words ("Ana started a countdown") while it can be answered.
+/// Missing or unreadable: not had, so everybody gets it once.
+public enum CountdownIntroFile {
+    public static let name = "countdown-taught"
+
+    public static var url: URL? { AppGroup.containerURL?.appending(path: name) }
+
+    /// At most 4 KB, whatever the file holds (a handful of tags).
+    public static func tags(from url: URL? = url) -> Set<String> {
+        guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 4096) else { return [] }
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init).filter { !$0.isEmpty })
+    }
+
+    public static func isTaught(_ tag: String?, from url: URL? = url) -> Bool {
+        guard let tag, !tag.isEmpty else { return true }
+        return tags(from: url).contains(tag)
+    }
+
+    /// Adds `tag`; true when the file changed (then a card that is up needs a redraw).
+    @discardableResult
+    public static func add(_ tag: String, to url: URL? = url) -> Bool {
+        guard let url, !tag.isEmpty else { return false }
+        var known = tags(from: url)
+        guard known.insert(tag).inserted else { return false }
+        do {
+            try Data(known.sorted().joined(separator: "\n").utf8).write(to: url, options: [.atomic])
             return true
         } catch {
             return false

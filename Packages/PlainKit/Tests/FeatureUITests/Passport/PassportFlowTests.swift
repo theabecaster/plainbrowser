@@ -391,6 +391,29 @@ final class RecordedMusic: PassportMusic {
         #expect(home.scan == nil)
     }
 
+    /// A finger on the card issues a code to be renewed (`prepareCodeForShow`), once: touches that
+    /// become a scroll or are cancelled issue nothing more while it lives, and the back that then
+    /// comes up shows that same code, its life counted from the touch.
+    @Test func aTouchIssuesTheCodeOnceAndTheBackShowsIt() async throws {
+        let home = home()
+        #expect(home.codeRenewsOnShow)
+        home.prepareCodeForShow()
+        await settle { home.code != nil }
+        let first = try #require(home.code)
+        #expect(!home.codeRenewsOnShow)
+        let left = try #require(home.codeLifeLeft)
+        #expect(left > .seconds(FixedChoices.metCodeLife - 5) && left <= .seconds(FixedChoices.metCodeLife))
+        // More touches (scrolls, cancelled): no new code. The guard is synchronous: nothing is
+        // started for a live code.
+        for _ in 0..<5 { home.prepareCodeForShow() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(home.code == first)
+        // The back comes up: the same code (its issue is still live).
+        home.codeAppeared()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(home.code == first)
+    }
+
     @Test func noScanRowWithoutACodeOnScreen() async throws {
         let home = home()
         home.codeAppeared()

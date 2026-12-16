@@ -42,6 +42,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         let styles = fixed ?? ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         answerTheFirstCardQuestion()
+        let twice = ProcessInfo.processInfo.environment["PLAIN_SHOTS_TWICE"] == "1"
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
@@ -54,6 +55,11 @@ final class CountdownActivityShotsTests: XCTestCase {
                 // The island takes the card a moment after Plain leaves.
                 settle(4)
                 shot("\(name)-\(mode)-island")
+                // `PLAIN_SHOTS_TWICE`: the same view again seconds later, to see what moves.
+                if twice {
+                    settle(5)
+                    shot("\(name)-\(mode)-island-later")
+                }
                 // The expanded island: a long press on it, near the top centre.
                 // On a wide, short screen (the Duo's outer one) the island stands upright at the
                 // top right; elsewhere it lies at the top centre.
@@ -92,6 +98,10 @@ final class CountdownActivityShotsTests: XCTestCase {
                 }
                 XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-lock")
                 shot("\(name)-\(mode)-lock")
+                if twice {
+                    settle(5)
+                    shot("\(name)-\(mode)-lock-later")
+                }
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)
@@ -99,6 +109,37 @@ final class CountdownActivityShotsTests: XCTestCase {
             }
         }
         XCUIDevice.shared.appearance = .light
+        _ = phase("end")
+    }
+
+    /// The island's time ticks in its gradient (owner, 2026-12-16; b84 to b88 froze it): the
+    /// compact island, narrow on the iPhone Duo's outer screen, shot twice ten seconds apart;
+    /// the times read off the two shots must differ (checked on the contact sheet).
+    func testTheIslandTimeTicks() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        answerTheFirstCardQuestion()
+        // `PLAIN_TICKS_ONLY` ("tenmin,hundredmin"): only those boundary cards, no icon round.
+        let only = ProcessInfo.processInfo.environment["PLAIN_TICKS_ONLY"]?.split(separator: ",").map(String.init)
+        for icon in only == nil ? ["Dawn", "Night", "Coral", "Paper"] : [] {
+            let app = show("alone@\(icon)")
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            settle(4)
+            shot("ticks-\(icon)-a")
+            settle(10)
+            shot("ticks-\(icon)-b")
+            app.terminate()
+        }
+        // Across a digit boundary: drawn at 10:0x, 1:00:0x and (narrow) 100:0x, shot again after
+        // 9:59, 59:59 and 99:59.
+        for style in only ?? ["tenmin", "hour", "hundredmin"] {
+            let app = show("\(style)@Dawn")
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            settle(2)
+            shot("ticks-\(style)-a")
+            settle(12)
+            shot("ticks-\(style)-b")
+            app.terminate()
+        }
         _ = phase("end")
     }
 

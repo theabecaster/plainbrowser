@@ -197,6 +197,11 @@ struct HelpPlaceDriver {
             let pane = outcome.label
             if !fullWidth {
                 XCTAssertEqual(pane, "messages", "\(id): Messages stayed beside", file: file, line: line)
+                // The search was up at the Open (no page: the launch's search) and the place
+                // closed it (the outcome's detail: the hook's steps, then " | search up" while it is).
+                let detail = Self.element("helpPlace.outcomeDetail", in: app).value as? String ?? ""
+                XCTAssertTrue(detail.contains("open over search"), "\(id): the search was up at the Open (\(detail))", file: file, line: line)
+                XCTAssertFalse(detail.hasSuffix("search up"), "\(id): the place closed the search (\(detail))", file: file, line: line)
             } else if Self.isOnThePage(Self.placeID(id)) {
                 XCTAssertEqual(pane, "messages", "\(id): Messages narrowed from the whole width to beside the page", file: file, line: line)
             } else {

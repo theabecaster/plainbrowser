@@ -217,8 +217,10 @@ extension BrowserViewController: HelpPlaceOpening {
         let ended = probe("helpPlace.outcome")
         ended.accessibilityValue = outcome
         ended.accessibilityLabel = isMessagesInPane ? (sidePaneUI.takesOver ? "messages-full" : "messages") : "none"
-        // The hook's steps and when each ended (`waitForTests`), after the reason.
-        let trace = Self.helpPlaceTrace.isEmpty ? "" : " | " + Self.helpPlaceTrace.joined(separator: ", ")
+        // The hook's steps and when each ended (`waitForTests`), after the reason; then whether
+        // the search is still up as the Open ends.
+        let steps = Self.helpPlaceTrace.isEmpty ? "" : " | " + Self.helpPlaceTrace.joined(separator: ", ")
+        let trace = steps + (isEditingAddress ? " | search up" : "")
         probe("helpPlace.outcomeDetail").accessibilityValue = (detail ?? "-") + trace
     }
 
@@ -915,7 +917,8 @@ extension BrowserViewController: HelpPlaceOpening {
                 }
             }
             guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
-            Self.traceHelpPlace("open")
+            // Whether the search was up at the Open: the wide tests beside the search read it.
+            Self.traceHelpPlace(self.isEditingAddress ? "open over search" : "open")
             opener.openHelpPlace(place)
         }
     }

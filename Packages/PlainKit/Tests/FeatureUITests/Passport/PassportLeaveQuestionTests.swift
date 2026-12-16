@@ -3,19 +3,23 @@ import Testing
 
 /// Sign Out's and Delete Account's questions (`PassportLeaveQuestion`): one up at a time; one
 /// whose control the list took off the screen blocks nothing; nothing here takes a question down.
+@MainActor
 struct PassportLeaveQuestionTests {
     /// One question at a time, while its control shows.
     @Test func aQuestionUpBlocksTheOther() {
         var q = PassportLeaveQuestion()
         q.shown(.signOut)
         q.shown(.delete)
-        #expect(q.ask(.signOut))
+        let asked1 = q.ask(.signOut)
+        #expect(asked1)
         #expect(q.up == .signOut)
-        #expect(!q.ask(.delete))
+        let asked2 = q.ask(.delete)
+        #expect(!asked2)
         #expect(q.asked == .signOut)
         q.answered(.signOut)
         #expect(q.up == nil)
-        #expect(q.ask(.delete))
+        let asked3 = q.ask(.delete)
+        #expect(asked3)
         #expect(q.asked == .delete)
     }
 
@@ -26,10 +30,12 @@ struct PassportLeaveQuestionTests {
         var q = PassportLeaveQuestion()
         q.shown(.signOut)
         q.shown(.delete)
-        #expect(q.ask(.signOut))
+        let asked4 = q.ask(.signOut)
+        #expect(asked4)
         q.left(.signOut)
         #expect(q.up == nil)
-        #expect(q.ask(.delete))
+        let asked5 = q.ask(.delete)
+        #expect(asked5)
         #expect(q.asked == .delete)
         #expect(q.up == .delete)
         // The first one's control comes back: its old question does not come with it.
@@ -42,20 +48,23 @@ struct PassportLeaveQuestionTests {
     @Test func aControlLeavingNeverTakesItsQuestionDown() {
         var q = PassportLeaveQuestion()
         q.shown(.delete)
-        #expect(q.ask(.delete))
+        let asked6 = q.ask(.delete)
+        #expect(asked6)
         q.left(.delete)
         #expect(q.asked == .delete)
         q.shown(.delete)
         #expect(q.up == .delete)
         // Asked again from the control while it is up: refused, nothing changes.
-        #expect(!q.ask(.delete))
+        let asked7 = q.ask(.delete)
+        #expect(!asked7)
         #expect(q.asked == .delete)
     }
 
     /// An answer for the question not asked changes nothing.
     @Test func anAnswerForAnotherQuestionChangesNothing() {
         var q = PassportLeaveQuestion()
-        #expect(q.ask(.signOut))
+        let asked8 = q.ask(.signOut)
+        #expect(asked8)
         q.answered(.delete)
         #expect(q.asked == .signOut)
     }

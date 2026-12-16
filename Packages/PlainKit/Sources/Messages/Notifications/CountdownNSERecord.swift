@@ -1,9 +1,6 @@
 import Foundation
 import MessagesCore
 import PlainShared
-#if canImport(UserNotifications)
-import UserNotifications
-#endif
 
 // The countdown card's record from the notification extension (countdown-card-closed, owner
 // 2026-12-15: a countdown that comes while Plain is closed shows its person, message and photo).
@@ -29,12 +26,6 @@ public enum CountdownNSERecord {
         public static let never = Previews(always: false, whenUnlocked: false)
         public var showsWords: Bool { always || whenUnlocked }
 
-        #if canImport(UserNotifications) && os(iOS)
-        public static func system() async -> Previews {
-            let setting = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
-            return Previews(always: setting == .always, whenUnlocked: setting == .whenAuthenticated)
-        }
-        #endif
     }
 
     /// What happened, for the caller (a running Plain is told to look again when anything changed).

@@ -739,3 +739,14 @@ public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRem
     }
 }
 #endif
+
+#if os(iOS)
+extension CountdownNSERecord.Previews {
+    /// Show Previews as iOS has it now for Plain (the extension's own read; the presenter is the
+    /// extension's one place that touches the notification center).
+    public static func system() async -> Self {
+        let setting = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
+        return Self(always: setting == .always, whenUnlocked: setting == .whenAuthenticated)
+    }
+}
+#endif

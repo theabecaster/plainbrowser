@@ -92,8 +92,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, so the line
-    /// that says why it is dimmed sits right under it.
+    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, only where
+    /// a tab list fits.
     private var browsingSection: some View {
         Section {
             NavigationLink {
@@ -117,20 +117,21 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.archiveTabs")
             .placeMarkRow("settings.archiveTabs")
 
-            Picker(selection: Binding(
-                get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
-            )) {
-                ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel("Tab Layout", glyph: "sidebar.left")
+            // Only where a tab list fits: on a screen too narrow for one the row is left out,
+            // never dimmed with a line saying why (docs/state-rules.md).
+            if model.isTabLayoutAvailable {
+                Picker(selection: Binding(
+                    get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
+                )) {
+                    ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsLabel("Tab Layout", glyph: "sidebar.left")
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.tabLayout")
+                .placeMarkRow("settings.tabLayout")
             }
-            .pickerStyle(.menu)
-            .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
-            .accessibilityIdentifier("settings.tabLayout")
-            .placeMarkRow("settings.tabLayout")
-        } footer: {
-            // The one line: why the row is dimmed on this screen (blocked, not a hint).
-            if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
         }
     }
 

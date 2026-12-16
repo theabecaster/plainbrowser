@@ -302,16 +302,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
   unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
   upload that crosses the hold still delivers the picture.
-- **Countdowns: synchronous retirement does disk work on the engine actor (PRE-EXISTING in the
-  lane, Codex review of the pool fix, 2026-12-14):** the three engine steps that stay synchronous
-  to keep one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`)
-  call the journal's synchronous path (`MessagesEngine+Account.swift` ~4735, `CountdownIntakeJournal`
-  `withJournalLock` ~1667). Even uncontended, it reads, writes and `fsync`s `journal.json` on the
-  engine's executor, and `MessagesSharedEnvironment.swift` ~447 does the same. It never waits on a
-  lock, but a slow disk holds a shared thread. Fix: record the retirement in the actor turn as
-  an in-memory intent, and write it from the journal's queue before the next journal read. Test:
-  stall the journal's file writes across engines, and require an unrelated task to finish promptly.
-- **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
+- **Countdowns: synchronous retirement does disk work on the engine actor (known cost, kept; lead
+  ruling 2026-12-16, "durability first"):** the three engine steps that stay synchronous to keep
+  one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`) call the
+  journal's synchronous path (`markAllTapsLostSync`, `CountdownIntakeJournal.withJournalLock`), so
+  they read, write and `fsync` `journal.json` on the engine's executor; `MessagesSharedEnvironment`
+  does the same. It never waits on a lock (a busy lock falls back to an async retry), but a slow
+  disk holds a shared thread for that write. The trade-off: writing in the same turn is what makes
+  the retirement durable before the session's token goes, so a crash or kill right after can never
+  let a retired session's taps send under the next one. Moving the write to the journal's queue
+  (an in-memory intent written before the next journal read) would free the thread but open that
+  window. Kept as is; revisit only with a design that keeps the write ordered before the token
+  leaves.
+- **Cmd-L after the bar's reveal (closed 2026-12-16, lane ui-followups; simulator-only):** the
+  80-293 ms main-thread block right after the bar's reveal (8/8 simulator runs of
+  `BarScrollMotionTests`, bar-scroll-followup) does not show on a phone: on the test iPhone 14 Pro
+  `BarScrollMotionTests/testBarFollowsTheScrollFrameByFrame` passes on dev 60977d7b3, Cmd-L reveal
+  frames included (log `build/ui-followups-proof/runs/cmdl-device-dev.log`). The phone is the
+  truth: closed.
+- **A send fails for good when the sender's clock is behind a new device's first prekey window
+  (OPEN, pre-existing; lane ui-followups, 2026-12-16):** with the wall clock 5 minutes back, a
+  countdown and a plain message to a friend whose device enrolled after that time both end
+  failed, `last_error` `no_devices`, never retried. `PrekeyRules.select` (MessagesCore/Prekeys.swift)
+  takes only a prekey whose window contains the sender's own clock (protocol §7 rule 3); the new
+  device's first window starts at its own now, so it is dropped and the send fails. Failing test:
+  `CountdownEffectsIntegrationTests.sendsAfterTheWallClockStepsBackAreAcked` on branch
+  `ui-clock-step-back`. Proposed: a skew allowance for a window starting just ahead, and
+  `noCurrentPrekey` retried instead of failed; awaiting the lead's ruling (protocol change).
+- **Countdowns: `CountdownTimeline.overCap` (closed: the cap and `overCap` are gone since e4abf9ab8, 2026-12-15; was an open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
   makes a countdown void. Open ruling for the lead; L3b does not change it.
@@ -639,7 +657,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - `settleMessagesSurface` still listens for the app's background, not the window's scene's (iPad with two windows).
   - The Passport's ticket lookup (`browser(for:)` in `Plain/AppMessages.swift`, conversations and Notices links) has no unit test: the app target is outside the package tests.
 
-- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): fixed on branch `ui-show-the-page` (lane ui-followups, 2026-12-16), for the next TestFlight once merged.** The user's picks go through `showPicked` and the address submit through `givePageItsRoom(.requestedTab)`; the gallery's automatic exit, a tab closed and a sync do not.
   When Messages (or any side pane section) has the whole width, or a split's half is under the
   pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
   page comes into view ("Show the page"). This supersedes the state rules' line "page kept out

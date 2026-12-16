@@ -1099,6 +1099,39 @@ import Testing
         await stop(phone, ben)
     }
 
+    /// Account A's pin pauses just before it takes its time; meanwhile A signs out and B signs in
+    /// on the same engine. When A's pin resumes it is refused, and B's pin clock has not moved
+    /// (the clock is the account session's, not the engine's).
+    @Test func galleryPinPausedAcrossAccountSwitchLeavesTheNextAccountsClock() async throws {
+        let phone = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(phone, with: "ben")
+        let fileMsg = try await sendFile("pinned.txt", from: phone, in: chat)
+        let key = try galleryKey(fileMsg)
+
+        let gate = GalleryPinHookGate()
+        await phone.engine.setGalleryPinBeforeClockForTest { await gate.arrive() }
+        let pin = Task { await phone.engine.setGalleryPinned(true, key: key, conversationID: chat) }
+        await gate.waitUntilEntered()
+        await phone.engine.setGalleryPinBeforeClockForTest(nil)
+
+        try await phone.engine.signOut()
+        await phone.engine.leavingTask?.value
+        try await eventually("ana signed out") { await phone.probe.account == .signedOut }
+        await phone.engine.setActive(false)
+        try await phone.signUp(name: "zoe", handle: "zoe")
+        try await online(phone)
+        let clockBefore = await phone.engine.lastGalleryPinMs
+
+        await gate.open()
+        let pinned = await pin.value
+
+        #expect(pinned == false)
+        #expect(await phone.engine.lastGalleryPinMs == clockBefore, "A's pin must not move B's pin clock")
+        #expect(await galleryPins(phone).isEmpty)
+        await stop(phone, ben)
+    }
+
     @Test func aDeleteThatArrivesBeforeTheRecordHidesTheChat() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")

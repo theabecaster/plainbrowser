@@ -1942,22 +1942,31 @@ final class MessagesSurfaceShield: UIView {
     /// Messages is at rest: new touches pass through, and the shield goes when `pressed` ends.
     private var isLeaving = false
 
-    /// The surface it covers: its accessibility value says `arriving` while the shield takes
-    /// touches and `settled` once taps reach Messages, a signal a UI test waits for before it taps
-    /// (lead, 2026-12-16: never a lost tap and a retap, never a fixed wait).
+    /// The surface it covers. In a UI test's launch only (Debug, `TestIsolation`), its
+    /// accessibility value says `arriving` while the shield takes touches and `settled` once taps
+    /// reach Messages, a signal the test waits for before it taps (lead, 2026-12-16: never a lost
+    /// tap and a retap, never a fixed wait). Never otherwise: VoiceOver would read it.
     private weak var covered: UIView?
+
+    private static var saysArrival: Bool {
+        #if DEBUG
+        TestIsolation.isActive
+        #else
+        false
+        #endif
+    }
 
     /// Messages arrives (again): the shield takes every touch.
     func arrive(over surface: UIView) {
         isLeaving = false
         lastAway = .infinity
         covered = surface
-        surface.accessibilityValue = "arriving"
+        if Self.saysArrival { surface.accessibilityValue = "arriving" }
     }
 
     /// Taps reach Messages from now on.
     private func settle() {
-        covered?.accessibilityValue = "settled"
+        if Self.saysArrival { covered?.accessibilityValue = "settled" }
     }
 
     /// How far from its place Messages was last drawn while it arrives.

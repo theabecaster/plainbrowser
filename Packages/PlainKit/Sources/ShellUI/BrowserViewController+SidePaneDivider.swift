@@ -569,6 +569,18 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         commitPage(outcome)
     }
 
+    /// The window's scene left the screen with a settle under way (no finger on the divider):
+    /// it ends where it was going at once, so nothing is left half way or lands in one frame on
+    /// return, as the pane's own slide does (`settleSidePane`).
+    func settleNow() {
+        guard drag == nil, driver.isRunning else { return }
+        driver.complete()
+    }
+
+    #if DEBUG
+    var isSettlingForTest: Bool { drag == nil && driver.isRunning }
+    #endif
+
     /// The pane is closed while a settle to a width runs (a double tap, a key, the menu): the
     /// same spring turns toward the edge from where the pane is, at the speed it has, instead of
     /// jumping to the width first. false when no such settle runs or `cause` is stale.

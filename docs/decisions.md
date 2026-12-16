@@ -18342,3 +18342,21 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
   NN/g on weak signifiers and on contextual tips over tutorials (nngroup.com/articles/
   flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
   styles. Pictures and the blind test: build/countdown-answers-clear-proof/.
+
+## A card's picture is tried again in the run (owner, 2026-12-16, fix-card-picture-retry)
+
+A link card whose picture failed to arrive kept its stand-in until Plain started again: one try per
+run (`resumeCardImages`). A person on a train saw cards without pictures for the rest of the trip.
+
+- **Passing failures** (no network, a timeout, a 5xx, a 429) are tried again after about 2 s, 15 s
+  and 60 s (`FixedChoices.messagesCardPictureRetryDelays`, each moved up to 20 % either way); a
+  429's Retry-After is waited out in full, never shortened by the jitter, and holds across a
+  connect. After the last, the picture is tried once more at the next connect (the network or Plain
+  back), at most once a minute however often the stream reconnects.
+- **Final answers** are never tried again in the run: 404, 410, 403, a picture bigger than its card
+  said, one that does not decode or fails its check.
+- **One owner per picture:** its retries are its own (an edit's new picture starts over); they end
+  at sign-out, and an unsent or hidden message's picture is never fetched again; nothing waits in
+  the background. Same address, same request: no privacy change.
+- **Not changed:** chat photos and files already retry (`next_attempt_at`, a wake timer); friends'
+  and groups' photos are tried again at a connect, at most every `messagesProfilePhotoCheck`.

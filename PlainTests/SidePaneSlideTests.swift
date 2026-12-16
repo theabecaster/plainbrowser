@@ -71,7 +71,12 @@ final class SidePaneSlideTests: XCTestCase {
         let openOffset = browser.sidePaneUI.controller.map { browser.view.bounds.maxX - $0.view.frame.minX } ?? 0
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "open")
         #endif
-        Self.check(probe.frames, opening: true, name: "open")
+        #if DEBUG
+        let openPlace = browser.view.bounds.maxX - openOffset
+        Self.check(probe.frames, drawn: probe.ticks.map(\.value), openPlace: openPlace, opening: true, name: "open")
+        #else
+        Self.check(probe.frames, drawn: nil, openPlace: 0, opening: true, name: "open")
+        #endif
         Self.checkJoined(probe.frames, opening: true, name: "open")
         Self.checkMeter(name: "open")
     }
@@ -125,7 +130,12 @@ final class SidePaneSlideTests: XCTestCase {
         #if DEBUG
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "close")
         #endif
-        Self.check(probe.frames, opening: false, name: "close")
+        #if DEBUG
+        let openPlace = browser.view.bounds.maxX - openOffset
+        Self.check(probe.frames, drawn: probe.ticks.map(\.value), openPlace: openPlace, opening: false, name: "close")
+        #else
+        Self.check(probe.frames, drawn: nil, openPlace: 0, opening: false, name: "close")
+        #endif
         Self.checkJoined(probe.frames, opening: false, name: "close")
         Self.checkMeter(name: "close")
     }
@@ -140,6 +150,8 @@ final class SidePaneSlideTests: XCTestCase {
         let windowEnd: CGFloat
         let animating: Bool
         let stalled: Bool
+        /// How many slide driver ticks had run when the sample was taken (Debug builds; 0 otherwise).
+        let drawnSoFar: Int
     }
 
     /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
@@ -199,6 +211,11 @@ final class SidePaneSlideTests: XCTestCase {
             let windowEnd = browser.view.bounds.maxX
             let animating = browser.sidePaneUI.isAnimating
             var didStall = false
+            #if DEBUG
+            let drawnSoFar = ticks.count
+            #else
+            let drawnSoFar = 0
+            #endif
             if let first = frames.first?.pane, abs(x - first) > 0.5 {
                 movingTicks += 1
                 if movingTicks == 2, !stalled {
@@ -214,7 +231,8 @@ final class SidePaneSlideTests: XCTestCase {
                     laneEnd: laneEnd,
                     windowEnd: windowEnd,
                     animating: animating,
-                    stalled: didStall
+                    stalled: didStall,
+                    drawnSoFar: drawnSoFar
                 )
             )
             if didStall {
@@ -342,7 +360,11 @@ final class SidePaneSlideTests: XCTestCase {
     }
     #endif
 
-    private static func check(_ frames: [Frame], opening: Bool, name: String) {
+    /// - Parameters:
+    ///   - drawn: the slide driver's value on each of its ticks (Debug builds), nil without them.
+    ///   - openPlace: the pane's leading x when open. The driver's value is the pane's offset from
+    ///     it, so a sample at `pane` shows a tick whose value is `pane - openPlace`.
+    private static func check(_ frames: [Frame], drawn: [CGFloat]?, openPlace: CGFloat, opening: Bool, name: String) {
         let samples = frames.map(\.pane)
         XCTAssertGreaterThanOrEqual(samples.count, 8, "\(name): frames sampled (\(samples.count))")
         guard samples.count >= 2, let first = samples.first, let last = samples.last else { return }
@@ -350,28 +372,65 @@ final class SidePaneSlideTests: XCTestCase {
         let travel = abs(first - last)
         XCTAssertGreaterThan(travel, 100, "\(name): travel (\(travel)) from \(first) to \(last)")
 
-        // The slide's clock advances at most 1/30 s per drawn frame, and between the two samples
-        // that straddle the stall it can draw up to three frames (its step in the stalled frame,
-        // one late frame capped at 1/30 s, and one more if the probe's tick skips a frame). At
-        // this spring's peak speed (about 6.6 travel per second) that is under 0.45 of the travel.
+        // The driver tick each sample shows. On a busy Mac the probe's display link misses frames
+        // the driver's update link still draws (seen on test Mac 1 at a load of 30 to 54: one sample
+        // pair spanned four driver ticks, two of them capped). Those frames are checked tick by tick
+        // in `checkTicks`; here a pair is held to a frame's limit only when the probe saw the two
+        // ticks it spans one after the other. Every sample must show a place the driver had drawn by
+        // then, so a slide moved by anything but the driver (a jump by the wall clock outside it)
+        // still fails.
+        let shown = drawn.flatMap { shownTicks(frames, drawn: $0, openPlace: openPlace, name: name) }
+
+        // The slide's clock advances at most 1/30 s per drawn frame. At this spring's peak speed
+        // (about 6.6 travel per second) that is under 0.22 of the travel per driver tick; a sample
+        // pair right after the stall may also hold the stalled frame's own step, so it gets 0.5.
         // A slide that catches up by the wall clock covers most of what is left: about 0.75 with a
         // 150 ms stall, more with 300 ms.
         for index in 1..<samples.count {
             let a = samples[index - 1]
             let b = samples[index]
             let step = opening ? a - b : b - a
-            let limit: CGFloat = frames[index - 1].stalled ? 0.5 : 0.3
             XCTAssertGreaterThanOrEqual(
                 step,
                 -0.5,
                 "\(name): frame \(index) never steps backward (a=\(a), b=\(b), step=\(step), travel=\(travel))"
             )
+            if let shown, shown[index] - shown[index - 1] > 1 { continue }
+            let limit: CGFloat = frames[index - 1].stalled ? 0.5 : 0.3
             XCTAssertLessThanOrEqual(
                 step,
                 limit * travel,
-                "\(name): frame \(index) no frame covers more than \(Int(limit * 100))% of the travel (a=\(a), b=\(b), step=\(step), travel=\(travel))"
+                "\(name): frame \(index) no frame covers more than \(Int(limit * 100))% of the travel (a=\(a), b=\(b), step=\(step), travel=\(travel), ticks=\(shown.map { "\($0[index - 1])->\($0[index])" } ?? "n/a"))"
             )
         }
+    }
+
+    /// The index of the driver tick each sample shows, nil (and a failure) when a sample shows a
+    /// place the driver had not drawn by then. Only ticks that had run when the sample was taken
+    /// count (a pane that jumps ahead to where the driver gets later fails). Ties near rest go to
+    /// the earliest tick not before the last one.
+    private static func shownTicks(_ frames: [Frame], drawn: [CGFloat], openPlace: CGFloat, name: String) -> [Int]? {
+        guard !drawn.isEmpty else {
+            XCTFail("\(name): no driver ticks to match samples to")
+            return nil
+        }
+        var shown: [Int] = []
+        var last = 0
+        for (index, frame) in frames.enumerated() {
+            let value = frame.pane - openPlace
+            // A sample taken before the first tick shows the start, which is the first tick's value.
+            let ran = min(max(frame.drawnSoFar, 1), drawn.count)
+            let matches = (0..<ran).filter { abs(drawn[$0] - value) <= 0.75 }
+            guard let match = matches.first(where: { $0 >= last }) ?? matches.last else {
+                XCTFail(
+                    "\(name): frame \(index) shows a place the driver had not drawn (pane=\(frame.pane), offset=\(value), ticks run=\(frame.drawnSoFar))"
+                )
+                return nil
+            }
+            shown.append(match)
+            last = match
+        }
+        return shown
     }
 
     private static func checkMeter(name: String) {
@@ -393,13 +452,28 @@ final class SidePaneSlideTests: XCTestCase {
                     "frame=#\($0.frame),transformMs=\(String(format: "%.2f", $0.transformMs)),laneMs=\(String(format: "%.2f", $0.laneMs)),layoutMs=\(String(format: "%.2f", $0.layoutMs)),wallMs=\(String(format: "%.2f", $0.wallMs)),cpuMs=\(String(format: "%.2f", $0.cpuMs))"
                 } ?? "none")
         )
+        // The wall-clock work time is printed, not checked: on a busy Mac it holds the time the
+        // main thread waited for a core (test Mac 1 at a load of 28: 75 ms of wall time, 5.2 ms of
+        // CPU). The check is on each frame's own CPU time. Measured on loaded test Macs, the
+        // slide's frames use at most about 8 ms; 16 ms (one 60 Hz frame) leaves twice that and still
+        // fails a frame whose own work would drop a frame.
+        let cpus = SidePaneDividerMeter.lastCPUs
+        let cpuMax = cpus.max() ?? 0
+        print(
+            "[slide-meter] \(name) wallMaxMs=\(max) (printed, not checked) cpuMaxMs=\(String(format: "%.2f", cpuMax)) cpuFrames=\(cpus.count)"
+        )
+        XCTAssertFalse(cpus.isEmpty, "\(name): expected the slide's frames to record their CPU time")
         XCTAssertLessThan(
-            report.workMaxMs,
-            50,
-            "\(name): workMaxMs (\(max) ms) exceeded sanity check"
+            cpuMax,
+            Self.slideFrameCPULimitMs,
+            "\(name): a slide frame's own work (CPU \(String(format: "%.2f", cpuMax)) ms) stays under one 60 Hz frame"
         )
         #endif
     }
+
+    /// One 60 Hz frame, in milliseconds: about twice the most CPU a slide frame used on a loaded
+    /// test Mac (see `checkMeter`).
+    private static let slideFrameCPULimitMs: Double = 16
 
     private static func checkJoined(_ frames: [Frame], opening: Bool, name: String) {
         for (index, frame) in frames.enumerated() {

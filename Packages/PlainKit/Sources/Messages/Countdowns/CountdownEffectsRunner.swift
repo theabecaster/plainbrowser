@@ -1075,25 +1075,40 @@ public actor CountdownEffectsRunner {
         let hideFacts = await facts.snapshot()
         let isHiddenNow = hideFacts.foldsByKey[key]?.isHidden == true
         hiddenKeysBox.noteHideChange(isHiddenNow, for: key)
+        var showing: [String] = []
         if isHiddenNow {
-            // Atomically redact any existing record for `key` AND advance `revCounter` even when no
-            // record exists yet so any in-flight stale `.full` write built before Hide is rejected
-            // inside `recordStore.update(_:)` (L2 r2 F6 / #13).
-            try? await recordStore.update { revCounter, records in
-                revCounter += 1
-                if var existing = records[key], existing.words != .redacted {
-                    existing.words = .redacted
-                    existing.label = nil
-                    existing.senderName = nil
-                    existing.goingNames = []
-                    existing.rev = revCounter
-                    records[key] = existing
-                }
-            }
+            // Atomically redact every record that shows `key` (its own, and a replaced countdown's
+            // whose card waits to be moved to it) AND advance `revCounter` even when no record
+            // exists yet so any in-flight stale `.full` write built before Hide is rejected inside
+            // `recordStore.update(_:)` (L2 r2 F6 / #13).
+            showing = await redactRecordsShowing([key], alwaysBumpRev: true)
         }
         await removeFirst(keys: [key], reach: .hide)
         await syncRecordAndFastRedraw(for: key)
+        for other in showing where other != key { await syncRecordAndFastRedraw(for: other) }
         schedulePass()
+    }
+
+    /// Redacts, in one record-store step, every record that shows one of `keys`: the countdown's
+    /// own, and a replaced countdown's record that shows it while that card waits for its server's
+    /// move (owner, 2026-12-15). Words, names and face go; the next pass rewrites or deletes them
+    /// as the rules say. Returns the record keys that show one of `keys`.
+    @discardableResult
+    private func redactRecordsShowing(_ keys: Set<String>, alwaysBumpRev: Bool = false) async -> [String] {
+        guard !keys.isEmpty else { return [] }
+        let result = try? await recordStore.update { revCounter, records -> [String] in
+            let showing = records.filter { keys.contains($0.key) || keys.contains($0.value.key) }.map(\.key).sorted()
+            let leaky = showing.filter { k in records[k].map { $0.words != .redacted || $0.face != nil } ?? false }
+            if alwaysBumpRev || !leaky.isEmpty { revCounter += 1 }
+            for k in leaky {
+                guard let existing = records[k] else { continue }
+                var redacted = CountdownEffects.redacted(existing)
+                redacted.rev = revCounter
+                records[k] = redacted
+            }
+            return showing
+        }
+        return result ?? []
     }
 
     /// Reconciles armed countdown records against what rang while Plain was away while the account
@@ -3940,7 +3955,14 @@ public actor CountdownEffectsRunner {
     // MARK: Small Bookkeeping & Signposts
 
     private func triggerPass(_ label: String) { emitEvent(Signposts.messagesCountdownPass, label); resetPassGuards(); schedulePass() }
-    private func removeOwnedAndSchedule(keys: [String]?) async { resetPassGuards(); await removeFirst(keys: keys, reach: .owned); schedulePass() }
+    private func removeOwnedAndSchedule(keys: [String]?) async {
+        resetPassGuards()
+        // A blocked sender's, a left or deleted chat's words leave every card at once, a waiting
+        // handoff record included (the pass then ends the cards and deletes the records).
+        if let keys { await redactRecordsShowing(Set(keys)) }
+        await removeFirst(keys: keys, reach: .owned)
+        schedulePass()
+    }
 
     private func acquireLcAllocationFence() async {
         if !lcAllocationFenceHeld {

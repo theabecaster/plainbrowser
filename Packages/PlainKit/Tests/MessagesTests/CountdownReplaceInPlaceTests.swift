@@ -457,6 +457,71 @@ import Testing
         #expect(ben.activityKit.liveSnapshot().map(\.key) == [cKey])
     }
 
+    // MARK: The waiting record leaves with the new countdown's words (card lane review, High)
+
+    enum Trigger: String, CaseIterable, Sendable { case hide, delete, unsend, never, signOut }
+
+    /// While the first countdown's pushed card waits to be moved, its record carries the second's
+    /// words and face. Hiding, deleting, unsending the second, Show Previews Never and Sign Out
+    /// clear every record that carries them, the waiting one included, in the same step as the
+    /// second's own record.
+    @Test(arguments: Trigger.allCases)
+    func everyRecordWithTheNewWordsClears(_ trigger: Trigger) async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("clear-\(trigger.rawValue)")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let firstKey = try key(await sendCountdown(anaDevice, "First words", seconds: 300, in: conversationID))
+        try await held(ben, firstKey)
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let firstEnd = try #require(await ben.facts.snapshot().foldsByKey[firstKey]).endServerMs
+        _ = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: firstKey,
+            content: CountdownCardContent(endServerMs: firstEnd, zero: false, stamp: Int64(clock.trueServerNowMs() / 1_000)),
+            staleWallMs: nil
+        )
+        await settle(ben)
+        let secondID = await sendCountdown(anaDevice, "Second words", seconds: 1800, in: conversationID)
+        let secondKey = try key(secondID)
+        try await held(ben, secondKey)
+        await settle(ben)
+        #expect(ben.recordStore.snapshot().records[firstKey]?.key == secondKey)
+        #expect(ben.recordStore.snapshot().records[firstKey]?.words == .full)
+
+        // Nothing on the phone shows the second countdown's words or face.
+        let clean: () -> Bool = {
+            ben.recordStore.snapshot().records.values.allSatisfy { r in
+                r.key != secondKey || (r.words == .redacted && r.label == nil && r.senderName == nil && r.face == nil)
+            }
+        }
+        switch trigger {
+        case .hide:
+            #expect(await ben.device.engine.setHidden(true, messageID: secondID, conversationID: conversationID))
+            try await eventually("the hide is folded") { await ben.facts.snapshot().foldsByKey[secondKey]?.isHidden == true }
+            await ben.runner.handleHide(key: secondKey)
+            #expect(clean())
+        case .delete:
+            await ben.runner.handleDeleteConversation(keys: [firstKey, secondKey])
+            #expect(clean())
+        case .unsend:
+            try await anaDevice.engine.unsend(messageID: secondID, conversationID: conversationID)
+            try await eventually("the unsend reaches ben") {
+                await ben.facts.snapshot().foldsByKey[secondKey]?.held != true
+            }
+            await settle(ben)
+            #expect(clean())
+        case .never:
+            ben.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: false))
+            await ben.runner.handleForeground()
+            await settle(ben)
+            #expect(clean())
+        case .signOut:
+            await ben.runner.handleSignOut(accountTag: benTag)
+            #expect(ben.recordStore.snapshot().records.values.allSatisfy { $0.accountTag != benTag })
+        }
+    }
+
     private func recipientSetup(_ name: String) async throws -> (
         Phone, FakeClock, TestDevice, String, (String) throws -> String, URL
     ) {

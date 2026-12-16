@@ -17999,7 +17999,10 @@ running with the new values".
   still shows A, A's record shows B (B's words, tap and buttons, and B's end, which the card
   draws in place of its own content's; the record's words follow B's hidden state; on the card
   with the sender's person, B's face too, the same photo id, so the thumbnail lives while either
-  record names it and leaves with the last); the server
+  record names it and leaves with the last). Hiding the new countdown, blocking its sender,
+  leaving or deleting the chat redact every record that shows it, the waiting one included, in
+  one record-store step; unsend, Show Previews Never and Sign Out clear them in the same pass or
+  sweep as the new countdown's own record); the server
   moves it (one update naming B) or ends it (its fallback). Plain never writes a pushed card's
   stamp, so no phone stamp can rise above the server's, and a fallback end is never read as the
   person swiping B's card away. The wait is bounded (`CountdownChoices.handoffWaitMs`, 2 minutes

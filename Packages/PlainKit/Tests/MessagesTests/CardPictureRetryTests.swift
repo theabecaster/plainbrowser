@@ -76,7 +76,10 @@ import Testing
     }
 
     private func sendCard(_ ana: TestDevice, _ conversation: String) async throws {
-        let jpeg = try Data(contentsOf: MediaTests.Picks().photo(600, 400))
+        // The picks' folder lives as long as `picks` does: read the photo while it is there.
+        let picks = MediaTests.Picks()
+        let jpeg = try Data(contentsOf: picks.photo(600, 400))
+        withExtendedLifetime(picks) {}
         let link = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", imageAspect: 1.5)
         let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
         #expect(await ana.engine.send(OutgoingMessage(text: "this one", card: link, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation))

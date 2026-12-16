@@ -421,10 +421,33 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
+        // What a person can tap: the one button, its words changed, and Turn On gone.
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitFor(timeout: 3))
+        XCTAssertTrue(go.exists && go.isHittable, "the button is there the moment the step is ready")
         go.tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// Back from Settings with it on, a tap where Turn On was lands the moment the step turns
+    /// ready: it goes on, and Settings never opens again (the old button faded out under the new
+    /// one and still took the tap).
+    func testBrowseForMeATapAsItTurnsReadyGoesOn() {
+        let app = launch(["-PlainAIAvailability", "off,off,available"])
+        reachBrowseForMe(app)
+        let turnOn = app.buttons["introTurnOnAI"]
+        XCTAssertTrue(turnOn.waitFor(timeout: 3))
+        turnOn.tap()
+        if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
+        app.activate()
+        let ready = app.descendants(matching: .any)["introAIReady"]
+        XCTAssertTrue(ready.waitFor(timeout: 5), "no check mark after returning")
+        // At once, where the button stands: no wait for anything to settle.
+        let button = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["introLetsGo", "introTurnOnAI"])).firstMatch
+        let frame = button.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        XCTAssertFalse(app.wait(for: .runningBackground, timeout: 3), "the tap opened Settings again")
         assertSearchFieldFocused(app)
     }
 

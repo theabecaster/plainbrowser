@@ -209,17 +209,18 @@ nonisolated enum TeamCardMetrics {
 
     static func consent(_ card: TeamConsentCard, width: CGFloat, fonts: ChatFonts) -> Consent {
         let inner = width - pad * 2
+        let words = TeamWording.consentWords(lang: HelpText.language(of: card.question))
         // No title of its own: the bubble's line above it ("Answers with AI") is its title.
         let title = CGRect(x: pad, y: pad, width: inner, height: 0)
-        let text = TeamWording.consentBody
+        let text = words.body
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
         let policy = CGRect(x: pad, y: body.maxY + gap / 2, width: inner,
-                            height: ChatMeasurer.height(of: TeamWording.consentLink, font: fonts.cardMeta, width: inner))
+                            height: ChatMeasurer.height(of: words.link, font: fonts.cardMeta, width: inner))
         // The buttons' room, which the answer ("AI Answers: On") takes over once given.
         let buttons = CGRect(
             x: pad, y: policy.maxY + gap * 2, width: inner,
             height: max(
-                buttons(quiet: TeamWording.noThanks, filled: TeamWording.consentYes, width: inner, fonts: fonts).height,
+                buttons(quiet: words.no, filled: words.yes, width: inner, fonts: fonts).height,
                 card.answer.map { ChatMeasurer.height(of: consentState($0), font: fonts.cardMeta, width: inner) } ?? 0
             )
         )
@@ -650,7 +651,7 @@ final class TeamConsentCardView: UIView {
         // A press dims the link's words, as a button's title dims.
         policy.onHighlight = { [weak self] pressed in
             guard let self, let fonts = self.fonts else { return }
-            self.policyWords.attributedText = Self.link(fonts: fonts, in: self, pressed: pressed)
+            self.policyWords.attributedText = Self.link(fonts: fonts, in: self, pressed: pressed, words: self.linkWords)
         }
         no.accessibilityIdentifier = "team.consent.no"
         yes.accessibilityIdentifier = "team.consent.yes"
@@ -659,10 +660,10 @@ final class TeamConsentCardView: UIView {
 
     /// The link's words: small, in the accent, underlined. The alignment is set, not natural, so
     /// the link's rects (`TeamTextLink.rects`) are found where the label draws them.
-    static func link(fonts: ChatFonts, in view: UIView, pressed: Bool = false) -> NSAttributedString {
+    static func link(fonts: ChatFonts, in view: UIView, pressed: Bool = false, words: String = TeamWording.consentLink) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.alignment = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
-        return NSAttributedString(string: TeamWording.consentLink, attributes: [
+        return NSAttributedString(string: words, attributes: [
             .font: fonts.cardMeta, .paragraphStyle: style, .underlineStyle: NSUnderlineStyle.single.rawValue,
             .foregroundColor: Palette.accentOnPaper.withAlphaComponent(pressed ? 0.5 : 1),
         ])
@@ -671,20 +672,25 @@ final class TeamConsentCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The link's words as last shown (the card's language), for its pressed state.
+    private var linkWords = TeamWording.consentLink
+
     func show(_ card: TeamConsentCard, metrics: TeamCardMetrics.Consent, fonts: ChatFonts) {
         title.isHidden = true
         self.fonts = fonts
         body.font = fonts.cardCaption
-        body.text = TeamWording.consentBody
+        let strings = TeamWording.consentWords(lang: HelpText.language(of: card.question))
+        body.text = strings.body
         body.frame = metrics.body
-        let words = Self.link(fonts: fonts, in: self)
+        linkWords = strings.link
+        let words = Self.link(fonts: fonts, in: self, words: strings.link)
         policyWords.attributedText = words
         policyWords.frame = metrics.policy
         policy.place(TeamTextLink.rects(of: NSRange(location: 0, length: words.length), in: words, width: metrics.policy.width),
-                     over: policyWords, title: TeamWording.consentLink)
-        no.set(TeamWording.noThanks, font: fonts.cardCaption)
-        yes.set(TeamWording.consentYes, font: fonts.cardAuthor)
-        layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.consentYes, in: metrics.buttons, fonts: fonts)
+                     over: policyWords, title: strings.link)
+        no.set(strings.no, font: fonts.cardCaption)
+        yes.set(strings.yes, font: fonts.cardAuthor)
+        layoutPair(quiet: no, quietTitle: strings.no, filled: yes, filledTitle: strings.yes, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
         state.textAlignment = trailing(in: self)

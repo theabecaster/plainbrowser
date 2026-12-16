@@ -177,6 +177,30 @@ struct TeamChatStatesTests {
         #expect(!health.isFailing(), "older than the window")
     }
 
+    // MARK: Not trusted: nothing that cannot work is offered
+
+    @Test func notTrustedNoSendToAbeIsOffered() {
+        let transport = Stored()
+        transport.trusted = false
+        let chat = chat(transport)
+        let passOn = chat.localEntry(for: "tell abe the share sheet is slow", decision: .passOn, lang: "en")
+        #expect(passOn.report == nil)
+        #expect(passOn.text == HelpLine.cantReach.fallback)
+        let problem = chat.localEntry(for: "the page is broken", decision: .problem, lang: "en")
+        #expect(problem.report == nil)
+        #expect(problem.text == HelpLine.sorry.fallback)
+    }
+
+    @Test func trustedSendToAbeIsOffered() {
+        let chat = chat(Stored())
+        #expect(chat.localEntry(for: "tell abe the share sheet is slow", decision: .passOn, lang: "en").report != nil)
+    }
+
+    @Test func theConsentCardsWordsAreEnglishInBothLanguagesUntilTheOwnerSaysYes() {
+        #expect(TeamWording.consentWords(lang: "es") == TeamWording.consentWords(lang: "en"))
+        #expect(TeamWording.consentWords(lang: "en").body == TeamWording.consentBody)
+    }
+
     // MARK: An empty chat
 
     @Test func anEmptyChatShowsTheWelcomesPlaceAsLoading() async {

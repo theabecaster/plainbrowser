@@ -475,7 +475,9 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
     /// automatic answers; nil under the person's own questions and under anything Abe wrote
     /// (owner, 2026-12-10: only those two labels; no label means Abe).
-    public enum Byline: Hashable, Sendable { case automatic, ai }
+    /// `notVerified`: a Plain Team message that would carry no label (and so read as Abe's) while
+    /// its key is not the shipped one (lead, 2026-12-16).
+    public enum Byline: Hashable, Sendable { case automatic, ai, notVerified }
 
     public var byline: Byline?
     /// The places the answer opens (none, one, or two for the one-question form).

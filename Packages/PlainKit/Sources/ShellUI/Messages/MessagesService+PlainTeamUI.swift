@@ -61,8 +61,16 @@ extension MessagesServiceModel {
         let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
         let marks = Dictionary(items.compactMap { item in item.team.flatMap { mark in UUID(uuidString: item.id).map { ($0, mark) } } },
                                uniquingKeysWith: { a, _ in a })
+        let untrusted = service.plainTeamTrust == false
         return messages.compactMap { message in
-            guard let mark = marks[message.id] else { return message }
+            guard let mark = marks[message.id] else {
+                // No mark at all: Plain Team's words that would read as Abe's. Not trusted, they
+                // say so.
+                guard untrusted, !message.isOwn, message.kind == .message else { return message }
+                var message = message
+                message.team = ChatTeamMark(byline: .notVerified, isLocal: false)
+                return message
+            }
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
             var message = message
             // The byline and the notice come from the bot's mark only (TeamChat+Log.swift).
@@ -70,7 +78,8 @@ extension MessagesServiceModel {
             // Cards, places and actions only while the key is the shipped one, as this phone
             // stored it; the label always.
             if service.plainTeamTrust != true {
-                shown = ChatTeamMark(byline: shown.byline, isLocal: false)
+                // Not trusted: a message that would carry no label (Abe's) says it is not verified.
+                shown = ChatTeamMark(byline: shown.byline ?? (untrusted ? .notVerified : nil), isLocal: false)
             }
             message.team = shown
             return message

@@ -1808,7 +1808,8 @@ extension MessagesFixtureModel {
             text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
             date: at(60 * 24)
         )
-        if trusted { welcome.team = ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice) }
+        welcome.team = trusted ? ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice)
+            : ChatTeamMark(byline: .notVerified, isLocal: false)
         var messages = [welcome]
         if !trusted {
             // An automatic line keeps its label whatever the trust; the chat starts and ends with

@@ -161,12 +161,13 @@ final class PlainTeamTests: XCTestCase {
             .firstMatch.waitFor(timeout: 3), "an automatic line keeps its label")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain Team's key changed.")).firstMatch.exists,
                       "the changed-key notice")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
+            .firstMatch.exists, "the welcome says it is not verified")
+        // Nothing that cannot work is offered: no Send to Abe card, the line that says why.
         ask("tell Abe the share sheet is slow", in: app)
-        let send = app.buttons["team.report.send"].firstMatch
-        XCTAssertTrue(send.waitFor(timeout: 3), "the report card")
-        tapOnceStill(send, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "reach Plain Team safely")).firstMatch.waitFor(timeout: 3),
                       "it says so")
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to Abe")
         shot("team-untrusted")
     }
 

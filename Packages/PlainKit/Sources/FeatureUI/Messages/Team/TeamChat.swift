@@ -569,7 +569,7 @@ public final class TeamChat {
                     } else {
                         var card = TeamConsentCard(provider: provider, question: text)
                         card.askers = [asker]
-                        append(TeamEntry(role: .assistant, text: TeamWording.consentTitle, consent: card))
+                        append(TeamEntry(role: .assistant, text: TeamWording.consentWords(lang: HelpText.language(of: text)).title, consent: card))
                     }
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "consent")
                     return
@@ -654,6 +654,24 @@ public final class TeamChat {
 
     /// The answer from the help on the phone (§2.4's states).
     func localEntry(for text: String, decision: HelpDecision, lang: String) -> TeamEntry {
+        let entry = offeredEntry(for: text, decision: decision, lang: lang)
+        // Not trusted: nothing that cannot work is offered, no Send to Abe card and no line that
+        // offers one; the chat's changed-key notice says why (lead, 2026-12-16).
+        guard !isTrusted, entry.report != nil else { return entry }
+        func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
+        switch decision {
+        case .problemArticle(let i):
+            let a = article(i)
+            return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.cantReach, lang), places: places(a))
+        case .problem:
+            return TeamEntry(role: .assistant, text: line(.sorry, lang))
+        default:
+            return TeamEntry(role: .assistant, text: line(.cantReach, lang))
+        }
+    }
+
+    /// The phone's answer as it is with Send to Abe on offer.
+    private func offeredEntry(for text: String, decision: HelpDecision, lang: String) -> TeamEntry {
         func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
         let report = reportDraft(for: text, lang: lang)
         switch decision {
@@ -1249,7 +1267,10 @@ public final class TeamChat {
             let fromCloud = entry.layer == 2
             message.team = ChatTeamMark(
                 byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic,
-                places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
+                places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)),
+                // Not trusted: a report not sent yet is not offered; it stays in the log as it was
+                // written, and shows again once Plain Team can be reached safely. One sent shows.
+                report: isTrusted || entry.reportState == .sent ? entry.report : nil,
                 reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
                 device: entry.device, isLocal: true
             )
@@ -1427,5 +1448,24 @@ nonisolated public enum TeamWording {
     public static let consentBody = "Plain's AI here. OK if I read your question and the last day of this chat?"
     /// The small link under `consentBody`: the words that open the privacy policy.
     public static let consentLink = "Privacy Policy"
+
+    /// The consent card's five strings, in the question's language as Plain Team's own lines are
+    /// (lead, 2026-12-16). Spanish is the English words until the owner has said yes to the Spanish
+    /// ones (the card's version stays: a yes on the English card counts for both while the meaning
+    /// is the same).
+    public struct ConsentWords: Equatable, Sendable {
+        public let title, body, link, no, yes: String
+    }
+
+    public static func consentWords(lang: String) -> ConsentWords {
+        switch lang {
+        // "es": the owner's Spanish words go here once approved.
+        default: ConsentWords(title: consentTitle, body: consentBody, link: consentLink, no: noThanks, yes: consentYes)
+        }
+    }
+
+    /// Plain Team's AI answers' own label while Plain Team's key is not the shipped one: under each
+    /// of its messages that would otherwise carry none (and so read as Abe's) (lead, 2026-12-16).
+    public static let notVerified = "Not verified"
 
 }

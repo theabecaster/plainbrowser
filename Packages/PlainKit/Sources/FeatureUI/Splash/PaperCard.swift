@@ -306,24 +306,44 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     }
 
     private func run() {
-        let link = CAMetalDisplayLink(metalLayer: layer)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.delegate = self
-        link.isPaused = true
-        link.add(to: .current, forMode: .default)
-        self.link = link
+        // A port keeps the run loop waiting while no display link is attached.
+        RunLoop.current.add(NSMachPort(), forMode: .default)
         loop.withLock { $0 = CFRunLoopGetCurrent() }
-        if wanted.load(ordering: .relaxed) {
-            link.isPaused = !read(\.dirty)
-            while wanted.load(ordering: .relaxed) {
-                _ = RunLoop.current.run(mode: .default, before: .distantFuture)
-            }
+        while wanted.load(ordering: .relaxed) {
+            _ = RunLoop.current.run(mode: .default, before: .distantFuture)
         }
         loop.withLock { $0 = nil }
-        link.invalidate()
-        self.link = nil
+        link?.invalidate()
+        link = nil
         msaa = nil
         depth = nil
+    }
+
+    /// Attaches or removes the display link, on the render thread. A layer a display link drives
+    /// gives no drawable to anyone else, so the main thread's first frame needs it gone (the
+    /// splash's order: first frame, then the link). `wait`: returns once done (at most 0.1 s).
+    func setLinked(_ on: Bool, wait: Bool = false) {
+        let done = DispatchSemaphore(value: 0)
+        let queued = loop.withLock { loop -> Bool in
+            guard let loop else { return false }
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [self] in
+                if on, self.link == nil, self.wanted.load(ordering: .relaxed) {
+                    let link = CAMetalDisplayLink(metalLayer: self.layer)
+                    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                    link.delegate = self
+                    link.isPaused = !self.read(\.dirty)
+                    link.add(to: .current, forMode: .default)
+                    self.link = link
+                } else if !on, let link = self.link {
+                    link.invalidate()
+                    self.link = nil
+                }
+                done.signal()
+            }
+            CFRunLoopWakeUp(loop)
+            return true
+        }
+        if queued, wait { _ = done.wait(timeout: .now() + 0.1) }
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
@@ -487,6 +507,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     @MainActor
     func presentFirstFrame() -> Bool {
         guard art != nil else { return false }
+        setLinked(false, wait: true)
         drawing.lock()
         defer { drawing.unlock() }
         layer.presentsWithTransaction = true
@@ -503,7 +524,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         frames.add(1, ordering: .relaxed)
         // Back to the render thread's own presents once this transaction is committed (the next
         // turn of the main run loop).
-        DispatchQueue.main.async { [self] in self.layer.presentsWithTransaction = false }
+        DispatchQueue.main.async { [self] in
+            self.layer.presentsWithTransaction = false
+            self.setLinked(true)
+        }
         return true
     }
 }

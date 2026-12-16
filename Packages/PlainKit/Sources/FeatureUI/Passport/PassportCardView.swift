@@ -18,8 +18,9 @@ nonisolated enum PassportCardMetrics {
     }
 
     /// min(container − 2 × 24, 400).
-    @MainActor static func width(in container: CGFloat) -> CGFloat {
-        max(160, min(container - 2 * Spacing.xl, FixedChoices.passportCardMaxWidth))
+    static func width(in container: CGFloat) -> CGFloat {
+        // Asked from layout (main thread) only.
+        MainActor.assumeIsolated { max(160, min(container - 2 * Spacing.xl, FixedChoices.passportCardMaxWidth)) }
     }
 }
 
@@ -669,14 +670,16 @@ final class PassportCardTurn {
         connectTilt()
     }
 
-    /// The Passport closed: the pictures, the layer's drawables and the thread go.
+    /// The Passport closed: the layer, its drawables and the thread go. The pictures stay in the
+    /// cache for the next opening (`PassportCardArtCache`).
     func detach() {
         attached = false
         if tiltHeld {
             tilt?.stop()
             tiltHeld = false
         }
-        release()
+        renderer?.setArt(nil)
+        artKey = nil
         renderer?.stop()
         renderer = nil
         tilt?.feed.sink = nil
@@ -716,9 +719,15 @@ final class PassportCardTurn {
             renderer = r
             connectTilt()
         }
-        guard let art = await PassportCardPictures.make(key: key, environment: environment, passport: passport,
-                                                        codeObject: code, kit: kit),
-              !Task.isCancelled, attached, let renderer else { return }
+        // Kept from an earlier opening, if they show exactly this card.
+        let kept = PassportCardArtCache.shared.art.flatMap { $0.key == key.id ? $0 : nil }
+        let made: PaperCardArt?
+        if let kept {
+            made = kept
+        } else {
+            made = await PassportCardPictures.make(key: key, environment: environment, passport: passport, codeObject: code, kit: kit)
+        }
+        guard let art = made, !Task.isCancelled, attached, let renderer else { return }
         #if DEBUG
         // Proof captures: the live card alone, for the difference image beside the drawn one.
         if PassportCardDebug.live { return }
@@ -938,11 +947,16 @@ final class PaperCardSurfaceView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if wantsVisible {
-            if renderer.layer.isHidden, bounds.width > 0, renderer.presentFirstFrame() {
+            // Sized first (`layoutSubviews`, which tries again): a layer with no drawable size has
+            // no drawable to give.
+            let size = renderer.layer.drawableSize
+            if renderer.layer.isHidden, size.width >= 1, size.height >= 1, renderer.presentFirstFrame() {
                 renderer.layer.isHidden = false
             }
         } else {
             renderer.layer.isHidden = true
+            // Nothing drawn for a hidden layer.
+            renderer.setLinked(false)
         }
         CATransaction.commit()
     }

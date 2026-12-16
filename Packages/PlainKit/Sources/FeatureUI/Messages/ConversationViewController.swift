@@ -5616,6 +5616,10 @@ final class ConversationRootView: UIView {
 
     override var accessibilityElements: [Any]? {
         get {
+            // A modal card over the conversation (the reactions' card, the quick reactions) is all
+            // VoiceOver reaches while it shows: the explicit order here would otherwise lead past it
+            // to the header and the composer.
+            if let modal = subviews.last(where: { $0.accessibilityViewIsModal && !$0.isHidden && $0.alpha > 0 }) { return [modal] }
             let rest = subviews.filter { $0 !== readFirst && $0 !== readLast }
             return [readFirst].compactMap { $0 } + rest + [readLast].compactMap { $0 }
         }

@@ -65,6 +65,14 @@ import UIKit
             }
 
             let first = try await tapPill()
+            // While it shows, a touch anywhere else (the header, the history, the composer) lands
+            // on its backdrop, and VoiceOver reaches only the card.
+            for point in [CGPoint(x: window.bounds.midX, y: 90), CGPoint(x: window.bounds.midX, y: 180), CGPoint(x: window.bounds.midX, y: window.bounds.maxY - 60)] {
+                let hit = window.hitTest(point, with: nil)
+                #expect(hit.map { $0 === first || $0.isDescendant(of: first) } == true, "a touch at \(point) reaches the card's backdrop: \(String(describing: hit))")
+            }
+            #expect((conversation.view.accessibilityElements as? [UIView])?.contains { $0 === first } == true)
+            #expect(conversation.view.accessibilityElements?.count == 1)
             #expect(first.reactors.rows.first?.isMine == true)
             #expect(first.reactors.rows.count == 3)
             let mine = try #require(Self.find("chat.reactions.mine", in: first) as? UIControl)

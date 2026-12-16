@@ -96,6 +96,19 @@ func BanTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, no
 	return CancelTeamGreeting(ctx, q, team, account, now)
 }
 
+// teamAddress reports whether email is an address of the Plain Team
+// account (PLAIN_TEAM_ACCOUNT): no code ever signs in to it, whatever the
+// purpose (sign-in, a new device, the re-check before Start Fresh or a
+// device change). With no Plain Team, never.
+func (s *Service) teamAddress(ctx context.Context, q db.Querier, email string) (bool, error) {
+	if s.Cfg.TeamAccount == ids.Nil {
+		return false, nil
+	}
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE email = $1 AND account_id = $2)`, email, s.Cfg.TeamAccount).Scan(&ok)
+	return ok, err
+}
+
 // TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (§18).
 var TeamProviders = config.TeamProviders
 

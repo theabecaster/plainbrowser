@@ -561,6 +561,11 @@ func checkCategory(reason string) string {
 			return p
 		}
 	}
+	// "says <the words it matched>: …": the model's own words, in its casing; the
+	// category is fixed (Codex r7: they reached the bot's log).
+	if strings.HasPrefix(reason, "says ") {
+		return "says provider words"
+	}
 	return category(reason)
 }
 

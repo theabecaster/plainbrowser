@@ -202,3 +202,21 @@ func TestAStrangeScoreKeepsTheFlag(t *testing.T) {
 		t.Fatalf("%+v %v", m, err)
 	}
 }
+
+// The bot's "no answer sent" line and the flag log keep a check's category,
+// never the model's words (Codex r7).
+func TestCheckCategoriesHoldNoWords(t *testing.T) {
+	for reason, want := range map[string]string{
+		"says AI Provider: the app says Plain's AI":          "says provider words",
+		"names a control not in the build: Secret Panel":     "names a control not in the build",
+		"unknown kind banana":                                "unknown kind",
+		"place not among the articles' places: settings.zzz": "place not among the articles' places",
+	} {
+		if got := checkCategory(reason); got != want {
+			t.Errorf("checkCategory(%q) = %q, want %q", reason, got, want)
+		}
+	}
+	if got := stopOf(&Trace{Stage: StageChecks, Reason: checkCategory("says AI Provider: the app says Plain's AI")}); got != "checks says provider words" {
+		t.Fatalf("stopOf %q", got)
+	}
+}

@@ -215,6 +215,56 @@ func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, dead
 	return m, err
 }
 
+// DeliveryReserve is the time before the deadline at which the wait for a
+// question's second moderation gives up, so its fixed line can still be
+// delivered (Codex r9).
+const DeliveryReserve = 300 * time.Millisecond
+
+// lateVerdict is a question's second moderation try.
+type lateVerdict struct {
+	m   Moderation
+	err error
+}
+
+// moderateLater runs the question's second moderation try beside the model
+// call, up to the question's deadline; its verdict comes on the channel (one
+// value, buffered: the try never waits for a reader). The Service's late
+// group counts it, so Stop waits for it.
+func (s *Service) moderateLater(ctx context.Context, ev *Eval, text string, deadline time.Time) <-chan lateVerdict {
+	ch := make(chan lateVerdict, 1)
+	s.late.Add(1)
+	go func() {
+		defer s.late.Done()
+		// No trace here: the trace belongs to the question's own goroutine (finish records
+		// the verdict).
+		m, err := s.moderate(ctx, ev, text, deadline, nil, CallDeadline, "in")
+		ch <- lateVerdict{m, err}
+	}()
+	return ch
+}
+
+// awaitVerdict waits for the question's second moderation until until; ok is
+// false when none came.
+func (s *Service) awaitVerdict(ch <-chan lateVerdict, until time.Time) (lateVerdict, bool) {
+	wait := until.Sub(s.now())
+	if wait <= 0 {
+		select {
+		case v := <-ch:
+			return v, true
+		default:
+			return lateVerdict{}, false
+		}
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case v := <-ch:
+		return v, true
+	case <-t.C:
+		return lateVerdict{}, false
+	}
+}
+
 // errModerationStopped: consent or the chat ended between the reply's tries;
 // err is stillOn's own error, if it had one.
 type errModerationStopped struct{ err error }

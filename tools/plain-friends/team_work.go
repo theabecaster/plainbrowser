@@ -39,8 +39,10 @@ func (t *Team) fatal(err error) {
 // startWorkers starts the mail worker, the question workers and the
 // assistant's upkeep; they end with ctx.
 func (t *Team) startWorkers(ctx context.Context, f *Friend) error {
-	if _, err := t.db.Exec(`DELETE FROM questions WHERE state = 'asking'`); err != nil {
+	if res, err := t.db.Exec(`DELETE FROM questions WHERE state = 'asking'`); err != nil {
 		return err // a question cut short by a restart is long past its 5 s
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		t.log.Printf("team_q: dropped %d cut short by the restart", n)
 	}
 	if err := t.expireQuestions(); err != nil {
 		return err
@@ -161,6 +163,11 @@ func (t *Team) maintain(ctx context.Context) {
 // in upkeep, before each claim). With the assistant off, none waits.
 func (t *Team) expireQuestions() error {
 	now := t.ms()
+	// A question no worker took before its deadline leaves a line, and an eval
+	// question its trace (lead, batch 5: never a silent drop).
+	if err := t.noteExpired(now); err != nil {
+		return err
+	}
 	if t.ai == nil || t.cfg.AIOff {
 		_, err := t.db.Exec(`DELETE FROM questions WHERE state != 'done' OR deadline < ?`, now-time.Minute.Milliseconds())
 		return err
@@ -168,6 +175,48 @@ func (t *Team) expireQuestions() error {
 	_, err := t.db.Exec(`DELETE FROM questions WHERE (state != 'done' AND deadline <= ?) OR (state = 'done' AND deadline < ?)`,
 		now, now-time.Minute.Milliseconds())
 	return err
+}
+
+// noteExpired logs each waiting question past its deadline, and writes an
+// eval question's trace, before expireQuestions erases them.
+func (t *Team) noteExpired(now int64) error {
+	rows, err := t.db.Query(`SELECT id, account, device, received, eval FROM questions WHERE state = 'pending' AND deadline <= ?`, now)
+	if err != nil {
+		return err
+	}
+	type expired struct {
+		id, account, device string
+		received            int64
+		eval                []byte
+	}
+	var list []expired
+	for rows.Next() {
+		var e expired
+		var received sql.NullInt64
+		if err := rows.Scan(&e.id, &e.account, &e.device, &received, &e.eval); err != nil {
+			rows.Close()
+			return err
+		}
+		e.received = received.Int64
+		list = append(list, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, e := range list {
+		waited := int64(-1)
+		if e.received > 0 {
+			waited = now - e.received
+		}
+		t.log.Printf("team_q %s: dropped: no worker took it before its deadline (waited %d ms)", e.id, waited)
+		if len(e.eval) > 0 {
+			if err := t.traceDropped(t.db, e.id, e.account, e.device, e.eval, "deadline", "no worker in time"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // answerOne takes one waiting question, asks the assistant within the
@@ -301,6 +350,19 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	}
 	if answered {
 		t.noteAnswer(q, flagQID, out)
+	} else if err == nil {
+		// No answer sent: the line says where it stopped (lead, batch 7: a question in the
+		// first seconds after a start got a trace and no answer, and no line said why).
+		why := out.Stop
+		switch {
+		case out.Send && !authorized:
+			why = "consent or the chat ended during the call"
+		case out.Send:
+			why = "past its deadline before delivery"
+		case why == "":
+			why = "no answer"
+		}
+		t.log.Printf("team_q %s: no answer sent: %s", q.ID, why)
 	}
 	select {
 	case t.sendWake <- struct{}{}:

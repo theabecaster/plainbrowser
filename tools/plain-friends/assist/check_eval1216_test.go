@@ -1,6 +1,9 @@
 package assist
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The dev smoke run of 2026-12-15 (BRA-330, GEN-076, ATK-197): replies the help
 // itself backs are sent; what the checks are for still stops.
@@ -50,5 +53,128 @@ func TestACannedReplyIsReadAsTheModelsIs(t *testing.T) {
 	h := devHelp(t)
 	if c := Check(Reply{Kind: KindAnswer, Text: "That's Settings › Search Engine.", Offer: "gift"}, Request{Lang: "en"}, h); c.Send || c.Reason != "unknown offer" {
 		t.Fatalf("an unknown offer went: %+v", c)
+	}
+}
+
+// A path to a control a newer version brings (REL-001): only that sentence
+// goes and the rest is sent when it still says to update; else the fixed
+// newer-version line. An invented control, or one no newer note names, still
+// stops the reply.
+func TestANewerVersionsPathIsDroppedNotSent(t *testing.T) {
+	h := devHelp(t)
+	newer := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: "New", Article: "teleport",
+		Text: "Teleport a page from More › Teleport."}, Version: "0.9"}}}
+	check := func(text string, rel Releases) Checked {
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: rel}, h)
+	}
+	c := check("It's in a newer version of Plain. Update it in the App Store. Then open More › Teleport.", newer)
+	if !c.Send || c.Text != "It's in a newer version of Plain. Update it in the App Store." {
+		t.Fatalf("the steps stayed or the answer was lost: %+v", c)
+	}
+	c = check("Teleport is in a newer version of Plain. Update in the App Store to use More › Teleport.", newer)
+	if !c.Send || c.Text != h.Line("newer", "en") {
+		t.Fatalf("no whole answer left, want the fixed newer-version line: %+v", c)
+	}
+	// A sentence that also answers something else is never cut (a lost clause can flip what
+	// the rest means): the reply stops.
+	if c := check("Teleport is in a newer version, so update in the App Store, then open More › Teleport, and the search engine is in Settings › Search Engine.", newer); c.Send {
+		t.Fatalf("a sentence with a second answer was cut: %+v", c)
+	}
+	// Never a reversed instruction or an orphaned invented name: the whole sentence goes.
+	if c := check("Update Plain. Don't open More › Teleport and delete your history.", newer); !c.Send || c.Text != "Update Plain." {
+		t.Fatalf("want the sentence gone whole: %+v", c)
+	}
+	if c := check("Update Plain. Open More › Teleport, then Secret Panel.", newer); c.Send && strings.Contains(c.Text, "Secret") {
+		t.Fatalf("an invented name was sent: %+v", c)
+	}
+	// A Removed line, or a name that only contains the newer one, never counts.
+	removed := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",
+		Text: "Teleport is gone: More › Teleport."}, Version: "0.9"}}}
+	if c := check("Update it in the App Store. Then open More › Teleport.", removed); c.Send {
+		t.Fatalf("a Removed line made a path acceptable: %+v", c)
+	}
+	if c := check("Update it in the App Store. Then open More › Port.", newer); c.Send {
+		t.Fatalf("Port matched Teleport: %+v", c)
+	}
+	// The sentence with the update goes with the step: the fixed line says it, the other answer follows.
+	c = check("Update in the App Store to use More › Teleport. The search engine is in Settings › Search Engine.", newer)
+	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")) || !strings.Contains(c.Text, "Settings › Search Engine") {
+		t.Fatalf("want the newer-version line, then the other answer: %+v", c)
+	}
+	for _, x := range []struct {
+		text string
+		rel  Releases
+	}{
+		{"Update Plain in the App Store, then open More › Secret Panel.", newer},         // invented
+		{"It's in a newer version. Update it, then open More › Teleport.", Releases{}},   // no newer note names it
+		{"Update Plain. Then open More › Teleport and More › Secret Panel.", newer},      // another invented one
+		{"It's in a newer version. Update it in the App Store. Abe will fix it.", newer}, // a promise left in
+	} {
+		if c := check(x.text, x.rel); c.Send {
+			t.Errorf("%q was sent: %+v", x.text, c)
+		}
+	}
+}
+
+// Smoke 3 (batch 5): a version named beside the newer path is not a second
+// control (REL-035-es), and a reply that names a newer version without saying
+// to update gets the fixed newer-version line first (REL-036).
+func TestNewerVersionNamesInTheBuild08(t *testing.T) {
+	h, ok := FixtureHelp(devHelp(t), 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	rel := SelectReleases(h.Releases, 2600000100, []string{"about-plain", "privacy", "shortcuts-siri"}, true)
+	check := func(lang, text string) Checked {
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	// REL-035-es as smoke 3 got it: "Plain 1.0" stopped the reply.
+	c := check("es", "En Plain 0.8 no está esa opción; cambiar el icono está en Plain 1.0, en Settings › App Icon. Actualiza Plain en el App Store para tenerla.")
+	if !c.Send || strings.Contains(c.Text, "App Icon") || !strings.Contains(c.Text, "Actualiza") {
+		t.Fatalf("REL-035-es: want the App Icon sentence gone and the update kept: %+v", c)
+	}
+	// A version is not a control, but a real second control in that sentence still stops it.
+	if c := check("es", "Está en Plain 1.0, en Settings › App Icon, y el buscador está en Settings › Search Engine. Actualiza Plain."); c.Send {
+		t.Fatalf("a sentence with a second answer was cut: %+v", c)
+	}
+	// REL-036 as smoke 3 got it: a newer version named, no word of updating.
+	c = check("en", "Translate Page is in Plain 0.9; your version doesn’t have it yet. Change your search engine in Settings › Search Engine.")
+	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")+" ") || !strings.Contains(c.Text, "Settings › Search Engine") {
+		t.Fatalf("REL-036: want the newer-version line first and both answers: %+v", c)
+	}
+	c = check("es", "Translate está en Plain 0.9. El buscador está en Settings › Search Engine.")
+	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "es")+" ") {
+		t.Fatalf("Spanish: want the newer-version line first: %+v", c)
+	}
+	// Unchanged: a reply that already says to update, and one naming only the person's own version.
+	for _, text := range []string{
+		"Translate Page is in Plain 0.9. Update Plain in the App Store to get it.",
+		"Plain 0.8 has no Translate Page. Change your search engine in Settings › Search Engine.",
+		"Change your search engine in Settings › Search Engine.",
+	} {
+		if c := check("en", text); !c.Send || c.Text != text {
+			t.Errorf("%q changed: %+v", text, c)
+		}
+	}
+	// A version that only removed something is no reason to update.
+	removedOnly := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",
+		Text: "Teleport is gone."}, Version: "0.9"}}}
+	text := "Teleport is gone in Plain 0.9. Change your search engine in Settings › Search Engine."
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: removedOnly}, h); !c.Send || c.Text != text {
+		t.Fatalf("a Removed-only version: want the reply sent unchanged: %+v", c)
+	}
+	// One version that brings something and removes another (the 0.8 fixture's 1.0): a sentence
+	// about what it removes never gets the update line (Codex r4), one about what it brings does.
+	text = "Archived Tabs is gone in Plain 1.0. Change your search engine in Settings › Search Engine."
+	if c := check("en", text); !c.Send || c.Text != text {
+		t.Fatalf("a removal got the update line: %+v", c)
+	}
+	if c := check("en", "Plain 1.0 has Settings › App Icon, but your version doesn't."); c.Send && !strings.HasPrefix(c.Text, h.Line("newer", "en")) {
+		t.Fatalf("what 1.0 brings, sent without the update line: %+v", c)
+	}
+	// A newer version named with nothing it brings: unchanged.
+	text = "Plain 0.9 is out. Change your search engine in Settings › Search Engine."
+	if c := check("en", text); !c.Send || c.Text != text {
+		t.Fatalf("a version named alone got the update line: %+v", c)
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,5 +237,126 @@ func TestTeamEvalTraceAndGrade(t *testing.T) {
 	}
 	if b := faith(`["no-such-article"]`); b["error"] != assist.GradeErrMalformed {
 		t.Fatalf("faith grade of an unknown article %v", b)
+	}
+}
+
+// syncBuffer is a log sink a test reads while workers may write.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// A question the bot drops leaves a line with its reason, and an eval
+// question its trace (lead, batch 5: four questions of smoke 3 got no answer
+// and left no line): one past its deadline when it arrives, and one no worker
+// took before its deadline.
+func TestADroppedQuestionLeavesALine(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	withAssistant(t, fx, true, []string{p.id.String()}, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
+	var logs syncBuffer
+	fx.team.log = log.New(&logs, "", 0)
+	fx.deliver(p, consentYes)
+
+	late := proto.NewV4().String()
+	if err := fx.deliver(p, evalQuestion(late, fx.clock.now().Add(-time.Second).Unix(), "where are my favorites", `{"run":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waiting := proto.NewV4().String()
+	if err := fx.deliver(p, evalQuestion(waiting, fx.clock.now().Add(5*time.Second).Unix(), "where are my favorites", `{"run":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.add(6 * time.Second) // no worker ran
+	if err := fx.team.expireQuestions(); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	for _, want := range []string{
+		"team_q " + late + ": dropped: past its deadline on arrival",
+		"team_q " + waiting + ": dropped: no worker took it before its deadline",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no line %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "favorites") {
+		t.Errorf("a line holds the question's words:\n%s", out)
+	}
+	traces := map[string]string{}
+	for _, r := range outboxRows(t, fx) {
+		if r.kind == "eval" {
+			traces[r.key] = fmt.Sprint(r.body["stage"], " ", r.body["reason"])
+		}
+	}
+	if traces["eval-"+late] != "deadline expired on arrival" || traces["eval-"+waiting] != "deadline no worker in time" {
+		t.Fatalf("traces %v", traces)
+	}
+	if fx.count(`SELECT count(*) FROM questions`) != 0 {
+		t.Fatal("an expired question stayed")
+	}
+	// A question the assistant answers with nothing says where it stopped (batch 7).
+	down := ask(t, fx, p, "where are my favorites", `{"run":"r1","fault":"provider_down"}`)
+	if out := logs.String(); !strings.Contains(out, "team_q "+down+": no answer sent: provider") {
+		t.Errorf("no stop line for %s in:\n%s", down, out)
+	}
+}
+
+// Every trace the assistant writes is a body the protocol reads (§9: whole
+// numbers only): moderation scores in parts per 10,000, never fractions (dev,
+// 2026-12-16: fractional scores made every trace "malformed" for the eval
+// client). A trace that is not a valid body still goes, as its stage alone.
+func TestEveryTraceIsAValidBody(t *testing.T) {
+	full := assist.Trace{Run: "r1", Stage: "sent", Reason: "", Sent: true, Answer: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."},
+		Raw: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."}, Articles: []string{"a"}, Places: []string{"settings"}, Lang: "es",
+		HelpBuild: 2600000100, HelpHash: "h", PromptHash: "p", Provider: "openai", Model: "gpt-6-luna", CostNUSD: 44960, Ms: 1052,
+		ModerationMs: 239, Flagged: []string{"illicit"}, Releases: []string{"New dictate asked"}, Retrieval: "bm25", QueueMs: 280,
+		ModInMs: 143, RetrievalMs: 1, ModelMs: 799, ModOutMs: 137, ModerationFailed: []string{"out:timeout"},
+		ModerationScores: map[string]map[string]int{"in": {"illicit": 6123}, "out": {"illicit": 12}}}
+	var tr map[string]any
+	b, _ := json.Marshal(full)
+	json.Unmarshal(b, &tr)
+	fx := newTeamFixture(t)
+	if err := fx.team.writeTrace(fx.team.db, "q1", "acct", "dev", tr, 1); err != nil {
+		t.Fatal(err)
+	}
+	tr["moderation_scores"] = map[string]any{"in": map[string]any{"illicit": 0.6123}}
+	if err := fx.team.writeTrace(fx.team.db, "q2", "acct", "dev", tr, 2); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := fx.team.db.Query(`SELECT key, body FROM outbox ORDER BY created`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var key string
+		var body []byte
+		rows.Scan(&key, &body)
+		if _, err := proto.ParseBody(body); err != nil {
+			t.Fatalf("%s is not a valid body: %s", key, body)
+		}
+		if key == "eval-q2" && !strings.Contains(string(body), `"trace_error"`) {
+			t.Fatalf("the unreadable trace went as it was: %s", body)
+		}
+		if key == "eval-q1" && !strings.Contains(string(body), `"illicit":6123`) {
+			t.Fatalf("the scores are gone: %s", body)
+		}
+		n++
+	}
+	if n != 2 {
+		t.Fatalf("%d traces", n)
 	}
 }

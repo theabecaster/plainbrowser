@@ -366,6 +366,10 @@ func (h *Help) Line(name, lang string) string {
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none:
 // the same words as docs/help/lines.json (a test compares them).
 var defaultLines = map[string]map[string]string{
+	"newer": {
+		"en": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
+		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
+	},
 	"provider": {
 		"en": "I'm the Plain Team AI. Need a person? Just say so.",
 		"es": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",

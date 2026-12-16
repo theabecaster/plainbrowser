@@ -140,6 +140,9 @@ type AssistOutcome struct {
 	// (assist.Outcome.Flag); Meta the answer's metadata (team_flags.go).
 	Flag string
 	Meta *AssistFlagMeta
+	// Stop is where a question stopped (assist.Outcome.Stop), for the line
+	// when nothing is sent.
+	Stop string
 }
 
 // AssistDevice is optional: device details on request (assist/device.go).
@@ -344,11 +347,20 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 	if from == f.st.AccountID {
 		return nil
 	}
+	// A team_* body never goes without a line that says why (lead, batch 5: four
+	// questions left no trace). Row and body type only: never words or accounts.
+	dropped := func(why string) {
+		if strings.HasPrefix(b.T, "team_") {
+			t.log.Printf("row %d %s: dropped: %s", in.Row.Q, b.T, why)
+		}
+	}
 	head := f.conv(h.ConversationID).Head()
 	if head == nil {
+		dropped("no conversation")
 		return nil
 	}
 	if head.Kind == proto.KindGroup {
+		dropped("a group")
 		if head.IsMember(f.st.AccountID) {
 			if err := f.leaveGroup(ctx, h.ConversationID); err != nil {
 				f.logf("leave group %s: %v", h.ConversationID, err)
@@ -360,6 +372,7 @@ func (t *Team) onEnvelope(ctx context.Context, f *Friend, in *Incoming) error {
 	// the design said message: both are read.
 	if h.ConversationID != proto.DMConversationID(f.st.AccountID, from) ||
 		h.Class != proto.ClassMessage && !(h.Class == proto.ClassControl && strings.HasPrefix(b.T, "team_")) {
+		dropped("not the direct chat or not a message")
 		return nil // receipts, typing, profiles, edits: nothing to do
 	}
 	if err := t.markWrote(from); err != nil {
@@ -595,6 +608,7 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 		}
 	}
 	if t.cfg.AIOff || t.ai == nil {
+		t.log.Printf("team_q %s: not asked: the assistant is off", q.ID)
 		if eval != nil {
 			if err := t.traceAlone(in, q.ID, eval, "off"); err != nil {
 				return t.fail(f, "team_q", err)
@@ -604,11 +618,26 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 	}
 	key := "answer-" + q.ID
 	if t.hasOutbox(key) || t.count(`SELECT count(*) FROM questions WHERE id = ?`, q.ID) > 0 {
+		t.log.Printf("team_q %s: dropped: taken already", q.ID)
 		return nil // taken before a restart: never asked twice
 	}
 	deadline := questionDeadline(time.Unix(*q.Expires, 0), in.Row.At, t.now())
-	if !t.now().Before(deadline) {
-		return nil // too late: the app has shown its own answer
+	if now := t.now(); !now.Before(deadline) {
+		// Too late: the app has shown its own answer. The line says how late, and
+		// whether the row waited (a slow catch-up) or came expired (a clock).
+		age := int64(-1)
+		if in.Row.At > 0 {
+			age = now.UnixMilli() - in.Row.At
+		}
+		t.log.Printf("team_q %s: dropped: past its deadline on arrival (row age %d ms, expires in %d ms)",
+			q.ID, age, time.Unix(*q.Expires, 0).Sub(now).Milliseconds())
+		if eval != nil {
+			if err := t.traceDropped(t.db, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(), eval,
+				"deadline", "expired on arrival"); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+		}
+		return nil
 	}
 	// The question's clock starts when the server took it (or now, if the
 	// row does not say): the assistant's budget runs from there, not from

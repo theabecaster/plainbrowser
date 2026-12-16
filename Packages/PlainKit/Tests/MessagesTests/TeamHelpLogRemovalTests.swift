@@ -265,13 +265,23 @@ struct TeamHelpLogRemovalTests {
         let engine = SuspendingEngine()
         let removal = Removal()
         let world = ChatWorld()
-        func makeStore(open: Bool = true) -> TeamLogStore {
+        /// A relaunch stops the old process at once: a call it had under way (a queued delete event
+        /// that was already past its check, an erase step) never reaches the engine or the disk
+        /// again. The app has one store per process (`MessagesService.live`), so only a test keeps
+        /// the old store's work running; without this it removed the file and told the engine of a
+        /// newer delete in the new process's place, and the new store closed a chat opened after
+        /// that delete (mac2 under load, seed 2124687697).
+        func makeStore(open: Bool = true, alive: ProcessAlive) -> TeamLogStore {
             TeamLogStore(
-                gate: TeamLogGate(open: open), eraseState: { await engine.state() }, acknowledge: { await engine.acknowledge($0) }, remover: { removal.remove($0) },
+                gate: TeamLogGate(open: open),
+                eraseState: { alive.on ? await engine.state() : TeamHelpEraseState.none },
+                acknowledge: { if alive.on { await engine.acknowledge($0) } },
+                remover: { alive.on && removal.remove($0) },
                 openRetries: [.milliseconds(1)], eraseRetries: [.milliseconds(1)]
             )
         }
-        var store = makeStore()
+        var alive = ProcessAlive()
+        var store = makeStore(alive: alive)
         var storeID = 0
         var deletes: UInt64 = 0
         var trace: [String] = []
@@ -380,11 +390,13 @@ struct TeamHelpLogRemovalTests {
                 if rng.next() % 2 == 0, world.live(store: storeID) == nil { world.open(now, file: file, storeID: storeID) }
             case 10:
                 // A relaunch: the old process stops, and the account's ready starts the erase.
+                alive.stop()
                 await store.retire()
                 world.relaunched()
                 events = 0
                 // The engine's gate starts closed and opens before the account's first event.
-                store = makeStore(open: false)
+                alive = ProcessAlive()
+                store = makeStore(open: false, alive: alive)
                 store.gate.admit()
                 storeID += 1
                 await store.eraseIfOwed(file, close: closer(storeID))
@@ -540,6 +552,16 @@ private actor SuspendingEngine {
     func owe(_ owed: String) { token = owed }
     func failNext(_ count: Int) { failReads = count }
     func dropNextAck() { dropAcks = 1 }
+}
+
+/// Whether the class test's process still runs: a stopped one reaches neither the engine nor the
+/// disk. Its store's reads say nothing is owed, so an erase still under way there ends.
+private final class ProcessAlive: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = true
+
+    var on: Bool { lock.withLock { running } }
+    func stop() { lock.withLock { running = false } }
 }
 
 /// The file removal for the class test: the next one may fail.

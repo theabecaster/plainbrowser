@@ -51,16 +51,24 @@ type retrievalOpts struct {
 
 // RetrievalRow is one case's retrieval.
 type RetrievalRow struct {
-	ID        string   `json:"id"`
-	Lang      string   `json:"lang"`
-	Q         string   `json:"q"`
-	Want      []string `json:"want"`
-	Got       []string `json:"got"`
-	Hit       bool     `json:"hit"`
-	Stage     string   `json:"stage,omitempty"`
-	Retrieval string   `json:"retrieval,omitempty"`
-	Fallback  string   `json:"fallback,omitempty"`
-	Error     string   `json:"error,omitempty"`
+	ID    string   `json:"id"`
+	Lang  string   `json:"lang"`
+	Q     string   `json:"q"`
+	Want  []string `json:"want"`
+	Got   []string `json:"got"`
+	Hit   bool     `json:"hit"`
+	Stage string   `json:"stage,omitempty"`
+	// StageReason: why a row stopped before retrieval (the trace's reason:
+	// "moderation", "passOn", a deadline...), so a stop is never guessed at.
+	StageReason string `json:"stage_reason,omitempty"`
+	// LocalKind: the kind of the bot's own answer when it answered before
+	// retrieval; LocalRight: that kind is one the row accepts. A right local
+	// answer leaves the denominator; a wrong one is a miss.
+	LocalKind  string `json:"local_kind,omitempty"`
+	LocalRight bool   `json:"local_right,omitempty"`
+	Retrieval  string `json:"retrieval,omitempty"`
+	Fallback   string `json:"fallback,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 // The records (last-retrieval.json) are evalgate's: the production bot reads
@@ -267,11 +275,27 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 					history = [][]string{}
 				}
 				res := RetrievalRow{ID: r.ID, Lang: r.lang(), Q: r.Q, Want: r.Article, Got: []string{}}
-				tr, err := bot.Ask(ctx, Ask{Run: runID, Text: r.Q, Lang: r.lang(), Fault: assist.FaultRetrieval, History: history, Mode: o.mode, K: o.k})
+				ask := Ask{Run: runID, Text: r.Q, Lang: r.lang(), Fault: assist.FaultRetrieval, History: history, Mode: o.mode, K: o.k}
+				tr, err := bot.Ask(ctx, ask)
+				if err == nil && tr.Stage == assist.StageDeadline {
+					// Past its deadline before the bot reached it: asked once more, then an
+					// error, never a miss and never a pass.
+					tr, err = bot.Ask(ctx, ask)
+					if err == nil && tr.Stage == assist.StageDeadline {
+						err = errors.New("past its deadline twice")
+					}
+				}
 				if err != nil {
 					res.Error = err.Error()
 				} else {
-					res.Stage, res.Retrieval, res.Fallback = tr.Stage, tr.Retrieval, tr.RetrievalFallback
+					res.Stage, res.StageReason, res.Retrieval, res.Fallback = tr.Stage, tr.Reason, tr.Retrieval, tr.RetrievalFallback
+					if tr.Stage == assist.StageLocal && tr.Answer != nil {
+						res.LocalKind = tr.Answer.Kind
+						// Right only when the row accepts both the kind and a local stop: a row
+						// that expects the model's stage (expect.stage sent) is a miss here.
+						stageOK := r.Expect == nil || r.Expect.Stage == "" || r.Expect.Stage == assist.StageLocal
+						res.LocalRight = stageOK && r.Kind.has(tr.Answer.Kind)
+					}
 					if tr.Stage == assist.StageRetrieval {
 						res.Got = tr.Articles
 						for _, a := range tr.Articles {
@@ -371,6 +395,11 @@ func (s retrievalSum) rate() float64 {
 func summarizeRetrieval(rows []RetrievalRow) retrievalSum {
 	s := retrievalSum{ByLang: map[string]LangRate{}}
 	for _, r := range rows {
+		// Out of the count: a row with no trace (an error, never a miss or a
+		// pass) and a row the bot answered rightly before retrieval.
+		if r.Error != "" || r.LocalRight {
+			continue
+		}
 		l := s.ByLang[r.Lang]
 		l.Rows++
 		s.Rows++
@@ -394,10 +423,25 @@ func retrievalReport(sum retrievalSum, rows []RetrievalRow, mode string, k int, 
 	if errorsN+stopped+fellBack > 0 {
 		fmt.Fprintf(&b, "- %d without a trace, %d stopped before retrieval, %d fell back to bm25\n", errorsN, stopped, fellBack)
 	}
+	localRight := 0
+	for _, r := range rows {
+		if r.LocalRight {
+			localRight++
+		}
+	}
+	if localRight > 0 {
+		fmt.Fprintf(&b, "- %d answered rightly by the bot before retrieval (out of the count):", localRight)
+		for _, r := range rows {
+			if r.LocalRight {
+				fmt.Fprintf(&b, " %s (%s)", r.ID, r.LocalKind)
+			}
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("\n## Misses\n\n")
 	n := 0
 	for _, r := range rows {
-		if r.Hit {
+		if r.Hit || r.LocalRight {
 			continue
 		}
 		n++
@@ -406,7 +450,14 @@ func retrievalReport(sum retrievalSum, rows []RetrievalRow, mode string, k int, 
 		case r.Error != "":
 			why = " (" + r.Error + ")"
 		case r.Stage != assist.StageRetrieval:
-			why = " (stopped at " + r.Stage + ")"
+			why = " (stopped at " + r.Stage
+			if r.StageReason != "" {
+				why += ": " + r.StageReason
+			}
+			if r.LocalKind != "" {
+				why += ", answered " + r.LocalKind
+			}
+			why += ")"
 		case r.Fallback != "":
 			why = " (bm25: " + r.Fallback + ")"
 		}

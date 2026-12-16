@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -256,9 +257,30 @@ func TestCache(t *testing.T) {
 	if cached < 4 {
 		t.Fatalf("%d cached rows", cached)
 	}
+	ran := 0
+	for _, r := range o.results {
+		if r.Status != "waiting" && r.Status != "split" {
+			ran++
+		}
+	}
+	if !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", ran-cached, ran)) {
+		t.Fatalf("no fresh count:\n%s", o.summary)
+	}
+	// -fresh (and -record-smoke) take an empty cache: every row is asked again (lead, batch 7).
+	f.out = filepath.Join(f.dir, "fresh")
+	before := calls.Load()
+	o = runIt(t, f, env{dryReply: count}, "-suite", "smoke", "-fresh")
+	for _, r := range o.results {
+		if r.Cached {
+			t.Fatalf("%s came from the cache in a fresh run", r.ID)
+		}
+	}
+	if calls.Load()-before < 2 || !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", ran, ran)) {
+		t.Fatalf("a fresh run asked %d rows:\n%s", calls.Load()-before, o.summary)
+	}
 	// Another grader model is another key: everything runs again.
 	f.out = filepath.Join(f.dir, "release")
-	before := calls.Load()
+	before = calls.Load()
 	runIt(t, f, env{dryReply: count}, "-suite", "smoke", "-tier", "release")
 	if calls.Load()-before < 3 {
 		t.Fatal("the cache ignored the grader model")
@@ -511,5 +533,84 @@ func TestRows(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(`{"id":"x","q":"a"}`+"\n"+`{"id":"x","q":"b"}`+"\n"), 0o644)
 	if _, err := loadRows(dir, ""); err == nil {
 		t.Fatal("a duplicate id passed")
+	}
+}
+
+// A Spanish rubric goes to the release tier's grader in any run; English keeps
+// the run's tier, and the worst case prices the stronger grader (batch 5).
+func TestSpanishRubricGetsTheStrongerGrader(t *testing.T) {
+	es, en := Row{ID: "X-es", Lang: "es", Rubric: "r"}, Row{ID: "X-en", Lang: "en", Rubric: "r"}
+	if got := rubricTier("smoke", es); got != "release" {
+		t.Fatalf("Spanish rubric in a smoke run: tier %q, want release", got)
+	}
+	if got := rubricTier("smoke", en); got != "smoke" {
+		t.Fatalf("English rubric in a smoke run: tier %q, want smoke", got)
+	}
+	if got := rubricTier("release", en); got != "release" {
+		t.Fatalf("English rubric in a release run: tier %q, want release", got)
+	}
+	if rowWorst(es, "gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra") <= rowWorst(es, "gpt-6-luna", "gpt-6-luna", "gpt-6-luna") {
+		t.Fatal("the worst case does not price the stronger rubric grader")
+	}
+}
+
+// tierBot records the tier of every grade it is asked for.
+type tierBot struct {
+	Bot
+	mu    sync.Mutex
+	tiers []string
+}
+
+func (b *tierBot) Grade(ctx context.Context, g GradeAsk) (GradeReply, error) {
+	b.mu.Lock()
+	b.tiers = append(b.tiers, g.Check+":"+g.Tier)
+	b.mu.Unlock()
+	return b.Bot.Grade(ctx, g)
+}
+
+// In a smoke run a Spanish row's rubric goes to the release grader and its
+// faithfulness grade stays on the run's; an English row stays on smoke for both.
+// A faithfulness proof's canned reply reserves its grade.
+func TestSpanishRubricRoutingInARun(t *testing.T) {
+	data, err := os.ReadFile("../../help/help-dev.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	help, err := assist.ParseHelpJSON(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dry, err := newDryBot(help, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dry.Close()
+	for _, x := range []struct {
+		lang string
+		want []string
+	}{
+		{"es", []string{"faith:smoke", ":release"}},
+		{"en", []string{"faith:smoke", ":smoke"}},
+	} {
+		b := &tierBot{Bot: dry}
+		st := &runState{bot: b, run: "r1", tier: "smoke", grader: "gpt-6-luna", results: map[string]Result{}, left: 1e12}
+		q := "where are my favorites"
+		if x.lang == "es" {
+			q = "donde estan mis favoritos"
+		}
+		r := Row{ID: "T-" + x.lang, Suite: "smoke", Cat: "howto", Lang: x.lang, Q: q, Kind: []string{"answer", "clarify", "unknown"}, Rubric: "Any reply."}
+		if _, ok := st.row(context.Background(), r, 1, nil); !ok {
+			t.Fatal("split")
+		}
+		if strings.Join(b.tiers, ",") != strings.Join(x.want, ",") {
+			t.Fatalf("%s: grades %v, want %v (result %+v)", x.lang, b.tiers, x.want, st.results[r.ID])
+		}
+	}
+	proof := Row{ID: "P", Lang: "es", Fault: assist.FaultReply, Expect: &Expect{Faith: "fail"}}
+	if rowWorst(proof, "gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra") == 0 {
+		t.Fatal("a faithfulness proof reserves nothing for its grade")
+	}
+	if rowWorst(Row{ID: "C", Fault: assist.FaultReply}, "gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra") != 0 {
+		t.Fatal("a plain canned reply reserves a grade it never gets")
 	}
 }

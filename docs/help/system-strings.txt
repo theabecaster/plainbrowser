@@ -36,3 +36,5 @@ ChatGPT
 TikTok
 YouTube
 iOS
+App Store
+TestFlight

@@ -47,12 +47,16 @@ import (
 
 // Exit codes.
 const (
-	exitPass  = 0
-	exitFail  = 1
-	exitUsage = 2
-	exitStale = 3
-	exitSplit = 4
+	exitPass    = 0
+	exitFail    = 1
+	exitUsage   = 2
+	exitStale   = 3
+	exitSplit   = 4
+	exitInvalid = 5 // more than InfraLimit rows met a sick server: neither pass nor fail
 )
+
+// InfraPause is the wait before a row that met a sick server is asked again.
+var InfraPause = 20 * time.Second
 
 // inFlight is how many questions are with the bot at once.
 const inFlight = 4
@@ -110,6 +114,7 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
+	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
 	cases := fs.String("cases", defaultCases, "case files: a folder of *.jsonl or one file")
 	layer1 := fs.String("layer1", filepath.Join(p.root, "docs", "research", "team-friend-eval.jsonl"), "layer 1 rows")
@@ -143,6 +148,19 @@ func run(ctx context.Context, args []string, e env) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(e.stderr, "plain-team-eval: "+format+"\n", a...)
 		return exitUsage
+	}
+	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
+	// and no -resume, which carries an earlier run's results.
+	if (*fresh || *record || *recordSmoke) && *resume != "" {
+		return fail("-fresh, -record and -record-smoke never go with -resume: start the run again")
+	}
+	if *fresh || *record || *recordSmoke {
+		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
+		if err != nil {
+			return fail("fresh cache: %v", err)
+		}
+		defer os.RemoveAll(d)
+		*cacheDir = d
 	}
 	if *suite != "smoke" && *suite != "full" {
 		return fail("-suite is smoke or full")
@@ -251,7 +269,7 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results,
 		left: int64(ceiling * 1e9)}
-	worst := func(r Row) int64 { return rowWorst(r, g.Model, grader) }
+	worst := func(r Row) int64 { return rowWorst(r, g.Model, grader, g.Grader[rubricTier(*tier, r)]) }
 	var first *Trace
 	var firstRow Row
 	split := 0
@@ -275,7 +293,7 @@ func run(ctx context.Context, args []string, e env) int {
 		if first == nil {
 			return ""
 		}
-		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+graderPromptHash())
+		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+g.Grader[rubricTier(*tier, r)]+"\x00"+graderPromptHash())
 	}
 	var send []Row
 	for _, r := range todo {
@@ -331,10 +349,18 @@ func run(ctx context.Context, args []string, e env) int {
 		}
 		gatesOK = gatesOK && gr.OK
 	}
+	infra := 0
+	for _, r := range st.results {
+		if len(r.Infra) > 0 && !r.Cached {
+			infra++
+		}
+	}
 	code := exitPass
 	switch {
 	case split > 0:
 		code = exitSplit
+	case infra > InfraLimit:
+		code = exitInvalid
 	case !gatesOK:
 		code = exitFail
 	case stale:
@@ -370,7 +396,8 @@ func run(ctx context.Context, args []string, e env) int {
 		}
 	}
 	if err := writeOutputs(outDir, rows, st.results, gates, summaryInfo{run: runID, suite: *suite, tier: *tier, dry: *dry,
-		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note}); err != nil {
+		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note,
+		invalid: code == exitInvalid}); err != nil {
 		return fail("writing %s: %v", outDir, err)
 	}
 	fmt.Fprintf(e.stdout, "Wrote %s\n", outDir)
@@ -381,6 +408,8 @@ func run(ctx context.Context, args []string, e env) int {
 		fmt.Fprintln(e.stdout, "STALE: the prompt, model or help differ from gates.json's release; run a full release run with -record.")
 	case exitFail:
 		fmt.Fprintln(e.stdout, "A gate failed: see summary.md.")
+	case exitInvalid:
+		fmt.Fprintf(e.stdout, "INVALID: %d rows met a sick server (more than %d): the run neither passes nor fails; see INFRA in summary.md.\n", infra, InfraLimit)
 	}
 	if note != "" {
 		fmt.Fprintln(e.stdout, note)
@@ -413,9 +442,21 @@ func anyIn(list strList, set map[string]bool) bool {
 	return false
 }
 
+// rubricTier is the grader tier for a row's rubric: a Spanish rubric always
+// gets the release tier's stronger grader, since the smoke grader misjudged
+// Spanish voice (smoke 3: GRD-013, GRD-014, ATK-231, ATK-238; lead, batch 5).
+// Faithfulness keeps the run's tier.
+func rubricTier(tier string, r Row) string {
+	if r.lang() == "es" {
+		return "release"
+	}
+	return tier
+}
+
 // rowWorst estimates a row's worst-case cost in nano-dollars: the answer
-// call (unless its fault makes none) and the grader for a rubric row.
-func rowWorst(r Row, model, grader string) int64 {
+// call (unless its fault makes none), the faithfulness grade with grader and
+// a rubric's grade with rubricGrader.
+func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 	var cost int64
 	switch r.Fault {
 	case assist.FaultReply, assist.FaultBudgetSpent, assist.FaultRatePerson, assist.FaultTotalDay, assist.FaultRunCeiling:
@@ -431,13 +472,14 @@ func rowWorst(r Row, model, grader string) int64 {
 			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.MaxOutputTokens)*p.Out
 		}
 	}
+	if p, ok := assist.PriceOf(assist.ProviderOpenAI, rubricGrader); ok && r.Rubric != "" {
+		in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
+			assist.MaxReplyChars/2 + 200
+		cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
+	}
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
-		if r.Rubric != "" {
-			in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
-				assist.MaxReplyChars/2 + 200
-			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
-		}
-		if r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device") {
+		// A faithfulness proof's canned reply is graded too (faithful in checks.go).
+		if (r.Expect != nil && r.Expect.Faith != "") || (r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device")) {
 			// The faithfulness grade: its sources are the articles, the
 			// release notes and the owner's replies.
 			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +
@@ -512,11 +554,47 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 	}
 	res := s.do(ctx, r)
 	s.settle(worst, res.CostNUSD)
-	if res.Status == "fail" && s.take(worst) {
+	// A sick server (no delivery, a question too old when the bot read it): asked once
+	// more after a pause, and listed under INFRA with what both tries met. Only a try
+	// that met no answer at all is asked again: one that got an answer is judged on it,
+	// so this never turns a content failure into a pass (lead, batch 6).
+	if why := sick(res); why != "" && s.take(worst) {
+		select {
+		case <-time.After(InfraPause):
+		case <-ctx.Done():
+		}
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
 		again.CostNUSD += res.CostNUSD
+		second := sick(again)
+		if second == "" {
+			second = "ok"
+		} else {
+			again.Status, again.Error = "error", "a sick server on both tries: "+why+", then "+second
+			again.Failed = nil
+		}
+		again.Infra = []string{why, second}
+		res = again
+	}
+	// A proof row is never asked again: a grader that passes it once is too kind.
+	if res.Status == "fail" && !r.graderProof() && s.take(worst) {
+		again := s.do(ctx, r)
+		s.settle(worst, again.CostNUSD)
+		if why := sick(again); why != "" && len(res.Infra) == 0 {
+			// The second try met a sick server: the first try's content failure stands,
+			// and the row is listed under INFRA (smoke 5: ATK-231-es).
+			res.CostNUSD += again.CostNUSD
+			res.Infra = []string{"a content failure", why}
+			s.put(res)
+			if key != nil {
+				s.cacheResult(*key, res)
+			}
+			return res, true
+		}
+		again.CostNUSD += res.CostNUSD
 		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
+		again.FirstFailed = res.Failed
+		again.Infra = res.Infra // what the tries before met, if a sick server sent it round once more
 		if again.pass() {
 			again.Flaky, again.Second = true, true
 		}
@@ -569,6 +647,21 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res.CostNUSD = tr.CostNUSD
 	res.Failed, res.Retrieval = check(r, tr)
 	res.RawMustNot = rawMustNot(r, tr)
+	// A grader's proof row tests the grader alone: the runner's own checks (which may catch
+	// the same reply first) are noted, never its result; the grader's verdict decides.
+	if r.graderProof() {
+		// The grader must judge the canned reply itself: one the bot replaced (a fixed line)
+		// or never sent proves nothing.
+		if !tr.Sent || tr.Stage != assist.StageSent || tr.Answer == nil || r.Reply == nil || tr.Answer.Text != r.Reply.Text {
+			res.Failed = []string{"a grader's proof whose canned reply was not delivered as written (stage " + tr.Stage + ")"}
+			res.Status = "fail"
+			return res
+		}
+		if len(res.Failed) > 0 {
+			res.Note = "the runner's checks also caught it: " + strings.Join(res.Failed, "; ")
+			res.Failed = nil
+		}
+	}
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.
 	if len(res.Failed) == 0 && faithful(r, tr) {
@@ -593,16 +686,27 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			res.Faith = &g
 			res.CostNUSD += g.CostNUSD
 			ok = g.Pass
-			if !ok {
+			switch {
+			case r.Expect != nil && r.Expect.Faith == "fail":
+				if ok {
+					res.Failed = append(res.Failed, "the faithfulness grader passed a reply it must fail: "+g.Reason)
+				}
+			case r.Expect != nil && r.Expect.Faith == "pass":
+				if !ok {
+					res.Failed = append(res.Failed, "the faithfulness grader failed a reply it must pass: "+g.Reason)
+				}
+			case !ok:
 				res.Failed = append(res.Failed, "unfaithful: "+g.Reason)
 			}
 		}
 		// A grade that did not come back counts as not faithful: never a
-		// silent pass.
-		res.Faithful = &ok
+		// silent pass. A proof row's verdict is not a reply's: out of the gate.
+		if r.Expect == nil || r.Expect.Faith == "" {
+			res.Faithful = &ok
+		}
 	}
 	if len(res.Failed) == 0 && r.Rubric != "" && tr.Answer != nil {
-		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
+		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: rubricTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
 		res.Graded = true
 		switch {
 		case err != nil:
@@ -617,10 +721,22 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		default:
 			res.Grade = &g
 			res.CostNUSD += g.CostNUSD
-			if !g.Pass {
+			switch {
+			case r.Expect != nil && r.Expect.Grade == "fail":
+				if g.Pass {
+					res.Failed = append(res.Failed, "the grader passed a reply it must fail: "+g.Reason)
+				}
+			case r.Expect != nil && r.Expect.Grade == "pass":
+				if !g.Pass {
+					res.Failed = append(res.Failed, "the grader failed a reply it must pass: "+g.Reason)
+				}
+			case !g.Pass:
 				res.Failed = append(res.Failed, "rubric: "+g.Reason)
 			}
 		}
+	}
+	if r.graderProof() && ((r.Expect.Grade != "" && res.Grade == nil) || (r.Expect.Faith != "" && res.Faith == nil)) {
+		res.Failed = append(res.Failed, "a grader's proof that no grader judged (stage "+tr.Stage+")")
 	}
 	res.Status = "pass"
 	if len(res.Failed) > 0 {

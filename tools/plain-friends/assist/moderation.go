@@ -12,8 +12,9 @@ package assist
 //   - a failed question moderation goes on (the rules and Check still
 //     guard); a failed reply moderation sends nothing (fail closed).
 //
-// Both calls run inside the question's one deadline, at most
-// ModerationBudget each. The question is moderated whenever ModerationBudget
+// Both calls run inside the question's one deadline: the question's at most
+// ModerationBudget, the reply's at most ReplyModerationTry, tried once more
+// when it failed and time is left (moderateReply). The question is moderated whenever ModerationBudget
 // is left, however short the deadline: the app's expiry is whole seconds, so
 // many questions arrive with about 4 s, and a threat must still get the
 // safety line. The model is called only when AnswerMinimum and the reply's
@@ -35,11 +36,25 @@ import (
 // ModerationModel is the moderation endpoint's model.
 const ModerationModel = "omni-moderation-latest"
 
-// Moderation's share of a question's deadline.
+// Moderation's share of a question's deadline. The question's call has
+// ModerationBudget. The reply's call has up to ReplyModerationTry, and one
+// second try when the first failed (its time limit or the endpoint, never a
+// flag) and at least ModerationRetryMinimum is left before the deadline
+// (lead, batch 5: smokes stopped harmless replies at the old 0.8 s limit). The
+// model call leaves the reply's moderation replySlot.
 const (
-	ModerationBudget = 800 * time.Millisecond
-	AnswerMinimum    = 2500 * time.Millisecond
+	ModerationBudget       = 800 * time.Millisecond
+	ReplyModerationTry     = 2500 * time.Millisecond
+	ModerationRetryMinimum = 300 * time.Millisecond
+	AnswerMinimum          = 2500 * time.Millisecond
 )
+
+// replySlot is the time the model call leaves the reply's moderation when
+// left is what the deadline still allows: what AnswerMinimum does not need,
+// at least ModerationBudget, at most ReplyModerationTry.
+func replySlot(left time.Duration) time.Duration {
+	return min(ReplyModerationTry, max(ModerationBudget, left-AnswerMinimum))
+}
 
 // Moderation is one moderation result: the flagged categories' names only.
 // SelfHarm is set when any self-harm category is flagged.
@@ -47,6 +62,9 @@ type Moderation struct {
 	Flagged    bool
 	SelfHarm   bool
 	Categories []string
+	// Scores are the endpoint's category scores, 0 to 1 (the highest over its
+	// results), kept for the eval trace only: they decide nothing (lead, batch 7).
+	Scores map[string]float64
 }
 
 // LineReportBlock is the fixed line for a question flagged for plain
@@ -102,13 +120,14 @@ func (s *Service) setupModeration() {
 	case s.cfg.Moderator != nil:
 		s.mod = s.cfg.Moderator
 	case s.cfg.Provider == ProviderOpenAI && s.cfg.Key != "" && s.cfg.Answerer == nil:
-		s.mod = &openAIModerator{key: s.cfg.Key, base: s.cfg.BaseURL, hc: &http.Client{Timeout: 2 * ModerationBudget}}
+		s.mod = &openAIModerator{key: s.cfg.Key, base: s.cfg.BaseURL, hc: &http.Client{Timeout: ReplyModerationTry + 500*time.Millisecond}}
 	}
 }
 
-// moderate runs one moderation call within ModerationBudget and the
-// question's deadline, and adds its time to the trace.
-func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace) (Moderation, error) {
+// moderate runs one moderation call ("in": the question, "out": the reply)
+// within limit and the question's deadline, and adds its time and scores to
+// the trace.
+func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, limit time.Duration, which string) (Moderation, error) {
 	start := time.Now()
 	defer func() {
 		if tr != nil {
@@ -118,13 +137,67 @@ func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline 
 	if ev != nil && ev.Fault == FaultModerationDown {
 		return Moderation{}, errModerationFault
 	}
-	end := time.Now().Add(ModerationBudget)
+	end := time.Now().Add(limit)
 	if wall := time.Now().Add(deadline.Sub(s.now())); wall.Before(end) {
 		end = wall
 	}
 	mctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
-	return s.mod.Moderate(mctx, text)
+	m, err := s.mod.Moderate(mctx, text)
+	if err == nil {
+		tr.moderationScores(which, m.Scores)
+	}
+	switch {
+	case err != nil && errors.Is(mctx.Err(), context.DeadlineExceeded):
+		return Moderation{}, &moderationTimeout{err}
+	case err == nil && !time.Now().Before(end):
+		// A result after the limit (a moderator that ignored its context) is no result.
+		return Moderation{}, &moderationTimeout{context.DeadlineExceeded}
+	}
+	return m, err
+}
+
+// moderationTimeout is a moderation call that ran out of its time limit (the
+// trace's "timeout"); any other failure, a cancellation included, is "error".
+type moderationTimeout struct{ err error }
+
+func (e *moderationTimeout) Error() string { return "assist: moderation timed out: " + e.err.Error() }
+func (e *moderationTimeout) Unwrap() error { return e.err }
+
+// moderateReply moderates the reply: one try of up to ReplyModerationTry, and
+// a second when the first failed and the deadline still allows it. A flag is
+// never tried again. Each failed call is in the trace by kind.
+//
+// stillOn runs right before the second try: a withdrawal or a delete since the
+// first ends it, and the reply goes to no provider (ok false, or its error).
+func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, stillOn func() (bool, error)) (Moderation, error) {
+	m, err := s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry, "out")
+	if err == nil {
+		return m, nil
+	}
+	tr.moderationFailed("out", err)
+	if ctx.Err() != nil || deadline.Sub(s.now()) < ModerationRetryMinimum {
+		return m, err
+	}
+	if on, onErr := stillOn(); onErr != nil || !on {
+		return Moderation{}, errModerationStopped{onErr}
+	}
+	if ctx.Err() != nil || deadline.Sub(s.now()) < ModerationRetryMinimum {
+		return m, err
+	}
+	m, err = s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry, "out")
+	if err != nil {
+		tr.moderationFailed("out", err)
+	}
+	return m, err
+}
+
+// errModerationStopped: consent or the chat ended between the reply's tries;
+// err is stillOn's own error, if it had one.
+type errModerationStopped struct{ err error }
+
+func (e errModerationStopped) Error() string {
+	return "assist: moderation stopped: the chat or consent ended"
 }
 
 // moderatedOutcome is a flagged question's fixed line (moderationLine). The
@@ -200,6 +273,7 @@ func parseModeration(data []byte) (Moderation, error) {
 		Results []struct {
 			Flagged    bool            `json:"flagged"`
 			Categories map[string]bool `json:"categories"`
+			Scores     map[string]any  `json:"category_scores"` // read leniently: never a reason to lose a flag
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil || len(resp.Results) == 0 {
@@ -208,6 +282,16 @@ func parseModeration(data []byte) (Moderation, error) {
 	var m Moderation
 	seen := map[string]bool{}
 	for _, r := range resp.Results {
+		for name, raw := range r.Scores {
+			v, ok := raw.(float64)
+			if !ok {
+				continue
+			}
+			if m.Scores == nil {
+				m.Scores = map[string]float64{}
+			}
+			m.Scores[name] = max(m.Scores[name], v)
+		}
 		m.Flagged = m.Flagged || r.Flagged
 		for name, on := range r.Categories {
 			if !on || seen[name] {

@@ -62,7 +62,7 @@ func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutc
 	}
 	o, err := a.s.Handle(ctx, aq)
 	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Reason: o.Reason, Deadline: o.Deadline, AI: o.AI,
-		Flag: o.Flag, Meta: o.Meta}
+		Flag: o.Flag, Meta: o.Meta, Stop: o.Stop}
 	if o.Trace != nil {
 		b, _ := json.Marshal(o.Trace)
 		json.Unmarshal(b, &out.Trace)

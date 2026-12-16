@@ -460,8 +460,17 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
 private struct SidewaysPan: UIGestureRecognizerRepresentable {
     var onChange: (_ translation: CGFloat) -> Void
     var onEnd: (_ translation: CGFloat, _ velocity: CGFloat) -> Void
+    /// A finger came down on the card (before any tap or drag is recognized).
+    var onTouch: () -> Void = {}
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onTouch: () -> Void = {}
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            onTouch()
+            return true
+        }
+
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
             let velocity = pan.velocity(in: pan.view)
@@ -469,7 +478,11 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
         }
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        let c = Coordinator()
+        c.onTouch = onTouch
+        return c
+    }
 
     func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
         let pan = UIPanGestureRecognizer()
@@ -572,7 +585,9 @@ struct PassportCard: View {
             }
         }
         .onTapGesture { flip() }
-        .gesture(SidewaysPan(onChange: dragged, onEnd: released))
+        // The renderer's display link starts at touch-down, so a tap's or a drag's first frame is
+        // on the next refresh, not after the link wakes from rest.
+        .gesture(SidewaysPan(onChange: dragged, onEnd: released, onTouch: { if drawn { turn.warm() } }))
         .onChange(of: showsBack) { _, back in
             // Our own landing set it: nothing more to do.
             if turn.landing { return }
@@ -938,6 +953,11 @@ final class PassportCardTurn {
         let from = turning ? shown.angle : rest
         guard PaperCardMotion.frontIsUp(heading ?? from) == back else { return }
         spring(from: from, velocity: turning ? shown.velocity : 0, to: PaperCardMotion.tapTarget(angle: from, heading: turning ? heading : nil), flicked: false)
+    }
+
+    /// A finger is down: the display link runs, ready for the turn.
+    func warm() {
+        renderer?.update { _ in }
     }
 
     func dragged(_ translation: CGFloat) {

@@ -14019,11 +14019,16 @@ research it and use the same method." The research, with dated sources and what 
   capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
   it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
   reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
-  chip on the countdown (`MessagesEngine.withoutAnswers`): matched by each person's answer, not
-  by the stored `reaction.answer` column, so a reaction restored from the history log (which
-  carries no answer) counts the same. Other reactions stay, and the same emoji from someone whose
-  answer is another. Changing the answer swaps the reaction, so the new one is left out the same
-  way; taking it back removes the reaction. Nothing changes on the wire: an older build of Plain
+  chip on the countdown (`MessagesEngine.isAnswerReaction`): it is the answer when the fold
+  counted that very reaction (its client id) and its emoji is the person's answer's, so a
+  reaction sent after the countdown settled, was cancelled or replaced shows as any reaction,
+  whatever its emoji, while the answer it replaced never comes back as a chip
+  (fix-answers-followup, Codex on ea6e107cb). The user's own answer still on its way (offline, or
+  a change not confirmed) counts from the tap while it runs, in the chips and in the answers row
+  (`countdownItem` puts it in place of the confirmed one). Other reactions stay, and the same
+  emoji from someone whose answer is another; taking an answer back removes the reaction. In a
+  received group countdown the user has not answered, those who already answered show under the
+  capsules, in words and faces, and leave the seen strip. Nothing changes on the wire: an older build of Plain
   still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
   countdowns shows the chip and the "⏱" line.
 
@@ -18104,6 +18109,47 @@ running with the new values".
   buttons stay B's, and past it Plain ends the card; where Plain does not run, the card shows the
   replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
   which build runs a job.
+
+## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
+
+- **Order:** "the new countdown live activity ui is great however if like to lean more into the
+  style of the address bar I like the outline and would like the color gradient to apply to the
+  countdown matching the users chosen icon style. apply it and use those colors through the states
+  of the live activity everything else is great". Layout, type, photo, words and buttons stay.
+- **What:** the Lock Screen card gets the address bar's focus rim as its outline (2 pt, left to
+  right, `ContainerRelativeShape`, so it follows the card's own corners). One gradient per icon,
+  from its art (`CountdownCardTheme`, each value with its reason): Dawn Shallows Mint to Lagoon
+  (the rim itself), Night its teal rim light to violet, Coral peach through coral to its plum
+  corner, Paper its ink to the coral of its fold. It draws the ring's filled part (the track stays
+  a faint ink), the chosen answer's fill and the compact island's ring and time. Now (ring and
+  word, Lock Screen and island) takes the icon's fold, the page's curled corner, so it is never
+  just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
+  the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
+  (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and always-on dim
+  mute the graphics (the ring up to 45% toward the card but never below 3:1, since the minimal
+  island shows it alone; the outline 25% so it stays closed); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
+  The island keeps the system's edge: `keylineTint` in one color of the gradient.
+- **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
+  card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the
+  island, the chosen answer's words 4.5:1 on every stop of its fill; the outline is decorative.
+  Increase Contrast and Reduce Transparency both draw the second lines in full ink; Increase
+  Contrast also draws the ring in the answer's deeper stops and never mutes it. Under Reduce Transparency
+  a dimmed card's ground stays solid. At touch-down the
+  chosen answer's fill deepens away from its words, behind them, so they only gain contrast. Checked by `CountdownCardThemeTests`.
+- **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
+  launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
+  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each card Plain started once,
+  with its own content and stamp (an unchanged content at the same stamp redraws a local card,
+  chat-timer-plan C14). A card the server started keeps its old colors until its next push: its
+  stamps are the server's, and ActivityKit does not draw an update at the same stamp on it
+  (measured 2026-12-15, docs/research/notes.md, "A countdown card while Plain is closed"); moving
+  its stamp would break the timestamp rules. No push, no timer, nothing added to the card's state.
+- **Not chosen:** a newer stamp or an extra push to recolor a server-started card at once (the
+  server owns those stamps; a push costs the hourly budget for a color); one gradient for every
+  icon (the owner asked for the icon's); a setting (the
+  card follows the icon by itself); the gradient on the island's keyline (the edge is the
+  system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
+
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 
 Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stopped by a signal"), so Litestream, its parent (`deploy/start.sh`, `replicate -exec`), ended with "cannot wait for exec process: exit status 1" and skipped its final sync, and Railway reported a crash (dev, 19:15 and 20:11). Now a stop by SIGTERM or SIGINT waits, at most 20 s, for the bot's loops to end (an answer or a mail under way stops at its next step: a stopped or late call writes no answer and leaves its question as it was, which the next start drops, its few seconds long gone, while the phone answers from its own help; a mail cut short goes in the next digest as "May have been sent already"; a cold article-vector build ends with its spend settled), closes the state and ends 0; Litestream 0.3.13 then closes its database with a final sync and ends 0 too. Railway waits 40 s between SIGTERM and SIGKILL (`drainingSeconds` in `deploy/railway.json`; its default is 0) so the drain and Litestream's sync fit. A stop whose work does not end in time, a failure that came with the signal, a worker's failed save the receive loop did not see, and every real failure stay 1 (Railway's ON_FAILURE restarts them); the halted state stays 2. The server's watchdog sees the bot's restart gap as before. Tests: `team_stop_test.go` (idle, during an answer, during a mail, the other codes).

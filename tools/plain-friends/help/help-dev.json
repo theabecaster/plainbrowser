@@ -9707,6 +9707,35 @@
      "text": "an answer shows once under a countdown, in words, such as Ana is in; a cancelled or ended countdown shows no answers beside its record."
     }
    ]
+  },
+  {
+   "build": 2612152226,
+   "order": 2612152226,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "In a group countdown you see who is in, late or cannot come before you tap In, Late or Can't yourself."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "The countdown on the Lock Screen has an outline and wears your app icon's colors."
+    },
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "When a friend replaces a countdown, the one on your Lock Screen changes in place."
+    }
+   ]
   }
  ]
 }

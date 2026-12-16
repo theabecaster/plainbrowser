@@ -178,8 +178,9 @@ extension MessagesEngine {
         /// Own and on its way, and a later own send in this chat, also on its way, replaces it
         /// (owner, 2026-12-15): no `state` yet, shown and treated as replaced.
         var provisionalReplaced: Bool = false
-        /// The key of the sender's later countdown that replaced this one (acked or on its way),
-        /// so a Live Activity of this one can change in place to it (owner, 2026-12-15).
+        /// The key of the sender's next countdown in this chat (acked or on its way): the one that
+        /// replaced this one, or came after it ended or was cancelled, so a Live Activity of this
+        /// one can change in place to it (owner, 2026-12-15; after zero: TestFlight b84).
         var replacedByKey: String?
         var state: CountdownTimeline.State?
         /// This account's shown answer derived via `CountdownOrder.selection`.
@@ -459,7 +460,11 @@ extension MessagesEngine {
                 }
                 let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
                 read.state = state
-                if state.terminal == .replaced, let r = replacers[UInt64(seq)] {
+                // The sender's later countdown in this chat takes this one's card also when this
+                // one had ended (past zero) or was cancelled before it came (owner, TestFlight
+                // b84): only the card changes hands, the fold (and the chat) stays as it is. An
+                // unsent one keeps the link so a chain reads through it; it hands no card on.
+                if let r = replacers[UInt64(seq)] {
                     read.replacedByKey = keyBySeq[r.seq]
                 }
                 var countedEventSeqs = Set<UInt64>()

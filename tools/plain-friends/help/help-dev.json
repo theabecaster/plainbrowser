@@ -9743,6 +9743,11 @@
    "version": "0.1.0",
    "lines": [
     {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "iOS no longer closes Plain in the background while it keeps track of a countdown."
+    },
+    {
      "kind": "Changed",
      "article": "countdown",
      "text": "An answer shows as a reaction on the message: thumbs up for In, hourglass for Late, thumbs down for Can't."

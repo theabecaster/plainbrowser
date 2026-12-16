@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
+  thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
+  next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
+  on a countdown file shared with its extensions, and iOS kills an app that does that
+  (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
+  and ends after it; no background time means no lock, and the work waits for the next wake
+  (docs/decisions.md, "No file lock across a suspension").
 - **"I don't like reusing the read receipts thing for showing [who answered] in a countdown. I
   liked the emojis only, like a reaction of the message can also count as a vote" (owner,
   2026-12-15 23:37):** on branch `answers-as-reactions`: answers are the message's 👍/⏳/👎

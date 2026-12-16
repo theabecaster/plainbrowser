@@ -86,8 +86,13 @@ enum CountdownActivityProbe {
         let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o644)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { return false }
-        defer { _ = flock(fd, LOCK_UN) }
+        // SharedFileLock: under a background assertion, as every App Group lock (0xdead10cc).
+        return SharedFileLock.withLock(fd: fd, reason: "Plain countdown probe", wait: .seconds(15)) {
+            changeLocked(file, change)
+        } ?? false
+    }
+
+    private static func changeLocked(_ file: URL, _ change: (inout [String: CountdownActivityRecord]) -> Void) -> Bool {
         var records: [String: CountdownActivityRecord] = [:]
         do {
             let data = try Data(contentsOf: file)

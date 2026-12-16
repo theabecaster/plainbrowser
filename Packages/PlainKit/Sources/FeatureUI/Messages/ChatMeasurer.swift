@@ -975,11 +975,17 @@ nonisolated enum ChatMeasurer {
             let text = chips.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
             let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
-            // On the bubble's lower edge, toward the middle of the conversation.
-            let x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
-            layout.reactions = CGRect(x: x, y: y - 8, width: pill.width, height: pill.height)
+            // On the bubble's lower edge, toward the middle of the conversation. Wider than the
+            // bubble, it grows inwards: never past the bubble's outer edge (answers-as-reactions).
+            var x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
+            if own { x = max(margin, min(x, focus.maxX - pill.width)) } else { x = min(width - margin - pill.width, max(x, focus.minX)) }
+            // A countdown's line at the bubble's foot (the ring and the time, "Now", the record)
+            // stays free: the chip starts at least 4 pt under its glyphs.
+            var top = y - 8
+            if let line = layout.countdownLine { top = max(top, line.maxY + 4) }
+            layout.reactions = CGRect(x: x, y: top, width: pill.width, height: pill.height)
             layout.reactionText = text
-            y = y - 8 + pill.height
+            y = top + pill.height
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {

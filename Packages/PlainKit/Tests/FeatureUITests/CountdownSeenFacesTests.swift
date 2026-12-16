@@ -156,5 +156,21 @@ import UIKit
         #expect(row.countdownPhase == .running)
         #expect(ChatMeasureCache.CountdownPhase.of(row.row, at: now.addingTimeInterval(7200)) != row.countdownPhase)
     }
+    /// The chip leaves the countdown's line free (4 pt at least) and never sticks out past the
+    /// bubble's outer edge, own or received, at the default and the largest text.
+    @Test func theChipKeepsClearOfTheTimeAndTheEdge() throws {
+        let ana = crew[0], leo = crew[1], sam = crew[2]
+        for fonts in [ChatFonts(category: .large), ChatFonts(category: .accessibilityExtraExtraExtraLarge)] {
+            let chips = [("👍", 2), ("⏳", 1), ("👎", 1)]
+            let own = reacted(message(from: me, countdown: countdown([(ana, .going), (leo, .going), (sam, .late)], mine: true), seenBy: [], text: "I'm on"), chips)
+            let theirs = reacted(message(from: ana, countdown: countdown([(leo, .going), (sam, .late)], mine: false, myAnswer: .out), seenBy: [], text: "Go"), chips)
+            for (m, isOwn) in [(own, true), (theirs, false)] {
+                let row = try #require(layout(of: m, in: [m], fonts: fonts))
+                let chip = try #require(row.reactions), bubble = try #require(row.bubble), line = try #require(row.countdownLine)
+                #expect(chip.minY >= line.maxY + 4, "the time stays free")
+                if isOwn { #expect(chip.maxX <= bubble.maxX + 0.5, "grows inwards") } else { #expect(chip.minX >= bubble.minX - 0.5, "grows inwards") }
+            }
+        }
+    }
 }
 #endif

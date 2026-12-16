@@ -536,6 +536,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
 
     private let gateLock = NSLock()
+    /// The journal lock's hold while it is held (one holder at a time: the in-process gate).
+    private let currentHold = SharedFileLock.CurrentHold()
     private var gateHeld = false
     private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
@@ -1528,16 +1530,6 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         return fd
     }
 
-    private func closeLockDescriptorAsync(_ fd: Int32, unlock: Bool) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Self.ioQueue.async {
-                if unlock { _ = flock(fd, LOCK_UN) }
-                _ = close(fd)
-                continuation.resume()
-            }
-        }
-    }
-
     private func executeInsideJournalLock<T>(
         dir: URL,
         dataURL: URL,
@@ -1659,20 +1651,57 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
 
     private enum AsyncLockAttempt<T: Sendable>: Sendable {
         case completed(T)
-        case contended(Int32)
+        case contended(SharedFileLock.Hold)
     }
 
     private func runLockedBodyHoldingFlock<T: Sendable>(
-        fd: Int32,
+        hold: SharedFileLock.Hold,
         dir: URL,
         dataURL: URL,
         _ body: (_ dir: URL, _ dataURL: URL) throws -> T
     ) throws -> T {
+        currentHold.set(hold)
         defer {
-            _ = flock(fd, LOCK_UN)
-            _ = close(fd)
+            currentHold.set(nil)
+            hold.release()
+            _ = close(hold.fd)
         }
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
+    }
+
+    /// One try at `journal.lock` under the wait's one background assertion (`SharedFileLock`).
+    /// An assertion that ran out counts as a lock timeout: the work stays owed for the next wake.
+    private func tryJournalFlockAndRun<T: Sendable>(
+        hold: SharedFileLock.Hold,
+        dir: URL,
+        dataURL: URL,
+        _ body: (_ dir: URL, _ dataURL: URL) throws -> T
+    ) throws -> AsyncLockAttempt<T> {
+        switch hold.tryLock() {
+        case .locked:
+            return .completed(try runLockedBodyHoldingFlock(hold: hold, dir: dir, dataURL: dataURL, body))
+        case .busy:
+            return .contended(hold)
+        case .expired:
+            hold.release()
+            _ = close(hold.fd)
+            throw Failure.lockTimedOut
+        case .failed:
+            hold.release()
+            _ = close(hold.fd)
+            throw Failure.lockUnavailable
+        }
+    }
+
+    /// Ends a wait that never got the lock: the assertion, then the descriptor.
+    private func giveUpAsync(_ hold: SharedFileLock.Hold) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.ioQueue.async {
+                hold.release()
+                _ = close(hold.fd)
+                continuation.resume()
+            }
+        }
     }
 
     /// Acquires `journal.lock` via nonblocking `flock(LOCK_EX | LOCK_NB)` on `Self.ioQueue` with
@@ -1682,71 +1711,54 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         dir: URL,
         dataURL: URL,
         lockFileURL: URL,
-        deadline: ContinuousClock.Instant,
+        deadline lockDeadline: ContinuousClock.Instant,
         _ body: @escaping @Sendable (_ dir: URL, _ dataURL: URL) throws -> T
     ) async throws -> T {
+        var deadline = lockDeadline
         let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
             let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
-            while true {
-                if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                    let result = try self.runLockedBodyHoldingFlock(
-                        fd: fd, dir: dir, dataURL: dataURL, body
-                    )
-                    return .completed(result)
-                }
-                let code = errno
-                if code == EINTR { continue }
-                if code == EWOULDBLOCK || code == EAGAIN {
-                    return .contended(fd)
-                }
-                _ = close(fd)
-                throw Failure.lockUnavailable
-            }
+            let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal")
+            return try self.tryJournalFlockAndRun(hold: hold, dir: dir, dataURL: dataURL, body)
         }
-        let fd: Int32
+        let hold: SharedFileLock.Hold
         switch initial {
         case .completed(let value):
             return value
-        case .contended(let descriptor):
-            fd = descriptor
+        case .contended(let waiting):
+            hold = waiting
         }
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
-                await closeLockDescriptorAsync(fd, unlock: false)
+                await giveUpAsync(hold)
                 throw CancellationError()
             }
             let remaining = ContinuousClock.now.duration(to: deadline)
             if remaining <= .zero {
-                await closeLockDescriptorAsync(fd, unlock: false)
+                await giveUpAsync(hold)
                 throw Failure.lockTimedOut
             }
-            do {
-                try await Task.sleep(for: min(remaining, pollInterval))
-            } catch {
-                await closeLockDescriptorAsync(fd, unlock: false)
-                throw error
+            if hold.isStarting {
+                // The shared assertion is still starting: resumed the moment it answers; the start
+                // has its own bound and does not use up this lock's deadline.
+                guard await hold.awaitStart(extending: &deadline) else {
+                    await giveUpAsync(hold)
+                    throw Failure.lockTimedOut
+                }
+            } else {
+                do {
+                    try await Task.sleep(for: min(remaining, pollInterval))
+                } catch {
+                    await giveUpAsync(hold)
+                    throw error
+                }
             }
             if Task.isCancelled {
-                await closeLockDescriptorAsync(fd, unlock: false)
+                await giveUpAsync(hold)
                 throw CancellationError()
             }
             let retry: AsyncLockAttempt<T> = try await runOnIOQueue {
-                while true {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                        let result = try self.runLockedBodyHoldingFlock(
-                            fd: fd, dir: dir, dataURL: dataURL, body
-                        )
-                        return .completed(result)
-                    }
-                    let code = errno
-                    if code == EINTR { continue }
-                    if code == EWOULDBLOCK || code == EAGAIN {
-                        return .contended(fd)
-                    }
-                    _ = close(fd)
-                    throw Failure.lockUnavailable
-                }
+                try self.tryJournalFlockAndRun(hold: hold, dir: dir, dataURL: dataURL, body)
             }
             if case .completed(let value) = retry {
                 return value
@@ -1789,20 +1801,21 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         }
         defer { releaseInProcess() }
         let fd = try openLockDescriptor(at: dir, lockFileURL: lockFileURL)
-        while true {
-            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                break
-            }
-            let code = errno
-            if code == EINTR { continue }
+        let hold: SharedFileLock.Hold
+        switch SharedFileLock.tryLock(fd: fd, reason: "Plain countdown journal") {
+        case .locked(let held):
+            hold = held
+        case .busy, .refused:
             _ = close(fd)
-            if code == EWOULDBLOCK || code == EAGAIN {
-                throw Failure.lockTimedOut
-            }
+            throw Failure.lockTimedOut
+        case .failed:
+            _ = close(fd)
             throw Failure.lockUnavailable
         }
+        currentHold.set(hold)
         defer {
-            _ = flock(fd, LOCK_UN)
+            currentHold.set(nil)
+            hold.release()
             _ = close(fd)
         }
         return try executeInsideJournalLock(dir: dir, dataURL: dataURL, body)
@@ -1863,6 +1876,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             hook()
         }
         #endif
+        // The lock was dropped at the background assertion's expiry: another process may own the
+        // journal now; write nothing, the work stays owed (a lock timeout to the caller).
+        guard currentHold.intact else { throw Failure.lockTimedOut }
         do {
             try DurableFile.publish(data, at: dataURL)
         } catch {

@@ -26,7 +26,6 @@ import Testing
         try await eventually("the welcome's kind") {
             await pair.ben.probe.conversations.first { $0.id == pair.conversation }?.previewTeamKind == .welcome
         }
-        await pair.ana.stop()
-        await pair.ben.stop()
+        await pair.stop()
     }
 }

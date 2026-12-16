@@ -130,7 +130,7 @@ final class ShellTests: XCTestCase {
     /// These tests are the bottom bar's: one that hides while reading, with the page's last line
     /// and a fixed footer above it and its home-indicator edge to tap. Where the bar is at the top
     /// (a top band: the iPad, the Duo's inner screen), read from the app on screen and never from
-    /// the device, they skip: the top bar's own tests are StickyHeaderTests and TopBarOrderTests.
+    /// the device, they skip: the top bar's own are testTopBarCollapsesWhileReadingAndComesBackWhole, StickyHeaderTests and TopBarOrderTests.
     private func skipWhereTheBarIsAtTheTop(_ app: XCUIApplication) throws {
         try XCTSkipIf(app.buttons["topBand"].exists, "the bar is at the top here: no bottom bar to hide, clear or tap")
     }
@@ -170,6 +170,35 @@ final class ShellTests: XCTestCase {
 
         drag(app, from: 0.4, to: 0.5)
         waitUntil("bar back whole") { pill.exists && abs(pill.frame.height - expanded) < 1 }
+    }
+
+    /// The top bar's own version (the Duo's inner screen, the iPad): reading on, it collapses (the
+    /// pill and the band shrink; it never hides), a small nudge up leaves it collapsed, a move up
+    /// brings it back whole. The bottom bar's hide test passed on the Duo's inner screen only
+    /// because XCUITest calls the collapsed pill not hittable (2026-12-16: pill 44 to 33.6 pt,
+    /// band 74 to 45 pt, still on screen).
+    func testTopBarCollapsesWhileReadingAndComesBackWhole() throws {
+        let app = try launch()
+        app.submit(server.address("/long"))
+        app.waitForPage("Long Read")
+        let band = app.buttons["topBand"]
+        try XCTSkipUnless(band.exists, "no top bar here: the bottom bar's tests cover it")
+        let pill = app.buttons["addressPill"]
+        pill.waitForStableFrame()
+        let expanded = pill.frame.height
+        let bandHeight = band.frame.height
+
+        app.webViews.firstMatch.swipeUp(velocity: .slow)
+        waitUntil("bar collapsed") { pill.exists && pill.frame.height < expanded - 4 && band.frame.height < bandHeight - 4 }
+        pill.waitForStableFrame()
+        XCTAssertTrue(band.exists && band.frame.height > 0, "collapsed, never hidden: the band stays")
+
+        // A small nudge up (rereading a line) leaves it collapsed.
+        drag(app, from: 0.5, to: 0.51)
+        XCTAssertLessThan(pill.frame.height, expanded - 4, "a nudge leaves the bar collapsed")
+
+        drag(app, from: 0.4, to: 0.5)
+        waitUntil("bar back whole") { abs(pill.frame.height - expanded) < 1 && abs(band.frame.height - bandHeight) < 1 }
     }
 
     /// A tap on the bottom edge (the home-indicator zone) brings a hidden bar back.

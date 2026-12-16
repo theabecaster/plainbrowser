@@ -69,8 +69,9 @@ else:
         for t in c['TestTargets']:
             ids = t.get('OnlyTestIdentifiers') or []
             units += [t['BlueprintName'] + '/' + i for i in ids] if ids else [t['BlueprintName']]
-# Overlapping selections (a class and one of its tests) are one unit: the wider one.
-units = sorted(set(units))
+# One form for every id (no "()"); overlapping selections (a class and one of its tests) are one
+# unit: the wider one.
+units = sorted({u.replace('()', '') for u in units})
 units = [u for u in units if not any(u.startswith(v + '/') for v in units if v != u)]
 open(os.path.join(out, 'units.txt'), 'w').write(''.join(u + '\n' for u in units))
 PY
@@ -139,7 +140,8 @@ for target in sorted({u.split('/')[0] for u in units}):
                 for x in o['enabledTests']:
                     i = x.get('identifier') if isinstance(x, dict) else x
                     if isinstance(i, str) and i:
-                        found.add(target + '/' + i.replace('()', ''))
+                        i = i.replace('()', '')
+                        found.add(i if i.startswith(target + '/') else target + '/' + i)
             for v in o.values(): walk(v)
         elif isinstance(o, list):
             for v in o: walk(v)
@@ -176,6 +178,10 @@ skips = sorted({t for t in mac_tests if '/'.join(t.split('/')[:2]) in here_class
 open(os.path.join(out, 'here.txt'), 'w').write(''.join(c + '\n' for c in here_classes))
 open(os.path.join(out, 'expected.txt'), 'w').write(''.join(t + '\n' for t in here_tests))
 open(os.path.join(out, 'skips.txt'), 'w').write(''.join(s + '\n' for s in skips))
+# A unit that matches no listed test (a name x86sim does not list) is never dropped: a Mac runs it.
+for u in units:
+    if not any(within(t, u) for t in alltests):
+        print('MAC', u)
 # To the Mac: whole classes where no test of the class runs here, else the single tests.
 for c in sorted({'/'.join(t.split('/')[:2]) for t in mac_tests}):
     if c in here_classes:

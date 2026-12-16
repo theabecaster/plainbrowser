@@ -919,12 +919,12 @@ test_linux() {
   : >$T/down.fakelinux
   go x3
   local t3=$EPOCHSECONDS
-  job x3 linux PLAIN_ON_LINUX=1 PRE="echo \"\${PLAIN_ON_LINUX:-none} \${PWD:t}\" >$T/env.x3"
+  job x3 linux PLAIN_ON_LINUX=1 PRE="echo \"\${PLAIN_ON_LINUX:-none}\" >$T/env.x3"
   check "a job for an away box ends" wait_for "finished x3 && [[ \$(rc_of x3) == 0 ]]" 60
   check "it went to the test Mac within 30 s" eval "(( EPOCHSECONDS - t3 < 30 ))"
   check "it says the box is away" grep -q "Linux box is away" $T/out.x3
   check "it ran on the fallback test Mac" grep -q "mac1 slot" $T/out.x3
-  check "without PLAIN_ON_LINUX, even when the caller had it" eval "[[ \"\$(cut -d' ' -f1 $T/env.x3)\" == none ]]"
+  check "without PLAIN_ON_LINUX, even when the caller had it" eval "[[ \"\$(cat $T/env.x3)\" == none ]]"
   check "in the same lane" grep -q "x3" $T/hosts/fake1/home/plain-lanes/.queue.log
   rm -f $T/down.fakelinux
   unset PLAIN_LINUX_HOST PLAIN_LINUX_FALLBACK

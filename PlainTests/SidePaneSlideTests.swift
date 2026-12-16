@@ -452,13 +452,28 @@ final class SidePaneSlideTests: XCTestCase {
                     "frame=#\($0.frame),transformMs=\(String(format: "%.2f", $0.transformMs)),laneMs=\(String(format: "%.2f", $0.laneMs)),layoutMs=\(String(format: "%.2f", $0.layoutMs)),wallMs=\(String(format: "%.2f", $0.wallMs)),cpuMs=\(String(format: "%.2f", $0.cpuMs))"
                 } ?? "none")
         )
+        // The wall-clock work time is printed, not checked: on a busy Mac it holds the time the
+        // main thread waited for a core (test Mac 1 at a load of 28: 75 ms of wall time, 5.2 ms of
+        // CPU). The check is on each frame's own CPU time. Measured on loaded test Macs, the
+        // slide's frames use at most about 8 ms; 16 ms (one 60 Hz frame) leaves twice that and still
+        // fails a frame whose own work would drop a frame.
+        let cpus = SidePaneDividerMeter.lastCPUs
+        let cpuMax = cpus.max() ?? 0
+        print(
+            "[slide-meter] \(name) wallMaxMs=\(max) (printed, not checked) cpuMaxMs=\(String(format: "%.2f", cpuMax)) cpuFrames=\(cpus.count)"
+        )
+        XCTAssertFalse(cpus.isEmpty, "\(name): expected the slide's frames to record their CPU time")
         XCTAssertLessThan(
-            report.workMaxMs,
-            50,
-            "\(name): workMaxMs (\(max) ms) exceeded sanity check"
+            cpuMax,
+            Self.slideFrameCPULimitMs,
+            "\(name): a slide frame's own work (CPU \(String(format: "%.2f", cpuMax)) ms) stays under one 60 Hz frame"
         )
         #endif
     }
+
+    /// One 60 Hz frame, in milliseconds: about twice the most CPU a slide frame used on a loaded
+    /// test Mac (see `checkMeter`).
+    private static let slideFrameCPULimitMs: Double = 16
 
     private static func checkJoined(_ frames: [Frame], opening: Bool, name: String) {
         for (index, frame) in frames.enumerated() {

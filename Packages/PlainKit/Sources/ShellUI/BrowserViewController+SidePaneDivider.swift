@@ -1135,6 +1135,9 @@ final class SidePaneDividerMeter {
     private(set) static var lastReport: (workP95Ms: Double, workMaxMs: Double, frames: Int)?
     private(set) static var lastWorks: [Double] = []
     private(set) static var lastWorstParts: Parts?
+    /// The main thread's CPU time for each slide frame that recorded its parts, in milliseconds:
+    /// the frame's own work, without the time a busy Mac kept the thread waiting.
+    private(set) static var lastCPUs: [Double] = []
     private static let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
     let name: String
     private var link: CADisplayLink?
@@ -1193,6 +1196,7 @@ final class SidePaneDividerMeter {
         Self.lastReport = (workP95Ms: p95, workMaxMs: maxWork, frames: intervals.count)
         Self.lastWorks = work.map { $0 * 1000 }
         Self.lastWorstParts = worstParts
+        Self.lastCPUs = workParts.compactMap { $0?.cpuMs }
         let partsSuffix = worstParts.map { parts in
             " worstFrame #\(parts.frame) transformMs \(String(format: "%.2f", parts.transformMs)) "
                 + "laneMs \(String(format: "%.2f", parts.laneMs)) layoutMs \(String(format: "%.2f", parts.layoutMs)) "
@@ -1210,6 +1214,7 @@ final class SidePaneDividerMeter {
         lastReport = nil
         lastWorks = []
         lastWorstParts = nil
+        lastCPUs = []
     }
 
     private final class Proxy: NSObject {

@@ -173,8 +173,12 @@ final class ShellTests: XCTestCase {
     }
 
     /// The top bar's own version (the Duo's inner screen, the iPad): reading on, it collapses (the
-    /// pill and the band shrink; it never hides), a small nudge up leaves it collapsed, a move up
-    /// brings it back whole. The bottom bar's hide test passed on the Duo's inner screen only
+    /// pill and the band shrink; it never hides), a move up brings the pill back whole. No nudge
+    /// rule here: between expanded and collapsed the bar follows the finger 1:1 (`ChromeRest`), so
+    /// a nudge regrows it by its own length (the iPad's 10 pt collapse came back whole on a 10 pt
+    /// nudge); the 24 pt reveal is the hidden bar's (`chromeRevealDistance`), which a top bar never
+    /// is. Mid-page the strip stays tucked, so the band comes back shorter than at the page's top.
+    /// The bottom bar's hide test passed on the Duo's inner screen only
     /// because XCUITest calls the collapsed pill not hittable (2026-12-16: pill 44 to 33.6 pt,
     /// band 74 to 45 pt, still on screen).
     func testTopBarCollapsesWhileReadingAndComesBackWhole() throws {
@@ -193,12 +197,10 @@ final class ShellTests: XCTestCase {
         pill.waitForStableFrame()
         XCTAssertTrue(band.exists && band.frame.height > 0, "collapsed, never hidden: the band stays")
 
-        // A small nudge up (rereading a line) leaves it collapsed.
-        drag(app, from: 0.5, to: 0.51)
-        XCTAssertLessThan(pill.frame.height, expanded - 4, "a nudge leaves the bar collapsed")
+        let collapsedBand = band.frame.height
 
         drag(app, from: 0.4, to: 0.5)
-        waitUntil("bar back whole") { abs(pill.frame.height - expanded) < 1 && abs(band.frame.height - bandHeight) < 1 }
+        waitUntil("bar back whole") { abs(pill.frame.height - expanded) < 1 && band.frame.height > collapsedBand + 4 }
     }
 
     /// A tap on the bottom edge (the home-indicator zone) brings a hidden bar back.

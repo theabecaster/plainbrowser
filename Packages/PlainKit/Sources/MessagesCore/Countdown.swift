@@ -125,8 +125,8 @@ public enum CountdownBody {
     /// names another answer than its emoji counts as none, as before.
     public static func answer(inBody body: Data, emoji: String, remove: Bool) -> CountdownAnswer? {
         guard !remove, let o = object(body), o["t"] as? String == "reaction" else { return nil }
-        if let raw = o[answerMember] as? String {
-            guard let answer = CountdownAnswer(rawValue: raw), answer.emoji == emoji else { return nil }
+        if let member = o[answerMember] {
+            guard let raw = member as? String, let answer = CountdownAnswer(rawValue: raw), answer.emoji == emoji else { return nil }
             return answer
         }
         return CountdownAnswer.allCases.first { $0.emoji == emoji }

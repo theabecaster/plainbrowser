@@ -4288,7 +4288,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // The countdown's own actions come first; the menu's copies of them are not said twice.
         let countdownNames = Set(out.map(\.name))
+        // On someone else's countdown that runs, 👍, ⏳ and 👎 are the answers, said by name above.
+        let answerReacts: Set<String> = if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+            Set(CountdownAnswer.allCases.map { "chat.react.\($0.emoji)" })
+        } else {
+            []
+        }
         for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
+            if let id = action.accessibilityIdentifier, answerReacts.contains(id) { continue }
             var name = action.title
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)

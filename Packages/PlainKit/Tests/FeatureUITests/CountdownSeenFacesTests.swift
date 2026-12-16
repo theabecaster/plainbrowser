@@ -33,10 +33,12 @@ import UIKit
     }
 
     /// The row of `message` among `messages`, measured as the conversation measures it.
-    private func layout(of message: ChatMessage, in messages: [ChatMessage], width: CGFloat = 402, group: Bool = true, fonts: ChatFonts? = nil) -> ChatRowLayout? {
-        let rows = ChatTimeline(messages: messages, isGroup: group, now: now).rows
+    private func layout(of message: ChatMessage, in messages: [ChatMessage], width: CGFloat = 402, group: Bool = true, fonts: ChatFonts? = nil,
+                        now: Date? = nil) -> ChatRowLayout? {
+        let at = now ?? self.now
+        let rows = ChatTimeline(messages: messages, isGroup: group, now: at).rows
         var cache = ChatMeasureCache()
-        return ChatMeasurer.measure(rows, width: width, isGroup: group, fonts: fonts ?? self.fonts, cache: &cache, now: now).first { layout in
+        return ChatMeasurer.measure(rows, width: width, isGroup: group, fonts: fonts ?? self.fonts, cache: &cache, now: at).first { layout in
             if case .bubble(_, let bubble) = layout.row { bubble.message.id == message.id } else { false }
         }
     }
@@ -120,11 +122,16 @@ import UIKit
     /// VoiceOver: "Ana Reyes: In", never "thumbs up"; the user's own once, apart; settled, who was in.
     @Test func voiceOverSaysTheAnswers() throws {
         let ana = crew[0], leo = crew[1]
-        var c = countdown([(ana, .going), (me, .going), (leo, .late)], mine: false, myAnswer: .going)
-        c.answers[1].isMe = true
+        // Running by the cell's clock (it reads `Date()`).
+        let started = Date().addingTimeInterval(-60)
+        let c = ChatCountdown(
+            key: "k", phase: .running, start: started, end: started.addingTimeInterval(3600),
+            answers: [.init(person: ana, answer: .going), .init(person: me, answer: .going, isMe: true), .init(person: leo, answer: .late)],
+            myAnswer: .going, isMine: false
+        )
         #expect(CountdownWording.answersByName(c) == "\(ana.name): In, \(leo.name): Late")
         let squads = reacted(message(from: ana, countdown: c, seenBy: []), [("👍", 2), ("⏳", 1)])
-        let row = try #require(layout(of: squads, in: [squads]))
+        let row = try #require(layout(of: squads, in: [squads], now: Date()))
         let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: row.height))
         cell.configure(row, fonts: fonts, pictures: ChatPictures())
         let label = cell.accessibilityLabel ?? ""

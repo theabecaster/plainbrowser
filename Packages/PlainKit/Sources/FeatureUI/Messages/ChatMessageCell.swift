@@ -346,6 +346,9 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        // A chip coming in after an answer's capsule never fades the next message's chip.
+        reactions.layer.removeAnimation(forKey: "opacity")
+        reactions.alpha = 1
         countdown = nil
         countdownSaidNow = false
         // A flip cut short by reuse never leaves the time invisible.

@@ -80,9 +80,9 @@ import Testing
         }
     }
 
-    /// Mixed builds (answers-as-reactions): a plain 👍 with no `answer` member, as an older build
-    /// or a plain reaction sends it, counts as its sender's In on a running countdown, for the
-    /// sender and the others alike; ❤️ is no vote and takes the vote back (one reaction each).
+    /// A 👍 from the reaction menu is the vote (answers-as-reactions), for the sender and the others
+    /// alike; ❤️ is no vote and takes the vote back (one reaction each). An older build's plain 👍
+    /// (no `answer` member) counts by its emoji in the fold: `CountdownBodyTests.answerShapes`.
     @Test func aPlainThumbsUpIsAVote() async throws {
         let server = FakeServer()
         let ana = try await makePerson("ana", server: server)
@@ -98,7 +98,6 @@ import Testing
             id: msgID, sentAt: Date(), conversationID: group
         )
         try await eventually("Ben has it") { await item(ben, msgID, in: group)?.countdown?.phase == .running }
-        // The engine's plain reaction path sends no `answer` member, as an older build does.
         try await ben.engine.react(emoji: "👍", messageID: msgID, conversationID: group)
         try await eventually("Ana counts Ben in") {
             await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true

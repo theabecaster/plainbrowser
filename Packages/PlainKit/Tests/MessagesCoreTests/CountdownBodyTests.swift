@@ -116,6 +116,9 @@ import Testing
         #expect(CountdownBody.answer(inBody: plain("👎"), emoji: "👎", remove: false) == .out)
         #expect(CountdownBody.answer(inBody: plain("❤️"), emoji: "❤️", remove: false) == nil)
         #expect(CountdownBody.answer(inBody: plain("👍", remove: true), emoji: "👍", remove: true) == nil)
+        // An `answer` member that is not a known answer's name counts as none, never by emoji.
+        #expect(CountdownBody.answer(inBody: data(#"{"t":"reaction","target":"\#(t)","target_author":"\#(t)","emoji":"👍","remove":false,"answer":1}"#), emoji: "👍", remove: false) == nil)
+        #expect(CountdownBody.answer(inBody: data(#"{"t":"reaction","target":"\#(t)","target_author":"\#(t)","emoji":"👍","remove":false,"answer":null}"#), emoji: "👍", remove: false) == nil)
     }
 
     /// §5.1: the key is 16 bytes of base64url, one per (conversation, sender, client id).

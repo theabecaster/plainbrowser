@@ -310,6 +310,13 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   logged with `kind: review_sign_in`, the role and the purpose, never the address or the code. An
   address that already belongs to a person's account is never marked, adopted or deleted by the
   command.
+  **No code reaches Plain Team's account** (2026-12-16): while `PLAIN_TEAM_ACCOUNT` names an
+  account, an address of that account takes no code for any purpose (sign-in, a new device, the
+  re-check before Start Fresh, a device change or Delete Account). Start answers 204 as for an
+  address nobody reads (the same limits are taken, a random code is stored and never sent, no
+  email goes), and finish answers a right code as `email_code_expired`, re-checked inside its
+  transaction. Only `POST /v1/auth/team` with the bot's secret signs in to it. With
+  `PLAIN_TEAM_ACCOUNT` unset, the review flow is as above.
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in

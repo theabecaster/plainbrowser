@@ -18511,3 +18511,8 @@ Every TestFlight cut changed `help-dev.json` (its release note), so the gate shu
 - Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
 - The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
 ||||||| 0a26392f2
+||||||| 5d8f527bb
+
+## No code reaches Plain Team's account (lead, 2026-12-16, fix-review-team-signin)
+
+`plain-server review setup` makes `@plain.team` with a review address that takes the fixed six-digit `PLAIN_REVIEW_TEAM_CODE`. Once that account is Plain Team, anyone with the code could sign in as it on a new device, which every person would see as a key change and could use to write as Plain Team. Now, while `PLAIN_TEAM_ACCOUNT` names the account, no email code (review or random) signs in to it or re-checks it, and the answers are those of an address nobody reads, so nothing can be learned from outside. Only the bot's 256-bit secret (`POST /v1/auth/team`) reaches it. The reviewer's account is untouched.

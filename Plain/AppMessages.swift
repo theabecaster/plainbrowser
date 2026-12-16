@@ -11,6 +11,13 @@ import UIKit
 // everything that hangs off it: the page sheet's chip and the side pane's section
 // (`MessagesEntry`), the Passport, push, Site Comments and the update intro's check.
 extension AppServices {
+    /// A background task's expiration handler, made outside the main actor: iOS does not say which
+    /// thread calls it, and a handler written in main-actor code traps off the main thread (the
+    /// shape of b91's tilt crash).
+    nonisolated static func expiration<Success, Failure: Error>(cancelling work: Task<Success, Failure>) -> @Sendable () -> Void {
+        { work.cancel() }
+    }
+
     /// The app's `MessagesService`, made the first time it is asked for: after the first frame
     /// of the first browser window, or by the intro's Messages step, which comes before any
     /// browser. Never on launch's path: making it reads no disk, Keychain or network, and the
@@ -640,7 +647,7 @@ enum MessagesBackgroundRefresh {
                 // launch pass already; this one is for a Plain that was running).
                 CountdownActivities.boundedPass(launch: false)
                 let work = Task { await service.backgroundRefresh() }
-                task.expirationHandler = { work.cancel() }
+                task.expirationHandler = AppServices.expiration(cancelling: work)
                 Task {
                     await work.value
                     task.setTaskCompleted(success: !work.isCancelled)

@@ -546,6 +546,10 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
     func resetLive() {}
 
     func receive(_ value: CGSize, at time: Double) {
+        #if DEBUG
+        // The phone check's and the flip probe's proof that the sensor delivers.
+        HardwareProbe.motionSamples.add(1, ordering: .relaxed)
+        #endif
         let (sink, publishes) = state.withLock { s -> ((@Sendable (SIMD2<Float>, Double) -> Void)?, Bool) in
             s.latest = value
             return (s.sink, s.publishes)

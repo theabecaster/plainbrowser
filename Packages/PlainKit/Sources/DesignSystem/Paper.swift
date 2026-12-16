@@ -22,8 +22,10 @@ public enum Paper {
     /// tile is ready or Reduce Transparency changes.
     public static var background: UIColor { Surfaces.shared.current }
 
-    static func makeDynamicColor() -> UIColor {
-        UIColor { traits in
+    /// Made outside the main actor: a provider written in main-actor code is the main actor's, and
+    /// Swift checks that on entry, before the thread guard below could run (b91's tilt crash shape).
+    nonisolated static func makeDynamicColor() -> UIColor {
+        UIColor { @Sendable traits in
             // UIKit resolves views' colors on the main thread; anywhere else, the flat color.
             guard Thread.isMainThread else { return flat(for: traits) }
             return MainActor.assumeIsolated { resolved(for: traits) }

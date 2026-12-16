@@ -19,6 +19,11 @@
 # The cut: docs/help/releases/next.md (Plain Team's release notes) becomes <build>.md and a fresh
 # next.md starts; refused when next.md has no lines. --dry-run only says it would.
 #
+# The phone check (scripts/phone-check.sh; docs/testing.md, "The phone check") runs on the test
+# iPhone beside every archive and is waited for before the upload (at most 10 minutes): a crash or
+# a failed check stops the upload; the phone away, locked or not paired is said loudly and the cut
+# goes on. An Xcode Cloud build uploads by itself, so the check is waited for before it starts.
+#
 # Settings come from the environment or scripts/local.env: ASC_KEY_ID, ASC_ISS, optional ASC_KEY,
 # TESTFLIGHT_APP_ID, TESTFLIGHT_GROUP_ID, and for --cloud and --auto XCODE_CLOUD_WORKFLOW_ID and
 # TESTFLIGHT_INTERNAL_GROUP_ID. See docs/development.md, TestFlight and Xcode Cloud.
@@ -230,6 +235,7 @@ if (( DRY )); then
   [[ -z $(git status --porcelain) ]] || say "note: uncommitted changes would ship"
   (( STORE )) && say "App Store version $STORE_VERSION has $STORE_NOW; this build would take its place (never submitted from here)"
   if (( ! SKIP_UPLOAD )); then
+    say "would run the phone check on the test iPhone beside the archive and wait for it before the upload"
     if [[ $WHERE == cloud ]]; then say "would rename docs/help/releases/next.md ($NOTE_LINES lines) to <Xcode Cloud's build>.md, start a fresh next.md and write the bot's help for that build"
     else say "would rename docs/help/releases/next.md ($NOTE_LINES lines) to $BUILD.md, start a fresh next.md and write the bot's help-$BUILD.json"; fi
   fi
@@ -243,8 +249,16 @@ if (( DRY )); then
 fi
 
 OUT=build/testflight
+# The phone check's own folder: $OUT is cleared again when Xcode Cloud can't start and this Mac archives.
+PHONE=build/testflight-phone
+source "${0:A:h}/lib/phone-gate.zsh"
 if [[ $WHERE == cloud ]]; then
   rm -rf $OUT; mkdir -p $OUT
+  phone_gate_start $PHONE ${PWD:t}
+  trap phone_gate_stop EXIT
+  say "waiting for the phone check before Xcode Cloud builds and uploads (at most 10 minutes; $PHONE)"
+  phone_gate_wait || die "$(phone_gate_words). Not built or uploaded ($PHONE)"
+  trap - EXIT
   if node scripts/xcode-cloud.mjs start "$BRANCH" > $OUT/cloud.log 2>&1; then
     cat $OUT/cloud.log; RUN=$(tail -1 $OUT/cloud.log)
   else
@@ -276,6 +290,11 @@ elif (( ! SKIP_UPLOAD )); then
   [[ -n $TEAM ]] || die "no DEVELOPMENT_TEAM in Config/Signing.local.xcconfig"
   AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISS")
   rm -rf $OUT; mkdir -p $OUT
+  # The project once, before the phone check builds beside the archive (nothing regenerates it after).
+  xcodegen generate --quiet
+  # Once per cut: a fall back from Xcode Cloud already has its verdict.
+  phone_gate_start $PHONE ${PWD:t}
+  say "phone check on the test iPhone beside the archive ($PHONE)"
   cat > $OUT/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -294,18 +313,20 @@ EOF
   cp $HELP_JSON $OUT/help.json.dev
   restore_help() { [[ -f $OUT/help.json.dev ]] && mv -f $OUT/help.json.dev $HELP_JSON; return 0; }
   uncut_notes() { (( CUT )) && { "$HB" --uncut $BUILD; rm -f tools/plain-friends/help/help-$BUILD.json; }; CUT=0; return 0; }
-  trap 'restore_help; uncut_notes' EXIT
-  trap 'restore_help; uncut_notes; exit 130' INT TERM
+  trap 'phone_gate_stop; restore_help; uncut_notes' EXIT
+  trap 'phone_gate_stop; restore_help; uncut_notes; exit 130' INT TERM
   "$HB" --cut $BUILD || die "could not cut the release notes for build $BUILD"
   CUT=1
   "$HB" --build $BUILD || die "could not stamp the help for build $BUILD"
-  xcodegen generate --quiet
   say "archiving (log: $OUT/archive.log)"
   xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -destination 'generic/platform=iOS' \
       -archivePath $OUT/Plain.xcarchive -derivedDataPath build/device "${AUTH[@]}" \
       CURRENT_PROJECT_VERSION=$BUILD archive > $OUT/archive.log 2>&1 \
     || { grep -E 'error:' $OUT/archive.log | sort -u | head -20; die "archive failed"; }
-  restore_help; trap uncut_notes EXIT; trap 'uncut_notes; exit 130' INT TERM
+  restore_help; trap 'phone_gate_stop; uncut_notes' EXIT; trap 'phone_gate_stop; uncut_notes; exit 130' INT TERM
+  say "waiting for the phone check (at most 10 minutes from its start)"
+  phone_gate_wait || die "$(phone_gate_words). Not uploaded ($PHONE)"
+  trap uncut_notes EXIT; trap 'uncut_notes; exit 130' INT TERM
   say "uploading (log: $OUT/upload.log)"
   xcodebuild -exportArchive -archivePath $OUT/Plain.xcarchive -exportOptionsPlist $OUT/ExportOptions.plist \
       -exportPath $OUT/export "${AUTH[@]}" > $OUT/upload.log 2>&1 \

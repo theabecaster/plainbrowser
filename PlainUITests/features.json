@@ -846,6 +846,7 @@
         "CountdownSeenTests",
         "CountdownHoldTests",
         "CountdownActivityProbeTests",
+        "PhoneCheckTests",
         "CountdownActivityShotsTests"
       ]
     },

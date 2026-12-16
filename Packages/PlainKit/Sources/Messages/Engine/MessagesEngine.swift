@@ -238,6 +238,10 @@ actor MessagesEngine: MessagesBackend {
     }
 
     #if DEBUG
+    /// Tests (`setAfterSettingsWrittenForTests`, `setKnownSettingsReadForTests`).
+    var afterSettingsWrittenForTests: (@Sendable () async -> Void)?
+    var knownSettingsReadForTests: (@Sendable () async -> Void)?
+
     private final class HistoryRecordSealerOverrideBox: Sendable {
         let hook = Mutex<(@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))?>(nil)
     }

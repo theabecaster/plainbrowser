@@ -476,21 +476,40 @@ extension MessagesEngine {
         }
         s.settingsSyncing = true
         defer { s.settingsSyncing = false }
-        return await Self.$bound.withValue(key) {
-            var read = false
-            repeat {
-                guard let s = scope else { return false }
+        return await Self.$bound.withValue(key) { await settingsWork(s, sync: true) }
+    }
+
+    /// The one owner of the account's settings record on this phone: sync passes and reapplies
+    /// (`reapplySettings`) run here one at a time, while `settingsSyncing` is held. A reapply
+    /// read the pending list and the last record, then mirrored them in a later transaction: a
+    /// sync that wrote and removed operations from the list's front and adopted a newer record in
+    /// between was written over by the older record (an unhide undone; Codex on ci-green-2 slice
+    /// B). Each sync pass asked for meanwhile, and each reapply, follows the one under way.
+    private func settingsWork(_ s: AccountSession, sync firstSync: Bool) async -> Bool {
+        var read = false
+        var syncNow = firstSync
+        while scope === s {
+            if syncNow {
                 s.settingsAgain = false
                 s.settingsPasses &+= 1
                 read = await syncSettingsOnce()
-                guard let s = scope else { return false }
+                guard scope === s else { return false }
                 let pass = s.settingsPasses
                 let ended = s.settingsWaiters.filter { $0.pass <= pass }
                 s.settingsWaiters.removeAll { $0.pass <= pass }
                 for waiter in ended { waiter.done.resume(returning: read) }
-            } while scope?.settingsAgain == true
-            return read
+            }
+            if s.settingsReapply {
+                s.settingsReapply = false
+                let waiting = s.reapplyWaiters
+                s.reapplyWaiters = []
+                await reapplyOnce(s)
+                for waiter in waiting { waiter.resume() }
+            }
+            guard s.settingsAgain || s.settingsReapply else { break }
+            syncNow = s.settingsAgain
         }
+        return read
     }
 
     /// True when the record was read and applied (a record left alone, a conflict that never
@@ -525,11 +544,32 @@ extension MessagesEngine {
                 // stays.
                 let count = persisted.count
                 // Lost, they stay pending and are written again on top (each is idempotent).
-                await pendingStore.attempt("messages.settingsWritten") { db -> Void in
+                // The record as written is stored in the same transaction: a successor session (or a
+                // reapply) never reads the older record with the written operations already gone
+                // from the list (an unhide undone; Codex on ci-green-2 slice B).
+                let written = Self.settingsData(record), writtenGeneration = Self.generation(record)
+                let stored = await pendingStore.attempt("messages.settingsWritten") { db -> Bool in
+                    // A newer record stored here (this sync built on an older one): nothing written
+                    // leaves the list and nothing is adopted; the next sync writes on top of it.
+                    let held = try db.engineValue("settings.record").map { Self.generation(Self.settingsJSON($0)) } ?? 0
+                    guard held <= writtenGeneration else { return false }
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
+                    try db.setEngineValue("settings.record", written)
+                    return true
                 }
+                guard stored == true else {
+                    // A newer stored record, or the transaction failed: nothing is adopted, what was
+                    // written stays pending, and the cache is read again from the stored record
+                    // (Codex rounds 2-4 on B2). The next sync writes on top of it.
+                    if scope === s { s.lastSettings = nil }
+                    return false
+                }
+                if scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
+                #if DEBUG
+                await afterSettingsWrittenForTests?()
+                #endif
                 return await adoptSettings(record, revision: revision)
             case .conflict: continue
             case .skipped: return false
@@ -686,22 +726,34 @@ extension MessagesEngine {
     /// as absent.
     func readKnownSettings() async throws -> [String: Any]? {
         if let lastSettings { return lastSettings }
-        guard let store else { return nil }
+        guard let s = scope, let store = s.store else { return nil }
         guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
         guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        lastSettings = record
-        return record
+        return cacheKnown(record, in: s)
     }
 
     /// The record as this device last applied it.
     func knownSettings() async -> [String: Any]? {
         if let lastSettings { return lastSettings }
-        let data = try? await store?.read { db in try db.engineValue("settings.record") }
+        guard let s = scope, let store = s.store else { return nil }
+        let data = try? await store.read { db in try db.engineValue("settings.record") }
         guard let data = data ?? nil else { return nil }
-        lastSettings = Self.settingsJSON(data)
-        return lastSettings
+        #if DEBUG
+        await knownSettingsReadForTests?()
+        #endif
+        return cacheKnown(Self.settingsJSON(data), in: s)
+    }
+
+    /// A record read from the store across an await: it fills the session's cache only while the
+    /// session is still this one and nothing filled it meanwhile (a sync's adoption is newer than
+    /// a read that began before it; Codex on ci-green-2 slice B).
+    private func cacheKnown(_ record: [String: Any], in s: AccountSession) -> [String: Any] {
+        guard scope === s else { return record }
+        if let cached = s.lastSettings { return cached }
+        s.lastSettings = record
+        return record
     }
 
     /// Makes this device match the account's record (with any change still pending on top).
@@ -722,14 +774,16 @@ extension MessagesEngine {
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
         }
-        let applied = await applySettings(shown)
+        let applied = await applySettings(shown, pendingSeen: pending)
         return stored != nil && applied
     }
 
     /// Applies a record to the store: every value, for the conversations this device holds. Run
     /// again when a conversation arrives. False when its transaction failed (nothing applied).
+    /// - Parameter pendingSeen: the pending operations the caller put on top of `record`, as it
+    ///   read them; the hides and unhides noted since go on top in the transaction.
     @discardableResult
-    func applySettings(_ record: [String: Any]) async -> Bool {
+    func applySettings(_ record: [String: Any], pendingSeen: [SettingsOp]) async -> Bool {
         guard let store else { return false }
         let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
@@ -746,15 +800,26 @@ extension MessagesEngine {
             // on while a sync or an arriving conversation applied the record) was written over,
             // and stayed so until the next sync (lane flaky-load). Applying them twice gives the
             // same record, except a hidden mark at the record's limit (one freed by a later unhide
-            // would get in on the second pass), so marks stay as the caller settled them. Open: a
-            // hide noted after the caller's read is still mirrored away until the next sync; a
-            // replay needs the phone-only hides in the same ordered history (Codex round 3).
+            // would get in on the second pass), so marks stay as the caller settled them: only the
+            // hides and unhides noted after the caller's read go on top, once. Before, those were
+            // mirrored away until the next sync: an unhide made while a sync applied its record
+            // showed the message hidden again for a round trip (lane ci-green-2, 2026-12-15).
             var record = Self.settingsJSON(recordData)
             let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
             for op in pending {
                 if case .hideMessage = op { continue }
                 if case .galleryPin = op { continue }
                 Self.apply(op, to: &record)
+            }
+            // A hide noted since that the record has no room for stays on this phone
+            // (`local_only`), as `setHidden` keeps one past the limit; a later unhide takes it.
+            var keptHere: [String: (conversation: String, message: String)] = [:]
+            for op in Self.notedSince(pendingSeen, now: pending) {
+                guard case .hideMessage(let conversation, let message, let on) = op else { continue }
+                Self.apply(op, to: &record)
+                let inRecord = (((record["hidden"] as? [String: Any])?[conversation] as? [String]) ?? []).contains(message)
+                let key = conversation + "/" + message
+                if on, !inRecord { keptHere[key] = (conversation, message) } else { keptHere[key] = nil }
             }
             let receipts = (record["read_receipts"] as? Bool) ?? true
             let pins = (record["pins"] as? [String]) ?? []
@@ -775,6 +840,12 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
             var hiddenChanged = try Self.applyHidden(hidesMedia: hidesMedia, marks: hiddenMarks, in: db)
+            for (conversation, message) in keptHere.values {
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [conversation, message]
+                )
+                hiddenChanged.insert(conversation)
+            }
             let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             let galleryPinTimes = Self.galleryPinTimes(in: record)
             hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, times: galleryPinTimes, pending: pending, in: db))
@@ -917,7 +988,14 @@ extension MessagesEngine {
         guard !missing.isEmpty || !localPins.isEmpty else { return true }
         guard let store else { return false }
         return await store.attempt("messages.keepOverflow") { db -> Void in
-            for mark in missing {
+            // An unhide noted since `ops` were read wins over their hide: the phone-only mark is
+            // not made again after it was taken away (Codex round 2 on ci-green-2 slice B).
+            let pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            var since: [String: Bool] = [:]
+            for op in Self.notedSince(ops, now: pending) {
+                if case .hideMessage(let c, let m, let on) = op { since[c + "/" + m] = on }
+            }
+            for mark in missing where since[mark.conversation + "/" + mark.message] != false {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO hidden_mark (conversation, message, local_only) VALUES (?, ?, 1)", arguments: [mark.conversation, mark.message]
                 )
@@ -970,16 +1048,61 @@ extension MessagesEngine {
 
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
     /// deletion.
+    /// Runs in turn with the settings sync (`settingsWork`): one under way, this waits for it and
+    /// runs right after.
     func reapplySettings() async {
-        guard let store else { return }
-        if lastSettings == nil {
-            let data = try? await store.read { db in try db.engineValue("settings.record") }
-            guard let data = data ?? nil else { return }
-            lastSettings = Self.settingsJSON(data)
+        guard let s = scope else { return }
+        s.settingsReapply = true
+        guard !s.settingsSyncing else {
+            await withCheckedContinuation { s.reapplyWaiters.append($0) }
+            return
         }
-        guard var record = lastSettings else { return }
-        for op in await pendingSettings() { Self.apply(op, to: &record) }
-        await applySettings(record)
+        s.settingsSyncing = true
+        defer { s.settingsSyncing = false }
+        _ = await Self.$bound.withValue(s.key) { await settingsWork(s, sync: false) }
+    }
+
+    #if DEBUG
+    /// Tests: reapplies waiting for the sync under way.
+    var reapplyWaitingForTests: Int { scope?.reapplyWaiters.count ?? 0 }
+    /// Tests: the record as last applied, as a sync left it; nil as a fresh session has it.
+    func setLastSettingsForTests(_ record: [String: Any]?) { lastSettings = record }
+    /// Tests: called right after a sync's written operations left the pending list.
+    func setAfterSettingsWrittenForTests(_ hook: (@Sendable () async -> Void)?) { afterSettingsWrittenForTests = hook }
+    /// Tests: the generation of the record as last applied (`knownSettings`), and of the cache alone.
+    func knownGenerationForTests() async -> UInt64 { await knownGeneration() }
+    var cachedGenerationForTests: UInt64? { lastSettings.map(Self.generation) }
+    /// Tests: called when `knownSettings` has read the stored record, before it fills the cache.
+    func setKnownSettingsReadForTests(_ hook: (@Sendable () async -> Void)?) { knownSettingsReadForTests = hook }
+    #endif
+
+    private func reapplyOnce(_ s: AccountSession) async {
+        guard scope === s, let store = s.store else { return }
+        if s.lastSettings == nil {
+            let data = try? await store.read { db in try db.engineValue("settings.record") }
+            guard scope === s, let data = data ?? nil else { return }
+            s.lastSettings = Self.settingsJSON(data)
+        }
+        let pending = await pendingSettings()
+        guard scope === s, var record = s.lastSettings else { return }
+        for op in pending { Self.apply(op, to: &record) }
+        // A pending hide the record has no room for stays on this phone, as a sync's adoption
+        // keeps it (`keepOverflow`); mirrored without it, it was dropped until the next sync.
+        guard await keepOverflow(pending, missingFrom: record), scope === s else { return }
+        await applySettings(record, pendingSeen: pending)
+    }
+
+    /// The operations of `now` (the pending list as stored) that were not in `seen` (the list as
+    /// read earlier): the list loses written operations from its front and gains new ones at its
+    /// end, so what `seen` ends with and `now` begins with is the part both hold. The longest such
+    /// overlap is taken: a new operation equal to an old one may count as seen, which leaves it to
+    /// the next sync, as before.
+    nonisolated static func notedSince(_ seen: [SettingsOp], now: [SettingsOp]) -> ArraySlice<SettingsOp> {
+        for overlap in stride(from: min(seen.count, now.count), through: 0, by: -1)
+        where now.prefix(overlap).elementsEqual(seen.suffix(overlap)) {
+            return now.dropFirst(overlap)
+        }
+        return now[...]
     }
 
     // MARK: Read Receipts (M18)

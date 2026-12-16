@@ -775,7 +775,7 @@ import Testing
         // message, that change has been counted.
         try await eventually("ben's thread has the later message") { await MainActor.run { thread.message(later) != nil } }
         let looked = service.messageChangeCount(for: ben.dm)
-        #expect(await ben.device.engine.applySettings(["cleared": [ben.dm: NSNumber(value: through)]]))
+        #expect(await ben.device.engine.applySettings(["cleared": [ben.dm: NSNumber(value: through)]], pendingSeen: []))
         #expect(await ben.device.engine.commentMentionTarget(for: tap) == nil, "the card is gone")
         #expect(await ben.device.texts(in: ben.dm).contains("later"), "the chat stays")
         try await eventually("the chat's count moved", seconds: 10) {

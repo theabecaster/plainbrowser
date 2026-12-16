@@ -353,6 +353,27 @@ extension BrowserViewController {
         }
     }
 
+    /// Reader cannot work for the focused page: none is open, or its check said it has no article.
+    /// (Still unknown while it loads: Reader stays offered.)
+    var sidePaneReaderUnusable: Bool {
+        guard let tab = currentTab, tab.url != nil, let page = session.pool.webView(for: tab) else { return true }
+        return session.reader.isAvailable(in: page) == false
+    }
+
+    /// The section to open on when the pane opens by itself (More, the edge, a key): the last
+    /// one, unless it cannot work for this page (Reader with no article), then the next that can:
+    /// Find on a page, else History (docs/state-rules.md: every control earns its place).
+    func sidePaneOpeningSection(_ remembered: SidePaneSection) -> SidePaneSection {
+        guard remembered == .reader, sidePaneReaderUnusable else { return remembered }
+        let hasPage = currentTab.map { $0.url != nil && session.pool.webView(for: $0) != nil } ?? false
+        return hasPage ? .find : .history
+    }
+
+    /// The picker's Reader dims while it cannot work for the focused page.
+    func updateSidePaneReaderUsable() {
+        sidePaneUI.controller?.picker.setUsable(!sidePaneReaderUnusable, for: .reader)
+    }
+
     /// Opens the pane on `section` (or what it showed last), animated.
     @discardableResult
     func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false, cause: PaneCause) -> Bool {
@@ -376,12 +397,13 @@ extension BrowserViewController {
         }
         // Anything else the divider is doing (a finger on it) ends now, and the pane opens from there.
         sidePaneUI.divider?.cancel()
+        updateSidePaneReaderUsable()
         if sidePaneUI.isRequested {
             let shown = showSidePaneSection(section ?? sidePaneUI.section, cause: cause)
             if shown, focus { controller.focusSection() }
             return shown
         }
-        let section = section ?? sidePaneUI.section
+        let section = section ?? sidePaneOpeningSection(sidePaneUI.section)
         let signposter = Signposts.signposter
         if let interval = sidePaneUI.openInterval { signposter.endInterval(Signposts.sidePaneOpen, interval) }
         sidePaneUI.openInterval = signposter.beginInterval(
@@ -439,6 +461,7 @@ extension BrowserViewController {
     /// The focused page changed: the pane's section follows it.
     func sidePanePageDidChange() {
         guard isSidePaneShown else { return }
+        updateSidePaneReaderUsable()
         sidePaneUI.controller?.pageDidChange()
     }
 

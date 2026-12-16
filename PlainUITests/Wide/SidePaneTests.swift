@@ -106,6 +106,21 @@ final class SidePaneTests: XCTestCase {
         attachEveryScreen("show-page-2-page-back")
     }
 
+    /// A page with no article: the pane never opens on Reader (it could only say it has nothing);
+    /// it opens on Find, and Reader's segment is dimmed, its state saying it cannot read this page.
+    func testThePaneOpensOnAToolThatWorksForThePage() throws {
+        let app = try launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        more(app, pick: "menu.sidePane")
+        let pane = app.otherElements["sidePane"]
+        XCTAssertTrue(pane.waitFor(timeout: 3))
+        let reader = app.buttons["sidePane.section.reader"].firstMatch
+        wait({ reader.exists && !reader.isEnabled }, "Reader is dimmed on a page with no article")
+        XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 3), "the pane opened on Find")
+        XCTAssertFalse(app.staticTexts["This page has no article to read."].exists, "no empty Reader")
+        attachEveryScreen("pane-reader-1-no-article")
+    }
+
     func testHistoryAndFindOnPageOpenBesideThePage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")

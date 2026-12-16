@@ -686,8 +686,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	if tr != nil {
 		tr.Lang, tr.HelpBuild, tr.HelpHash, tr.AnswerHash = lang, h.Build, h.Hash, h.AnswerHash
+		// The notes the model is given: a fixture build's own, else the source's.
 		notes := h.Releases
-		if ns, ok := s.cfg.Help.(NotesSource); ok {
+		if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
 			notes = ns.Notes()
 		}
 		tr.NotesHash = NotesHash(notes)

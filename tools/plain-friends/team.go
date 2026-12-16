@@ -294,17 +294,28 @@ func (t *Team) onGreet(ctx context.Context, f *Friend, account proto.ID) error {
 	case err != nil:
 		return t.fail(f, "team_greet", err)
 	case welcomeAgain(state, note):
-		// The server greets again only while no message of Plain Team's is in
-		// a chat with this person (its team_dms), so this welcome never
-		// reached them: it is sent again, under a new client id (owner,
-		// 2026-12-16: every account has the chat).
+		// Sent again (owner, 2026-12-16: every account has the chat). A
+		// failed send may still have landed (its answer lost, then three days
+		// of errors), and a team_greet row queued before it lands can come
+		// later, so the welcome keeps its client id: the server answers a
+		// landed one as a duplicate, and nothing goes twice. Only a welcome
+		// that was never posted (nobody to send to) or whose id the server
+		// let expire (30 days: a landing that old ended the greeting, and the
+		// rows queued before it are gone) gets a new one.
 		if t.wrote(account) {
 			f.logf("team_greet %s: they already wrote; no welcome", account)
 			return nil
 		}
+		var client string
+		if err := t.db.QueryRow(`SELECT client_id FROM outbox WHERE key = ?`, key).Scan(&client); err != nil {
+			return t.fail(f, "team_greet", err)
+		}
+		if state == "skipped" || strings.Contains(note, "expired") {
+			client = proto.NewV7(t.now()).String()
+		}
 		if _, err := t.db.Exec(`UPDATE outbox SET state = 'pending', client_id = ?, tries = 0, next_at = 0, note = '', bundle = NULL,
 			created = ?, wall = ?, done_at = 0, seq = 0 WHERE key = ? AND state = ?`,
-			proto.NewV7(t.now()).String(), t.ms(), time.Now().UnixMilli(), key, state); err != nil {
+			client, t.ms(), time.Now().UnixMilli(), key, state); err != nil {
 			return t.fail(f, "team_greet", err)
 		}
 		f.logf("team_greet %s: the welcome is tried again (it ended %s)", account, state)

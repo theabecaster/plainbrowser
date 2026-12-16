@@ -382,3 +382,18 @@ func TestNotesFollowTheGate(t *testing.T) {
 		t.Fatalf("no filter: %d", len(all))
 	}
 }
+
+// A help naming a top-level member twice hashes whole: parsing merges the
+// two, so a change hidden in the first copy still changes the hash.
+func TestAnswerHashDuplicateMembers(t *testing.T) {
+	a := []byte(`{"articles":[{"id":"a","title":"A"}],"lines":{"x":"1"},"lines":{"y":"2"},"releases":[]}`)
+	b := []byte(`{"articles":[{"id":"a","title":"A"}],"lines":{"x":"3"},"lines":{"y":"2"},"releases":[]}`)
+	if assist.AnswerHashOf(a) == assist.AnswerHashOf(b) {
+		t.Fatal("a change in a duplicate member kept the hash")
+	}
+	c := []byte(`{"articles":[{"id":"a","title":"A"}],"lines":{"y":"2"},"releases":[{"build":1}]}`)
+	d := []byte(`{"articles":[{"id":"a","title":"A"}],"lines":{"y":"2"},"releases":[{"build":2}]}`)
+	if assist.AnswerHashOf(c) != assist.AnswerHashOf(d) {
+		t.Fatal("a release change moved the answer hash")
+	}
+}

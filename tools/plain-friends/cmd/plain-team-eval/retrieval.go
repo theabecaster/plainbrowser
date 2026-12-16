@@ -61,6 +61,9 @@ type RetrievalRow struct {
 	// StageReason: why a row stopped before retrieval (the trace's reason:
 	// "moderation", "passOn", a deadline...), so a stop is never guessed at.
 	StageReason string `json:"stage_reason,omitempty"`
+	// AnswerHash: the help the bot searched (the trace's answer_hash); a
+	// record needs every row on this checkout's.
+	AnswerHash string `json:"answer_hash,omitempty"`
 	// LocalKind: the kind of the bot's own answer when it answered before
 	// retrieval; LocalRight: that kind is one the row accepts. A right local
 	// answer leaves the denominator; a wrong one is a miss.
@@ -289,6 +292,7 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 					res.Error = err.Error()
 				} else {
 					res.Stage, res.StageReason, res.Retrieval, res.Fallback = tr.Stage, tr.Reason, tr.Retrieval, tr.RetrievalFallback
+					res.AnswerHash = tr.AnswerHash
 					if tr.Stage == assist.StageLocal && tr.Answer != nil {
 						res.LocalKind = tr.Answer.Kind
 						// Right only when the row accepts both the kind and a local stop: a row
@@ -365,6 +369,9 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 			fmt.Fprintf(e.stdout, "-record: %d rows without a trace, modes %q: nothing recorded.\n", errorsN, mode)
 		case fellBack > 0:
 			fmt.Fprintf(e.stdout, "-record: %d rows fell back to bm25: nothing recorded; run again.\n", fellBack)
+		case otherHelp(results, assist.AnswerHashOf(helpData)) > 0:
+			fmt.Fprintf(e.stdout, "-record: %d rows were searched on another help than this checkout's (answer_hash): nothing recorded; deploy this commit to dev and run again.\n",
+				otherHelp(results, assist.AnswerHashOf(helpData)))
 		default:
 			rec := RetrievalRecord{Rate: sum.rate(), Hit: sum.Hit, Rows: sum.Rows, ByLang: sum.ByLang, K: k, HelpHash: assist.HashBytes(helpData),
 				AnswerHash: assist.AnswerHashOf(helpData),
@@ -481,6 +488,18 @@ func writeLastRetrieval(path, mode string, rec RetrievalRecord) error {
 	}
 	l.Modes[mode] = rec
 	return writeJSONFile(path, l)
+}
+
+// otherHelp counts the rows with a trace whose bot searched another help
+// than answerHash (an older bot without answer_hash counts too).
+func otherHelp(rows []RetrievalRow, answerHash string) int {
+	n := 0
+	for _, r := range rows {
+		if r.Error == "" && r.ID != "" && r.AnswerHash != answerHash {
+			n++
+		}
+	}
+	return n
 }
 
 // retrievalGate previews the production bot's retrieval check

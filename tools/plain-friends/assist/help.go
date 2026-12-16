@@ -2,6 +2,7 @@ package assist
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -562,9 +563,12 @@ func HashBytes(data []byte) string {
 // bytes compacted, never reordered within), so a change to any article,
 // place, control, phrase or fixed line changes it and a change to the notes
 // alone does not. A bundle that is not a JSON object hashes whole.
+//
+// A bundle whose top level names a member twice hashes whole too: parsing
+// merges the two, so dropping one from the hash could hide a change.
 func AnswerHashOf(data []byte) string {
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
+	if err := json.Unmarshal(data, &top); err != nil || duplicateTopKey(data) {
 		return HashBytes(data)
 	}
 	delete(top, "releases")
@@ -573,6 +577,32 @@ func AnswerHashOf(data []byte) string {
 		return HashBytes(data)
 	}
 	return HashBytes(b)
+}
+
+// duplicateTopKey reports whether the JSON object names a top-level member
+// twice (or cannot be read as one).
+func duplicateTopKey(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return true
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return true
+		}
+		k, _ := t.(string)
+		if seen[k] {
+			return true
+		}
+		seen[k] = true
+		var skip json.RawMessage
+		if err := d.Decode(&skip); err != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Hash is one build's release note's hash: its fields, encoded the same

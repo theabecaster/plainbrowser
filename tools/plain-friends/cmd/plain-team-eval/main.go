@@ -235,10 +235,10 @@ func run(ctx context.Context, args []string, e env) int {
 	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
 	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
-	if (*fresh || *record || *recordSmoke) && *resume != "" {
-		return fail("-fresh, -record and -record-smoke never go with -resume: start the run again")
+	if (*fresh || *record || *recordSmoke || *recordNotes) && *resume != "" {
+		return fail("-fresh, -record, -record-smoke and -record-notes never go with -resume: start the run again")
 	}
-	if *fresh || *record || *recordSmoke {
+	if *fresh || *record || *recordSmoke || *recordNotes {
 		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
 		if err != nil {
 			return fail("fresh cache: %v", err)
@@ -456,6 +456,7 @@ func run(ctx context.Context, args []string, e env) int {
 		code = exitStale
 	}
 	note := ""
+	notesFailed := *recordNotes && code != exitPass
 	if code == exitPass || code == exitStale {
 		switch {
 		case *record && *tier == "release" && *suite == "full" && *only == "" && first != nil:
@@ -490,12 +491,16 @@ func run(ctx context.Context, args []string, e env) int {
 			n, why := notesRecord(help, filepath.Dir(*helpPath), first, *only, code, runID, e.now(), st)
 			if why != "" {
 				note = joinNonEmpty(note, "-record-notes: "+why+": nothing written.")
+				notesFailed = true
 			} else if err := writeJSONFile(*lastNotesPath, n); err != nil {
 				return fail("-record-notes: %v", err)
 			} else {
 				note = joinNonEmpty(note, fmt.Sprintf("Wrote last-notes.json (%d builds' notes).", len(n.Notes)))
 			}
 		}
+	}
+	if notesFailed && code == exitPass {
+		code = exitFail // asked for the notes record and none was written
 	}
 	if err := writeOutputs(outDir, rows, st.results, gates, summaryInfo{run: runID, suite: *suite, tier: *tier, dry: *dry,
 		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note,

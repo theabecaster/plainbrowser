@@ -8,8 +8,11 @@ package main
 //	plain-team-eval -suite notes -record-notes
 //
 // It asks the release rows only (cat "release"), and it writes the record
-// only when every one of them passes, the bot ran this checkout's help and
-// these very notes (the trace's answer_hash and notes_hash), and every note
+// only when every one of them passes, fresh, and every trace shows the bot
+// ran this checkout's help (answer_hash). The release rows run on fixture
+// notes (fixed made-up builds), so they prove how the prompt and the checks
+// handle notes at this answer hash; the real notes are proved by the place
+// test: every note
 // line passes the checks' place test: its article is in its build's help,
 // and its text names no control or place that help lacks (assist.UnknownControl,
 // assist.UnknownNavigation, as a reply is checked). The record holds each
@@ -75,13 +78,22 @@ func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code
 		return n, "the bot reports no answer_hash (an older bot on dev)"
 	case first.AnswerHash != h.AnswerHash:
 		return n, "the bot's help is not this checkout's help-dev.json (answer_hash differs)"
-	case first.NotesHash != assist.NotesHash(h.Releases):
-		return n, "the bot's notes are not this checkout's (notes_hash differs)"
+	}
+	passed, rows := st.count()
+	if rows == 0 || passed != rows {
+		return n, fmt.Sprintf("%d of %d release rows passed; every one must", passed, rows)
+	}
+	for _, r := range st.results {
+		if r.Cached {
+			return n, "a result came from the cache"
+		}
+		if r.Trace != nil && r.Trace.AnswerHash != h.AnswerHash {
+			return n, "row " + r.ID + " ran on another help (answer_hash differs)"
+		}
 	}
 	if p := notesPlaceProblems(h, helpDir); len(p) > 0 {
 		return n, fmt.Sprintf("%d note lines fail the place test, first: %s", len(p), p[0])
 	}
-	passed, rows := st.count()
 	n = evalgate.LastNotes{AnswerHash: h.AnswerHash, Notes: map[string]string{}, Run: run, Date: now.UTC().Format("2006-01-02"),
 		Passed: passed, Rows: rows}
 	for _, r := range h.Releases {

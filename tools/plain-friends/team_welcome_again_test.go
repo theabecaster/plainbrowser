@@ -107,3 +107,25 @@ func TestTeamWelcomeNotAgainWhenFinal(t *testing.T) {
 		t.Fatalf("wrote first: welcome sent")
 	}
 }
+
+// A welcome that landed while its answer was lost, then ended failed: a
+// team_greet row queued before it landed arms it again under the same client
+// id, and the server's duplicate answer means no second welcome.
+func TestTeamLandedWelcomeNotSentTwice(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	fx.team.onGreet(fx.ctx, fx.f, p.id)
+	fx.fs.failNext = 1 // stored, then answered 503
+	fx.team.runOutbox(fx.ctx, fx.f)
+	fx.team.db.Exec(`UPDATE outbox SET state = 'failed', note = '503' WHERE kind = 'welcome'`)
+	fx.open()
+	if err := fx.team.onGreet(fx.ctx, fx.f, p.id); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.add(time.Minute)
+	fx.team.runOutbox(fx.ctx, fx.f)
+	fx.team.runOutbox(fx.ctx, fx.f)
+	if n := welcomes(t, fx, p); n != 1 {
+		t.Fatalf("welcomes %d", n)
+	}
+}

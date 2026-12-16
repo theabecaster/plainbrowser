@@ -640,17 +640,20 @@ falls back to the phone's own help, with no error line.
    plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is
    greeted when it first opens Messages; an account from before Plain Team is made its friend and
    greeted at its first Messages start too. Accounts made before Plain Team that already use
-   Messages get both from the backfill. Run it **the same day as the first deploy**, right after
-   step 8 shows `"healthy": true`, on `plain-server` (`railway ssh --service plain-server --
-   ./plain-server …`):
-   1. `team backfill --dry-run`: the accounts it would greet today, "would greet N of M
+   Messages get both from the backfill, in this order, **the same day as the first deploy**, on
+   `plain-server` (`railway ssh --service plain-server -- ./plain-server …`):
+   1. Plain Team's bot is healthy: step 8 shows `"healthy": true`.
+   2. `team backfill --dry-run`: the accounts it would greet today, "would greet N of M
       eligible", and the day's greetings left. It writes nothing.
-   2. `team backfill --account <the owner's account id>` (the id is in the lead's private notes,
-      never in the repo). Check on the owner's phone: Plain Team is in the Messages list with
-      its welcome, there was no friend request to accept, and nothing had to be searched.
-      `team status` counts the greeting `done` once the bot has sent the welcome (within a minute
-      while the bot is healthy).
-   3. `team backfill`: everyone else eligible, oldest first.
+   3. `team backfill --account <the owner's account id>` (the id is in the lead's private notes,
+      never in the repo). `team status` counts the greeting `done` once the bot has sent the
+      welcome (within a minute while the bot is healthy).
+   4. Look at the owner's phone: Plain Team is in the Messages list with its welcome, there was no
+      friend request to accept, and nothing had to be searched.
+   5. Nothing more: the hourly `team_backfill` job does the rest by itself within the hour. It
+      waits, with no switch, until Plain Team has a device signed in and has delivered one welcome
+      it wrote (step 3's), so it never starts before that check. Only to not wait for the hour:
+      `team backfill` for everyone, oldest first.
    - **The day limit:** at most 200 backfill greetings a UTC day, across the command and the
      `team_backfill` job. Production had 10 accounts on 2026-12-12, of which at most 8 can be
      greeted (Plain Team and the review account never are), so one run covers everyone. The dry

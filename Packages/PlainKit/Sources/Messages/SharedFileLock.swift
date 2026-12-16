@@ -247,9 +247,10 @@ final class AssertionHub: @unchecked Sendable {
     private var current: Session?
     private var starting = false
     private var startCount = 0
-    /// The numbers of recent refused starts (starts never overlap, so a waiter's start is the one
-    /// after the count it saw).
-    private var refusedStarts: [Int] = []
+    /// Waiters per start number (starts never overlap, so a waiter's start is the one after the
+    /// count it saw), and whether each awaited start was refused, kept until its last waiter reads it.
+    private var waitersByStart: [Int: Int] = [:]
+    private var refusedByStart: [Int: Bool] = [:]
 
     init(start: @escaping @Sendable (String, @escaping @Sendable () -> Void) -> (any SharedLockAssertion)?) {
         self.start = start
@@ -260,8 +261,15 @@ final class AssertionHub: @unchecked Sendable {
         condition.lock()
         if starting {
             let awaited = startCount + 1
+            waitersByStart[awaited, default: 0] += 1
             while starting { condition.wait() }
-            if refusedStarts.contains(awaited) {
+            let refused = refusedByStart[awaited] ?? false
+            waitersByStart[awaited, default: 1] -= 1
+            if waitersByStart[awaited] == 0 {
+                waitersByStart[awaited] = nil
+                refusedByStart[awaited] = nil
+            }
+            if refused {
                 condition.unlock()
                 return nil
             }
@@ -279,10 +287,7 @@ final class AssertionHub: @unchecked Sendable {
         condition.lock()
         starting = false
         startCount += 1
-        if assertion == nil {
-            refusedStarts.append(startCount)
-            if refusedStarts.count > 32 { refusedStarts.removeFirst() }
-        }
+        if waitersByStart[startCount] != nil { refusedByStart[startCount] = assertion == nil }
         if let assertion {
             session.assertion = assertion
             if !session.expired { current = session }

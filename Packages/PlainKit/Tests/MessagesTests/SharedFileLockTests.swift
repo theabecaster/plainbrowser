@@ -471,23 +471,23 @@ import Testing
         let port = RecordingPort(root: dir)
         try await SharedFileLock.withAssertionPort(port) {
             let a = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
-            #expect(a.tryLock() == .locked)
+            defer { a.release() }
+            try #require(a.tryLock() == .locked)
             let b = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))
+            defer { b.release() }
             let expire = try #require(port.expiries.last)
             let expiring = Task.detached { expire() }
-            while !a.isExpired { await Task.yield() }
+            // The first pass reaches both holds before any grace runs.
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !(a.isExpired && b.isExpired), ContinuousClock.now < deadline { await Task.yield() }
+            try #require(a.isExpired && b.isExpired)
             // A is in its grace (its lock not dropped yet); B is already stopped.
-            var sawLocked = false
-            while !a.lostLock {
-                if b.tryLock() == .locked { sawLocked = true }
-                await Task.yield()
-            }
+            #expect(!a.lostLock)
+            #expect(b.tryLock() == .expired)
             await expiring.value
-            #expect(!sawLocked)
+            #expect(a.lostLock)
             #expect(b.tryLock() == .expired)
             #expect(RecordingPort.isFree(dir.appending(path: "b.lock").path))
-            a.release()
-            b.release()
         }
     }
 

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -198,6 +199,35 @@ import Testing
         await pair.server.release("PUT /bucket/")
         #expect(await send.value)
         try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
+        await pair.stop()
+    }
+
+    /// An upload that outlasts the card's wait (`FixedChoices.messagesCardUploadWait`, a slow
+    /// network): the card goes without its picture at the wait's end; when the upload then ends,
+    /// Ana and Ben see the same card.
+    @Test func aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike() async throws {
+        let pair = try await Pair.make(requests: true)
+        await pair.server.hold("PUT /bucket/")
+        let picks = MediaTests.Picks()
+        let jpeg = try Data(contentsOf: picks.photo(600, 400))
+        let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", caption: "A long walk", imageAspect: 1.5)
+        let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
+        let ana = pair.ana.engine, conversation = pair.conversation
+        let send = Task { await ana.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation) }
+        try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
+        // A minute passes on the phone's clock with the upload still running.
+        pair.clock.advance(FixedChoices.messagesCardUploadWait + 1)
+        await ana.wakeOutbox()
+        try await eventually("Ben has the card") { await shown(id, on: pair.ben, pair) != nil }
+        await pair.server.release("PUT /bucket/")
+        #expect(await send.value)
+        try await eventually("Ana's send settled") { await [.sent, .delivered, .read].contains(delivery(id, pair)) }
+        // Time for anything that follows the upload to land (a check that nothing differs).
+        try await Task.sleep(for: .seconds(2))
+        let mine = await shown(id, on: pair.ana, pair), theirs = await shown(id, on: pair.ben, pair)
+        print("LATE PICTURE ana aspect=\(String(describing: mine?.imageAspect)) file=\(mine?.imageFile != nil) ben aspect=\(String(describing: theirs?.imageAspect)) file=\(theirs?.imageFile != nil)")
+        #expect((mine?.imageFile != nil) == (theirs?.imageFile != nil), "Ana sees a picture Ben never gets, or the reverse")
+        #expect((mine?.imageAspect != nil) == (theirs?.imageAspect != nil), "one side keeps room for a picture the other has not")
         await pair.stop()
     }
 

@@ -441,16 +441,20 @@ final class IntroTests: XCTestCase {
         reachBrowseForMe(app)
         let turnOn = app.buttons["introTurnOnAI"]
         XCTAssertTrue(turnOn.waitFor(timeout: 3))
+        XCTAssertTrue(turnOn.waitForStableFrame(timeout: 3))
+        // Where the button stands, read before leaving: the tap after the return needs no query.
+        let frame = turnOn.frame
+        let spot = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
         turnOn.tap()
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
         app.activate()
+        // The moment the step is ready, while it changes: no wait for anything to settle.
         let ready = app.descendants(matching: .any)["introAIReady"]
-        XCTAssertTrue(ready.waitFor(timeout: 5), "no check mark after returning")
-        // At once, where the button stands: no wait for anything to settle.
-        let button = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["introLetsGo", "introTurnOnAI"])).firstMatch
-        let frame = button.frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        let deadline = Date().addingTimeInterval(5)
+        while !ready.exists, Date() < deadline {}
+        XCTAssertTrue(ready.exists, "no check mark after returning")
+        spot.tap()
         XCTAssertFalse(app.wait(for: .runningBackground, timeout: 3), "the tap opened Settings again")
         assertSearchFieldFocused(app)
     }

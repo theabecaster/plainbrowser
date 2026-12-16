@@ -47,7 +47,7 @@ func TestCountdownRedrawOnceAfterTheStart(t *testing.T) {
 	e.clock.Set(start.Add(countdowns.RedrawAfterStart + time.Second))
 	e.cdRun()
 	bc := e.chanOps("broadcast")
-	if len(bc) != 1 || bc[0].Channel != ch || bc[0].B.Priority != 5 {
+	if len(bc) != 1 || bc[0].Channel != ch || bc[0].B.Priority != 10 {
 		t.Fatalf("redraw: %+v", bc)
 	}
 	aps := apsOf(t, bc[0].B.Payload)

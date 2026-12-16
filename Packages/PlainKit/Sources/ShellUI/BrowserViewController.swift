@@ -84,6 +84,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var watchedBars: [ObjectIdentifier] = []
     private var barWatchers: [BarTouchWatcher] = []
     private var barGateObserver: NSObjectProtocol?
+    private weak var floatingBarCache: UIView?
 
     /// The tab on screen (BrowserCore's `TabStore` owns the list; `EngineTabs` keeps it in step).
     var currentTab: Tab?
@@ -674,16 +675,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// per bar; the gate also asks whether one of their menus shows, and lets go when the app
     /// leaves the front.
     func installBarWatchers() {
-        let bars: [UIView] = [navigationController?.toolbar, buttonBar, duo.sidebar?.view].compactMap { $0 }
-        for bar in bars where !watchedBars.contains(ObjectIdentifier(bar)) {
-            watchedBars.append(ObjectIdentifier(bar))
+        // On the window: the system keeps its vertical bar in a floating container of its own (a
+        // `FloatingBarHostingView`, not `navigationController.toolbar`: measured on the Duo,
+        // 2026-12-16), so only the window sees its touches. Only touches on a bar count.
+        if let window = view.window, !watchedBars.contains(ObjectIdentifier(window)) {
+            watchedBars.append(ObjectIdentifier(window))
             let gate = barGate
             let watcher = BarTouchWatcher(
+                onBar: { [weak self] touch in MainActor.assumeIsolated { self?.touchIsOnABar(touch) ?? false } },
                 began: { MainActor.assumeIsolated { gate.touchBegan() } },
                 ended: { MainActor.assumeIsolated { gate.touchEnded() } }
             )
             barWatchers.append(watcher)
-            bar.addGestureRecognizer(watcher)
+            window.addGestureRecognizer(watcher)
         }
         guard barGate.menuIsVisibleUnset else { return }
         barGate.menuIsVisible = { [weak self] in self?.aBarMenuIsVisible() ?? false }
@@ -698,10 +702,35 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
+    /// The system's vertical bar: its floating container, wherever UIKit keeps it.
+    private func systemBarViews() -> [UIView] {
+        // Found once and kept while it is in the window: a touch costs a weak read, not a search.
+        if let cached = floatingBarCache, cached.window != nil {
+            return [cached] + [navigationController?.toolbar].compactMap { $0 }
+        }
+        var found: [UIView] = []
+        func visit(_ v: UIView, depth: Int) {
+            if String(describing: type(of: v)).contains("FloatingBar") { found.append(v); return }
+            guard depth < 4 else { return }
+            for sub in v.subviews { visit(sub, depth: depth + 1) }
+        }
+        if let root = navigationController?.view { visit(root, depth: 0) }
+        floatingBarCache = found.first
+        if let toolbar = navigationController?.toolbar { found.append(toolbar) }
+        return found
+    }
+
+    /// Whether `touch` lands on a bar: the glass bar, the system's vertical bar, the sidebar.
+    private func touchIsOnABar(_ touch: UITouch) -> Bool {
+        guard let touched = touch.view else { return false }
+        let bars: [UIView] = [buttonBar, duo.sidebar?.view].compactMap { $0 } + systemBarViews()
+        return bars.contains { touched.isDescendant(of: $0) }
+    }
+
     /// Whether a menu of the bars (their buttons, the system bar's items, the sidebar's All Tabs)
     /// shows now. Asked only while a press holds the bars' changes.
     private func aBarMenuIsVisible() -> Bool {
-        var interactions = Self.barMenuInteractions(in: navigationController?.toolbar)
+        var interactions = systemBarViews().flatMap { Self.barMenuInteractions(in: $0) }
         interactions += Self.barMenuInteractions(in: buttonBar)
         if let sidebar = duo.sidebar?.allTabsMenuInteraction { interactions.append(sidebar) }
         var visible = false
@@ -1004,6 +1033,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     override public func viewDidAppear(_ animated: Bool) {
+        // The window is there now: the bars' touches can be watched (`installBarWatchers`).
+        installBarWatchers()
         super.viewDidAppear(animated)
         // The screenshot editor's Full Page for this window's scene.
         claimScreenshotService()

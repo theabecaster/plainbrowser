@@ -127,9 +127,12 @@ final class BarItemGate {
 final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let began: () -> Void
     private let ended: () -> Void
-    private var down = 0
+    /// Whether a touch landed on a bar (the window's other touches are not the bars').
+    private let onBar: (UITouch) -> Bool
+    private var down: Set<ObjectIdentifier> = []
 
-    init(began: @escaping () -> Void, ended: @escaping () -> Void) {
+    init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping () -> Void) {
+        self.onBar = onBar
         self.began = began
         self.ended = ended
         super.init(target: nil, action: nil)
@@ -141,27 +144,29 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     /// The app left the front: no touch is down any more.
-    func forget() { down = 0 }
+    func forget() { down = [] }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if down == 0 { began() }
-        down += touches.count
+        let mine = touches.filter(onBar)
+        guard !mine.isEmpty else { return }
+        let first = down.isEmpty
+        down.formUnion(mine.map(ObjectIdentifier.init))
+        if first { began() }
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches.count) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches.count) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
 
-    private func lift(_ count: Int) {
-        guard down > 0 else { return }
-        down = max(0, down - count)
-        guard down == 0 else { return }
+    private func lift(_ touches: Set<UITouch>) {
+        guard !down.isEmpty else { return }
+        down.subtract(touches.map(ObjectIdentifier.init))
+        guard down.isEmpty else { return }
         ended()
-        state = .failed
     }
 
     override func reset() {
         super.reset()
-        if down > 0 { down = 0; ended() }
+        if !down.isEmpty { down = []; ended() }
     }
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }

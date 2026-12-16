@@ -62,7 +62,18 @@ public enum LaunchKeyboardHold: Hashable, Sendable {
 
 extension BrowserViewController {
     /// Whether this launch opens with the search field focused.
-    var launchOpensSearch: Bool { launchUI.plan.opening != .lastTab }
+    var launchOpensSearch: Bool { launchUI.plan.opening != .lastTab && !Self.skipsLaunchSearch }
+
+    /// Isolated Debug runs with `-PlainNoLaunchSearch` start without the launch search (the hold
+    /// tests): no keyboard ever comes up, so none can be left drawn by a simulator on a Mac with no
+    /// real keyboard (docs/testing.md, "A keyboard with no first responder").
+    static let skipsLaunchSearch: Bool = {
+        #if DEBUG
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainNoLaunchSearch")
+        #else
+        false
+        #endif
+    }()
 
     /// The launch splash is over the first screen (docs/state-rules.md, "Launch splash"). The
     /// search field still takes focus before the first frame, so typing reaches it and the

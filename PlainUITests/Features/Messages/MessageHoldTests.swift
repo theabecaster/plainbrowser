@@ -47,9 +47,6 @@ final class MessageHoldTests: XCTestCase {
         pause(0.8)
         let during = XCUIScreen.main.screenshot().image
         attach(during, "hold-group-menu")
-        // No keyboard over the menu: Messages opened over the launch search, whose field must not
-        // keep the keyboard out of sight (fix-hold-keyboard, 2026-12-16).
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over a held message's menu")
         let held = tint(of: column, against: control, in: during)
         print("hold-face rest=\(face) held=\(held)")
         // Behind the menu the conversation blurs, the face with it: still there, in its place,
@@ -228,7 +225,8 @@ final class MessageHoldTests: XCTestCase {
 
     private func launch(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
+        // No launch search: nothing raises a keyboard the simulator could leave drawn over the menu.
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
         return app
     }

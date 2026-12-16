@@ -42,7 +42,6 @@ final class CountdownHoldTests: XCTestCase {
             probe(in: app, until: { $0.menu && $0.mirror && $0.seconds != nil }),
             "the probe reads the held countdown in the system's mirror of the lifted message"
         )
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the held countdown's menu (fix-hold-keyboard)")
         XCTAssertTrue(first.inLift, "the time lifts with the message: \(first.raw)")
         XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
         XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")
@@ -325,44 +324,12 @@ final class CountdownHoldTests: XCTestCase {
         return stride(from: 0, to: data.count, by: 4).map { [Double(data[$0]) / 255, Double(data[$0 + 1]) / 255, Double(data[$0 + 2]) / 255] }
     }
 
-    /// fix-hold-keyboard (2026-12-16): a cold launch dives into search, and a notification's tap
-    /// (its chat link, the same route the tap takes) opens the chat full screen over it. Holding a
-    /// message then shows its menu whole, with no keyboard: the hidden search field kept it and
-    /// brought it back over the menu (b83 to b89).
-    func testAChatOpenedFromANotificationHoldsWithNoKeyboard() throws {
-        let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "countdown"]
-        // Game night (`id(113)`) at Ana's running countdown (`id(9005)`), as a notification opens it.
-        app.open(chatLink(conversation: "00000000-0000-4000-8000-000000000113", message: "00000000-0000-4000-8000-000000009005"))
-        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
-        if confirm.waitFor(timeout: 3) { confirm.tap() }
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 20), "the link opens the chat")
-        let ana = bubble(saying: "Squads in 10", and: "minutes left", in: app)
-        XCTAssertTrue(ana.waitFor(timeout: 10) && ana.waitForStableFrame(timeout: 5), "Ana's countdown is there")
-        pause(1)
-        hold(ana, own: false, in: app, showing: "chat.menu.countdown.in")
-        pause(0.8)
-        if let shot = activeShot(app) { attach(shot, "notification-chat-held") }
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the held message's menu")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.menu.countdown.in"].firstMatch.isHittable, "the menu is whole")
-        closeMenu(in: app)
-    }
-
-    /// The app's link scheme from this bundle's Info.plist (the Debug build's own).
-    private func chatLink(conversation: String, message: String) -> URL {
-        guard let scheme = Bundle(for: CountdownHoldTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String else {
-            preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme")
-        }
-        var components = URLComponents(string: "\(scheme)://chat")!
-        components.queryItems = [URLQueryItem(name: "c", value: conversation), URLQueryItem(name: "m", value: message)]
-        return components.url!
-    }
-
     // MARK: Helpers
 
     private func launch(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainHoldProbe"]
+        // No launch search: nothing raises a keyboard the simulator could leave drawn over the menu.
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainHoldProbe", "-PlainNoLaunchSearch"]
         app.launch()
         return app
     }

@@ -335,7 +335,6 @@ first frame drawn on the main thread waited 0 ms for the display link to go, 0 m
 lock and 1.2 ms for the GPU's schedule, but 32.9 ms for `nextDrawable` and the encode. A turn's
 first frame is now the display link's, and `setCode` re-encodes a frame instead of waiting for it.
 The cost: touch to first frame 45-48 ms instead of 32.
-||||||| c17c83de3
 
 ## Shared file lock cost, 2026-12-15 (lane `fix-suspend-lock`)
 

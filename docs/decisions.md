@@ -18174,7 +18174,6 @@ is what shows until the pictures for exactly this card are ready.
   first (a layer a link drives gives no other drawable: the first after-run crashed on that). The
   link goes when the layer hides, the app leaves the foreground (`suspend`: nothing encoded or
   committed after it returns) or the Passport closes (`stop`).
-||||||| c17c83de3
 
 ## Countdowns: a replace changes the Live Activity in place (owner, 2026-12-15, countdown-replace-in-place)
 

@@ -59,6 +59,11 @@ public enum SharedFileLock {
         /// what the lock protects must not be changed any more; leave it owed.
         public var lostLock: Bool { mutex.withLock { forced } }
 
+        #if DEBUG
+        /// Test hook: the shared assertion's expiry has reached this hold.
+        var isExpired: Bool { mutex.withLock { expired } }
+        #endif
+
         /// One nonblocking `flock(LOCK_EX | LOCK_NB)`, unless the assertion has run out.
         public func tryLock() -> Try {
             mutex.withLock { () -> Try in
@@ -94,15 +99,18 @@ public enum SharedFileLock {
             mutex.withLock { place = (hub, session) }
         }
 
-        /// The shared assertion's time is out (any thread): no new lock; a held one may be let go
-        /// until `deadline`, then is dropped. A hold that never locked, or has let go, is left alone
-        /// (its fd may be closed and reused by then).
-        fileprivate func expire(deadline: DispatchTime) {
-            let holding = mutex.withLock { () -> Bool in
+        // At the shared assertion's expiry (any thread). A hold that never locked, or has let go,
+        // is left alone (its fd may be closed and reused by then).
+        /// First pass of an expiry: no new lock from now on. True when a lock is held.
+        fileprivate func markExpired() -> Bool {
+            mutex.withLock { () -> Bool in
                 expired = true
                 return locked && !ended
             }
-            guard holding else { return }
+        }
+
+        /// Second pass: a held lock may be let go until `deadline`, then is dropped.
+        fileprivate func dropAfterGrace(deadline: DispatchTime) {
             if letGo.wait(timeout: deadline) == .timedOut {
                 mutex.withLock {
                     if locked && !ended && !forced {
@@ -239,7 +247,9 @@ final class AssertionHub: @unchecked Sendable {
     private var current: Session?
     private var starting = false
     private var startCount = 0
-    private var lastStartRefused = false
+    /// The numbers of recent refused starts (starts never overlap, so a waiter's start is the one
+    /// after the count it saw).
+    private var refusedStarts: [Int] = []
 
     init(start: @escaping @Sendable (String, @escaping @Sendable () -> Void) -> (any SharedLockAssertion)?) {
         self.start = start
@@ -249,9 +259,9 @@ final class AssertionHub: @unchecked Sendable {
         let id = ObjectIdentifier(hold)
         condition.lock()
         if starting {
-            let awaited = startCount
+            let awaited = startCount + 1
             while starting { condition.wait() }
-            if startCount != awaited && lastStartRefused {
+            if refusedStarts.contains(awaited) {
                 condition.unlock()
                 return nil
             }
@@ -269,7 +279,10 @@ final class AssertionHub: @unchecked Sendable {
         condition.lock()
         starting = false
         startCount += 1
-        lastStartRefused = assertion == nil
+        if assertion == nil {
+            refusedStarts.append(startCount)
+            if refusedStarts.count > 32 { refusedStarts.removeFirst() }
+        }
         if let assertion {
             session.assertion = assertion
             if !session.expired { current = session }
@@ -300,8 +313,10 @@ final class AssertionHub: @unchecked Sendable {
         if current === session { current = nil }
         let holds = Array(session.holds.values)
         condition.unlock()
+        // Every hold first stops taking locks, then all share one grace.
+        let holding = holds.filter { $0.markExpired() }
         let deadline = DispatchTime.now() + .milliseconds(Int(CountdownChoices.sharedLockExpiryGraceMs))
-        for hold in holds { hold.expire(deadline: deadline) }
+        for hold in holding { hold.dropAfterGrace(deadline: deadline) }
     }
 }
 

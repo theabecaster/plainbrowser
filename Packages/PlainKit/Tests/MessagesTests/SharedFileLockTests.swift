@@ -52,8 +52,11 @@ import Testing
             return Assertion(port: self)
         }
 
+        /// Off where another assertion may hold a lock under `root` when this one ends (the races).
+        var checkFreeAtEnd = true
+
         func ended() {
-            let free = allFree()
+            let free = checkFreeAtEnd ? allFree() : true
             mutex.withLock { _events.append(free ? "end" : "end-while-locked") }
         }
 
@@ -393,6 +396,7 @@ import Testing
         let dir = try tempDir("race")
         defer { try? FileManager.default.removeItem(at: dir) }
         let port = RecordingPort(root: dir)
+        port.checkFreeAtEnd = false  // a new assertion may lock while the last one is ending
         let fds: [Int32] = (0..<8).map { open(dir.appending(path: "r\($0).lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600) }
         defer { for fd in fds { close(fd) } }
         await SharedFileLock.withAssertionPort(port) {
@@ -423,6 +427,7 @@ import Testing
         let fdA = open(a, O_RDWR | O_CREAT | O_CLOEXEC, 0o600), fdB = open(b, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         defer { close(fdA); close(fdB) }
         let port = RecordingPort(root: dir)
+        port.checkFreeAtEnd = false  // the expired assertion ends while the fresh one holds b
         try await SharedFileLock.withAssertionPort(port) {
             let old = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
             #expect(old.tryLock() == .locked)
@@ -455,7 +460,38 @@ import Testing
         #expect(!port.events.contains("end-while-locked"))
     }
 
-    // MARK: Source check
+    /// At expiry every hold stops taking locks at once: while A sits out its grace, B (joined,
+    /// polling a free file) gets `.expired`, never `.locked`.
+    @Test func expiryStopsEveryHoldBeforeAnyGrace() async throws {
+        let dir = try tempDir("two-pass")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fdA = open(dir.appending(path: "a.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        let fdB = open(dir.appending(path: "b.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        defer { close(fdA); close(fdB) }
+        let port = RecordingPort(root: dir)
+        try await SharedFileLock.withAssertionPort(port) {
+            let a = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            #expect(a.tryLock() == .locked)
+            let b = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))
+            let expire = try #require(port.expiries.last)
+            let expiring = Task.detached { expire() }
+            while !a.isExpired { await Task.yield() }
+            // A is in its grace (its lock not dropped yet); B is already stopped.
+            var sawLocked = false
+            while !a.lostLock {
+                if b.tryLock() == .locked { sawLocked = true }
+                await Task.yield()
+            }
+            await expiring.value
+            #expect(!sawLocked)
+            #expect(b.tryLock() == .expired)
+            #expect(RecordingPort.isFree(dir.appending(path: "b.lock").path))
+            a.release()
+            b.release()
+        }
+    }
+
+        // MARK: Source check
 
     /// No `flock` call outside `SharedFileLock.swift` in the package sources, the app and the
     /// extensions: every App Group lock goes through the helper (and its assertion).

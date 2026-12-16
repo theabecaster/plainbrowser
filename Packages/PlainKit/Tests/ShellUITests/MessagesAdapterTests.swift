@@ -181,7 +181,8 @@ struct MessagesAdapterTests {
         #expect(model.messageChanges(in: chat, since: seen) == MessageChanges(revision: seen, changed: []), "nothing since its own revision")
         let sent = model.send(text: "Coming", mentions: [], card: nil, replyingTo: nil, in: chat)
         var named = false, windows = 0, known = 0
-        for _ in 0..<400 {
+        // Each poll reads as the screen does: the history, then what changed since its revision.
+        await until {
             let now = model.messages(in: chat)
             let changes = model.messageChanges(in: chat, since: seen)
             if let revision = changes.revision, revision != seen {
@@ -198,9 +199,7 @@ struct MessagesAdapterTests {
                 seen = revision
             }
             rows = now
-            if named, now.last?.delivery != .sending { break }
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(5))
+            return named && now.last?.delivery != .sending
         }
         #expect(named, "the new message is named (windows \(windows), known \(known))")
         #expect(known > 0)

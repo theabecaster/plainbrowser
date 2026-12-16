@@ -55,6 +55,20 @@ import Testing
         #expect(CountdownCardTheme.contrast(CountdownCardTheme.keyline(icon), 0x000000) >= 3)
     }
 
+    /// A pressed chosen answer deepens away from its words (the widget's overlay: 18% black by day,
+    /// 20% white on the dark grounds): its words stay at least 4.5:1, never less than at rest.
+    @Test(arguments: CountdownCardIcon.allCases) func aPressedAnswerKeepsItsWordsReadable(_ icon: CountdownCardIcon) {
+        for ground in CountdownCardGround.allCases {
+            let c = CountdownCardTheme.colors(icon, on: ground)
+            for stop in c.chosen {
+                let pressed = ground == .day ? CountdownCardTheme.mix(stop, 0x000000, 0.18) : CountdownCardTheme.mix(stop, 0xFFFFFF, 0.2)
+                let rest = CountdownCardTheme.contrast(c.chosenText, stop)
+                let down = CountdownCardTheme.contrast(c.chosenText, pressed)
+                #expect(down >= 4.5 && down >= rest, "pressed \(icon) \(ground) \(String(stop, radix: 16))")
+            }
+        }
+    }
+
     @Test func theInkOnBothCardsIsAAA() {
         #expect(CountdownCardTheme.contrast(CountdownCardStyle.inkDay, CountdownCardStyle.paper) >= 7)
         #expect(CountdownCardTheme.contrast(CountdownCardStyle.inkNight, CountdownCardStyle.night) >= 7)
@@ -98,6 +112,9 @@ import Testing
         #expect(CountdownCardIconFile.write(.coral, to: url))
         #expect(CountdownCardIconFile.read(from: url) == .coral)
         #expect(try String(contentsOf: url, encoding: .utf8) == "Coral")
+        // Only the first 16 bytes are read: a long file is junk, Dawn.
+        try Data(("Coral" + String(repeating: "x", count: 100_000)).utf8).write(to: url)
+        #expect(CountdownCardIconFile.read(from: url) == .dawn)
         // A file of junk reads as Dawn.
         try Data("Mauve".utf8).write(to: url)
         #expect(CountdownCardIconFile.read(from: url) == .dawn)

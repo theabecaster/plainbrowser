@@ -14,6 +14,8 @@ enum CountdownCardIconSync {
     private static var observer: (any NSObjectProtocol)?
 
     static func start(runner: CountdownEffectsRunner?) {
+        writes?.finish()
+        writes = nil
         write(runner: runner)
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = NotificationCenter.default.addObserver(forName: AppIcons.didChange, object: nil, queue: .main) { _ in
@@ -21,11 +23,20 @@ enum CountdownCardIconSync {
         }
     }
 
+    /// One writer, in the order the changes came: a later icon never loses to an earlier write.
+    private static var writes: AsyncStream<CountdownCardIcon>.Continuation?
+
     private static func write(runner: CountdownEffectsRunner?) {
-        let icon = CountdownCardIcon(storedValue: AppIcons.current.rawValue)
-        Task.detached(priority: .utility) {
-            guard CountdownCardIconFile.write(icon) else { return }
-            await runner?.redrawLiveCards()
+        if writes == nil {
+            let (stream, continuation) = AsyncStream<CountdownCardIcon>.makeStream()
+            writes = continuation
+            Task.detached(priority: .utility) {
+                for await icon in stream {
+                    guard CountdownCardIconFile.write(icon) else { continue }
+                    await runner?.redrawLiveCards()
+                }
+            }
         }
+        writes?.yield(CountdownCardIcon(storedValue: AppIcons.current.rawValue))
     }
 }

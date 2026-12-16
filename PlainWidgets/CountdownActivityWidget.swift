@@ -15,7 +15,7 @@ import WidgetKit
 // 2026-12-15: "lean more into the style of the address bar ... the color gradient ... matching the
 // users chosen icon style"): the chosen icon's gradient (`CountdownCardTheme`, read from the App
 // Group) as the card's outline, the ring, the chosen answer and the island's ring and time, the
-// icon's second color for Now, a muted form while stale or dimmed. Every presentation lays out from what the system says
+// icon's fold for Now, its graphics muted while stale or dimmed (text never: it stays AA). Every presentation lays out from what the system says
 // it has (`isDynamicIslandLimitedInWidth`, the Lock Screen's size), never the device: on a narrow
 // island (iPhone Duo's outer screen, landscape, two activities) the time drops its hours field
 // and shrinks before it would ever be cut (docs/research/notes.md, "Live Activities on narrow
@@ -111,7 +111,8 @@ enum CountdownColors {
         CountdownCardTheme.colors(look.icon, on: ground(onIsland: onIsland, dark: dark))
     }
 
-    /// Stops as colors, the muted form when `muted`.
+    /// Stops as colors, the muted form when `muted`: graphics only (the outline, the ring), never
+    /// text, which keeps its AA ratio in every state.
     static func stops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool) -> [Color] {
         let ground = ground(onIsland: onIsland, dark: dark)
         return hexes.map { color(muted ? CountdownCardTheme.muted($0, on: ground) : $0) }
@@ -256,15 +257,15 @@ struct CountdownTime: View {
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.countdownLook) private var look
 
-    /// "Now" in the icon's second color.
+    /// "Now" in the icon's fold, never muted (text keeps its AA ratio).
     private var nowColor: Color {
         let dark = scheme == .dark
-        return CountdownColors.one(CountdownColors.theme(look, onIsland: onIsland, dark: dark).now, muted: dimmed || look.stale, onIsland: onIsland, dark: dark)
+        return CountdownColors.one(CountdownColors.theme(look, onIsland: onIsland, dark: dark).now, muted: false, onIsland: onIsland, dark: dark)
     }
 
-    /// The compact island's time in the icon's ring gradient.
+    /// The compact island's time in the icon's ring gradient, never muted (text).
     private var islandGradient: LinearGradient {
-        let stops = CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: dimmed || look.stale, onIsland: true, dark: true)
+        let stops = CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: false, onIsland: true, dark: true)
         return LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
     }
 
@@ -388,7 +389,8 @@ struct CountdownRing: View {
         let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
         let dark = scheme == .dark
         let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
-        let muted = dimmed || look.stale
+        // A stale or dimmed card's ring steps back (an inactive graphic); not under Increase Contrast.
+        let muted = (dimmed || look.stale) && contrast != .increased
         // Increase Contrast: the ring in the chosen answer's stops, 4.5:1 or more on the ground.
         let stops = CountdownColors.stops(contrast == .increased ? theme.chosen : theme.ring, muted: muted, onIsland: onIsland, dark: dark)
         let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
@@ -496,7 +498,7 @@ struct CountdownCapsuleStyle: ButtonStyle {
                 // Never muted: its words stay 4.5:1 on it (the system dims the whole card).
                 colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
                 startPoint: .leading, endPoint: .trailing
-            ).opacity(pressed ? 0.8 : 1))
+            ))
             : AnyShapeStyle(ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1)))
         configuration.label
             .font(.subheadline.weight(.semibold))
@@ -506,6 +508,9 @@ struct CountdownCapsuleStyle: ButtonStyle {
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background(Capsule().fill(fill))
+            // At touch-down the chosen fill deepens away from its words (darker under paper text,
+            // lighter under ink), so the words only gain contrast while pressed.
+            .overlay(chosen && pressed ? Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) : nil)
             .overlay(dimmed ? Capsule().strokeBorder(ink.opacity(0.4), lineWidth: 1) : nil)
             .contentShape(Capsule().inset(by: -4))
             .scaleEffect(pressed ? CountdownCardStyle.pressScale : 1)

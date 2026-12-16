@@ -125,7 +125,14 @@ enum CountdownActivityProbe {
         let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)
         let style = parts.first ?? requested
         if parts.count == 2, let folder = AppGroup.realContainerURLForProbe {
-            CountdownCardIconFile.write(CountdownCardIcon(storedValue: parts[1]), to: folder.appending(path: CountdownCardIconFile.name))
+            let file = folder.appending(path: CountdownCardIconFile.name)
+            let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
+            // The word that was there (or that there was none) is kept once, for `end`.
+            if !FileManager.default.fileExists(atPath: backup.path) {
+                let before = (try? Data(contentsOf: file)) ?? Data("-".utf8)
+                try? before.write(to: backup, options: .atomic)
+            }
+            CountdownCardIconFile.write(CountdownCardIcon(storedValue: parts[1]), to: file)
         }
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let now = Date().timeIntervalSince1970
@@ -228,10 +235,14 @@ enum CountdownActivityProbe {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
         // The probe's records go with its cards (a real record never has the probe's tag), and the
-        // card's icon is the app's own again.
+        // card's icon word is what it was before the probe ("-": there was none).
         if let folder = AppGroup.realContainerURLForProbe {
-            let icon = await MainActor.run { AppIcons.current }
-            CountdownCardIconFile.write(CountdownCardIcon(storedValue: icon.rawValue), to: folder.appending(path: CountdownCardIconFile.name))
+            let file = folder.appending(path: CountdownCardIconFile.name)
+            let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
+            if let before = try? Data(contentsOf: backup) {
+                if before == Data("-".utf8) { try? FileManager.default.removeItem(at: file) } else { try? before.write(to: file, options: .atomic) }
+                try? FileManager.default.removeItem(at: backup)
+            }
         }
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
             _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }

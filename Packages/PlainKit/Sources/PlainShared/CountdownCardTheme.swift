@@ -128,8 +128,9 @@ public enum CountdownCardTheme {
         }
     }
 
-    /// The muted form (ended, cancelled, replaced, always-on dim): each stop drawn `mutedMix` of
-    /// the way toward its ground, so the card keeps the icon's hue but steps back.
+    /// The muted form of a graphic (the outline, the ring) on a stale or always-on dimmed card:
+    /// each stop drawn `mutedMix` of the way toward its ground, so it keeps the icon's hue but
+    /// steps back. Never for text, which keeps its AA ratio in every state.
     public static let mutedMix = 0.45
 
     public static func muted(_ hex: UInt32, on ground: CountdownCardGround) -> UInt32 {
@@ -167,9 +168,12 @@ public enum CountdownCardIconFile {
 
     public static var url: URL? { AppGroup.containerURL?.appending(path: name) }
 
+    /// At most 16 bytes, whatever the file holds: the widget reads it at each draw.
     public static func read(from url: URL? = url) -> CountdownCardIcon {
-        guard let url, let data = try? Data(contentsOf: url) else { return .dawn }
-        return CountdownCardIcon(storedValue: String(decoding: data.prefix(16), as: UTF8.self))
+        guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return .dawn }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 16) else { return .dawn }
+        return CountdownCardIcon(storedValue: String(decoding: data, as: UTF8.self))
     }
 
     /// Writes `icon` when it differs from what is there. True when the file changed (then a card

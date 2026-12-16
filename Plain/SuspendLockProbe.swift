@@ -27,7 +27,13 @@ enum SuspendLockProbe {
         if arguments[index + 1] == "bench" {
             DispatchQueue.global(qos: .userInitiated).async { bench(label: "foreground", rounds: 300) }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                DispatchQueue.global(qos: .userInitiated).async { bench(label: "background", rounds: 20) }
+                // A background task keeps the app awake between the cold rounds (each waits out the
+                // linger with no lock); without it iOS suspends the bench at the first wait.
+                let task = UIApplication.shared.beginBackgroundTask(withName: "Plain lock bench")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    bench(label: "background", rounds: 20)
+                    DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+                }
             }
             return
         }

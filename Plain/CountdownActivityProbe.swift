@@ -139,7 +139,8 @@ enum CountdownActivityProbe {
         )
         let cards: [Card] = switch style {
         case "mine": [mine]
-        case "max": [Card(label: "Raid night", short: nil, sender: "Leo", mine: false, going: [], answer: nil, seconds: 4 * 3600, zero: false)]
+        // The longest a countdown can run: 4 hours and three +5 min.
+        case "max": [Card(label: "Raid night", short: nil, sender: "Leo", mine: false, going: [], answer: nil, seconds: 4 * 3600 + 15 * 60, zero: false)]
         case "alone": [Card(label: "On in 20 min", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 19 * 60 + 12, zero: false, photo: 0.58)]
         case "long": [long]
         case "nophoto": [Card(label: "Pizza in 10", short: nil, sender: "Marta", mine: false, going: [], answer: nil, seconds: 9 * 60 + 40, zero: false, photo: nil)]

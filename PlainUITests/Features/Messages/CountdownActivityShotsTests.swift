@@ -69,6 +69,28 @@ final class CountdownActivityShotsTests: XCTestCase {
         _ = phase("end")
     }
 
+    /// The longest countdown (4:15:00) shows its whole time in the expanded island: the system's
+    /// text for the island holds the full "4:14:5x", never an ellipsis.
+    func testLongestTimeIsWholeInTheExpandedIsland() throws {
+        let app = show("max")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.activate()
+        settle(4)
+        let frame = springboard.frame
+        let upright = frame.width / max(frame.height, 1) > 0.6
+        let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
+        springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
+        settle(1.5)
+        shot("max-expanded")
+        let whole = NSPredicate(format: "label MATCHES %@", "^(4:1[0-4]:[0-5][0-9]|4 hours?,? 1[0-4] minutes?.*)$")
+        let times = springboard.staticTexts.matching(whole)
+        XCTAssertTrue(times.firstMatch.waitFor(timeout: 5), "the expanded island shows the whole time (\(springboard.staticTexts.allElementsBoundByIndex.map(\.label)))")
+        XCTAssertFalse(springboard.staticTexts.allElementsBoundByIndex.contains { $0.label.hasPrefix("4:") && $0.label.contains("…") })
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        _ = phase("end")
+    }
+
     // MARK: Helpers
 
     private func show(_ style: String) -> XCUIApplication {

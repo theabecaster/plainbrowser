@@ -28,22 +28,23 @@ struct CountdownActivityWidget: Widget {
             let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
             let state = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
-                        .padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    CountdownTitle(record: record, onIsland: true)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
-                        .padding(.trailing, 4)
-                }
+                // One row under the camera, as the Lock Screen card: ring, who and what, then the
+                // time at its full width (the regions beside the camera are too narrow for it).
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let record, record.canAnswer, state.z != 1 {
-                        CountdownButtons(record: record, accountTag: context.attributes.a, onIsland: true)
-                            .padding(.top, 6)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 10) {
+                            CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
+                            CountdownTitle(record: record, onIsland: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
+                                .layoutPriority(1)
+                        }
+                        .accessibilityElement(children: .combine)
+                        if let record, record.canAnswer, state.z != 1 {
+                            CountdownButtons(record: record, accountTag: context.attributes.a, onIsland: true)
+                        }
                     }
+                    .padding(.horizontal, 4)
                 }
             } compactLeading: {
                 CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
@@ -221,6 +222,15 @@ private struct CountdownTime: View {
                     .overlay(alignment: .trailing) {
                         Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
                     }
+            } else if style == .expanded {
+                // The expanded island: always the longest form's width ("0:00:00", up to 4:15:00),
+                // so every card's time has the same size and none is ever cut; the words take
+                // what is left.
+                Text(verbatim: "0:00:00")
+                    .hidden()
+                    .overlay(alignment: .trailing) {
+                        Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
+                    }
             } else {
                 Text(timerInterval: now...end, countsDown: true)
                     .foregroundStyle(style == .compact ? CountdownColors.lagoon(onIsland: true, dark: true) : ink)
@@ -229,7 +239,7 @@ private struct CountdownTime: View {
         .font(font)
         .monospacedDigit()
         .lineLimit(1)
-        .minimumScaleFactor(style == .compact ? 0.5 : 0.7)
+        .minimumScaleFactor(style == .compact ? 0.5 : (style == .expanded ? 1 : 0.7))
         .multilineTextAlignment(.trailing)
         .frame(maxWidth: maxWidth, alignment: .trailing)
     }
@@ -271,8 +281,7 @@ private struct CountdownTime: View {
     private var maxWidth: CGFloat? {
         switch style {
         case .compact: limited ? 40 : 56
-        case .expanded: 96
-        case .lock: nil
+        case .expanded, .lock: nil
         }
     }
 }

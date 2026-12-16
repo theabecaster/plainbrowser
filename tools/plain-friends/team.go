@@ -58,6 +58,8 @@ type TeamConfig struct {
 	Keys      *teamKeys
 	Mail      MailConfig
 	AIOff     bool // the production AI gate is shut (team_aigate.go): the assistant is never called
+	// NoteAllowed: the release notes the gate lets answers tell (team_aigate.go); nil: all.
+	NoteAllowed func(build int64, hash string) bool
 	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
 	// set by deploy/start.sh); "" when the state is not replicated.
 	ReplicaMetrics string
@@ -285,12 +287,30 @@ func (t *Team) onGreet(ctx context.Context, f *Friend, account proto.ID) error {
 		return skip("team_greet: no account")
 	}
 	key := "welcome-" + account.String()
-	var n int
-	if err := t.db.QueryRow(`SELECT count(*) FROM outbox WHERE key = ?`, key).Scan(&n); err != nil {
+	var state, note string
+	err := t.db.QueryRow(`SELECT state, coalesce(note, '') FROM outbox WHERE key = ?`, key).Scan(&state, &note)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		return t.fail(f, "team_greet", err)
-	}
-	if n > 0 {
-		return nil // a row again: the welcome is already written
+	case welcomeAgain(state, note):
+		// The server greets again only while no message of Plain Team's is in
+		// a chat with this person (its team_dms), so this welcome never
+		// reached them: it is sent again, under a new client id (owner,
+		// 2026-12-16: every account has the chat).
+		if t.wrote(account) {
+			f.logf("team_greet %s: they already wrote; no welcome", account)
+			return nil
+		}
+		if _, err := t.db.Exec(`UPDATE outbox SET state = 'pending', client_id = ?, tries = 0, next_at = 0, note = '', bundle = NULL,
+			created = ?, wall = ?, done_at = 0, seq = 0 WHERE key = ? AND state = ?`,
+			proto.NewV7(t.now()).String(), t.ms(), time.Now().UnixMilli(), key, state); err != nil {
+			return t.fail(f, "team_greet", err)
+		}
+		f.logf("team_greet %s: the welcome is tried again (it ended %s)", account, state)
+		return nil
+	default:
+		return nil // a row again: the welcome is already written, sent or on its way
 	}
 	if t.wrote(account) {
 		f.logf("team_greet %s: they already wrote; no welcome", account)
@@ -312,6 +332,15 @@ func (t *Team) onGreet(ctx context.Context, f *Friend, account proto.ID) error {
 		return t.fail(f, "team_greet", err)
 	}
 	return nil
+}
+
+// welcomeAgain reports whether a welcome that ended so may be sent again
+// when the server greets again: one that failed for good, or that went to
+// nobody (every device signed out). Not one sent, still pending, skipped
+// because the person wrote first, or refused because the server cancelled
+// the greeting (a ban, a block, a deletion).
+func welcomeAgain(state, note string) bool {
+	return state == "failed" || state == "skipped" && note == errNoAudience.Error()
 }
 
 // onAccountDeleted is an account_deleted row: purge at once.

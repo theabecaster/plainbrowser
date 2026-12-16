@@ -272,6 +272,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SuspendLockProbe.installIfRequested()
         HardwareProbeWindow.attach(to: windowScene)
         DebugOfflineWindow.attach(to: windowScene)
+        DebugTouchLog.attach()
         #endif
         // A window a test run opened never comes back in the owner's app.
         if SceneState.isTestSession(session) {

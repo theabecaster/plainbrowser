@@ -485,6 +485,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The report card under it, and where the report stands.
     public var report: TeamReportDraft?
     public var reportState: TeamEntry.ReportState?
+    /// The last Send to Abe did not go: the card says so and offers Try Again.
+    public var reportFailed = false
     /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
     public var reportLine: String?
     /// The consent card under it.
@@ -498,12 +500,13 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportFailed: Bool = false, reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
         self.report = report
         self.reportState = reportState
+        self.reportFailed = reportFailed
         self.reportLine = reportLine
         self.consent = consent
         self.device = device

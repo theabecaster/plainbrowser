@@ -38,6 +38,9 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public var reportState: ReportState?
     /// The outbox id of the sent report, so its state settles after a relaunch too.
     public var reportClient: String?
+    /// The last Send to Abe did not go (the server or the phone could not take it): the card says
+    /// "Couldn't send" and offers Try Again, never a silent Ready (dry pass 2, 2026-12-16).
+    public var reportFailed: Bool?
     /// The consent card (§10.5), with the question it holds until the person answers.
     public var consent: TeamConsentCard?
     /// 1: the help on the phone; 2: the cloud.
@@ -126,6 +129,12 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
 
     /// The subject made on the phone from the person's first words (§9.2): the first sentence,
     /// at most eight words, capitalized; never written by a model.
+    /// Whether the card shows the subject: only one the person wrote (Edit). The one made from
+    /// the words is their first words cut, and the quote under it already shows them all (lead,
+    /// 2026-12-16: the message once, as the quote, no cut summary over it). It still goes as the
+    /// mail's subject, so nothing is sent that the card did not show.
+    public var showsSubject: Bool { subject != Self.subject(from: words) }
+
     public static func subject(from words: String) -> String {
         let first = words.split(whereSeparator: { ".!?\n".contains($0) }).first.map(String.init) ?? words
         let picked = first.split(separator: " ").prefix(8).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1080,6 +1089,9 @@ public final class TeamChat {
     /// - Parameter settled: this report's own feedback when it ends (the screen that sent it).
     @discardableResult
     public func sendReport(entry id: UUID, subject: String, words: String, settled: ((Bool) -> Void)? = nil) -> Bool {
+        #if DEBUG
+        DebugTouchLog.note("report send asked state=\(entries.first { $0.id == id }?.reportState?.rawValue ?? "none") trusted=\(isTrusted)")
+        #endif
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var draft = entries[index].report,
               entries[index].reportState == .ready else { return false }
         let lang = draft.facts?.lang ?? HelpText.language(of: words)
@@ -1108,6 +1120,7 @@ public final class TeamChat {
         entries[index].report = draft
         entries[index].reportState = .sending
         entries[index].reportClient = client
+        entries[index].reportFailed = nil
         let now = Date()
         reportsToday.append(now)
         reserved[client] = now
@@ -1121,6 +1134,7 @@ public final class TeamChat {
                 guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { return }
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
+                entries[i].reportFailed = true
                 release(client)
                 if !isTrusted { append(TeamEntry(role: .assistant, text: line(.cantReach, lang))) }
                 save()
@@ -1158,7 +1172,16 @@ public final class TeamChat {
             device: shown.device, lang: shown.lang
         )
         let body = TeamBodies.report(report, subjectMax: FixedChoices.teamReportSubjectMaxScalars, wordsMax: FixedChoices.teamReportWordsMaxScalars)
-        let queued = (try? await transport.send(body, clientID: client, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })) != nil
+        let queued: Bool
+        do {
+            _ = try await transport.send(body, clientID: client, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })
+            queued = true
+        } catch {
+            #if DEBUG
+            DebugTouchLog.note("report queue failed: \(String(describing: error))")
+            #endif
+            queued = false
+        }
         if queued {
             queuedCount += 1
             queuedAt[client] = queuedCount
@@ -1223,6 +1246,7 @@ public final class TeamChat {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             entries[i].reportState = .ready
             entries[i].reportClient = nil
+            entries[i].reportFailed = true
             release(client)
             reportSettled(client, false)
         }
@@ -1241,6 +1265,7 @@ public final class TeamChat {
                 // Not sent: ready again, and its place in the day's five is given back.
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
+                entries[i].reportFailed = true
                 release(client)
                 reportSettled(client, false)
             case .pending:
@@ -1271,7 +1296,7 @@ public final class TeamChat {
                 // Not trusted: a report not sent yet is not offered; it stays in the log as it was
                 // written, and shows again once Plain Team can be reached safely. One sent shows.
                 report: isTrusted || entry.reportState == .sent ? entry.report : nil,
-                reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
+                reportState: entry.reportState, reportFailed: entry.reportFailed == true, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
                 device: entry.device, isLocal: true
             )
             return message

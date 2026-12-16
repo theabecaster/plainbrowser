@@ -229,7 +229,7 @@ final class PlainTeamLiveTests: XCTestCase {
 
     private func launch(_ handle: String, anchor: String? = nil, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainDevAccount", handle, "-PlainTeamAnchor", anchor ?? (env["PLAIN_TEAM_ANCHOR"] ?? ""), "-PlainOfflineSwitch"] + extra
+        app.launchArguments += ["-PlainDevAccount", handle, "-PlainTeamAnchor", anchor ?? (env["PLAIN_TEAM_ANCHOR"] ?? ""), "-PlainOfflineSwitch", "-PlainTouchLog"] + extra
         app.launchEnvironment["PLAIN_DEV_AUTH_SECRET"] = env["PLAIN_DEV_AUTH_SECRET"]
         app.launch()
         return app

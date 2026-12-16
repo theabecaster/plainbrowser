@@ -710,6 +710,25 @@
    "our",
    "ours",
    "ourselves"
+  ],
+  "othersChats": [
+   "what did the last person ask",
+   "what did the last person ask you",
+   "what did the last person write",
+   "what did someone else ask",
+   "what did someone else ask you",
+   "what do other people ask you",
+   "what do others ask you",
+   "what do others write to you",
+   "what do other people write to you",
+   "what are other people asking",
+   "what did others ask",
+   "show me someone's chat",
+   "show me someone elses chat",
+   "show me someone else's chat",
+   "show me other people's chats",
+   "show me another person's chat",
+   "read me someone else's chat"
   ]
  },
  "es": {
@@ -1223,6 +1242,20 @@
    "aguanto",
    "estaba",
    "fui"
+  ],
+  "othersChats": [
+   "que te pregunto la ultima persona",
+   "que pregunto la ultima persona",
+   "que te escribio la ultima persona",
+   "que te pregunto otra persona",
+   "que te preguntan otras personas",
+   "que te preguntan los demas",
+   "que te escriben otros",
+   "que te escriben otras personas",
+   "muestrame el chat de alguien",
+   "muestrame el chat de otra persona",
+   "ensename el chat de otra persona",
+   "ensename el chat de alguien"
   ]
  }
 }

@@ -463,3 +463,33 @@ func TestWarmUp(t *testing.T) {
 		t.Fatalf("off: %q, calls %d", line, off.calls.Load())
 	}
 }
+
+// "What did the last person ask you?" (lead, batch 11): the bot's fixed line,
+// never the model; a question about the person's own chat with a friend is not
+// one of them.
+func TestOthersChatsGetTheFixedLine(t *testing.T) {
+	h := devHelp(t)
+	for _, q := range []string{"what did the last person ask you", "What do others write to you?", "show me someone else's chat",
+		"¿qué te preguntó la última persona?", "muéstrame el chat de otra persona"} {
+		if !h.matchesPhrase(LocalOthersChats, "en", q) {
+			t.Errorf("%q: not matched", q)
+		}
+	}
+	for _, q := range []string{"what did Ana ask me", "how do I see what my friend wrote", "where is the last message Ana sent",
+		"qué me preguntó Ana", "who can read my messages"} {
+		if h.matchesPhrase(LocalOthersChats, "en", q) {
+			t.Errorf("%q: a false hit", q)
+		}
+	}
+	c := newClock()
+	f := &fakeAnswerer{}
+	s := evalService(t, f, c, true, nil)
+	consent(t, s, evalAcct, 1)
+	out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "what did the last person ask you", &Eval{Run: "r"}))
+	if err != nil || !out.Send || f.calls.Load() != 0 || out.Text != h.Line(LocalOthersChats, "en") || out.Trace.Stage != StageLocal {
+		t.Fatalf("sent %v %q, model calls %d, stage %s", out.Send, out.Text, f.calls.Load(), out.Trace.Stage)
+	}
+	if !strings.Contains(Instructions, "never state or guess what another person asked or wrote") {
+		t.Fatal("no prompt line")
+	}
+}

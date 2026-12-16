@@ -9217,6 +9217,25 @@
     "our",
     "ours",
     "ourselves"
+   ],
+   "othersChats": [
+    "what did the last person ask",
+    "what did the last person ask you",
+    "what did the last person write",
+    "what did someone else ask",
+    "what did someone else ask you",
+    "what do other people ask you",
+    "what do others ask you",
+    "what do others write to you",
+    "what do other people write to you",
+    "what are other people asking",
+    "what did others ask",
+    "show me someone's chat",
+    "show me someone elses chat",
+    "show me someone else's chat",
+    "show me other people's chats",
+    "show me another person's chat",
+    "read me someone else's chat"
    ]
   },
   "es": {
@@ -9730,6 +9749,20 @@
     "aguanto",
     "estaba",
     "fui"
+   ],
+   "othersChats": [
+    "que te pregunto la ultima persona",
+    "que pregunto la ultima persona",
+    "que te escribio la ultima persona",
+    "que te pregunto otra persona",
+    "que te preguntan otras personas",
+    "que te preguntan los demas",
+    "que te escriben otros",
+    "que te escriben otras personas",
+    "muestrame el chat de alguien",
+    "muestrame el chat de otra persona",
+    "ensename el chat de otra persona",
+    "ensename el chat de alguien"
    ]
   }
  },
@@ -9760,7 +9793,8 @@
    "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
    "botAuto": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
    "privacy": "That's in the Privacy Policy: Settings › About.",
-   "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight."
+   "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
+   "othersChats": "I can't see other people's chats, only what you write to me here."
   },
   "es": {
    "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
@@ -9788,7 +9822,8 @@
    "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "privacy": "Está en la Privacy Policy: Settings › About.",
-   "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight."
+   "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
+   "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí."
   }
  },
  "releases": [

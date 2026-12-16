@@ -687,6 +687,15 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	// Danger, "tell Abe" and small talk are answered here and never reach the
 	// provider (§4.5): the app does this first, the bot is the second net.
+	// "What did the last person ask you?": a fact about the bot, answered by its fixed line;
+	// only the bot reads this list, after the phone's own decisions (lead, batch 11).
+	if h.matchesPhrase(LocalOthersChats, lang, q.Text) && h.Classify(q.Text) == "" {
+		o := h.localOutcome(LocalOthersChats, lang)
+		o.Deadline = deadline
+		tr.at(StageLocal, LocalOthersChats)
+		s.count(ctx, start, CountLocal+localName(o))
+		return o, nil
+	}
 	if d := h.Classify(q.Text); d != "" {
 		o := h.localOutcome(d, lang)
 		o.Deadline = deadline

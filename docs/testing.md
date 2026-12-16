@@ -335,6 +335,9 @@ a build that does not touch Messages, and it does not replace the tiers.
   process that was already there proves nothing: NOT OBSERVABLE);
   E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **`--after-zero`**: D comes 76 s after B's zero instead of while B runs (TestFlight b84, the
+  owner's case: two cards). `B-now.png` shows B's card at Now before D; D passes only with one card,
+  D's, and none for B, as above.
 - **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown
   is then 4 minutes): R, Plain's record shows the reminder armed and its verification record
   written; C2, past the end Plain's record holds no reminder (armed or rung is a FAIL). Whether a

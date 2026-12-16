@@ -777,13 +777,16 @@ public actor CountdownEffectsRunner {
     }
 
     /// The cards' look changed outside their records (the person picked another app icon, whose
-    /// colors the card wears): every live card draws once more, with its own content and stamp, as
-    /// at launch. No push, no new state.
+    /// colors the card wears): every card Plain started draws once more, with its own content and
+    /// stamp (an unchanged content at the same stamp redraws a local card, chat-timer-plan C14).
+    /// A card the server started is left alone: its stamps are the server's and ActivityKit does
+    /// not draw an update at the same stamp on it (docs/research/notes.md, "A countdown card while
+    /// Plain is closed"), so it takes the new colors at its next push. No push, no new state.
     public func redrawLiveCards() async {
         guard !isStopped else { return }
-        let liveCards = await activityKit.liveActivities()
-        guard !liveCards.isEmpty else { return }
-        for card in liveCards { redrawPendingCardIDs.insert(card.id) }
+        let localCards = await activityKit.liveActivities().filter { !$0.isPushed }
+        guard !localCards.isEmpty else { return }
+        for card in localCards { redrawPendingCardIDs.insert(card.id) }
         triggerPass("look")
     }
 

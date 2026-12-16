@@ -6,8 +6,9 @@ import UIKit
 
 /// The chosen app icon, for the countdown card (owner, 2026-12-15: the card's colors match "the
 /// users chosen icon style"): written to the App Group at launch and after every change, off the
-/// main thread. When the word there changed, every live card draws once more, through the
-/// effects runner (no push, no timer, nothing added to the card's state).
+/// main thread. When the word there changed, every card Plain started draws once more, through
+/// the effects runner; a card the server started takes the new colors at its next push (no push,
+/// no timer, nothing added to the card's state, no stamp moved).
 @MainActor
 enum CountdownCardIconSync {
     private static var observer: (any NSObjectProtocol)?

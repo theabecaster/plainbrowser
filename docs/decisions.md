@@ -18066,8 +18066,14 @@ running with the new values".
   as Reduce Transparency does. Checked by `CountdownCardThemeTests`.
 - **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
   launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
-  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each live card once with its own
-  content and stamp. No push, no timer, nothing added to the card's state.
-- **Not chosen:** one gradient for every icon (the owner asked for the icon's); a setting (the
+  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each card Plain started once,
+  with its own content and stamp (an unchanged content at the same stamp redraws a local card,
+  chat-timer-plan C14). A card the server started keeps its old colors until its next push: its
+  stamps are the server's, and ActivityKit does not draw an update at the same stamp on it
+  (measured 2026-12-15, docs/research/notes.md, "A countdown card while Plain is closed"); moving
+  its stamp would break the timestamp rules. No push, no timer, nothing added to the card's state.
+- **Not chosen:** a newer stamp or an extra push to recolor a server-started card at once (the
+  server owns those stamps; a push costs the hourly budget for a color); one gradient for every
+  icon (the owner asked for the icon's); a setting (the
   card follows the icon by itself); the gradient on the island's keyline (the edge is the
   system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).

@@ -196,18 +196,12 @@ final class PassportFlipTests: XCTestCase {
     /// real phone; a simulator has none, so this matters on the test iPhone): open, 20 s of samples,
     /// a turn there and back, the Passport closed and opened 5 times, the app sent away and back.
     func testOnAPhoneWithItsOwnMotion() {
-        let (app, card) = launch()
-        // Samples arrive at 30 a second while the front shows: 20 s of them.
-        pause(20)
-        XCTAssertEqual(app.state, .runningForeground, "the app ended while the card took motion samples")
-        card.tap()
-        waitForFace(card, "Code", "the card did not turn to its back")
-        card.tap()
-        waitForFace(card, "Front", "the card did not turn to its front")
-        for i in 0..<5 {
-            let passport = app.descendants(matching: .any)["passport"].firstMatch
-            app.buttons["Done"].firstMatch.tap()
-            XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "installed"]
+        app.launch()
+        let card = app.descendants(matching: .any)["passportCard"].firstMatch
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        func open(_ i: Int) {
             let row = app.buttons["settings.passport"].firstMatch
             if !row.exists {
                 let field = app.textFields["searchField"]
@@ -219,7 +213,20 @@ final class PassportFlipTests: XCTestCase {
             }
             XCTAssertTrue(row.waitFor(timeout: 10), "Settings' Passport row (\(i))")
             row.tap()
-            XCTAssertTrue(card.waitFor(timeout: 10), "no card after opening again (\(i))")
+            XCTAssertTrue(card.waitFor(timeout: 10), "no card (\(i))")
+        }
+        open(0)
+        // Samples arrive at 30 a second while the front shows: 20 s of them.
+        pause(20)
+        XCTAssertEqual(app.state, .runningForeground, "the app ended while the card took motion samples")
+        card.tap()
+        waitForFace(card, "Code", "the card did not turn to its back")
+        card.tap()
+        waitForFace(card, "Front", "the card did not turn to its front")
+        for i in 1...5 {
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")
+            open(i)
             pause(2)
             XCTAssertEqual(app.state, .runningForeground, "the app ended after opening again (\(i))")
         }

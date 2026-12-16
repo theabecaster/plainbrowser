@@ -218,8 +218,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
     private var suggestionTask: Task<Void, Never>?
-    /// Runs when the presented feature sheet closes, by Done or by a swipe.
+    /// Runs when the presented feature sheet closes, by Done or by a swipe: only for the sheet it
+    /// was set with (`sheetClosedOwner`). A sheet dismissed another way (a notification's sheet in
+    /// its place) leaves nothing behind for the next one to run.
     private var sheetClosed: (() -> Void)?
+    private weak var sheetClosedOwner: UIViewController?
 
     /// - Parameters:
     ///   - session: the web view pool, tabs, content blocking and reader mode.
@@ -2705,12 +2708,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard let editor else { return }
         let wasEditing = isEditingAddress
         if wasEditing { endEditing() }
-        // Opened from the field: the field comes back once the sheet has gone, never under it (a
-        // field out of sight keeps no keyboard, fix-hold-keyboard). Focusing reloads the favorites
-        // (textFieldDidBeginEditing), with what the sheet changed.
+        // Opened from the field: the field comes back once the sheet has gone, never under it or
+        // under what took its place (a field out of sight keeps no keyboard, fix-hold-keyboard).
+        // The favorites are read again when the sheet closes (`sheetDidClose`).
         let reopen: () -> Void = { [weak self] in
-            guard let self, !opened else { return }
-            if !(wasEditing && self.pill.beginEditing()) { self.loadFavorites() }
+            guard let self, wasEditing, !opened, self.presentedViewController == nil, !self.addressBarIsCovered, !self.isPrivateLocked
+            else { return }
+            _ = self.pill.beginEditing()
         }
         present(editor, signpost: Signposts.favoritesEditorOpen, onClose: reopen)
     }
@@ -2723,19 +2727,29 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(signpost)
         controller.presentationController?.delegate = self
         sheetClosed = onClose
+        sheetClosedOwner = controller
         present(controller, animated: true, completion: shown)
     }
 
     /// Dismisses the feature sheet, then runs `completion` and the sheet's close action.
     func closeSheet(then completion: (() -> Void)? = nil) {
         guard presentedViewController != nil else { return }
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentedViewController)
         dismiss(animated: true) { [weak self] in
             completion?()
             closed?()
             self?.sheetDidClose()
         }
+    }
+
+    /// The close action of `sheet`, once: none for a sheet it was not set with.
+    private func takeSheetClosed(for sheet: UIViewController?) -> (() -> Void)? {
+        defer {
+            sheetClosed = nil
+            sheetClosedOwner = nil
+        }
+        guard let sheet, sheet === sheetClosedOwner else { return nil }
+        return sheetClosed
     }
 
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have
@@ -2755,8 +2769,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The sheet was swiped down.
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentationController.presentedViewController)
         closed?()
         sheetDidClose()
     }

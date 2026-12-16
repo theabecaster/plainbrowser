@@ -1478,7 +1478,7 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
 - The bot's image carries both records and `gates.json` (`deploy/Dockerfile`). When the AI would be
   on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`, a key set), the bot
   needs both: the retrieval record for its own `PLAIN_TEAM_RETRIEVAL` mode at or above
-  `thresholds.retrieval` (98 %) at the image's answer hash, and the smoke record at its prompt
+  `thresholds.retrieval` (97 % since the owner's launch decision of 2026-12-16; 98 % before) at the image's answer hash, and the smoke record at its prompt
   hash, model and answer hash (`team_aigate.go`, package `evalgate`).
 - **The answer hash** (lead, 2026-12-16): the hash of `help-dev.json` without its `releases`
   (`assist.AnswerHashOf`): articles, places, controls, phrases and fixed lines. With the prompt,
@@ -1507,7 +1507,7 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
 top 20 of each list) on dev (`docs/decisions.md`, "Plain Team's retrieval").
 - The offline gate stays BM25. It fails only when BM25 on the tuning cases falls below
   `eval/retrieval-baseline.json` (written with `-record-baseline`).
-- The 98 % bar moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
+- The bar (97 %, owner 2026-12-16: launch at BM25 97.1 % held-out, the Spanish help pass follows) moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
   writes the mode's rate and help hash to `eval/last-retrieval.json`. The bot traces the
   articles it would send and makes no model call.
 - The production bot keeps its AI off when its mode has no record, a stale help hash, or a rate

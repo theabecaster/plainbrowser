@@ -78,7 +78,12 @@ final class CountdownAnswersCardRenderTests: XCTestCase {
                     .background(Color(white: 0.3))
                 try attach(island, "island-expanded-\(name)-\(moment)")
             }
-            if moment == "0s" { Thread.sleep(forTimeInterval: 5) }
+            if moment == "0s" {
+                // The second picture five seconds later: the moment itself is the event.
+                let later = expectation(description: "five seconds on")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { later.fulfill() }
+                wait(for: [later], timeout: 10)
+            }
         }
     }
 

@@ -17,10 +17,8 @@ import Testing
             // dropped one finishes the stream at once, before the switch could end it; tier 1 on
             // the iPhone 17, 2026-12-16).
             return (head, AsyncThrowingStream { continuation in
-                Task {
-                    try? await Task.sleep(for: .seconds(30))
-                    continuation.finish()
-                }
+                // Held by its own end: open until the reader stops reading.
+                continuation.onTermination = { _ in _ = continuation }
             })
         }
     }

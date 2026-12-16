@@ -55,7 +55,7 @@ extension BrowserViewController {
             givePageItsRoom(for: .outside, animated: false, cause: cause)
             // The window's fallback on screen is the new tab when it is of that mode
             // (`openNewTab`, principle 1); otherwise a new one.
-            openNewTab(private: command == .newPrivateTab)
+            openNewTab(private: command == .newPrivateTab, cause: cause)
         case .search(let query):
             givePageItsRoom(for: .outside, animated: false, cause: cause)
             if isShowingGallery { dismissGalleryFading() }

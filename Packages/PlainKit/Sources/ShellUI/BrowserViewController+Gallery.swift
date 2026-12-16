@@ -480,7 +480,12 @@ extension BrowserViewController: GalleryHost {
     /// A card was tapped (or Done): its page grows out of the card. The web view goes under the
     /// gallery at once; the card's picture stands in for it while it grows, then the gallery
     /// leaves and the live page shows (motion table, "Open tab").
-    func galleryOpenTab(_ id: TabID) {
+    func galleryOpenTab(_ id: TabID) { galleryOpenTab(id, picked: true) }
+
+    /// `picked`: a card the user chose, which comes into view under Full Width (`showPicked`); the
+    /// gallery going back to the page on screen by itself (Done, the last card of a list closed)
+    /// is not a pick and leaves the side pane as it is.
+    func galleryOpenTab(_ id: TabID, picked: Bool) {
         guard let gallery = tabsUI.gallery else { return }
         // The dead time before the card moves (`gallery.openTabFirstFrame`) runs from the tap.
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryOpenTabFirstFrame)
@@ -488,7 +493,7 @@ extension BrowserViewController: GalleryHost {
         dropGalleryTransition()
         let tab = session.tabs.tab(id)
         // A card of the list the switcher shows: the pick that may move the window to its profile.
-        showPicked(tab, pickingProfile: true)
+        if picked { showPicked(tab, pickingProfile: true) } else { show(tab, pickingProfile: true) }
         setChromeHiddenForGallery(false, animated: true)
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
@@ -624,6 +629,7 @@ extension BrowserViewController: GalleryHost {
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.store.endFallback(current.id)
             dismissGalleryFading()
+            givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()
             return current.id
         }
@@ -660,7 +666,7 @@ extension BrowserViewController: GalleryHost {
         } else {
             fillingFallback {
                 ids = batch.map { session.tabs.reopenClosed($0, profile: listed) } ?? session.tabs.reopenLastClosed()
-                if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
+                if !ids.isEmpty, let selected = session.tabs.selected { showPicked(selected) }
             }
         }
         guard !ids.isEmpty else {
@@ -726,7 +732,7 @@ extension BrowserViewController: GalleryHost {
                 if !current.isPrivate { tabs.setShowingProfile(current.profileID) }
                 tabs.setShowingPrivateTabs(current.isPrivate)
                 gallery.reloadTabs(animated: false)
-                galleryOpenTab(current.id)
+                galleryOpenTab(current.id, picked: false)
             } else {
                 dismissGalleryFading()
             }

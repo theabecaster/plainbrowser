@@ -920,11 +920,11 @@ extension BrowserViewController {
     /// comes into view under Full Width or in a split's half under the pane (owner, 2026-12-10,
     /// "Show the page"). A tab that changes by itself (one closed, the switcher closing all, a
     /// sync) uses `show` alone.
-    func showPicked(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false) {
+    func showPicked(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
         show(tab, pickingProfile: pickingProfile, keepingSwipeQueue: keepingSwipeQueue)
         // Refused (another profile's tab): nothing was asked to show.
         guard currentTab === tab else { return }
-        givePageItsRoom(for: .requestedTab, cause: .user)
+        givePageItsRoom(for: .requestedTab, cause: cause)
     }
 
     /// A link in the pane's Reader or a History row: it opens in the page, which comes back

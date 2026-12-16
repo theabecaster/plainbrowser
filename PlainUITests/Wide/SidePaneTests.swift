@@ -101,7 +101,7 @@ final class SidePaneTests: XCTestCase {
 
         wait({ expand.label == "Full Width" && pane.frame.width < window.width * 0.6 }, "the pane stepped back beside the page (\(pane.frame))")
         let heading = app.webViews.staticTexts["Page B"]
-        wait({ heading.exists && heading.frame.maxX <= pane.frame.minX + 1 }, "Page B shows beside the pane")
+        wait({ heading.exists && heading.isHittable && heading.frame.maxX <= pane.frame.minX + 1 }, "Page B shows beside the pane")
         pane.waitForStableFrame()
         attachEveryScreen("show-page-2-page-back")
     }

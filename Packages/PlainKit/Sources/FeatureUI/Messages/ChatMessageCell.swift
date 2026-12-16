@@ -1641,9 +1641,12 @@ final class ChatMessageCell: UICollectionViewCell {
             light.endPoint = CGPoint(x: 1, y: 0.5)
             // White is lost on the paper face: the light is Plain's one accent (Lagoon at 30% by
             // day, 40% by night), seen without looking for it, gone in under a second.
-            let glow = Palette.accentOnPaper.resolvedColor(with: traitCollection)
-                .withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.4 : 0.3).cgColor
-            light.colors = [UIColor.clear.cgColor, glow, UIColor.clear.cgColor]
+            let lagoon = Palette.accentOnPaper.resolvedColor(with: traitCollection)
+            let glow = lagoon.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.4 : 0.3).cgColor
+            // Its edges are the same Lagoon at no alpha (`clear` is black at no alpha, and the
+            // band would fade through gray).
+            let edge = lagoon.withAlphaComponent(0).cgColor
+            light.colors = [edge, glow, edge]
             light.locations = [0, 0.5, 1]
             // One band of light the width of a button, crossing the row left to right: each
             // button sees it while it passes over that button.
@@ -1657,7 +1660,9 @@ final class ChatMessageCell: UICollectionViewCell {
             move.fillMode = .backwards
             move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             light.locations = [NSNumber(value: Double(to - band)), NSNumber(value: Double(to)), NSNumber(value: Double(to + band))]
-            capsule.layer.addSublayer(light)
+            // In the pill's background: over its fill, under the emoji and the word, inside its
+            // outline (the layer's border draws over every sublayer).
+            capsule.layer.insertSublayer(light, at: 0)
             // In the layer's own time (a window that runs slower, the frame strips' quarter
             // speed, starts it as late as everything else).
             move.beginTime = light.convertTime(CACurrentMediaTime(), from: nil) + FixedChoices.messagesCountdownIntroSweepDelay

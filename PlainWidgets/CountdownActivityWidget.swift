@@ -273,10 +273,11 @@ struct CountdownTime: View {
         return CountdownColors.one(CountdownColors.theme(look, onIsland: onIsland, dark: dark).now, muted: false, onIsland: onIsland, dark: dark)
     }
 
-    /// The compact island's time in the icon's ring gradient, never muted (text).
-    /// The island's time in one solid color (`CountdownCardTheme.islandTime`): a gradient on a
-    /// timer text froze it at its last render (b84 to b88). The ring and the outline keep the gradient.
-    private var islandTimeColor: Color { CountdownColors.color(CountdownCardTheme.islandTime(look.icon)) }
+    /// The island's time wears the icon's ring gradient, never muted (text): every stop reads
+    /// 4.5:1 on the island's black (`CountdownCardThemeTests`).
+    private var islandStops: [Color] {
+        CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: false, onIsland: true, dark: true)
+    }
 
     var body: some View {
         if style == .compact, limited {
@@ -312,8 +313,11 @@ struct CountdownTime: View {
                         Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
                     }
             } else {
-                Text(timerInterval: now...end, countsDown: true)
-                    .foregroundStyle(style == .compact ? islandTimeColor : ink)
+                if style == .compact {
+                    CountdownGradientTime(end: end, now: now, showsHours: true, stops: islandStops)
+                } else {
+                    Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
+                }
             }
         }
         .font(font)
@@ -337,7 +341,7 @@ struct CountdownTime: View {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else {
-                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(islandTimeColor)
+                CountdownGradientTime(end: end, now: now, showsHours: false, stops: islandStops)
             }
         }
         .font(.system(size: 17, weight: .semibold).monospacedDigit())
@@ -362,6 +366,35 @@ struct CountdownTime: View {
         case .compact: limited ? 40 : 56
         case .expanded, .lock: nil
         }
+    }
+}
+
+/// The island's time in the icon's gradient, ticking (owner, 2026-12-16). A gradient STYLE on a
+/// timer text makes iOS draw it as a still picture (b84 to b88 showed the time of the last render),
+/// so the gradient is laid under and masked BY the timer text, which iOS keeps ticking, as the
+/// ring's progress view is (measured on the test iPhone: 1:54, 1:45, 1:35). The gradient spans the
+/// digits: it is sized by a hidden template of the time shown now ("0:00" below ten minutes,
+/// "00:00", "0:00:00" from an hour; minutes only when `showsHours` is false), so its first stop
+/// sits at the first digit and its last at the last. VoiceOver reads the timer text itself.
+/// The only place a timer text masks anything (`CountdownCardThemeTests.noTimerTextTakesAGradient`).
+struct CountdownGradientTime: View {
+    let end: Date
+    let now: Date
+    let showsHours: Bool
+    let stops: [Color]
+
+    var body: some View {
+        Text(verbatim: CountdownCardTheme.timeTemplate(seconds: end.timeIntervalSince(now), showsHours: showsHours))
+            .hidden()
+            .overlay {
+                LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
+                    .mask(alignment: .trailing) {
+                        Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
+                    }
+            }
+            .accessibilityRepresentation {
+                Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
+            }
     }
 }
 

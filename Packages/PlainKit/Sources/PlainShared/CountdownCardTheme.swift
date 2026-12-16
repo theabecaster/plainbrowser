@@ -159,12 +159,13 @@ public enum CountdownCardTheme {
         return m(16) | m(8) | m(0)
     }
 
-    /// The island's time: ONE color, the icon's ring stop nearest the island's leading edge that
-    /// reads 4.5:1 on its black, else the next (the night ink when none does). Never a gradient:
-    /// iOS draws a timer text styled with a gradient as a still picture, so the time stopped
-    /// ticking while the ring ran (test iPhone, 2026-12-16; b84 to b88).
-    public static func islandTime(_ icon: CountdownCardIcon) -> UInt32 {
-        colors(icon, on: .island).ring.first { contrast($0, 0x000000) >= 4.5 } ?? CountdownCardStyle.inkNight
+    /// The widest form of the time a timer text shows for `seconds` left: the island's gradient
+    /// is sized by it, so it spans the digits ("0:00" below ten minutes, "00:00", "0:00:00" from
+    /// an hour; minutes only, "000:00" at most, when `showsHours` is false).
+    public static func timeTemplate(seconds: Double, showsHours: Bool) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        if showsHours, s >= 3600 { return s >= 36_000 ? "00:00:00" : "0:00:00" }
+        return String(repeating: "0", count: max(1, String(s / 60).count)) + ":00"
     }
 
     /// WCAG 2 contrast ratio of two sRGB colors (1 to 21).

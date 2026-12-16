@@ -18250,13 +18250,17 @@ and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
   icon (the owner asked for the icon's); a setting (the
   card follows the icon by itself); the gradient on the island's keyline (the edge is the
   system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
-- **The island's time is one color (2026-12-16, fix-island-time-frozen):** a timer text styled
-  with a gradient is drawn by iOS as a still picture: from b84 to b88 the island's time showed the
-  time left at its last render while the ring ran (test iPhone: 1:59 shown with 1:40 left; builds
-  before the gradient ticked, 1:40 to 1:21 in 19 s). The time is now the icon's ring stop nearest
-  the island's leading edge that reads 4.5:1 on black, else the next (`CountdownCardTheme.islandTime`);
-  the ring and the outline keep the gradient. `CountdownCardThemeTests` fails on any timer text in
-  `PlainWidgets` under a gradient, mask or drawing/compositing group.
+- **The island's time ticks in the gradient (2026-12-16, fix-island-time-frozen, then island-time-gradient):**
+  a timer text styled with a gradient is drawn by iOS as a still picture: from b84 to b88 the
+  island's time showed the time left at its last render while the ring ran (test iPhone: 1:59
+  shown with 1:40 left; builds before the gradient ticked). b88 shipped it in one solid stop. From
+  b89 the gradient is laid under and masked BY the timer text (`CountdownGradientTime`), which iOS
+  keeps ticking as it does the ring's progress view (test iPhone: 1:54, 1:45, 1:35 in 20 s; after an
+  in-place move 3:55, 3:45, 3:35). It spans the digits: sized by a hidden template of the time
+  shown (`CountdownCardTheme.timeTemplate`). VoiceOver reads the timer text
+  (`accessibilityRepresentation`). `CountdownCardThemeTests` fails on a gradient style or a
+  drawing/compositing group on any timer text in `PlainWidgets`, and on a timer text masking
+  anywhere but `CountdownGradientTime`; `phone-smoke.sh` steps T and TD fail when the time stands.
 
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 

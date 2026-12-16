@@ -140,38 +140,46 @@ import Testing
         #expect(CountdownCardIconFile.read(from: url) == .dawn)
     }
 
-    /// The island's time is one color with 4.5:1 on the island's black, the ring stop nearest the
-    /// leading edge that reads (b84 to b88: a gradient froze the time at its last render).
-    @Test(arguments: CountdownCardIcon.allCases) func theIslandTimeIsOneReadableRingColor(_ icon: CountdownCardIcon) {
-        let time = CountdownCardTheme.islandTime(icon)
-        #expect(CountdownCardTheme.contrast(time, 0x000000) >= 4.5)
-        let ring = CountdownCardTheme.colors(icon, on: .island).ring
-        let first = ring.first { CountdownCardTheme.contrast($0, 0x000000) >= 4.5 }
-        #expect(time == (first ?? CountdownCardStyle.inkNight))
-    }
-
-    /// No timer text in the widget takes a gradient (nor a mask, a drawing group or a compositing
-    /// group): iOS draws such a text as a still picture, and the time stops ticking (owner's test
-    /// iPhone, 2026-12-16). Checked on the source of every `Text(timerInterval:` and
-    /// `Text(…, style: .timer/.relative)`: the statement it starts, to its end.
+    /// No timer text in the widget takes a gradient STYLE (nor a drawing or compositing group):
+    /// iOS draws such a text as a still picture, and the time stops ticking (test iPhone,
+    /// 2026-12-16: b84 to b88). A gradient masked BY a timer text ticks (measured), and is allowed
+    /// in one place only: `CountdownGradientTime`. Checked on the source of every
+    /// `Text(timerInterval:` and `Text(…, style: .timer/.relative)` statement, with its modifiers.
     @Test func noTimerTextTakesAGradient() throws {
         let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../..").standardizedFileURL
         let folder = repo.appending(path: "PlainWidgets")
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
         #expect(!files.isEmpty)
         var offenders: [String] = []
+        var masks: [String] = []
         let banned = ["Gradient", "gradient", ".mask", "drawingGroup", "compositingGroup"]
         for file in files {
             let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-            for (n, line) in lines.enumerated() where line.contains("Text(timerInterval:") || line.contains("style: .timer") || line.contains("style: .relative") {
+            var owner = ""
+            for (n, line) in lines.enumerated() {
+                if let r = line.range(of: "struct ") { owner = String(line[r.upperBound...].prefix { $0.isLetter || $0.isNumber }) }
+                guard line.contains("Text(timerInterval:") || line.contains("style: .timer") || line.contains("style: .relative") else { continue }
                 // The statement: this line and the modifier lines that follow it (they start with ".").
                 var statement = [line]
                 var k = n + 1
                 while k < lines.count, lines[k].trimmingCharacters(in: .whitespaces).hasPrefix(".") { statement.append(lines[k]); k += 1 }
-                let text = statement.joined(separator: "\n")
-                if banned.contains(where: { text.contains($0) }) { offenders.append("\(file.lastPathComponent):\(n + 1)") }
+                if banned.contains(where: { statement.joined(separator: "\n").contains($0) }) { offenders.append("\(file.lastPathComponent):\(n + 1)") }
+                // A timer text that masks: the line before opens a `.mask`.
+                if n > 0, lines[n - 1].contains(".mask") { masks.append("\(owner) \(file.lastPathComponent):\(n + 1)") }
             }
         }
-        #expect(offenders.isEmpty, "timer text under a gradient, mask or group: \(offenders)")
+        #expect(offenders.isEmpty, "timer text with a gradient style or a group: \(offenders)")
+        #expect(masks.count == 1 && masks.allSatisfy { $0.hasPrefix("CountdownGradientTime ") }, "timer text masking outside CountdownGradientTime: \(masks)")
+    }
+
+    /// The gradient spans the digits shown: its template has as many digits as the time.
+    @Test func theGradientTemplateFitsTheDigits() {
+        func template(_ seconds: Double, hours: Bool) -> String { CountdownCardTheme.timeTemplate(seconds: seconds, showsHours: hours) }
+        #expect(template(18 * 60 + 36, hours: true) == "00:00")   // 18:36
+        #expect(template(60 + 54, hours: true) == "0:00")         // 1:54
+        #expect(template(9, hours: true) == "0:00")               // 0:09
+        #expect(template(3600 + 4 * 60 + 43, hours: true) == "0:00:00") // 1:04:43
+        #expect(template(64 * 60 + 56, hours: false) == "00:00")  // narrow 64:56
+        #expect(template(240 * 60, hours: false) == "000:00")     // narrow 240:00
     }
 }

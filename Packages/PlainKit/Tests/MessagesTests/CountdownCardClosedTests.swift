@@ -437,18 +437,6 @@ import Testing
         #expect(store.record(for: "k1") != nil)
     }
 
-    /// Plain, running, keeps a record the extension wrote for a countdown it has not read yet
-    /// (no fold, no card yet: its push-to-start card may come first), and deletes it once over.
-    @Test func plainKeepsAnUnreadRecordUntilItIsOver() async {
-        let env = FakeCountdownEnvironment(accountTag: Self.tag, serverNowMs: Self.nowMs)
-        #expect(await Self.apply(Self.plan(), store: env.recordStore) == .wrote)
-        await env.runner.runPassAndWait()
-        #expect(env.recordStore.record(for: "k1") != nil)
-        env.clock.advanceServer(byMs: Self.overAtMs - Self.nowMs + 1_000)
-        await env.runner.runPassAndWait()
-        #expect(env.recordStore.record(for: "k1") == nil)
-    }
-
     /// Always when written, When Unlocked just after: the new record and its stand-ins are both
     /// marked private (codex 2a-final F7).
     @Test func aLateMarkReachesTheStandIns() async {

@@ -15760,8 +15760,7 @@ is closed".
   hold and after adding the new countdown's record, the account's records that are over,
   cancelled (the cancel push before zero, or its mark), or replaced (a newer countdown of the same
   sender in the chat); a +5 moves `over` by five minutes, once per row seq and at most three
-  times, before the over check (a late one still extends). Plain keeps a record it has no fold
-  for yet (its push-to-start card can come before the message) until it is over. The record gate
+  times, before the over check (a late one still extends). The record gate
   is the request's own, closed at every hand-back of the notification, the expiry's included. When nothing is to be done (a
   lock-free look) it takes no lock. A thumbnail goes in the same write when no record names it any
   more. Plain deletes a record once no card is live (cards end at the settle), at every pass: its

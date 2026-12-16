@@ -2705,11 +2705,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard let editor else { return }
         let wasEditing = isEditingAddress
         if wasEditing { endEditing() }
-        present(editor, signpost: Signposts.favoritesEditorOpen) { [weak self] in
+        // Opened from the field: the field comes back once the sheet has gone, never under it (a
+        // field out of sight keeps no keyboard, fix-hold-keyboard). Focusing reloads the favorites
+        // (textFieldDidBeginEditing), with what the sheet changed.
+        let reopen: () -> Void = { [weak self] in
             guard let self, !opened else { return }
-            // Focusing reloads the favorites (textFieldDidBeginEditing).
             if !(wasEditing && self.pill.beginEditing()) { self.loadFavorites() }
         }
+        present(editor, signpost: Signposts.favoritesEditorOpen, onClose: reopen)
     }
 
     /// - Parameter shown: runs once the sheet is on screen and settled.

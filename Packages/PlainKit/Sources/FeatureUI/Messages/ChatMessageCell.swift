@@ -1535,7 +1535,14 @@ final class ChatMessageCell: UICollectionViewCell {
         let shows = !layout.answerFaces.isEmpty || !layout.answerTexts.isEmpty
         let row = shows ? layout.answers.map(placed) : nil
         answersButton.isHidden = row == nil
-        if let row { answersButton.frame = row.insetBy(dx: 0, dy: -max(0, (44 - row.height) / 2)) }
+        if let row {
+            let grow = max(0, (44 - row.height) / 2)
+            // Under the capsules (a group's answers before the user's own): the target grows
+            // downward only, so it never takes a capsule's tap.
+            answersButton.frame = layout.answerCapsules.isEmpty
+                ? row.insetBy(dx: 0, dy: -grow)
+                : CGRect(x: row.minX, y: row.minY, width: row.width, height: row.height + 2 * grow)
+        }
         // The words: a DM's line, a group's "In", "Late", "Can't" and their "+N".
         while countdownWords.count < layout.answerTexts.count {
             let label = UILabel()

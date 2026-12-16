@@ -23,8 +23,21 @@ import Testing
         )
     }
 
-    func isAnswer(_ account: String, _ emoji: String, _ client: ID16?, _ c: MessageCountdown, counted: Set<ID16>? = nil) -> Bool {
-        MessagesEngine.isAnswerReaction(account: account, emoji: emoji, client: client, of: c, counted: counted ?? [answerClient], me: me)
+    /// The fold's confirmed answers are the countdown's own, unless `folded` says otherwise.
+    func isAnswer(_ account: String, _ emoji: String, _ client: ID16?, _ c: MessageCountdown, counted: Set<ID16>? = nil,
+                  folded: [String: CountdownAnswer]? = nil) -> Bool {
+        let confirmed = folded ?? Dictionary(c.answers.map { ($0.person.accountID, $0.answer) }, uniquingKeysWith: { a, _ in a })
+        return MessagesEngine.isAnswerReaction(
+            account: account, emoji: emoji, client: client, of: c, counted: counted ?? [answerClient],
+            folded: Dictionary(confirmed.compactMap { k, v in ID16(uuidString: k).map { ($0, v) } }, uniquingKeysWith: { a, _ in a }), me: me
+        )
+    }
+
+    /// A change In to Late still on its way (shown Late, stored 👍 counted as In): the old 👍
+    /// stays hidden, matched against the confirmed answer.
+    @Test func aPendingChangeKeepsTheOldReactionHidden() {
+        let shown = countdown([(me, .late)], mine: false, myAnswer: .late)
+        #expect(isAnswer(me, "👍", answerClient, shown, folded: [me: .going]))
     }
 
     /// The reaction the fold counted as Ana's In is her answer: no chip, running or settled.

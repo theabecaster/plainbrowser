@@ -665,10 +665,13 @@ extension MessagesEngine {
                     Self.countdownItem($0, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers)
                 } : nil
                 let counted = countdowns[rowID]?.state?.countedClientIDs ?? []
+                let folded = countdowns[rowID]?.state?.answers ?? [:]
                 var grouped = [MessageItem.Reaction]()
                 for reaction in reactions[rowID] ?? [] {
                     if let countdown = countdownShown,
-                       Self.isAnswerReaction(account: reaction.account, emoji: reaction.emoji, client: reaction.client, of: countdown, counted: counted, me: me) {
+                       Self.isAnswerReaction(
+                           account: reaction.account, emoji: reaction.emoji, client: reaction.client, of: countdown, counted: counted, folded: folded, me: me
+                       ) {
                         let mine = reaction.account.caseInsensitiveCompare(me) == .orderedSame
                         guard mine else { continue }
                         if let i = grouped.firstIndex(where: { $0.emoji == reaction.emoji }) {
@@ -789,14 +792,13 @@ extension MessagesEngine {
     /// emoji, while the answer it replaced never comes back as a chip. The user's own answer still
     /// on its way (offline, or a change not confirmed yet) counts from the tap while it runs.
     nonisolated static func isAnswerReaction(
-        account: String, emoji: String, client: ID16?, of countdown: MessageCountdown, counted: Set<ID16>, me: String
+        account: String, emoji: String, client: ID16?, of countdown: MessageCountdown, counted: Set<ID16>, folded: [ID16: CountdownAnswer], me: String
     ) -> Bool {
         let isMe = account.caseInsensitiveCompare(me) == .orderedSame
         if isMe, !countdown.isMine, countdown.phase == .running, let mine = countdown.myAnswer, mine.emoji == emoji { return true }
-        guard let client, counted.contains(client) else { return false }
-        guard let answer = countdown.answers.first(where: { $0.person.accountID.caseInsensitiveCompare(account) == .orderedSame })?.answer else {
-            return false
-        }
+        // A counted reaction is matched against the answer the fold confirmed, not the one shown
+        // (a change still on its way shows already, while the stored reaction is the old one).
+        guard let client, counted.contains(client), let id = ID16(uuidString: account.lowercased()), let answer = folded[id] else { return false }
         return answer.emoji == emoji
     }
 

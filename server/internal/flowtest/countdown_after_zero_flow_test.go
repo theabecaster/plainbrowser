@@ -178,8 +178,9 @@ func TestCountdownAfterZeroKeepsTheCardWhereTheNewOneCannotStart(t *testing.T) {
 	}
 }
 
-// A cancelled countdown whose end push has not gone yet hands its card to the
-// sender's next one as well.
+// A cancelled countdown is never handed over, even before its end push went
+// (a phone may have ended its card at the cancel already): its end goes as
+// the cancel set it, and the new countdown starts its own card.
 func TestCountdownCancelledThenANewOneBeforeTheEndPush(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -199,15 +200,14 @@ func TestCountdownCancelledThenANewOneBeforeTheEndPush(t *testing.T) {
 	}
 	_, k2, _ := c.start(ana, atok, 900)
 	e.cdRun()
-	if len(e.broadcastsOn("end")) != 0 {
-		t.Fatal("the cancelled card was ended, then a new one started")
+	if len(e.broadcastsOn("end")) != 1 {
+		t.Fatal("the cancelled card's end did not go")
 	}
-	if n := len(e.laPushes()); n != 1 {
-		t.Fatalf("%d push-to-starts, want the first only", n)
+	if n := len(e.laPushes()); n != 2 {
+		t.Fatalf("%d push-to-starts, want 1 + 1 for the new countdown", n)
 	}
-	ups := e.broadcastsOn("update")
-	if len(ups) == 0 || ups[len(ups)-1]["content-state"].(map[string]any)["k"] != k2 {
-		t.Fatalf("no update naming the new countdown: %v", ups)
+	if e.count(`SELECT count(*) FROM countdown_channels WHERE key = $1`, k2) != 1 {
+		t.Fatal("the new countdown has no channel of its own")
 	}
 	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'cancelled'`, k1) != 1 {
 		t.Fatal("the cancelled countdown's state changed")

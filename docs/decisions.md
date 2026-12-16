@@ -14001,22 +14001,23 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
-- **One face per person under a countdown (owner's report and design lead, 2026-12-15,
+- **One face per person, and answers in words (owner's reports and design lead, 2026-12-15,
   fix-seen-face-twice).** The owner: "group chat I see someone viewed the message twice it's
-  after a countdown message". The data was right (`placeFaces` gives each member one place);
-  the screen drew a countdown's answers row (`c.answers`) and the seen strip (`seenBy`) with no
-  check between them, same side, same size, so anyone who answered and read up to it showed
-  twice, one face right above the other, and In carried no mark at all. Now an answer says they
-  saw it: while the answers' faces show, the strip leaves out everyone who answered
-  (`ChatRowLayout.seenPeople`), its "+N" counts who is left, and "Seen by" and VoiceOver keep
-  the whole `seenBy`. While the capsules show (a countdown you have not answered) no answer face
-  does, so every seen face stays; a covered message has no answers row and keeps them all.
-  Someone who reads on still gets their seen face under the later message. Each answer face
-  carries a badge for its answer (In a check on the accent, Late a clock, Can't a cross), so an
-  answer never reads as "seen". When a reader answers, their face glides from the strip into the
-  answers row (`SeenGlide.answer`) and the badge fades in; any other new answer face fades in.
-  Kept: the filter is in the measure, not in `placeFaces`, since whether the answers' faces show
-  depends on the screen (the capsules, the cover).
+  after a countdown message", then on b81 in a DM: "now it shows the old read icon and the new
+  one after a message". The data was right (`placeFaces` gives each member one place); the
+  screen showed one answer up to three times (the answer's 👍 chip, a face with no mark that
+  read as "seen", and Read), and kept the face under a cancelled countdown for ever. Now an
+  answer shows once, in words: a DM says "Gab is in" ("You're late" on theirs) in Read's place
+  on that message; a group puts each answer's word before its faces ("In", "Late", "Can't",
+  "+N" each), so they never read as seen faces. Only while it runs and at "Now"; a settled one's
+  record names who was in, a cancelled or replaced one says only that. The seen strip leaves out
+  everyone whose answer face shows under that countdown (`ChatRowLayout.seenPeople`); "Seen by"
+  and VoiceOver keep the whole `seenBy`; a cover takes the answers away, so it brings them back
+  at once (`coveredSeen`). When a reader answers, their face glides from the strip into the
+  answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
+  the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
+  capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
+  it at a glance where a 10 pt mark did not.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 

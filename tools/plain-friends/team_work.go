@@ -48,29 +48,56 @@ func (t *Team) startWorkers(ctx context.Context, f *Friend) error {
 	if err := t.recoverMail(); err != nil {
 		return err
 	}
-	go t.loop(ctx, time.Second, nil, t.runMail)
+	t.goLoop(ctx, time.Second, nil, t.runMail)
 	for range questionWorkers {
-		go t.loop(ctx, 250*time.Millisecond, t.asked, func(ctx context.Context) {
+		t.goLoop(ctx, 250*time.Millisecond, t.asked, func(ctx context.Context) {
 			for ctx.Err() == nil && t.answerOne(ctx) {
 			}
 		})
 	}
-	go t.loop(ctx, time.Minute, nil, t.maintain)
+	t.goLoop(ctx, time.Minute, nil, t.maintain)
 	if _, ok := t.ai.(AssistEval); ok {
 		if _, err := t.db.Exec(`DELETE FROM eval_grades WHERE state = 'grading'`); err != nil {
 			return err // a grade cut short by a restart: the runner asks again
 		}
-		go t.loop(ctx, 250*time.Millisecond, t.graded, func(ctx context.Context) {
+		t.goLoop(ctx, 250*time.Millisecond, t.graded, func(ctx context.Context) {
 			for ctx.Err() == nil && t.gradeOne(ctx) {
 			}
 		})
 	}
-	go t.loop(ctx, 250*time.Millisecond, t.sendWake, func(ctx context.Context) { t.runOutbox(ctx, f) })
-	go t.loop(ctx, 500*time.Millisecond, nil, func(ctx context.Context) { t.runDaily(ctx, f) })
+	t.goLoop(ctx, 250*time.Millisecond, t.sendWake, func(ctx context.Context) { t.runOutbox(ctx, f) })
+	t.goLoop(ctx, 500*time.Millisecond, nil, func(ctx context.Context) { t.runDaily(ctx, f) })
 	if t.gate != nil {
-		go t.loop(ctx, t.gate.every, nil, func(ctx context.Context) { t.gate.Poll(ctx, t.gatedWaiting()) })
+		t.goLoop(ctx, t.gate.every, nil, func(ctx context.Context) { t.gate.Poll(ctx, t.gatedWaiting()) })
 	}
 	return nil
+}
+
+// goLoop runs loop on its own goroutine, counted in t.workers.
+func (t *Team) goLoop(ctx context.Context, d time.Duration, wake chan struct{}, fn func(context.Context)) {
+	t.workers.Add(1)
+	go func() {
+		defer t.workers.Done()
+		t.loop(ctx, d, wake, fn)
+	}()
+}
+
+// stopWorkers waits, at most timeout, for the loops to end once their
+// context is done: an answer or a mail under way stops at its next step and
+// leaves its row as it was (pending), for the next start. False when one did
+// not end in time.
+func (t *Team) stopWorkers(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		t.workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // loop runs fn now, then every d or when wake fires, until ctx ends.
@@ -98,6 +125,12 @@ type AssistAuthorizer interface {
 
 // AssistMaintainer is optional: the assistant's upkeep (its retention),
 // run at start and hourly whether or not questions come.
+// AssistStopper is optional: the assistant's own work (a cold article-vector
+// build) ends at the process's stop, its spend settled, within timeout.
+type AssistStopper interface {
+	Stop(timeout time.Duration) bool
+}
+
 type AssistMaintainer interface {
 	Maintain(ctx context.Context) error
 }
@@ -166,6 +199,13 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	actx, cancel := context.WithTimeout(ctx, q.Expires.Sub(t.now()))
 	out, err := t.ai.Handle(actx, q)
 	cancel()
+	// The process is stopping: whatever the call brought, nothing is written
+	// now. The question stays as it was; the next start drops it ('asking',
+	// startWorkers), its few seconds long gone, and the phone has answered
+	// from its own help.
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
 		t.log.Printf("team_q %s: no answer", q.ID) // the assistant's error text stays out of the log
 	}

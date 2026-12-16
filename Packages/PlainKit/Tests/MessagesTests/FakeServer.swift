@@ -1,6 +1,7 @@
 import Foundation
 @testable import Messages
 import MessagesCore
+import Synchronization
 
 /// A scripted server (plan §8 "Tests": "Failure tests with the scripted seams"): the endpoints
 /// the engine uses, in memory. It routes sealed envelopes to device queues and never opens
@@ -1704,6 +1705,36 @@ final class TestClock: @unchecked Sendable {
     private var offset: UInt64 = 0
     var now: UInt64 { lock.withLock { UInt64(Date().timeIntervalSince1970 * 1000) + offset } }
     func advance(_ seconds: Double) { lock.withLock { offset += UInt64(seconds * 1000) } }
+}
+
+/// Holds the engines' waits, and so the test clock, while a condition holds (`Pair.make`: a card
+/// waiting for its picture's upload). Bounded: a hold that lasts `bound` seconds lets the wait go
+/// on, as a real phone's clock would, so a stuck upload never hangs a test.
+final class ClockHold: Sendable {
+    private let condition = Mutex<(@Sendable () async -> Bool)?>(nil)
+    private let held = Mutex(0)
+    private let bound: Duration
+
+    init(bound: Duration = .seconds(20)) { self.bound = bound }
+
+    func set(_ holds: @escaping @Sendable () async -> Bool) { condition.withLock { $0 = holds } }
+
+    /// Waits held right now: a test sees a wait reach the hold.
+    var holding: Int { held.withLock { $0 } }
+
+    /// Returns whether the wait was held.
+    @discardableResult
+    func wait() async -> Bool {
+        guard let holds = condition.withLock({ $0 }), await holds() else { return false }
+        held.withLock { $0 += 1 }
+        defer { held.withLock { $0 -= 1 } }
+        let deadline = ContinuousClock.now + bound
+        while ContinuousClock.now < deadline, !Task.isCancelled, await holds() {
+            // A poll's interval, inside a bounded wait that ends as soon as the hold is over.
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
 }
 
 /// Records the waits the engine asks for, and returns at once.

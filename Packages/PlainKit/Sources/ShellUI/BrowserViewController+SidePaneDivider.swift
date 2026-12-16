@@ -569,6 +569,18 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         commitPage(outcome)
     }
 
+    /// The window's scene left the screen with a settle under way (no finger on the divider):
+    /// it ends where it was going at once, so nothing is left half way or lands in one frame on
+    /// return, as the pane's own slide does (`settleSidePane`).
+    func settleNow() {
+        guard drag == nil, driver.isRunning else { return }
+        driver.complete()
+    }
+
+    #if DEBUG
+    var isSettlingForTest: Bool { drag == nil && driver.isRunning }
+    #endif
+
     /// The pane is closed while a settle to a width runs (a double tap, a key, the menu): the
     /// same spring turns toward the edge from where the pane is, at the speed it has, instead of
     /// jumping to the width first. false when no such settle runs or `cause` is stale.
@@ -723,8 +735,13 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
     /// Only touches that start on the strip, while the divider may move (or is settling).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let browser, !strip.isNull, browser.sidePaneDividerMayAct || driver.isRunning else { return false }
-        return strip.contains(touch.location(in: browser.view))
+        guard let browser, !strip.isNull, strip.contains(touch.location(in: browser.view)) else { return false }
+        // Under the search sheet (it lets this touch through): the sheet closes as the touch
+        // starts, and the divider takes it, as the pane's own controls do (`SidePaneTouchWatcher`).
+        if browser.isEditingAddress, browser.sidePaneDividerMayActOnceSearchCloses {
+            browser.dismissSearchSheet(.messages)
+        }
+        return browser.sidePaneDividerMayAct || driver.isRunning
     }
 
     /// Sideways only: a page or list scrolled up or down near the seam still scrolls.
@@ -809,8 +826,8 @@ extension BrowserViewController {
     /// The newest intent owns the screen: a page asked for before Messages opened that ends after
     /// it (a slow load, Reader still reading, a popup's Open, a post's link waiting on iOS) comes
     /// in under Messages, as any load does; opening Messages was the later ask.
-    /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
-    /// say ("The page with the pane over the whole width"): that rule is not this function's.
+    /// A tab the user picks or an address typed comes into view too (owner, 2026-12-10, "Show the
+    /// page"): `showPicked` and the address field's submit call this with `.requestedTab`.
     ///
     /// Owner, 2026-12-09: "it stays on the Messages sheet; it should dismiss then and just show
     /// me the link I clicked in a tab." Not for a page that stays inside Messages (the post viewer

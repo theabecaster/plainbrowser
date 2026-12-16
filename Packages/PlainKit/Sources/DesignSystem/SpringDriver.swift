@@ -149,6 +149,14 @@ public final class SpringDriver {
         return value
     }
 
+    /// Ends a running spring at its target now, as if it had settled: `onFrame` gets the target
+    /// and the completion runs. Nothing happens when no spring runs. For a motion the app must
+    /// not leave half way (its scene leaving the screen).
+    public func complete() {
+        guard isRunning else { return }
+        finish(at: target)
+    }
+
     /// Sets the value without motion, stopping a running spring. Nothing is called back.
     public func jump(to value: CGFloat) {
         stop()

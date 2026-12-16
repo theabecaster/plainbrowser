@@ -1256,11 +1256,19 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
-    var lastGalleryPinMs: UInt64 = 0
+    /// Held by the account's session: a pin of another account still finishing after a switch
+    /// reads and moves nothing of this one's.
+    var lastGalleryPinMs: UInt64 {
+        get { scope?.lastGalleryPinMs ?? 0 }
+        set { scope?.lastGalleryPinMs = newValue }
+    }
     #if DEBUG
     /// Test seam: runs in `setGalleryPinned` right after the unpin's local-only lookup. // test seam
     var galleryPinAfterLookupForTest: (@Sendable () async -> Void)? // test seam
     func setGalleryPinAfterLookupForTest(_ work: (@Sendable () async -> Void)?) { galleryPinAfterLookupForTest = work } // test seam
+    /// Test seam: runs in `setGalleryPinned` right before a pin takes its time. // test seam
+    var galleryPinBeforeClockForTest: (@Sendable () async -> Void)? // test seam
+    func setGalleryPinBeforeClockForTest(_ work: (@Sendable () async -> Void)?) { galleryPinBeforeClockForTest = work } // test seam
     #endif
     var trustReconciled: Set<String> {
         get { scope?.trustReconciled ?? [] }
@@ -3310,6 +3318,8 @@ actor MessagesEngine: MessagesBackend {
                 new.stored = old.stored
                 new.own = old.own
                 new.store = old.store.map { SessionStore(base: $0.base) }
+                // Same account, same store: its pins keep their order (Codex, pin clock r1).
+                new.lastGalleryPinMs = old.lastGalleryPinMs
             }
             Self.$bound.withValue(ended.key) {
                 stopLoops()

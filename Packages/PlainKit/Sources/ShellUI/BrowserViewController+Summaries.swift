@@ -161,13 +161,19 @@ extension BrowserViewController {
         screen.onSearchInstead = { [weak self] query in
             guard let self, let url = data.searchEngine.resultsURL(for: query) else { return }
             let page = summaryUI.freshSearchPage
+            // The tap's ticket, taken now: the sheet's close is a wait (a later ask owns the pane).
+            let cause = PaneCause.late(sidePaneUI.ticket(), door: "summary.searchInstead")
             closeSheet { [weak self] in
                 guard let self else { return }
-                guard let page, page === currentTab else { return load(url, kind: .typed) }
+                guard let page, page === currentTab else {
+                    load(url, kind: .typed)
+                    givePageItsRoom(for: .requestedTab, cause: cause)
+                    return
+                }
                 let tab = session.tabs.newTab(isPrivate: page.isPrivate, opener: page)
                 engineUI.typedVisitTabs.insert(tab.id)
                 tab.load(url)
-                show(tab)
+                showPicked(tab, cause: cause)
             }
         }
         screen.onSendReport = { [weak self] report, id, reason in
@@ -266,11 +272,12 @@ extension BrowserViewController {
         }
         Signposts.signposter.emitEvent(Signposts.summaryOpenSource, "new tab")
         summaryUI.keepsRun = true
+        let cause = PaneCause.late(sidePaneUI.ticket(), door: "summary.source")
         closeSheet { [weak self] in
             guard let self else { return }
             let tab = session.tabs.newTab(isPrivate: isPrivate)
             tab.load(url)
-            show(tab)
+            showPicked(tab, cause: cause)
             summaryUI.returnTab = tab
         }
     }

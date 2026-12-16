@@ -494,12 +494,14 @@ import Testing
         do {
             try await eventually("tried more than once, still queued") {
                 guard let store = await ana.engine.store else { return false }
-                let row = (try? await store.base.read { db in
-                    try Row.fetchOne(db, sql: "SELECT attempts, state, last_error FROM outbox WHERE client_id = ?", arguments: [text.bytes])
+                let row = (try? await store.base.read { db -> (Int, Int, String?)? in
+                    guard let r = try Row.fetchOne(db, sql: "SELECT attempts, state, last_error FROM outbox WHERE client_id = ?", arguments: [text.bytes])
+                    else { return nil }
+                    return ((r["attempts"] as Int?) ?? 0, (r["state"] as Int?) ?? -1, r["last_error"] as String?)
                 }) ?? nil
-                let attempts = (row?["attempts"] as Int?) ?? 0
-                let state = (row?["state"] as Int?) ?? -1
-                seen.record("attempts \(attempts) state \(state) error \(String(describing: row?["last_error"] as String?))")
+                let attempts = row?.0 ?? 0
+                let state = row?.1 ?? -1
+                seen.record("attempts \(attempts) state \(state) error \(String(describing: row?.2))")
                 return attempts >= 2 && state != 3
             }
         } catch {

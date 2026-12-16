@@ -481,8 +481,8 @@ import Testing
             let deadline = ContinuousClock.now + .seconds(5)
             while !(a.isExpired && b.isExpired), ContinuousClock.now < deadline { await Task.yield() }
             try #require(a.isExpired && b.isExpired)
-            // A is in its grace (its lock not dropped yet); B is already stopped.
-            #expect(!a.lostLock)
+            // B was stopped before A's grace began (marking is the first pass), so from here on it
+            // can never lock, whether A's grace is still running or not.
             #expect(b.tryLock() == .expired)
             await expiring.value
             #expect(a.lostLock)

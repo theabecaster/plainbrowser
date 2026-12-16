@@ -174,39 +174,67 @@ struct StepView: View {
                     .accessibilityIdentifier("introNotNow")
             }
             .entrance(6)
-        case .browseForMe where model.browseForMe == .turnOn:
-            // The one thing to set up: Settings, or on without it. Neither waits for the other.
-            VStack(spacing: 4) {
+        case .browseForMe:
+            BrowseForMeButtons(model: model)
+                .entrance(6)
+        default:
+            Button { model.next() } label: {
+                IntroButtonLabel(title: model.onwardTitle)
+            }
+            .introPrimaryButton()
+            .accessibilityIdentifier(model.onwardIdentifier)
+            .entrance(step == .promise ? 3 : 6)
+        }
+    }
+}
+
+/// Browse for Me's buttons. One main button stays in its place through the step: Turn On Apple
+/// Intelligence while it is off, then the way on (Next, Let’s Go) once it is on or getting ready,
+/// only its words changing. What a tap does is decided when it lands, so a tap as the step turns
+/// ready never opens Settings again. The line to the switch and Not Now fade out with Turn On;
+/// their room stays, so the button does not move.
+struct BrowseForMeButtons: View {
+    @Bindable var model: IntroModel
+    /// The step arrived with Apple Intelligence off: the line and Not Now keep their room after.
+    @State private var keepsRoom: Bool?
+
+    var body: some View {
+        let turnOn = model.browseForMe == .turnOn
+        let room = keepsRoom ?? turnOn
+        VStack(spacing: 4) {
+            if room {
                 // Where the switch is: with the button that goes there, so it is on screen at
                 // every text size (the step above it may scroll).
                 Text("Settings › Apple Intelligence & Siri")
                     .font(.subheadline)
-                    .opacity(0.72)
+                    .opacity(turnOn ? 0.72 : 0)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 8)
-                    .accessibilityIdentifier("introAITurnOnLine")
-                Button { AppleIntelligenceSettings.open() } label: {
-                    IntroButtonLabel(title: "Turn On Apple Intelligence")
-                }
-                .introPrimaryButton()
-                .accessibilityIdentifier("introTurnOnAI")
-                Button("Not Now") { model.next() }
+                    .accessibilityHidden(!turnOn)
+                    .accessibilityIdentifier(turnOn ? "introAITurnOnLine" : "")
+            }
+            Button {
+                if model.browseForMe == .turnOn { AppleIntelligenceSettings.open() } else { model.next() }
+            } label: {
+                IntroButtonLabel(title: turnOn ? "Turn On Apple Intelligence" : model.onwardTitle)
+                    .contentTransition(.opacity)
+            }
+            .introPrimaryButton()
+            .accessibilityIdentifier(turnOn ? "introTurnOnAI" : model.onwardIdentifier)
+            if room {
+                Button("Not Now") { if model.browseForMe == .turnOn { model.next() } }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(IntroStyle.text.opacity(0.7))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("introAINotNow")
+                    .opacity(turnOn ? 1 : 0)
+                    .allowsHitTesting(turnOn)
+                    .accessibilityHidden(!turnOn)
+                    .accessibilityIdentifier(turnOn ? "introAINotNow" : "")
             }
-            .transition(.opacity)
-            .entrance(6)
-        default:
-            Button { model.next() } label: {
-                IntroButtonLabel(title: model.isLastStep ? (model.isUpdate ? "Done" : "Let’s Go") : "Next")
-            }
-            .introPrimaryButton()
-            .accessibilityIdentifier(model.isLastStep ? (model.isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext")
-            .entrance(step == .promise ? 3 : 6)
         }
+        .animation(IntroMotion.crossfade, value: turnOn)
+        .onAppear { if keepsRoom == nil { keepsRoom = turnOn } }
     }
 }
 

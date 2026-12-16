@@ -179,6 +179,9 @@ final class IntroModel {
     }
 
     var isLastStep: Bool { step == steps.last }
+    /// The main button's words when it goes on: Next, or at the end Let’s Go (Done in an update).
+    var onwardTitle: String { isLastStep ? (isUpdate ? "Done" : "Let’s Go") : "Next" }
+    var onwardIdentifier: String { isLastStep ? (isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext" }
 
     /// The splash ended: show the first step.
     func start() {

@@ -402,6 +402,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// each face in it (row coordinates, first to last), and "+N" past the pile.
     var seen: CGRect?
     var seenFaces: [CGRect] = []
+    /// The strip's people, in order: the message's `seenBy`, less those whose answer face shows
+    /// under the same countdown (an answer says they saw it; one face per person per message).
+    var seenPeople: [ChatPerson] = []
     var seenMore: CGRect?
     var seenMoreText: String?
     /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
@@ -1040,12 +1043,17 @@ nonisolated enum ChatMeasurer {
         // A group's faces: the people who read up to here, in a strip of their own under
         // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
         // place, docs/research/group-seen.md).
-        if !message.seenBy.isEmpty {
+        // Someone whose answer face shows under this countdown has no seen face under it too: the
+        // answer already says they saw it (fix-seen-face-twice). The list and VoiceOver still
+        // name everyone in `seenBy`. While the capsules show, nobody's answer face does.
+        let answered = layout.answerFaces.isEmpty ? [] : Set(message.countdown?.answers.map(\.person.id) ?? [])
+        let seenPeople = answered.isEmpty ? message.seenBy : message.seenBy.filter { !answered.contains($0.id) }
+        if !seenPeople.isEmpty {
             // Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
             let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
             let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
-            let shown = min(message.seenBy.count, FixedChoices.messagesSeenFaces)
-            let extra = message.seenBy.count - shown
+            let shown = min(seenPeople.count, FixedChoices.messagesSeenFaces)
+            let extra = seenPeople.count - shown
             let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
             let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
             let moreGap: CGFloat = moreText == nil ? 0 : 4
@@ -1054,6 +1062,7 @@ nonisolated enum ChatMeasurer {
             let stripWidth = pile + moreGap + ceil(moreSize.width)
             let strip = CGRect(x: width - margin - stripWidth, y: y + 3, width: stripWidth, height: stripHeight)
             layout.seen = strip
+            layout.seenPeople = seenPeople
             layout.seenFaces = (0..<shown).map { index in
                 CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
             }

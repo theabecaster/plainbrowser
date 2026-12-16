@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"group chat I see someone viewed the message twice it's after a countdown message if that
+  helps" (owner, TestFlight b79/b80, 2026-12-15):** fixed on branch `fix-seen-face-twice`, for
+  the next TestFlight once merged. Cause: under a countdown, the answers row and the seen strip
+  each drew the same person (answered and read it), one above the other, and In had no badge.
+  Now a person has one face per message: the answer face, with a badge for In, Late or Can't;
+  "Seen by" still lists everyone (docs/decisions.md, "Messages: who has read a group message").
 - **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
   TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
   TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the

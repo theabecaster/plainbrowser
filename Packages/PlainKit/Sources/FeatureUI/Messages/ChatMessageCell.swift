@@ -266,6 +266,11 @@ final class ChatMessageCell: UICollectionViewCell {
     }()
     private var countdownCapsules: [CountdownCapsule] = []
     private var countdownFaces: [CountdownFaceView] = []
+    /// Answer faces left out while a seen face's copy glides to them (`SeenGlide`): someone who
+    /// read the countdown answered, so their face moves from the seen strip to the answers row.
+    private var heldAnswers: Set<UUID> = []
+    /// The message and people the answer faces showed last: a face that joins them fades in.
+    private var answerFacesShown: (message: UUID, people: Set<UUID>)?
     /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
     /// theirs there), as the seen faces open "Seen by".
     private lazy var answersButton: UIButton = {
@@ -367,6 +372,8 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        heldAnswers = []
+        answerFacesShown = nil
         countdown = nil
         countdownSaidNow = false
         // A flip cut short by reuse never leaves the time invisible.
@@ -660,7 +667,7 @@ final class ChatMessageCell: UICollectionViewCell {
             seenView.frame = strip
             func local(_ rect: CGRect) -> CGRect { placed(rect).offsetBy(dx: -strip.minX, dy: -strip.minY) }
             seenView.show(
-                message.seenBy, faces: layout.seenFaces.map(local), more: layout.seenMore.map(local), moreText: layout.seenMoreText,
+                layout.seenPeople, listing: message.seenBy, faces: layout.seenFaces.map(local), more: layout.seenMore.map(local), moreText: layout.seenMoreText,
                 font: fonts.footerStrong
             )
         } else if hasSeenView {
@@ -1409,6 +1416,25 @@ final class ChatMessageCell: UICollectionViewCell {
 
     // MARK: Countdowns (chat-timer-plan §4.1)
 
+    /// Leaves these people's answer faces out until `releaseAnswerFaces` (a copy glides to them).
+    func holdAnswerFaces(_ people: Set<UUID>) {
+        heldAnswers.formUnion(people)
+        for face in countdownFaces where face.person.map(people.contains) == true { face.isHidden = true }
+    }
+
+    /// The held answer faces show, where their copies landed; their badges fade in.
+    func releaseAnswerFaces() {
+        guard !heldAnswers.isEmpty else { return }
+        let held = heldAnswers
+        heldAnswers = []
+        for (i, face) in countdownFaces.enumerated() where face.person.map(held.contains) == true {
+            guard i < (layout?.answerFaces.count ?? 0) else { continue }
+            face.isHidden = false
+            face.alpha = 1
+            face.revealBadge()
+        }
+    }
+
     private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
         let c = coverShows ? nil : message.countdown
         countdown = c
@@ -1513,11 +1539,23 @@ final class ChatMessageCell: UICollectionViewCell {
                 face.isHidden = true
                 continue
             }
-            face.isHidden = false
+            let person = c.answers[i].person.id
+            face.isHidden = heldAnswers.contains(person)
             let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
             face.frame = frame
             face.show(c.answers[i], side: frame.width)
+            // Someone's answer coming in fades in where it lands (`Motion.crossfadeDuration`);
+            // one whose seen face glides here is held instead, and Reduce Motion crossfades the
+            // history.
+            if let before = answerFacesShown, before.message == message.id, !before.people.contains(person), !answered,
+               window != nil, !Motion.prefersCrossfade {
+                face.alpha = 0
+                UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { face.alpha = 1 }
+            } else if face.layer.animation(forKey: "opacity") == nil {
+                face.alpha = 1
+            }
         }
+        answerFacesShown = (message.id, Set(c.answers.prefix(layout.answerFaces.count).map(\.person.id)))
         if answered, !answersButton.isHidden {
             answersButton.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.answersButton.alpha = 1 }

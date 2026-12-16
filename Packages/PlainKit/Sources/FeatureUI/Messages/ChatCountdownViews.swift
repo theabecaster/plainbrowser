@@ -115,38 +115,76 @@ final class CountdownCapsule: UIButton {
     }
 }
 
-/// One answer face: the person's picture, a small clock for Late, dimmed for Can't.
+/// One answer face: the person's picture with a small badge that says the answer at a glance:
+/// a check for In, a clock for Late, a cross for Can't (whose face is dimmed too). The badge is
+/// what tells an answer from a seen face (fix-seen-face-twice, design lead 2026-12-15).
 final class CountdownFaceView: UIView {
     let avatar = ChatAvatarView()
-    private let badge = UIImageView(image: UIImage(systemName: "clock.fill"))
+    /// The paper ring the glyph sits in, so it reads over any picture.
+    private let badge = UIView()
+    private let glyph = UIImageView()
+    private(set) var person: UUID?
+    private var answer: CountdownAnswer?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(avatar)
         addSubview(badge)
-        badge.tintColor = Palette.inkSecondary
-        badge.backgroundColor = Palette.paperCard
-        badge.contentMode = .scaleAspectFit
+        badge.addSubview(glyph)
         badge.clipsToBounds = true
+        badge.isUserInteractionEnabled = false
+        glyph.contentMode = .scaleAspectFit
         isUserInteractionEnabled = false
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: CountdownFaceView, _) in
+            view.colorBadge()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The badge's glyph for an answer: filled circles, so the mark is a shape on its own disc.
+    static func badgeSymbol(_ answer: CountdownAnswer) -> String {
+        switch answer {
+        case .going: "checkmark.circle.fill"
+        case .late: "clock.circle.fill"
+        case .out: "xmark.circle.fill"
+        }
+    }
+
     func show(_ answer: ChatCountdown.Answer, side: CGFloat) {
+        person = answer.person.id
+        self.answer = answer.answer
         avatar.frame = CGRect(x: 0, y: 0, width: side, height: side)
         avatar.layer.cornerRadius = side / 2
         avatar.layer.borderWidth = 1.5
-        avatar.layer.borderColor = Palette.paperCard.resolvedColor(with: traitCollection).cgColor
         avatar.show(answer.person)
-        // Late's clock big enough to read beside the face; Can't dimmed but legible (design
-        // read, Codex #3).
+        // Big enough to read beside the face; Can't dimmed but legible (design read, Codex #3).
         let b = round(side * 0.62)
         badge.frame = CGRect(x: side - b + 2, y: side - b + 2, width: b, height: b)
         badge.layer.cornerRadius = b / 2
-        badge.isHidden = answer.answer != .late
-        avatar.alpha = answer.answer == .out ? 0.55 : 1
+        glyph.frame = badge.bounds.insetBy(dx: 1, dy: 1)
+        glyph.image = UIImage(systemName: Self.badgeSymbol(answer.answer))
+        avatar.alpha = answer.answer == .out ? 0.6 : 1
+        colorBadge()
+    }
+
+    /// After a glide lands here: the badge fades in over the face (`Motion.crossfadeDuration`).
+    func revealBadge() {
+        guard !Motion.prefersCrossfade else { return }
+        badge.alpha = 0
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.badge.alpha = 1 }
+    }
+
+    /// In in the accent (checkmarks on paper), Late and Can't in the secondary ink; the glyph's
+    /// mark in the paper, so it stands out of its disc in light and dark.
+    private func colorBadge() {
+        let paper = Palette.paperCard.resolvedColor(with: traitCollection)
+        avatar.layer.borderColor = paper.cgColor
+        badge.backgroundColor = paper
+        let disc = answer == .going ? Palette.accentOnPaper : Palette.inkSecondary
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(paletteColors: [paper, disc])
+        glyph.tintColor = disc
     }
 }
 #endif

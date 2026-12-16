@@ -805,7 +805,7 @@ Rules: docs/decisions.md, "Messages: who has read a group message". Code: `ChatS
 
 | Control | Shows when | Never |
 |---|---|---|
-| Seen faces (small faces under a message, trailing edge; up to four, then "+N") | A group, Read Receipts on: each other member's face under the last message they read. It glides down when they read on | In a DM (it keeps "Read"), under the message its own person wrote, your own face, a member who left, a blocked person, with Read Receipts off. A group shows no "Read" word under your last message |
+| Seen faces (small faces under a message, trailing edge; up to four, then "+N") | A group, Read Receipts on: each other member's face under the last message they read. It glides down when they read on | In a DM (it keeps "Read"), under the message its own person wrote, your own face, a member who left, a blocked person, with Read Receipts off. A group shows no "Read" word under your last message. Under a countdown whose answers' faces show, the face of anyone who answered it (their answer says they saw it: one face per person per message; owner's report, 2026-12-15); the "+N" counts only the faces left out of the strip, and "Seen by" and VoiceOver still name everyone who saw it. While the capsules show, nobody's answer face does, so every seen face stays. When someone who read it answers, their face glides from the strip into the answers row (`Motion.content`) and its badge fades in; under Reduce Motion the history crossfades |
 | "Seen by" menu (a tap on the faces) | The faces show: each name with its handle, in name order | Times, actions, a menu on a single face |
 
 ### Messages: hidden messages (2026-12-08, hidden-media lane)
@@ -884,7 +884,7 @@ Code: `CountdownTimeline` (MessagesCore), `MessagesEngine+Countdown`, `Countdown
 | "Now" in the time's place | From zero until 15 minutes after it; at zero the digits cross-fade and the bubble pulses once (Reduce Motion: the cross-fade alone) | A loop, a haptic |
 | The record ("Ended 9:20 PM · Ana, Leo in", "Cancelled", "Replaced") | After the settle, or once cancelled or replaced | The ring |
 | In, Late, Can't (capsules under someone else's countdown) | It runs and this account has not answered; a tap answers and the capsules give way to the faces (`Motion.content`) | Under the sender's own countdown |
-| The answers' faces (In first, Late with a small clock, Can't dimmed; up to four, then "+N") | Someone answered. A tap opens Answers: the names by answer, and a recipient's own answer to change while it runs | The sender's face |
+| The answers' faces (In first, then Late, then Can't; up to four, then "+N"), each with a small badge at its lower trailing corner that says the answer: In a check on the accent, Late a clock and Can't a cross on the secondary ink, Can't's face dimmed (fix-seen-face-twice, design lead 2026-12-15: an answer face must never read as a seen face) | Someone answered. A tap opens Answers: the names by answer, and a recipient's own answer to change while it runs | The sender's face |
 | Double tap on someone else's running countdown | Offers In, Late, Can't instead of the reactions | On the sender's own countdown (the reactions, as any message) |
 | Message menu: +5 Min, Cancel Countdown | The sender's countdown runs; +5 Min up to three times | To anyone else |
 | Message menu: Nudge | The sender's countdown, from zero until settle, while a current member answered Late or nothing: their mentions go into the composer, nothing is sent | Once it settles, or with nobody to name |

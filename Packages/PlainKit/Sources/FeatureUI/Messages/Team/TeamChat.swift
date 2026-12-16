@@ -1109,9 +1109,12 @@ public final class TeamChat {
         }
         let newSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let newWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A subject made from the words, left as it was while the words changed, is made again
+        // from the new words: never shown as the person's own, never keeping words they removed.
+        let madeAndKept = !draft.showsSubject && newSubject == draft.subject
         if !newWords.isEmpty { draft.words = TeamReportDraft.clamp(newWords, FixedChoices.teamReportWordsMaxScalars) }
         // A subject cleared in the editor is made again from the words, never the old one.
-        draft.subject = newSubject.isEmpty ? TeamReportDraft.subject(from: draft.words)
+        draft.subject = newSubject.isEmpty || madeAndKept ? TeamReportDraft.subject(from: draft.words)
             : TeamReportDraft.clamp(newSubject, FixedChoices.teamReportSubjectMaxScalars)
         if draft.facts == nil { draft.facts = facts }
         // The outbox id is chosen and kept before anything is queued: after a crash the same

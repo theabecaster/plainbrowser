@@ -188,7 +188,7 @@ nonisolated enum TeamCardMetrics {
         let buttons = CGRect(
             x: pad, y: y, width: inner,
             height: max(
-                buttons(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts).height,
+                buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToAbe, width: inner, fonts: fonts).height,
                 ChatMeasurer.height(of: TeamWording.sending, font: fonts.cardAuthor, width: inner)
             )
         )

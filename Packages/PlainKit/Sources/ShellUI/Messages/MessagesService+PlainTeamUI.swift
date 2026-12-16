@@ -74,7 +74,7 @@ extension MessagesServiceModel {
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
             var message = message
             // The welcome in the app's language, from this build's help (owner, 2026-12-16).
-            if mark.kind == .welcome {
+            if mark.kind == .welcome, message.kind == .message {
                 message.text = Self.shownWelcome(
                     message.text, isWelcome: true, trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes
                 )

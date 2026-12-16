@@ -13,7 +13,10 @@ struct PlainTeamRowTests {
         #expect(!MessagesServiceModel.showsPlainTeamRow(hasMessage: false, trust: true, askedHere: false), "never empty")
         #expect(MessagesServiceModel.showsPlainTeamRow(hasMessage: false, trust: true, askedHere: true), "questions asked here after a delete")
     }
+}
 
+/// Off the main actor: it reads and decodes the bundled help, as the app does off it.
+struct PlainTeamWelcomeTests {
     /// Plain Team's welcome in the app's language (owner, 2026-12-16): a Spanish app shows the
     /// help's Spanish welcome, in the list's row and in the chat (both read `shownWelcome`); an
     /// English app shows the welcome as it came; nothing changes for an untrusted sender, another
@@ -34,5 +37,6 @@ struct PlainTeamRowTests {
         #expect(MessagesServiceModel.shownWelcome(english, isWelcome: true, trusted: true, language: "es", welcomes: [:]) == english,
                 "before the help is read: as it came")
     }
+
 }
 #endif

@@ -393,7 +393,7 @@ extension BrowserViewController {
 
     /// Where a finger on the list's first row lands, routed by the window as a touch is: `list`
     /// (that row), `shield` (the arrival's shield), `inside` (something else of Messages), `page`
-    /// (outside Messages), or `noRow`.
+    /// (the page under it), `other` (anything else), or `noRow`.
     private func debugTouchOnFirstRow() -> String {
         guard let window = view.window, let surface = messagesUI.surface?.view,
               let row = Self.debugFirst(in: surface, identifier: "messages.row") else { return "noRow" }
@@ -401,7 +401,8 @@ extension BrowserViewController {
         guard let hit = window.hitTest(point, with: nil) else { return "page" }
         if hit is MessagesSurfaceShield { return "shield" }
         if hit.isDescendant(of: row) { return "list" }
-        return hit.isDescendant(of: surface) ? "inside" : "page"
+        if hit.isDescendant(of: surface) { return "inside" }
+        return hit.isDescendant(of: webContainer) ? "page" : "other"
     }
 
     private static func debugFirst(in view: UIView, identifier: String) -> UIView? {

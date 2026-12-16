@@ -207,7 +207,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
         guard lines.count == 2, value("form", lines[0]) == "surface", !UIAccessibility.isReduceMotionEnabled else { return }
         XCTAssertEqual(value("done", lines[0]), "list", "a row that looks still takes the tap, its spring still running (\(lines[0]))")
-        XCTAssertEqual(value("done", lines[1]), "page", "while Messages still moves away, a touch on its row goes to the page (\(lines[1]))")
+        XCTAssertEqual(value("done", lines[1]), "page", "while Messages still moves away, a touch on its row goes to the page under it (\(lines[1]))")
         XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
     }
 
@@ -218,10 +218,12 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.buttons["bar.messages"].firstMatch.tap()
         let surface = app.descendants(matching: .any)["messages"].firstMatch
         XCTAssertTrue(surface.waitFor(timeout: 10), "Messages")
-        // Over the window it ends `settled`; beside the page (the pane: no shield) it never says
-        // `arriving`.
-        let settled = NSPredicate(format: "value == 'settled' OR value == nil OR value == ''")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: surface)], timeout: 5), .completed, "Messages settled")
+        // Over the whole window it ends `settled`; beside the page (the pane: no arrival, no
+        // shield) it never says `arriving`.
+        let overWindow = surface.frame.width >= app.windows.firstMatch.frame.width - 1
+        let settled = NSPredicate(format: overWindow ? "value == 'settled'" : "NOT (value == 'arriving')")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: surface)], timeout: 5), .completed,
+                       "Messages settled (over the window: \(overWindow), value: \(String(describing: surface.value)))")
         app.terminate()
     }
 

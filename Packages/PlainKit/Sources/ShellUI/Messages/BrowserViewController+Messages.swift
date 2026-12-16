@@ -1978,7 +1978,9 @@ final class MessagesSurfaceShield: UIView {
     /// drawn, so the shield goes.
     func drawn(away: CGFloat) {
         defer { lastAway = away }
-        guard superview != nil, !isLeaving, away < 1, away <= lastAway else { return }
+        // Coming in means a real earlier frame farther out: never the first frame of an arrival
+        // (a reopen right after a close keeps the close's outward speed for a few frames: Codex).
+        guard superview != nil, !isLeaving, away < 1, lastAway.isFinite, away <= lastAway else { return }
         leave()
     }
 

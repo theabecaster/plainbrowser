@@ -135,8 +135,8 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 60) { sentLabel.count == sentBefore + 1 }, "back online, it goes: Sent")
         shot("12-back-online")
 
-        // 14. The share sheet never lists Plain Team.
-        // (Covered by Handoff's targets: a page's Share is checked by eye in the shots.)
+        // 14. The share sheet never lists Plain Team: not checked in this run (Handoff's targets
+        // and their tests cover it); nothing here claims it.
 
         // 9. Delete the chat; the way back is `plain.team` in New Message, empty.
         // Delete is in Info's More menu (the header's ellipsis), not a row.
@@ -173,6 +173,11 @@ final class PlainTeamLiveTests: XCTestCase {
         let confirmBlock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Block'")).firstMatch
         if confirmBlock.waitFor(timeout: 3) { confirmBlock.tap() }
         shot("10-blocked")
+        // Blocked: the chat's menu now offers Unblock.
+        if more.waitFor(timeout: 3) { more.tap() }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unblock'")).firstMatch.waitFor(timeout: 5), "blocked: Unblock offered")
+        // The menu closes with a tap on Info's title, which does nothing itself.
+        app.staticTexts["Info"].firstMatch.tap()
         closeInfo(app)
         ask("how do I change my search engine", in: app)
         XCTAssertTrue(place("Search Engine", in: app).waitFor(timeout: 3), "the phone still answers while blocked")
@@ -216,8 +221,11 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(text(containing: "Plain Team's key changed.", in: app).waitFor(timeout: 5), "the changed-key notice")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
             .firstMatch.exists, "the welcome says it is not verified")
+        // The changed-key notice says it already: the answer to the question must be a new line.
+        let safely = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "reach Plain Team safely"))
+        let before = safely.count
         ask("tell Abe the wrong key run \(run)", in: app)
-        XCTAssertTrue(text(containing: "reach Plain Team safely", in: app).waitFor(timeout: 5), "it says so; nothing offered, nothing sent")
+        XCTAssertTrue(waitUntil(timeout: 5) { safely.count > before }, "it says so again, for the question; nothing offered, nothing sent")
         XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to Abe")
         shot("13-fails-closed")
     }
@@ -232,6 +240,7 @@ final class PlainTeamLiveTests: XCTestCase {
         signUp(app, handle: handle)
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30), "the list is open")
+        XCTAssertFalse(plainTeamRow(app).exists, "no thread yet: the run's account has none before the host step")
         note("open-list", "handle=\(handle) — host step: make the thread for this account now")
         shot("open-list-before")
         let row = plainTeamRow(app)
@@ -302,12 +311,13 @@ final class PlainTeamLiveTests: XCTestCase {
         // Messages says when taps reach it (`settled`); while it still slides in, a tap is let
         // go by design (lead, 2026-12-16), so the test waits for the app's signal, never a time.
         let surface = app.descendants(matching: .any)["messages"].firstMatch
-        XCTAssertTrue(waitUntil(timeout: 5) { (surface.value as? String) != "arriving" }, "Messages settled")
+        XCTAssertTrue(waitUntil(timeout: 5) { (surface.value as? String) == "settled" }, "Messages settled: \(String(describing: surface.value))")
         row.tap()
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         if chat.waitFor(timeout: 5) { return true }
-        // A tap after Messages settled must open it: a second one here is a finding, said in the
-        // run's lines (`open-retap`), and the chat must still open.
+        // A tap after Messages settled must open it: a lost one fails the run (the second tap
+        // only shows whether the chat opens at all).
+        XCTFail("the first tap on Plain Team's row opened nothing, after Messages settled")
         note("open-retap", "first tap opened nothing")
         if row.exists { row.tap() }
         if chat.waitFor(timeout: 5) { return true }

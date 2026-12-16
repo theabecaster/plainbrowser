@@ -716,7 +716,8 @@ extension MessagesEngine {
                         items[items.count - 1].reactions = Self.withPendingAnswer(items[items.count - 1].reactions, of: countdown, me: me)
                     }
                 }
-                if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
+                // An unsent message keeps no mark: its notice is never Plain Team's words again.
+                if !isMe, state != .unsent, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
                 }
                 if state != .unsent, r["mentions"] as String? != nil {

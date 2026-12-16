@@ -347,8 +347,9 @@ final class ChatMessageCell: UICollectionViewCell {
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
         // A chip coming in after an answer's capsule never fades the next message's chip.
-        reactions.layer.removeAnimation(forKey: "opacity")
+        reactions.layer.removeAllAnimations()
         reactions.alpha = 1
+        reactions.transform = .identity
         countdown = nil
         countdownSaidNow = false
         // A flip cut short by reuse never leaves the time invisible.
@@ -1460,15 +1461,18 @@ final class ChatMessageCell: UICollectionViewCell {
                 body.addSubview(ghost)
                 let travels = capsule.answer == c.myAnswer && chip != nil && !Motion.prefersCrossfade
                 if travels, let chip {
-                    Motion.animate(Motion.content) {
+                    // The capsule flies whole to the chip (`Motion.contentSpring`), shrinking to its
+                    // size, and fades only as it lands; the chip answers with a small pop.
+                    let scale = min(1, chip.height / max(1, ghost.bounds.height))
+                    Motion.animate(spring: Motion.contentSpring) {
                         ghost.center = CGPoint(x: chip.midX, y: chip.midY)
-                        ghost.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
-                        ghost.alpha = 0
-                    } completion: { ghost.removeFromSuperview() }
-                    // The chip comes in as the capsule lands.
-                    reactions.alpha = 0
-                    UIView.animate(withDuration: Motion.crossfadeDuration, delay: Motion.crossfadeDuration / 2, options: [.beginFromCurrentState]) {
-                        self.reactions.alpha = 1
+                        ghost.transform = CGAffineTransform(scaleX: scale, y: scale)
+                    } completion: {
+                        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                            ghost.alpha = 0
+                        } completion: { _ in ghost.removeFromSuperview() }
+                        self.reactions.transform = CGAffineTransform(scaleX: 1.15, y: 1.15)
+                        Motion.animate(spring: Motion.quickSpring) { self.reactions.transform = .identity }
                     }
                 } else {
                     UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {

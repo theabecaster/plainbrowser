@@ -507,10 +507,13 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     public struct Answer: Hashable, Sendable {
         public var person: ChatPerson
         public var answer: CountdownAnswer
+        /// This account's own answer (VoiceOver says it as "Your answer", not by name).
+        public var isMe: Bool
 
-        public init(person: ChatPerson, answer: CountdownAnswer) {
+        public init(person: ChatPerson, answer: CountdownAnswer, isMe: Bool = false) {
             self.person = person
             self.answer = answer
+            self.isMe = isMe
         }
     }
 

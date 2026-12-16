@@ -352,9 +352,10 @@ extension XCUIApplication {
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// its keyboard over the pane, and the first tap anywhere else only ends it: it is put away
     /// first (Cancel by its frame, else the field's own Escape), and must be out of the way. Not
-    /// by `isHittable`: on the Duo's inner screen and the iPad mini it said no with Cancel in sight, and on the iPad mini the search has no Cancel at all; the
-    /// search stayed up, a tap on the list only ended it and the captures showed the keyboard
-    /// over the Messages list (2026-12-10, 2026-12-16). Nothing to do where launch opens no search.
+    /// by `isHittable`: on the Duo's inner screen and the iPad mini it said no with Cancel in
+    /// sight, and on the iPad mini the search has no Cancel at all; the search stayed up, a tap
+    /// on the list only ended it and the captures showed the keyboard over the Messages list
+    /// (2026-12-10, 2026-12-16). Nothing to do where launch opens no search.
     func endLaunchSearch(file: StaticString = #filePath, line: UInt = #line) {
         let field = textFields["searchField"].firstMatch
         let cancel = buttons["search.cancel"].firstMatch

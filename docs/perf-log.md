@@ -426,3 +426,22 @@ every run, until the pass brings both back to 8.3 ms:
   yet named.
 The pass: name the work inside those holds to the line (a timed event list in the hold's window,
 `holdDetailsForTest`), keep it out of a held action's wait, and restore the 8.3 ms limit.
+
+## Gallery landings: a second mode at 8.2-8.6 ms, 2026-12-16 (parked for the end-of-work perf pass)
+
+`ChatGalleryCostTests`' worst landing (main-thread work, instructions at 4.5 a nanosecond, limit 8.3
+ms) reads about 6.1-6.9 ms in most runs and 8.2-8.6 ms in some: on dev 566982aea, test Mac 2, seed 8
+3 of 10 and Hide Media 3 of 10, this Mac Hide Media 5 of 10; on 3e4c3507b (12-15, before Plain
+Team), test Mac 2, seed 8 1 of 10 and Hide Media 2 of 10. So not new. On dev of 2026-12-16 after the
+day's merges: this Mac 0 of 18, test Mac 2 2 of 18 (under load 100-140).
+
+Measured to the phase: the high runs are a pin-move landing whose `cover` phase reads 2.54-2.57 ms
+against 0.08-0.5 ms; every other phase is the same in both modes. On that path the phase is the pin
+tap's own CPU plus the refresh (`ChatInfoViewController`, the pin-move landing:
+`pinMovePhasesForTest = [cover: tap.cpu + refreshCPU]`, with `tap` from `pinActionElapsedForTest`).
+The other landing path (the revert, `pinMovePhasesForTest = [cover: refreshCPU]`) does not clear
+`pinActionElapsedForTest`. Likely cause, not yet proven (the probe that reads which tap each
+landing adds was cut by the time box): a pin tap whose landing took that path leaves its CPU behind,
+and a later pin's landing counts it as its own, about 2 ms. Fix idea: consume (clear)
+`pinActionElapsedForTest` on every landing path, and record which tap turn it belongs to so a
+landing adds only its own tap. The limit stays 8.3 ms.

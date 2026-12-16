@@ -79,13 +79,16 @@
 #   PLAIN_REMOTE_WAIT=<s>  stop waiting for a slot after <s> seconds: exit 75, nothing ran.
 #   PLAIN_REMOTE_TRY=1     one round of tries only (exit 75 at once when every slot is taken).
 #   PLAIN_REMOTE_KIND=build  the job runs no simulator (builds, macOS package tests, lint): it may
-#                          take a host's build-only slot (PLAIN_SIM_SLOTS, below). Default sim: a
-#                          job that does not say so may run a simulator and takes a simulator slot.
+#                          take a host's build-only slot (PLAIN_SIM_SLOTS, below), and on a host
+#                          that has one it takes only that slot. Default sim: a job that does not
+#                          say so may run a simulator and takes a simulator slot.
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_SIM_SLOTS="mac2=1"  how many of a host's slots run simulator jobs (alias=1 or 2; local is
 #                          this Mac). A host it does not name: all of them. With 1, the second slot
-#                          runs build jobs only, and a simulator job starts only while no other
-#                          job runs there that is not a build job (one of an older queue copy too).
+#                          runs build jobs only, build jobs run only there (never in the simulator
+#                          slot, so no simulator job waits behind a build with a slot free), and a
+#                          simulator job starts only while no other job runs there that is not a
+#                          build job (one of an older queue copy too).
 set -uo pipefail
 zmodload zsh/datetime
 src=$(git rev-parse --show-toplevel 2>/dev/null) || src=""
@@ -237,9 +240,10 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 #   held  another lane's priority mark (under 3 h old) is there and this job is not priority
 #   busy  another job runs in this job's checkout ($4, this Mac only)
 #   go    this job gets a free slot when the jobs with live tickets ahead of it, oldest first, each
-#         take a free slot they can use (a simulator job one of the first $5 slots, a build job any,
-#         a build-only one first); a whole-host job ahead takes every slot or, when not all are
-#         free, keeps them all (so later jobs never starve it)
+#         take a free slot they can use (a simulator job one of the first $5 slots, a build job any
+#         or, on a host with a cap ($5 under its slots), only a build-only one); a whole-host job
+#         ahead takes every slot or, when not all are free, keeps them all (so later jobs never
+#         starve it)
 #   wait  otherwise
 # $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots) or sim (a test Mac's two),
 # $3 dead after seconds, $4 the checkout's lock (local only), $5 the host's simulator slots.
@@ -358,14 +362,14 @@ for try in 1 2 3; do
   for n in $(echo "$ahead" | cut -d" " -f4); do
     case $n in
       s) [ $fs -gt 0 ] && [ $sims -gt 0 ] && fs=$((fs - 1)) sims=$((sims - 1)) ;;
-      b) if [ $fb -gt 0 ]; then fb=$((fb - 1)); elif [ $fs -gt 0 ]; then fs=$((fs - 1)); fi ;;
+      b) if [ $fb -gt 0 ]; then fb=$((fb - 1)); elif [ $fs -gt 0 ] && [ "$cap" -ge "$all" ]; then fs=$((fs - 1)); fi ;;
       w) fs=0 fb=0 ;;
     esac
   done
   # This job: on the slot it holds ($6), else on any it may use; a simulator job needs one of sims.
   case ${hk:-$mn} in
-    s) [ $fs -gt 0 ] && { [ "$mn" != s ] || [ $sims -gt 0 ]; } && v=go ;;
-    b) if [ -n "$hk" ]; then [ $fb -gt 0 ] && v=go; else [ $((fs + fb)) -gt 0 ] && v=go; fi ;;
+    s) [ $fs -gt 0 ] && { [ "$mn" != s ] || [ $sims -gt 0 ]; } && { [ "$mn" != b ] || [ "$cap" -ge "$all" ]; } && v=go ;;
+    b) if [ -n "$hk" ] || [ "$cap" -lt "$all" ]; then [ $fb -gt 0 ] && v=go; else [ $((fs + fb)) -gt 0 ] && v=go; fi ;;
     w) [ $fs -eq "$cap" ] && [ $fb -eq $((all - cap)) ] && v=go ;;
   esac
   [ $v = go ] && break
@@ -462,8 +466,9 @@ exit $r'
 # command's own 75 (inner's 76 with its .rc). The caller asks which after a 75: $3 is there when
 # the command exited 75, $3.busy when nothing ran, so any exit status passes through unchanged and
 # only a positive "nothing ran" allows another try.
-# A simulator job ($2 = s) tries only the host's first plain_cap slots; a build job (b) tries the
-# build-only slot first, so the simulator slots stay free for simulator jobs.
+# A simulator job ($2 = s) tries only the host's first plain_cap slots. A build job (b) on a host
+# with a cap (plain_cap 1) tries only the build-only slot, so a simulator job never waits behind a
+# build while a slot is free (2026-12-15); on a host without one it tries slot 2 first.
 # $1 inner, $2 need (s, b, w), $3 the started-path (a name in the host's tmp folder), $4 the host's
 # alias, $5 the job's ticket, then inner's folder, lane, queued, command
 outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 ticket=$5 t=${PLAIN_REMOTE_TMP:-/tmp}; shift 5
@@ -480,7 +485,7 @@ if [ "$n" = w ]; then
   /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label" "$ticket"
   r=$?; [ $r -eq 75 ] && busy; ended $r
 fi
-order="1 2"; [ "$n" = b ] && order="2 1"; [ "$n" = s ] && [ "${plain_cap:-2}" = 1 ] && order=1
+order="1 2"; [ "$n" = b ] && order="2 1"; [ "${plain_cap:-2}" = 1 ] && { [ "$n" = s ] && order=1; [ "$n" = b ] && order=2; }
 # A slot that an older job needs (inner: 77 with .stale, nothing ran) leaves the next one to try.
 for s in $order; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
   [ $r -eq 77 ] && [ -e "$ran.stale" ] && { rm -f "$ran.stale"; continue; }
@@ -623,11 +628,13 @@ if (( prio )); then
 fi
 # This Mac's slots (plain-local.lock, logged as slot "local", and with PLAIN_LOCAL_SLOTS=2
 # plain-local-2.lock, slot "local-2"), nice'd, in the worktree itself: the first free one (a
-# simulator job only the first $local_cap, a build job the build-only one first). 75 = taken.
+# simulator job only the first $local_cap; a build job the build-only one first, and only that one
+# when the simulator slots are fewer than the slots). 75 = taken.
 local_cap=$(sim_cap local)
 local_names=(local ${${(M)local_slots:#2}:+local-2})
 [[ $need == s ]] && local_names=(${local_names[1,local_cap]})
 [[ $need == b ]] && local_names=(${(Oa)local_names})
+(( local_cap < ${#local_names} )) && [[ $need == b ]] && local_names=(${local_names[1]})
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name

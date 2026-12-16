@@ -465,20 +465,39 @@ test_withdrawn() {
   check "both run" wait_for "finished w1 && finished w2" 80
 }
 
-# With one simulator slot, a build job whose first try (the build-only slot) an older build job
-# needs takes the simulator slot instead, in the same try: no slot stays idle while both wait.
+# With one simulator slot, a build job never takes the simulator slot, even when the build-only
+# slot is busy: a simulator job that comes soon after would wait behind it with that slot empty
+# (2026-12-15, test Mac 2). Here the build-only slot runs a build job (its note says so): the new
+# build job waits; a simulator job queued after it starts in the simulator slot at once, and the
+# build job takes the build-only slot once it frees.
 test_build_backfill() {
   export PLAIN_SIM_SLOTS="mac2=1"
-  local q=$T/hosts/fake2/tmp/plain-queue g=1.1000.1.b.olderbuild
-  mkdir -p $q; : >$q/$g
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do touch $q/$g; sleep 0.5; done ) &
-  pids+=($!)
-  go bb
+  hold fake2 plain-sim-2.lock
+  print -r -- "$$ $(started_at $$)" >$T/hosts/fake2/tmp/plain-sim-2.lock.build
+  go bb sb
   job bb mac2 PLAIN_REMOTE_KIND=build
-  check "the build job runs at once beside the older one's slot" wait_for "started bb" 30
-  : >$T/b-dead
-  check "it exits 0" wait_for "finished bb && [[ \$(rc_of bb) == 0 ]]" 30
-  check "in the simulator slot, the build-only one left to the older job" eval "[[ \$(cut -f3 $T/hosts/fake2/home/plain-lanes/.queue.log 2>/dev/null) == 1 ]]"
+  check "the build job is in line" wait_for "in_line bb fake2" 30
+  sleep 3
+  check "it does not take the simulator slot" eval '! started bb'
+  job sb mac2
+  check "a later simulator job takes the simulator slot" wait_for "started sb" 30
+  free fake2 plain-sim-2.lock
+  check "the build job runs once the build-only slot frees" wait_for "finished bb && finished sb && [[ \$(rc_of bb)\$(rc_of sb) == 00 ]]" 30
+  check "the build job in slot 2, the simulator job in slot 1" eval "[[ \$(cut -f1,3 $T/hosts/fake2/home/plain-lanes/.queue.log 2>/dev/null | sort | tr '\t\n' ': ') == 'bb:2 sb:1 ' ]]"
+}
+
+# The same on this Mac with one simulator slot of two (PLAIN_SIM_SLOTS local=1): a build job uses
+# only the second slot.
+test_build_local() {
+  export PLAIN_SIM_SLOTS="local=1"
+  hold local plain-local-2.lock
+  go bl
+  job bl local PLAIN_REMOTE_KIND=build
+  sleep 3
+  check "a build job here does not take the simulator slot" eval '! started bl'
+  free local plain-local-2.lock
+  check "it runs in the second slot once that frees" wait_for "finished bl && [[ \$(rc_of bl) == 0 ]]" 30
+  check "logged as slot local-2" eval "[[ \$(cut -f3 $T/hosts/local/home/Library/Logs/plain-queue.log 2>/dev/null) == local-2 ]]"
 }
 
 # PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
@@ -799,7 +818,7 @@ test_killed_run() {
   [[ -d $nest ]] && { chmod -R u+w $nest; rm -rf $nest; } 2>/dev/null
 }
 
-all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
+all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

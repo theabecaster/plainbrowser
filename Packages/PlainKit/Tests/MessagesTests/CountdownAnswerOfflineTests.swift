@@ -148,4 +148,44 @@ import Testing
             #expect(chip == 1, "read \(read): one chip")
         }
     }
+
+    /// A plain 👍 kept from before the rule, then the countdown ends, then its person reacts
+    /// otherwise: the answer was written on its event before the row moved on, so the finished
+    /// countdown's result stays (Codex on b87).
+    @Test func aLegacyVoteSurvivesAChangedReactionAfterTheEnd() async throws {
+        let server = FakeServer()
+        let ana = try await makePerson("ana", server: server)
+        let ben = try await makePerson("ben", server: server)
+        let id = await ben.accountID
+        _ = try await ana.engine.openConversation(withAccount: id)
+        let group = try await ana.engine.createGroup(name: "Game night", memberAccountIDs: [id])
+        try await eventually("group arrives") { await ben.probe.conversations.contains { $0.id == group } }
+        let now = await ana.engine.nowMs
+        let msgID = Identifiers.makeClientID(nowMs: now).uuidString
+        await ana.engine.send(
+            OutgoingMessage(text: "I'm on", countdown: OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")),
+            id: msgID, sentAt: Date(), conversationID: group
+        )
+        try await eventually("Ben has it") { await item(ben, msgID, in: group)?.countdown?.phase == .running }
+        try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
+        try await eventually("Ana counts Ben in") {
+            await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true
+        }
+        // As an older build stored it on Ana's phone: no answer on the event.
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.execute(sql: "UPDATE countdown_event SET answer = NULL WHERE kind = ?", arguments: [StoredCountdownEvent.reaction.rawValue]) }
+        // It ends (cancelled), then Ben reacts ❤️: his 👍 row is replaced.
+        try await ana.engine.changeCountdown(messageID: msgID, conversationID: group, change: .cancel, words: "Cancelled the countdown")
+        try await eventually("Ben sees it cancelled") { await item(ben, msgID, in: group)?.countdown?.phase == .cancelled }
+        try await ben.engine.react(emoji: "❤️", messageID: msgID, conversationID: group)
+        try await eventually("Ana has Ben's ❤️") { await item(ana, msgID, in: group)?.reactions.contains { $0.emoji == "❤️" } == true }
+        for read in 1...2 {
+            let c = try #require(await item(ana, msgID, in: group)?.countdown, "read \(read)")
+            #expect(c.answers.filter { $0.person.handle == "ben" }.map(\.answer) == [.going], "read \(read): the result stays")
+        }
+        let kept = try await store.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_event WHERE kind = ? AND answer = 'in'", arguments: [StoredCountdownEvent.reaction.rawValue]) ?? 0
+        }
+        #expect(kept == 1, "the answer written once on its event")
+    }
 }

@@ -113,9 +113,9 @@ enum CountdownColors {
 
     /// Stops as colors, the muted form when `muted`: graphics only (the outline, the ring), never
     /// text, which keeps its AA ratio in every state.
-    static func stops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool) -> [Color] {
+    static func stops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool, mix: Double = CountdownCardTheme.mutedMix) -> [Color] {
         let ground = ground(onIsland: onIsland, dark: dark)
-        return hexes.map { color(muted ? CountdownCardTheme.muted($0, on: ground) : $0) }
+        return hexes.map { color(muted ? CountdownCardTheme.muted($0, on: ground, mix: mix) : $0) }
     }
 
     static func one(_ hex: UInt32, muted: Bool, onIsland: Bool, dark: Bool) -> Color {
@@ -134,7 +134,8 @@ struct CountdownLockView: View {
     var body: some View {
         let dark = scheme == .dark
         let outline = CountdownColors.stops(
-            CountdownColors.theme(look, onIsland: false, dark: dark).outline, muted: dimmed || look.stale, onIsland: false, dark: dark
+            CountdownColors.theme(look, onIsland: false, dark: dark).outline, muted: dimmed || look.stale, onIsland: false, dark: dark,
+            mix: CountdownCardTheme.mutedOutlineMix
         )
         VStack(alignment: .leading, spacing: 12) {
             // One VoiceOver element: who, the message, who is in, then the time left; the

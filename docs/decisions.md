@@ -18060,8 +18060,8 @@ running with the new values".
   just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
   the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
   (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and always-on dim
-  mute the graphics (the outline and the ring, each stop 45% toward the card, as an inactive
-  control); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
+  mute the graphics (the ring 45% toward the card, the outline 25% so it stays closed, as an
+  inactive control); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
   The island keeps the system's edge: `keylineTint` in one color of the gradient.
 - **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
   card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the

@@ -132,9 +132,12 @@ public enum CountdownCardTheme {
     /// each stop drawn `mutedMix` of the way toward its ground, so it keeps the icon's hue but
     /// steps back. Never for text, which keeps its AA ratio in every state.
     public static let mutedMix = 0.45
+    /// The outline steps back less (a 2 pt line): at 0.45 Paper's ink faded into the cream and the
+    /// outline no longer read as closed (lead, 2026-12-15).
+    public static let mutedOutlineMix = 0.25
 
-    public static func muted(_ hex: UInt32, on ground: CountdownCardGround) -> UInt32 {
-        mix(hex, ground.color, mutedMix)
+    public static func muted(_ hex: UInt32, on ground: CountdownCardGround, mix amount: Double = mutedMix) -> UInt32 {
+        mix(hex, ground.color, amount)
     }
 
     /// `a` moved `t` of the way to `b`, per sRGB channel.

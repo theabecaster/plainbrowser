@@ -83,6 +83,15 @@ import Testing
                 }
             }
         }
+        // A muted outline stays closed: every stop keeps its line apart from the card.
+        for icon in CountdownCardIcon.allCases {
+            for ground in [CountdownCardGround.day, .night] {
+                for stop in CountdownCardTheme.colors(icon, on: ground).outline {
+                    let muted = CountdownCardTheme.muted(stop, on: ground, mix: CountdownCardTheme.mutedOutlineMix)
+                    #expect(CountdownCardTheme.contrast(muted, ground.color) >= 1.45, "outline \(icon) \(ground)")
+                }
+            }
+        }
         #expect(CountdownCardTheme.mix(0x000000, 0xFFFFFF, 0.5) == 0x808080)
     }
 

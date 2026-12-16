@@ -108,12 +108,30 @@ The Check plan names one test per flow, the fastest that proves it: launch, the 
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
-blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
+blocked page, import, History, Appearance, the edge swipe back, a link from another app, and a
+held message and a held countdown under their menu (nothing moves; on the test Macs they skip, see
+"A keyboard with no first responder").
 
 Wide runs on an iPad Pro 13-inch simulator (1032 pt wide upright), because `simctl` cannot unfold
 the Duo. A phone never launches the Wide tests just to skip them. `PLAIN_WIDE=1`
 (`TEST_RUNNER_PLAIN_WIDE=1` through xcodebuild) runs them anyway; `0` skips them on every phone,
 the Duo too.
+
+## A keyboard with no first responder
+
+A software keyboard that XCUITest sees while no field in Plain holds the focus is the simulator's,
+not Plain's. On a Mac with no real keyboard attached (the test Macs; this Mac has one, and its
+simulators hide the software keyboard), XCUITest's long press draws one over the context menu, and
+the menu and the lifted message move up for it (fix-hold-keyboard, 2026-12-16: on test Mac 1 the
+keyboard count is 0 at the list, in the chat and at rest, and 1 under the held message's menu, with
+no launch search). A real phone shows none (the 14 Pro, 6 of 6 clean). Check on the phone before
+calling it a bug.
+
+The hold tests (`MessageHoldTests`, `CountdownHoldTests`) check it right after the press
+(`skipForTheSimulatorsKeyboard`): a keyboard with a field in focus fails, and a keyboard with none
+skips the test with that reason, named in the run's summary. They count on this Mac and on a phone.
+They also launch with `-PlainNoLaunchSearch` (isolated Debug runs only), with no launch search and
+no fallback search, so nothing of Plain's raises a keyboard before the press.
 
 ## The feature map
 

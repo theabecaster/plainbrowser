@@ -47,6 +47,7 @@ final class MessageHoldTests: XCTestCase {
         pause(0.8)
         let during = XCUIScreen.main.screenshot().image
         attach(during, "hold-group-menu")
+        try app.skipForTheSimulatorsKeyboard()
         let held = tint(of: column, against: control, in: during)
         print("hold-face rest=\(face) held=\(held)")
         // Behind the menu the conversation blurs, the face with it: still there, in its place,
@@ -225,7 +226,8 @@ final class MessageHoldTests: XCTestCase {
 
     private func launch(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
+        // No launch search: nothing raises a keyboard the simulator could leave drawn over the menu.
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
         return app
     }
@@ -398,6 +400,25 @@ final class MessageHoldTests: XCTestCase {
 
     private func pause(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+
+extension XCUIApplication {
+    /// On a Mac with no real keyboard (the test Macs) the simulator can draw a software keyboard
+    /// for XCUITest's long press, with no field in focus; it moves the menu and the lifted message.
+    /// The hold tests then skip with that reason, named in the run's summary, and count where none
+    /// appears (this Mac, a phone). A field that does hold the focus fails: that is a real keyboard.
+    /// On a phone any keyboard there fails: only the simulator draws one for the press.
+    /// docs/testing.md, "A keyboard with no first responder".
+    func skipForTheSimulatorsKeyboard(file: StaticString = #filePath, line: UInt = #line) throws {
+        guard keyboards.firstMatch.exists else { return }
+        let focused = descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertFalse(focused.exists, "a field holds the keyboard under the menu: \(focused.debugDescription)", file: file, line: line)
+        #if targetEnvironment(simulator)
+        throw XCTSkip("the simulator drew a keyboard for the press with no field in focus (a Mac with no real keyboard)")
+        #else
+        XCTFail("a keyboard stands under the menu on a phone", file: file, line: line)
+        #endif
     }
 }
 #endif

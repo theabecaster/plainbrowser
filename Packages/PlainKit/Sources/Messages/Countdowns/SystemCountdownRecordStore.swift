@@ -563,12 +563,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         // Thumbnails a write finds missing are the app's to make (no decoding here).
         defer { _ = owedThumbnails.drain() }
         let deadline = ContinuousClock.now + wait
-        enum Step { case done(T?), busy, stop }
         while true {
             // Each try runs inside the gate from the lock to its release (`release` lets go of
             // it at once), so once `gate.close()` returns this writer holds no lock and takes
             // none (codex 2a-final F6). The wait between tries is outside it.
-            let step: Step? = gate.run { () -> Step in
+            let step: CountdownLockStep<T>? = gate.run { () -> CountdownLockStep<T> in
                 switch hold.tryLock() {
                 case .locked:
                     defer { hold.release() }
@@ -1024,4 +1023,12 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         }
         return false
     }
+}
+
+/// One try of `SystemCountdownRecordStore.updateCheckedNow`: done (with the transform's value or
+/// nil), the lock busy, or stop (the assertion ran out, or `flock` failed).
+private enum CountdownLockStep<T> {
+    case done(T?)
+    case busy
+    case stop
 }

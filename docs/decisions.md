@@ -18342,3 +18342,7 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
   NN/g on weak signifiers and on contextual tips over tutorials (nngroup.com/articles/
   flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
   styles. Pictures and the blind test: build/countdown-answers-clear-proof/.
+
+## Plain Team's cloud answer waits 9 s (lead, 2026-12-16, b91)
+
+The app now waits 9 s for the cloud's answer before it shows the phone's own (`FixedChoices.teamCloudAnswerWait`, 6 s before), and a question expires 8 s after it is sent (`teamQuestionLifetime`, 5 s before). The typing dots show all along. The reason: a question whose moderation runs out gets a second try beside the model, and its reply waits for that verdict and for its own moderation, with a second try too; in the old 4.5 s that cost answers right after a bot start and on a slow provider. The bot takes its deadline from the question (and at most 7.5 s after it starts on it, 8 s after the server queued it), so an older app keeps its own 5 s expiry and is answered as before.

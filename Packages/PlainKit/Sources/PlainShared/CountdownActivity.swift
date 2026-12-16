@@ -140,13 +140,17 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     /// The card's words when `label` is too long (the on-device model's short text, or `label`
     /// cut at a word); nil when `label` fits or is redacted. Written by the app, never the widget.
     public var shortLabel: String?
+    /// Who the card is from, drawn in its ring: only with the words, nil without them.
+    public var face: CountdownCardFace?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
         rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
-        shortLabel: String? = nil
+        shortLabel: String? = nil,
+        face: CountdownCardFace? = nil
     ) {
         self.shortLabel = shortLabel
+        self.face = face
         self.key = key
         self.conversationID = conversationID
         self.messageID = messageID
@@ -163,7 +167,7 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face
     }
 
     public init(from decoder: any Decoder) throws {
@@ -182,6 +186,9 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
         shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel)
+        // A face of the wrong shape is dropped, never a failed decode: the card then shows the
+        // ring alone.
+        face = (try? c.decodeIfPresent(CountdownCardFace.self, forKey: .face)) ?? nil
     }
 
     /// The card's title: the short text when the message is too long, else the message.
@@ -200,6 +207,125 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     /// True only when this record's `accountTag` is non-empty and equals `cardAccountTag` (§13.4).
     public func matches(cardAccountTag: String?) -> Bool {
         Self.matchesAccountTag(accountTag, cardAccountTag: cardAccountTag)
+    }
+}
+
+/// Who a countdown is from, as its card draws it (owner, 2026-12-15: "show the person who sent
+/// the message ... in the middle of the countdown progress circle put the senders plain profile
+/// image"). Written only with the words: hidden chats, Show Previews Never, and no record carry
+/// none.
+public struct CountdownCardFace: Codable, Hashable, Sendable {
+    /// The photo's thumbnail in `CountdownCardPhotos` (the source photo's SHA-256, hex); nil: the
+    /// initial on the person's wash, as the chat shows someone with no photo.
+    public var photo: String?
+    /// The name's first letter, upper case ("?" for no name), as the chat's avatar.
+    public var initial: String
+    /// The person's wash, an index into `CountdownCardStyle.washes` (the chat's own choice).
+    public var wash: Int
+    /// The group's name, for a countdown in a group; nil in a one-to-one chat.
+    public var group: String?
+    /// Show Previews is When Unlocked: the words and the face are marked private, so the system
+    /// shows them only while the phone is unlocked, as it does a notification's preview.
+    public var sensitive: Bool
+
+    public init(photo: String?, initial: String, wash: Int, group: String?, sensitive: Bool) {
+        self.photo = photo
+        self.initial = initial
+        self.wash = wash
+        self.group = group
+        self.sensitive = sensitive
+    }
+
+    /// The chat's initial for a name: its first character, upper case; "?" when empty.
+    public static func initial(of name: String) -> String {
+        name.first.map { String($0).uppercased() } ?? "?"
+    }
+
+    /// The chat's wash for an account id (`MessagesDesign.avatarTint`): the same person gets the
+    /// same colour on the card as in the chat. 0 for an id that is not a UUID.
+    public static func wash(forAccount id: String) -> Int {
+        guard let u = UUID(uuidString: id)?.uuid else { return 0 }
+        return (Int(u.15) &+ Int(u.14) &+ Int(u.7)) % CountdownCardStyle.washes.count
+    }
+}
+
+/// The card photos in the App Group: one folder per account tag, each photo a small square JPEG
+/// named by its source photo's id (`<appGroup>/countdowns/photos/<accountTag>/<id>.jpg`). Written
+/// only by the code that writes the records, and exactly the photos the records name: a photo
+/// leaves with its record, at Sign Out and at account deletion. The widget reads only the folder
+/// of the card's own account tag, so a photo is never drawn for another account.
+public enum CountdownCardPhotos {
+    public static var directoryURL: URL? {
+        AppGroup.containerURL?.appending(path: "countdowns", directoryHint: .isDirectory).appending(path: "photos", directoryHint: .isDirectory)
+    }
+
+    /// The folder for a records file at `recordsURL` (`countdowns.json`'s sibling `countdowns/photos`).
+    public static func directory(forRecordsFile recordsURL: URL?) -> URL? {
+        recordsURL?.deletingLastPathComponent()
+            .appending(path: "countdowns", directoryHint: .isDirectory)
+            .appending(path: "photos", directoryHint: .isDirectory)
+    }
+
+    /// True for a name made only of the characters an account tag (base64url) or a photo id
+    /// (hex) has, so no record can point outside its folder.
+    public static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 128
+            && name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
+    }
+
+    /// The thumbnail's file for one account's photo, or nil for an unsafe tag or id.
+    public static func url(in directory: URL?, accountTag: String?, photo: String?) -> URL? {
+        guard let directory, let accountTag, let photo, isSafeName(accountTag), isSafeName(photo) else { return nil }
+        return directory.appending(path: accountTag, directoryHint: .isDirectory).appending(path: photo + ".jpg")
+    }
+
+    /// The thumbnail a card draws: only from the card's own account's folder.
+    public static func url(accountTag: String?, photo: String?) -> URL? {
+        url(in: directoryURL, accountTag: accountTag, photo: photo)
+    }
+
+    /// Removes every photo in `directory` that `keep` (account tag, photo id) does not name, and
+    /// every account folder left empty; the whole folder when nothing is kept.
+    public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) {
+        guard let directory else { return }
+        let fm = FileManager.default
+        guard !keep.isEmpty else {
+            try? fm.removeItem(at: directory)
+            return
+        }
+        for tag in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
+            let folder = directory.appending(path: tag, directoryHint: .isDirectory)
+            let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            var left = 0
+            for file in files {
+                let id = file.hasSuffix(".jpg") ? String(file.dropLast(4)) : ""
+                if keep.contains(CountdownCardPhotoName(accountTag: tag, photo: id)) {
+                    left += 1
+                } else {
+                    try? fm.removeItem(at: folder.appending(path: file))
+                }
+            }
+            if left == 0 { try? fm.removeItem(at: folder) }
+        }
+    }
+
+    /// The photos a set of records names.
+    public static func names(in records: some Sequence<CountdownActivityRecord>) -> Set<CountdownCardPhotoName> {
+        Set(records.compactMap { r in
+            guard let tag = r.accountTag, let photo = r.face?.photo, isSafeName(tag), isSafeName(photo) else { return nil }
+            return CountdownCardPhotoName(accountTag: tag, photo: photo)
+        })
+    }
+}
+
+/// One card photo: whose account folder, and which photo.
+public struct CountdownCardPhotoName: Hashable, Sendable {
+    public var accountTag: String
+    public var photo: String
+
+    public init(accountTag: String, photo: String) {
+        self.accountTag = accountTag
+        self.photo = photo
     }
 }
 
@@ -227,6 +353,7 @@ public enum CountdownActivityRecords {
     /// with its card (§14.8 G9: the label leaves the App Group at every end).
     public static func write(_ records: [String: CountdownActivityRecord]) {
         guard let url else { return }
+        CountdownCardPhotos.prune(in: CountdownCardPhotos.directoryURL, keeping: CountdownCardPhotos.names(in: records.values))
         if records.isEmpty {
             try? FileManager.default.removeItem(at: url)
             return
@@ -261,6 +388,19 @@ public enum CountdownCardStyle {
     public static let coral: UInt32 = 0xFF6E5E
     /// `Palette.mint`: the ring's track tint, the brand's progress language (mint into blue).
     public static let mint: UInt32 = 0x33DBC7
+    /// `Palette.avatarWashes` (day, night): the wash behind a person's initial when they have no
+    /// photo, the same one the chat gives them (`CountdownCardFace.wash(forAccount:)`).
+    public static let washes: [(day: UInt32, night: UInt32)] = [
+        (0xCFE0FF, 0x254A85), (0xC5F2EA, 0x1C5A5A), (0xFFD9D2, 0x6E3A3C), (0xFFE3C7, 0x6A4A32), (0xE2DBFF, 0x443C86),
+    ]
     public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
     public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
+    public static var ringSide: Double { FixedChoices.messagesCountdownCardRingSide }
+    public static var islandRingSide: Double { FixedChoices.messagesCountdownCardIslandRingSide }
+    public static var compactRingSide: Double { FixedChoices.messagesCountdownCardCompactRingSide }
+    public static var ringLine: Double { FixedChoices.messagesCountdownCardRingLine }
+    public static var compactRingLine: Double { FixedChoices.messagesCountdownCardCompactRingLine }
+    public static var photoGap: Double { FixedChoices.messagesCountdownCardPhotoGap }
+    public static var groupLineChars: Int { FixedChoices.messagesCountdownCardGroupLineChars }
+    public static var islandGroupLineChars: Int { FixedChoices.messagesCountdownCardIslandGroupLineChars }
 }

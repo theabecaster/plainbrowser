@@ -479,12 +479,16 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         /// This account is one of them.
         public var includesMe: Bool
         public var senders: [String]
+        /// Who they are, as `senders` (filled only where the people are asked for: the reactions'
+        /// card, `MessagesService.reactors`; a conversation's rows leave it empty).
+        public var people: [Sender]
 
-        public init(emoji: String, count: Int, includesMe: Bool, senders: [String]) {
+        public init(emoji: String, count: Int, includesMe: Bool, senders: [String], people: [Sender] = []) {
             self.emoji = emoji
             self.count = count
             self.includesMe = includesMe
             self.senders = senders
+            self.people = people
         }
     }
 

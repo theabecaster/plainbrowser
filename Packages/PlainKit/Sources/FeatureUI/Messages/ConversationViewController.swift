@@ -141,6 +141,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
+    /// Who reacted with what, while it shows (`showReactions`).
+    var reactionsCard: ChatReactionsCard?
     var quickLookFile: URL?
     /// A scroll by the finger, from the drag to rest (`messages.mediaScroll`; the scroll test reads it).
     private var scrollInterval: OSSignpostIntervalState?

@@ -17,6 +17,10 @@ final class ChatReactionsCard: UIView {
     private let stack = UIStackView()
     private let catcher = UIControl()
     private(set) var reactors: ChatReactors
+    /// The message's reactions the people were last asked for, and how many asks went: only
+    /// the newest answer shows (`ConversationViewController.showReactions`).
+    var watched: [ChatReaction]?
+    var asks = 0
     /// Where the card was placed from: the pill, in the container.
     private var anchor: CGRect = .zero
     private var own = false

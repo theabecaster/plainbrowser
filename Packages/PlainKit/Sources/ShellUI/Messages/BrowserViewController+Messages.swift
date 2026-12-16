@@ -727,8 +727,7 @@ extension BrowserViewController {
             // Arriving, within 1 pt of its place it looks still and is hit-tested where it is
             // drawn: the shield goes now, not at the spring's rest about 0.2 s later, so a tap on
             // what shows is taken (lead, 2026-12-16: the Plain Team run lost row taps to it).
-            let shield = self.messagesUI.surfaceShield
-            if self.messagesUI.surfaceTarget, away < 1, shield.superview != nil, !shield.debugIsLeaving { shield.leave() }
+            if self.messagesUI.surfaceTarget { self.messagesUI.surfaceShield.drawn(away: away) }
             // Under the switcher the bar is the switcher's to place (it came up mid-way).
             if !isShowingGallery { setChromeGalleryProgress(progress) }
         }
@@ -1946,10 +1945,21 @@ final class MessagesSurfaceShield: UIView {
     /// Messages arrives (again): the shield takes every touch.
     func arrive() {
         isLeaving = false
+        lastAway = .infinity
     }
 
-    /// Leaving already: it waits only for the press on Done to lift.
-    var debugIsLeaving: Bool { isLeaving }
+    /// How far from its place Messages was last drawn while it arrives.
+    private var lastAway = CGFloat.infinity
+
+    /// A frame of the arrival, `away` points from its place: within 1 pt and coming in (never
+    /// still moving out, as a reopen right after a close does at first, its spring keeping the
+    /// close's speed: Codex, 2026-12-16), Messages looks still and is hit-tested where it is
+    /// drawn, so the shield goes.
+    func drawn(away: CGFloat) {
+        defer { lastAway = away }
+        guard superview != nil, !isLeaving, away < 1, away <= lastAway else { return }
+        leave()
+    }
 
     /// Messages came to rest (or within 1 pt of it): the shield goes now, or once the press on
     /// Done lifts. Closing Messages removes it at once (`removeFromSuperview`), the press with it.

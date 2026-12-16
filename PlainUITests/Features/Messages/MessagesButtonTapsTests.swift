@@ -207,7 +207,7 @@ final class MessagesButtonTapsTests: XCTestCase {
         }
         guard lines.count == 2, value("form", lines[0]) == "surface", !UIAccessibility.isReduceMotionEnabled else { return }
         XCTAssertEqual(value("done", lines[0]), "list", "a row that looks still takes the tap, its spring still running (\(lines[0]))")
-        XCTAssertNotEqual(value("done", lines[1]), "list", "the list leaving takes no touch (\(lines[1]))")
+        XCTAssertEqual(value("done", lines[1]), "page", "while Messages still moves away, a touch on its row goes to the page (\(lines[1]))")
         XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
     }
 

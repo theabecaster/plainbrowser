@@ -1269,9 +1269,11 @@ extension MessagesEngine {
     ) throws {
         guard Identifiers.clientIDTimestamp(clientID) != nil else {
             #if DEBUG
-            Logger(subsystem: "plain.touchlog", category: "outbox").notice(
-                "outbox refused \(String(describing: kind), privacy: .public) \(clientID.uuidString, privacy: .public): client id not time-ordered"
-            )
+            if ProcessInfo.processInfo.arguments.contains("-PlainTouchLog") {
+                Logger(subsystem: "plain.touchlog", category: "outbox").notice(
+                    "outbox refused \(String(describing: kind), privacy: .public) \(clientID.uuidString, privacy: .public): client id not time-ordered"
+                )
+            }
             #endif
             throw BadClientID(clientID: clientID.uuidString)
         }

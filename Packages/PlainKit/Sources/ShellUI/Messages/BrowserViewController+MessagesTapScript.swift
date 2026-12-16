@@ -328,7 +328,13 @@ extension BrowserViewController {
                     } else if step.op == "M" {
                         // A finger on the list's first row where it rests, now (Messages leaving):
                         // `list` when the list takes it, which it never may while it moves away.
-                        done = messagesShowsInPane ? "pane" : debugTouchOnFirstRow()
+                        // "Late" when nothing moved any more (nothing was proven).
+                        if messagesShowsInPane {
+                            done = "pane"
+                        } else {
+                            let moving = messagesUI.surfaceDriver.isRunning
+                            done = debugTouchOnFirstRow() + (moving ? "" : "Late")
+                        }
                     } else if step.op == "t" {
                         // One more tap on the button, mid-way through what the steps before began
                         // (a divider's close still settling, Messages still leaving).
@@ -386,14 +392,16 @@ extension BrowserViewController {
     }
 
     /// Where a finger on the list's first row lands, routed by the window as a touch is: `list`
-    /// (inside Messages), `shield` (the arrival's shield), `page` (anything else), or `noRow`.
+    /// (that row), `shield` (the arrival's shield), `inside` (something else of Messages), `page`
+    /// (outside Messages), or `noRow`.
     private func debugTouchOnFirstRow() -> String {
         guard let window = view.window, let surface = messagesUI.surface?.view,
               let row = Self.debugFirst(in: surface, identifier: "messages.row") else { return "noRow" }
         let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
         guard let hit = window.hitTest(point, with: nil) else { return "page" }
         if hit is MessagesSurfaceShield { return "shield" }
-        return hit.isDescendant(of: surface) ? "list" : "page"
+        if hit.isDescendant(of: row) { return "list" }
+        return hit.isDescendant(of: surface) ? "inside" : "page"
     }
 
     private static func debugFirst(in view: UIView, identifier: String) -> UIView? {

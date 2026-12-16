@@ -52,8 +52,9 @@ final class DebugOfflineTransport: MessagesTransport {
             let watch = Task {
                 while !Task.isCancelled {
                     if DebugNetwork.isOffline {
-                        forward.cancel()
+                        // The error first: a cancelled forward would end the stream without it.
                         continuation.finish(throwing: URLError(.networkConnectionLost))
+                        forward.cancel()
                         return
                     }
                     try? await Task.sleep(for: .milliseconds(250))

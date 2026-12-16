@@ -82,7 +82,11 @@ final class PlainTeamLiveTests: XCTestCase {
         // the run's tag in the words.
         print("PLAINTEAM-REPORT \(subject) handle=\(handle) reply-with=\(run)")
         shot("07-report-sent")
-        let reply = text(containing: run, in: app, excludingOwn: true)
+        // Abe's reply: a message from Plain Team with the run's tag, never the report card (its
+        // quote carries the tag too) nor the person's own words (Codex, 2026-12-16).
+        let reply = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@ AND NOT (label CONTAINS[c] 'tell Abe')", run
+        )).firstMatch
         XCTAssertTrue(reply.waitFor(timeout: 180), "Abe's reply comes back (the lead replies, words with \(run))")
         shot("07-abe-reply")
 
@@ -118,10 +122,14 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(offlineSend.waitFor(timeout: 10))
         tapStill(offlineSend, in: app)
         shot("12-offline")
-        let sending = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label CONTAINS 'Sending'")).firstMatch
-        XCTAssertTrue(sending.waitFor(timeout: 5), "the report waits, not Sent")
+        // On its way the card says nothing and offers nothing (the chat's line says there is no
+        // network): no Send to Abe, and not Sent.
+        let sentLabel = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label == 'Sent'"))
+        let sentBefore = sentLabel.count
+        XCTAssertTrue(waitUntil(timeout: 5) { !offlineSend.exists }, "the report waits: no Send to Abe")
+        XCTAssertEqual(sentLabel.count, sentBefore, "not Sent while offline")
         offline(false, in: app)
-        XCTAssertTrue(waitUntil(timeout: 60) { !sending.exists }, "back online, it goes")
+        XCTAssertTrue(waitUntil(timeout: 60) { sentLabel.count == sentBefore + 1 }, "back online, it goes: Sent")
         shot("12-back-online")
 
         // 14. The share sheet never lists Plain Team.

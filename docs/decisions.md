@@ -18083,8 +18083,9 @@ came 76 s after the old one's zero. A card past zero shows Now until its end job
 moved or ended that card.
 
 - **Rule:** one chat shows at most one card per sender. The sender's next countdown in the chat takes
-  the card of their previous one, whether it was replaced while running, is past zero, or was
-  cancelled with its card still up. Where every holder can follow, the same activity changes in
+  the card of their previous one, whether it was replaced while running or is past zero. A
+  cancelled one is never handed on: its card ends at the cancel (Plain ends it, and the server's
+  end push is due at once), so a phone may hold none to move (Codex round 3). Where every holder can follow, the same activity changes in
   place. Otherwise the old card ends once the new card is there. An unsent countdown never hands
   its card on.
 - **The chat does not change:** a countdown past zero still reads "Ended", and a cancelled one
@@ -18104,11 +18105,14 @@ moved or ended that card.
   pushed card's record draws the new end with `z = 0` (`drawnState`).
 - **Server (its own branch, `fix-countdown-after-zero-server`):** the start's locked query also takes
   the sender's own countdowns in the chat that no longer run but whose end job has not run (past
-  zero, which the zero job marks `ended`, or cancelled before the end push). It hands one of them
-  over by the replace rules, latest first; the hand-off also drops its zero, update and redraw jobs.
+  zero, which the zero job marks `ended`). Only the nearest card is handed over, by the replace
+  rules: the running one replaced, else the latest past zero (the phone keeps that one for the
+  move). The hand-off also drops its zero, update and redraw jobs.
   A card not handed ends once every device that may hold it shows the new countdown: at once when
-  they all got the moved card, else right after the new countdown's push-to-start went to each of
-  them (`endLingeringAfterStart`, run by the start job while the new one still runs). A device
+  they all got the moved card, else once APNs accepted the new countdown's push-to-start for each
+  of them (`endLingeringAfterStart`, run whenever the start job finishes or retries, from what it
+  stored). No answer is no proof of the new card, while a holder of the old one with no answer, or
+  still sending, counts as a holder. A device
   the new one does not reach keeps the old card to its own end. Their state stays. No migration.
 - **Accepted:** the server hands a card over before the new countdown's update is sent. If the
   sender cancels or unsends the new one in that window (the worker's latency, well under a
@@ -18118,7 +18122,7 @@ moved or ended that card.
 |---|---|---|---|
 | Old card running (replace) | Moves in place (unchanged) | Pushed: kept for the server's move, record shows the new one; local: moves in place | Server moves it (every holder b77+) or ends it and starts the new one |
 | Old card past zero (Now) | Moves in place at the pass after the send (Plain sent it, so it runs) | Same as running. Today's server never moves it: Plain ends it once the new card's push-to-start is there | Server part: moved, or the new one started and then the old one ended. **App only: two cards until the old end job, at most 15 min after the old zero** |
-| Old card cancelled, end push not yet out | Plain ended it at the cancel (not kept), unless the next one came first: then it moves | Same as past zero | Server part: handed if the end push has not gone, else already ending |
+| Old card cancelled, end push not yet out | Plain ended it at the cancel; the next one starts its own | Same | The cancel's end push is due at once; the next one's push-to-start brings its own card |
 | Old card already moved here (chain A to B to C) | Followed to the last; one card moves | Nearest card kept, others end | Server floor +1 at each hand-off |
 | Old card extended (+5) | Still running: a replace | Same | Same |
 | Several replaces in a row | One card moves each time; no system request | Same | One push-to-start for the chain (flow test: ten replaces) |

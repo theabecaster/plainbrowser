@@ -57,8 +57,8 @@ public enum CountdownEffectsRule {
     /// A replaced countdown's card changed in place to the countdown that replaced it (owner,
     /// 2026-12-15), instead of an end and a start.
     public static let cardRetarget = "13.4.retarget"
-    /// A countdown past zero or cancelled whose sender's next countdown in the chat has its own
-    /// card: the old card ends at once instead of at settle (TestFlight b84).
+    /// A countdown past zero whose sender's next countdown in the chat has its own card: the old
+    /// card ends at once instead of at settle (TestFlight b84).
     public static let cardSuperseded = "13.4.superseded"
     public static let firstRemoval = "13.9.firstRemoval"
     public static let cantFirstRemoval = "13.7.firstRemoval"
@@ -1136,7 +1136,7 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
     /// the server a pushed one.
     var inheritedCard: CountdownCardSnapshot? = nil
-    /// On a countdown past zero or cancelled whose sender's later countdown in this chat (any of
+    /// On a countdown past zero whose sender's later countdown in this chat (any of
     /// the chain) shows a card now, one its own rules keep or one handed to it: this one's card
     /// ends at once, not at settle, so the chat shows one card per sender (TestFlight b84). Set
     /// only once that card is there, so a later countdown that cannot have one leaves this

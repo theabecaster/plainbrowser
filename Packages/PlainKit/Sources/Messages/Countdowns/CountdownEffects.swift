@@ -491,13 +491,14 @@ public enum CountdownEffects {
     }
 
     /// A countdown that its sender's next one in the chat may take the card of: replaced while it
-    /// ran, cancelled, or past zero (its card shows Now until settle; TestFlight b84: the owner
-    /// saw a second card when the next one came 76 s after zero). Never one still running, nor
-    /// one unsent.
+    /// ran, or past zero (its card shows Now until settle; TestFlight b84: the owner saw a second
+    /// card when the next one came 76 s after zero). Never one still running, one unsent, nor one
+    /// cancelled: its card ends at the cancel (on the phone and by the server's end push), so the
+    /// server never hands it on and neither does Plain.
     static func superseded(_ f: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext) -> Bool {
         switch f.state {
-        case .replaced, .cancelled: return true
-        case .unsent: return false
+        case .replaced: return true
+        case .unsent, .cancelled: return false
         case .running:
             guard let n = ctx.serverNowMs else { return false }
             return n >= f.endServerMs
@@ -652,8 +653,8 @@ public enum CountdownEffects {
             }
         }
 
-        // Past zero or cancelled, and the sender's next countdown in this chat has its own card
-        // now: this one's card ends at once, not at settle (TestFlight b84). Only once that card
+        // Past zero, and the sender's next countdown in this chat has its own card now: this
+        // one's card ends at once, not at settle (TestFlight b84). Only once that card
         // is there, so a next countdown that cannot have one leaves this card as it was.
         if input.successorHasCard, let f, f.replacedByKey != nil, superseded(f, ctx) {
             for c in mine where c.id != input.handoffCardID {

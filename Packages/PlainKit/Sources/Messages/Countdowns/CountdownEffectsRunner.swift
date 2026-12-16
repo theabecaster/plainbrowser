@@ -2070,7 +2070,7 @@ public actor CountdownEffectsRunner {
             if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
             inputsByKey[offer.to]?.inheritedCard = card
         }
-        // A card past zero or cancelled whose sender's later countdown in the chat shows a card
+        // A card past zero whose sender's later countdown in the chat shows a card
         // now ends at once instead of at settle (TestFlight b84): a card of its own that its rules
         // keep (a pushed one the server moved there counts as its own), or a local card Plain is
         // moving there. Never before: a later one with no card (not answered, refused, cancelled
@@ -3766,12 +3766,19 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
-        // A card past zero ends for its sender's later card only while that card is still there
-        // and this card still shows this countdown (a move may have made it the later one's).
+        // A card planned to end for this countdown that a move has since made another one's (a
+        // replace or a new countdown after zero took it in place) is not ended: the next pass
+        // decides for it under its new countdown. Account-wide ends and stops go on regardless.
+        let accountWide: Set<String> = [
+            CountdownEffectsRule.cardWrongAccountOrStop, CountdownEffectsRule.cardConversationLeft, CountdownEffectsRule.signOutEnd,
+        ]
+        if !stop, !accountWide.contains(rule),
+           let fresh = freshSnap.liveCards.first(where: { $0.id == cardID }), fresh.key != key {
+            return
+        }
+        // A card past zero ends for its sender's later card only while that card is still there.
         if rule == CountdownEffectsRule.cardSuperseded {
-            guard let input = freshSnap.inputsByKey[key], input.successorHasCard, input.handoffCardID != cardID,
-                  freshSnap.liveCards.first(where: { $0.id == cardID })?.key == key
-            else { return }
+            guard let input = freshSnap.inputsByKey[key], input.successorHasCard, input.handoffCardID != cardID else { return }
         }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })

@@ -403,13 +403,14 @@ final class RecordedMusic: PassportMusic {
         #expect(!home.codeRenewsOnShow)
         let left = try #require(home.codeLifeLeft)
         #expect(left > .seconds(FixedChoices.metCodeLife - 5) && left <= .seconds(FixedChoices.metCodeLife))
-        // More touches (scrolls, cancelled): no new code.
+        // More touches (scrolls, cancelled): no new code. The guard is synchronous: nothing is
+        // started for a live code.
         for _ in 0..<5 { home.prepareCodeForShow() }
-        try await Task.sleep(for: .milliseconds(40))
+        for _ in 0..<20 { await Task.yield() }
         #expect(home.code == first)
-        // The back comes up: the same code.
+        // The back comes up: the same code (its issue is still live).
         home.codeAppeared()
-        try await Task.sleep(for: .milliseconds(40))
+        for _ in 0..<20 { await Task.yield() }
         #expect(home.code == first)
     }
 

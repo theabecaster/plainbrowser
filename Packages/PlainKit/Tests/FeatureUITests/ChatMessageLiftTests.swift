@@ -133,7 +133,12 @@ import UIKit
         own.countdown = countdown(mine: true, answers: [.init(person: ivy, answer: .going), .init(person: sam, answer: .late)])
         var ended = ChatMessage(id: MessagesFixtureModel.id(843), sender: ivy, isOwn: false, text: "Movie at 8", date: date.addingTimeInterval(20))
         ended.countdown = countdown(.cancelled, mine: false)
-        for cell in try cells([theirs, own, ended], isGroup: true) {
+        // Answered: its answers are the reactions' pill, under the bubble's corner. The outline
+        // is one shape with it, no hole where the two meet.
+        var answered = ChatMessage(id: MessagesFixtureModel.id(844), sender: ivy, isOwn: false, text: "Game night", date: date.addingTimeInterval(30))
+        answered.countdown = countdown(mine: false, answers: [.init(person: sam, answer: .going)])
+        answered.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false), ChatReaction(emoji: "⏳", count: 1, isMine: true)]
+        for cell in try cells([theirs, own, ended, answered], isGroup: true) {
             let parts = try #require(cell.countdownPartsForTest)
             let shape = try #require(cell.liftPath())
             var inBubble: [UIView] = [parts.time]

@@ -648,7 +648,7 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// card (lingering, below). Their state and the chat stay as they are.
 	rows, err := tx.Query(ctx, `SELECT key, sender, ends_at >= $2 AND state = 'running' FROM countdowns c
 		WHERE conversation_id = $1 AND ((state = 'running' AND ends_at >= $2)
-		  OR (sender = $3 AND state IN ('running', 'cancelled') AND NOT published_end
+		  OR (sender = $3 AND state IN ('running', 'ended', 'cancelled') AND NOT published_end
 		    AND EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = c.key AND j.kind = 'end' AND j.done_at IS NULL)))
 		ORDER BY key FOR UPDATE`, c.ID, nowMs.Add(time.Millisecond), sender)
 	if err != nil {
@@ -802,15 +802,17 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 			return skip()
 		}
 	}
-	// A lingering card not handed on ends at once, but only when every device
-	// that may hold it gets the new countdown's card now; a device the new one
-	// cannot reach (its hourly start cap, no token) keeps it to its own end, so
-	// no phone is left with none.
+	// A lingering card not handed on ends once every device that may hold it
+	// shows the new countdown: at once when they all got the moved card, else
+	// after the new countdown's push-to-start went to them
+	// (endLingeringAfterStart). A device the new one cannot reach (its hourly
+	// start cap, no token) keeps it to its own end, so no phone is left with
+	// none.
 	for _, k := range lingering {
 		if k == handedFrom {
 			continue
 		}
-		if err := endLingeringCountdown(ctx, tx, k, targets, now); err != nil {
+		if err := endLingeringCountdown(ctx, tx, k, handed, now); err != nil {
 			return nil, "", err
 		}
 	}
@@ -962,10 +964,14 @@ func sortByStart(ctx context.Context, tx pgx.Tx, keys []string) error {
 // endLingeringCountdown sends the end push of a countdown past zero or
 // cancelled whose sender started a new one in the chat and whose card did not
 // move to it (TestFlight b84), at once instead of at its own end time, when
-// every device its card may be on (sent, or no answer) is among targets, the
-// devices the new countdown's card starts on. Its state stays: the chat still
+// every device its card may be on (sent, or no answer) is among holders, the
+// devices that show the new countdown already. Its state stays: the chat still
 // shows it ended or cancelled.
-func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key string, targets []ids.ID, now time.Time) error {
+func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key string, holders []ids.ID, now time.Time) error {
+	if len(holders) == 0 {
+		return nil
+	}
+	targets := holders
 	tag, err := tx.Exec(ctx, `UPDATE countdown_jobs SET due_at = $2
 		WHERE key = $1 AND kind = 'end' AND done_at IS NULL AND due_at > $2
 		  AND NOT EXISTS (SELECT 1 FROM countdown_targets t WHERE t.key = $1
@@ -974,6 +980,30 @@ func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key string, targets [
 		return err
 	}
 	_, err = tx.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
+	return err
+}
+
+// endLingeringAfterStart runs after the push-to-start job of key: the
+// sender's own earlier countdowns in the chat that no longer run but whose end
+// push has not gone (past zero, or cancelled; TestFlight b84) and whose every
+// holder now has key's card (its push-to-start sent, or the card moved to it)
+// end at once, while key still runs. Their state stays.
+func (s *Service) endLingeringAfterStart(ctx context.Context, key string) error {
+	now := s.now()
+	tag, err := s.Pool.Exec(ctx, `UPDATE countdown_jobs j SET due_at = $2
+		FROM countdowns b, countdowns a
+		WHERE b.key = $1 AND b.state = 'running' AND b.ends_at > $2
+		  AND a.conversation_id = b.conversation_id AND a.sender = b.sender AND a.key <> b.key AND a.at < b.at
+		  AND NOT a.published_end AND (a.state IN ('ended', 'cancelled') OR (a.state = 'running' AND a.ends_at <= b.at))
+		  AND j.key = a.key AND j.kind = 'end' AND j.done_at IS NULL AND j.due_at > $2
+		  AND EXISTS (SELECT 1 FROM countdown_targets t WHERE t.key = a.key AND (t.sent_at IS NOT NULL OR t.outcome = 'no_answer'))
+		  AND NOT EXISTS (SELECT 1 FROM countdown_targets t WHERE t.key = a.key AND (t.sent_at IS NOT NULL OR t.outcome = 'no_answer')
+		    AND NOT EXISTS (SELECT 1 FROM countdown_targets u WHERE u.key = b.key AND u.device_id = t.device_id
+		      AND (u.sent_at IS NOT NULL OR u.outcome = 'no_answer')))`, key, now)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
 	return err
 }
 
@@ -1952,6 +1982,11 @@ func (s *Service) runCountdownStart(ctx context.Context, j countdownJob) error {
 	}
 	if stopOutcome != "" {
 		return s.finishCountdownJob(ctx, j, stopOutcome, false, s.now())
+	}
+	if pushes > 0 {
+		if err := s.endLingeringAfterStart(ctx, key); err != nil {
+			return err
+		}
 	}
 	due := s.now().Add(countdownBackoff(j.Attempts))
 	if retry && end.Sub(due) < countdowns.MinLead {

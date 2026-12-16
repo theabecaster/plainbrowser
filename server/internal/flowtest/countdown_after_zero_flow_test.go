@@ -93,8 +93,8 @@ func TestCountdownAfterZeroUpdatesTheCardInPlace(t *testing.T) {
 	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'end' AND outcome = 'handed'`, k1) != 1 {
 		t.Fatal("the old countdown's end job was not handed")
 	}
-	// The old countdown stays as it was: ended by time, not replaced.
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, k1) != 1 {
+	// The old countdown stays as its zero left it: ended, not replaced.
+	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'ended'`, k1) != 1 {
 		t.Fatal("the old countdown's state changed")
 	}
 	if e.count(`SELECT count(*) FROM countdown_device_starts`) != 1 {
@@ -138,7 +138,7 @@ func TestCountdownAfterZeroFallsBackEndsTheOldCardAtOnce(t *testing.T) {
 		e.count(`SELECT count(*) FROM countdown_channels WHERE key = $1`, k2) != 1 {
 		t.Fatal("each countdown keeps its own channel")
 	}
-	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'running'`, k1) != 1 {
+	if e.count(`SELECT count(*) FROM countdowns WHERE key = $1 AND state = 'ended'`, k1) != 1 {
 		t.Fatal("the old countdown's state changed")
 	}
 }
@@ -283,5 +283,37 @@ func TestCountdownAfterZeroFromAnotherSenderLeavesTheCard(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'end' AND done_at IS NULL AND due_at > $2`, k1, e.clock.Now()) != 1 {
 		t.Fatal("ana's card past zero lost its own end")
+	}
+}
+
+// The new countdown is cancelled before its push-to-start goes: the card past
+// zero is not ended for nothing; it keeps its own end.
+func TestCountdownAfterZeroNewOneCancelledBeforeItsCard(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerActivity(btok, 0x20, "production", true) // an older build: no move
+
+	k1 := pastZero(t, e, c, ana, atok)
+	_, k2, _ := c.start(ana, atok, 1800)
+	if r := c.change(ana, atok, map[string]any{"key": k2, "cancel": true}); answer(r) != "accepted" {
+		t.Fatalf("cancel: %v", r.Body)
+	}
+	e.cdRun()
+	if n := len(e.laPushes()); n != 1 {
+		t.Fatalf("%d push-to-starts, want the first only", n)
+	}
+	for _, o := range e.chanOps("broadcast") {
+		if apsOf(t, o.B.Payload)["event"] == "end" && e.count(`SELECT count(*) FROM countdown_channels WHERE key = $1 AND channel_id = $2`, k1, o.Channel) == 1 {
+			t.Fatal("the card past zero ended for a countdown that never showed")
+		}
+	}
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'end' AND done_at IS NULL AND due_at > $2`, k1, e.clock.Now()) != 1 {
+		t.Fatal("the card past zero lost its own end")
 	}
 }

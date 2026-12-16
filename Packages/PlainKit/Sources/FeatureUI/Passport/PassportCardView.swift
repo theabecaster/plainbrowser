@@ -587,7 +587,7 @@ struct PassportCard: View {
         .onTapGesture { flip() }
         // The renderer's display link starts at touch-down, so a tap's or a drag's first frame is
         // on the next refresh, not after the link wakes from rest.
-        .gesture(SidewaysPan(onChange: dragged, onEnd: released, onTouch: { if drawn { turn.warm() } }))
+        .gesture(SidewaysPan(onChange: dragged, onEnd: released, onTouch: { [turn] in turn.warm() }))
         .onChange(of: showsBack) { _, back in
             // Our own landing set it: nothing more to do.
             if turn.landing { return }

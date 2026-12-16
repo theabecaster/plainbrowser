@@ -9736,6 +9736,18 @@
      "text": "When a friend replaces a countdown, the one on your Lock Screen changes in place."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "A new countdown sent after the last one reached zero takes over its Lock Screen card, so one card shows, not two."
+    }
+   ]
   }
  ]
 }

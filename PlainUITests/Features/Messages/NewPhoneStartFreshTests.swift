@@ -34,10 +34,18 @@ final class NewPhoneStartFreshTests: XCTestCase {
         // header, never under it. By frames: a popover leaves nothing behind it tappable.
         let button = app.buttons["passportStartFresh"].firstMatch
         XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), "asked from a button cut by the window: \(button.frame)")
-        let headerTitle = app.staticTexts.matching(NSPredicate(format: "label == %@", "Passport")).allElementsBoundByIndex
-            .map(\.frame).filter { $0.minY < button.frame.maxY }.max { $0.maxY < $1.maxY }
-        if let headerTitle {
-            XCTAssertGreaterThanOrEqual(button.frame.minY, headerTitle.maxY, "asked from a button under the header: \(button.frame), header \(headerTitle)")
+        // The Passport's pinned header (`SheetHeader`): its title and Done on one row of at least
+        // a tap target's height, 6 pt of paper under it. Its title must be found.
+        let window = app.windows.firstMatch.frame
+        let titles = app.staticTexts.matching(NSPredicate(format: "label == %@", "Passport")).allElementsBoundByIndex
+            .map(\.frame).filter { window.intersects($0) && $0.maxY <= button.frame.maxY }
+        XCTAssertEqual(titles.count, 1, "the Passport's header title: \(titles)")
+        if let headerTitle = titles.first {
+            let done = app.buttons.matching(NSPredicate(format: "label == %@", "Done")).allElementsBoundByIndex
+                .map(\.frame).filter { abs($0.midY - headerTitle.midY) < 12 }.map(\.maxY).max() ?? 0
+            let headerBottom = max(headerTitle.midY + 22, headerTitle.maxY, done) + 6
+            XCTAssertGreaterThanOrEqual(button.frame.minY, headerBottom - 0.5,
+                                        "asked from a button under the header: \(button.frame), header ends at \(headerBottom)")
         }
         // No other question beside it (the email-code alert); at the accessibility text sizes
         // Start Fresh's own question is Plain's question sheet, never an alert.

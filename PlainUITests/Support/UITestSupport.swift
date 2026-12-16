@@ -351,8 +351,7 @@ extension XCUIApplication {
 
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// its keyboard over the pane, and the first tap anywhere else only ends it: it is put away
-    /// first (Cancel by its frame, else `closeSearchSheet`: its handle or the field's own Escape),
-    /// and the field must have let go. Not by `isHittable`: on the Duo's inner screen and the iPad mini it
+    /// first (Cancel by its frame, else the field's own Escape), and the field must have let go. Not by `isHittable`: on the Duo's inner screen and the iPad mini it
     /// said no with Cancel in sight, and on the iPad mini the search has no Cancel at all; the
     /// search stayed up, a tap on the list only ended it and the captures showed the keyboard
     /// over the Messages list (2026-12-10, 2026-12-16). Nothing to do where launch opens no search.
@@ -365,9 +364,14 @@ extension XCUIApplication {
         guard waitUntil(timeout: 5, searching) else { return }
         let window = windows.firstMatch
         for _ in 0..<2 where searching() {
-            // Cancel wherever it shows, by its frame (the Duo's inner screen); without one (the
-            // iPad mini), the sheet's own ways out.
-            if cancel.exists, window.frame.contains(cancel.frame) { cancel.tap() } else { closeSearchSheet() }
+            // Cancel wherever it shows, by its frame and through the window (the Duo's inner
+            // screen, where XCTest's own hit point for it is wrong); without one (the iPad mini),
+            // the field's own Escape. Never a tap outside: it could land on a control.
+            if cancel.exists, window.frame.contains(cancel.frame) {
+                tapMiddle(of: cancel)
+            } else if field.exists, field.hasKeyboardFocus {
+                typeKey(".", modifierFlags: .command)
+            }
             _ = waitUntil(timeout: 5) { !searching() }
         }
         XCTAssertTrue(waitUntil(timeout: 5) { !searching() }, "the launch search did not end", file: file, line: line)

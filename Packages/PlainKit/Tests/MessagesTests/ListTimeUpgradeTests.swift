@@ -96,7 +96,10 @@ import Testing
         #expect(empty.count == 4, "Cat's, Eve's, the group's and Dan's: \(before.times)")
         let wrong = before.times.filter { $0.value.list != before.expected[$0.key] }.keys.sorted()
         #expect(wrong.count == 2, "Cat's and Dan's: \(before.times)")
-        for id in wrong { #expect(try #require(before.times[id]).list > try #require(before.times[id]).made) }
+        for id in wrong {
+            let t = try #require(before.times[id])
+            #expect(t.list > t.made)
+        }
 
         // The update: the current store opens it, the migration inside the open.
         let store = try MessagesStore.open(directory: folder)
@@ -122,6 +125,7 @@ import Testing
         for (id, t) in before.times where !wrong.contains(id) { #expect(after.times[id]?.list == t.list, "chat \(id) moved") }
         // The list's order is the times' order: Ben's chat, with the only message left, leads
         // none of the empty ones made after it.
+        #expect(after.order == [5, 4, 3, 2, 1])
         #expect(after.order == after.times.sorted { $0.value.list == $1.value.list ? $0.key > $1.key : $0.value.list > $1.value.list }.map(\.key))
         // Every other row and column is as it was.
         #expect(after.contents == before.contents)

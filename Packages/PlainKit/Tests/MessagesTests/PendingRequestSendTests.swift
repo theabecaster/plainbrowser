@@ -137,7 +137,18 @@ import Testing
     @Test func aLinkCardGoesAsTheRequestsMessageWithItsPicture() async throws {
         let pair = try await Pair.make(requests: true)
         let id = try await sendCard(pair)
-        try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
+        do {
+            try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
+        } catch {
+            // What the fetch came to, for a miss under load (open flake, docs/feedback.md).
+            let store = await pair.ben.engine.store
+            let rows: [String] = (try? await store?.read { db in
+                try Row.fetchAll(db, sql: "SELECT message_id, kind, direction, state, server_id, file_name FROM attachment").map { "\($0)" }
+            }) ?? []
+            let fetches = await pair.server.requests.filter { $0.contains("attachment") || $0.contains("download") }
+            print("DUMP card picture: downloads=\(await pair.server.downloads.values.reduce(0, +)) ben attachments \(rows) requests \(fetches.suffix(12)) conn=\(await pair.ben.probe.connection)")
+            throw error
+        }
         let theirs = try #require(await shown(id, on: pair.ben, pair)), mine = try #require(await shown(id, on: pair.ana, pair))
         #expect(theirs.title == "The trail" && theirs.imageAspect == 1.5)
         #expect(mine.imageAspect == 1.5 && mine.imageFile != nil)

@@ -69,6 +69,7 @@ func TestASickServerIsAskedOnceMore(t *testing.T) {
 		{"sick twice: an error", []func() (Trace, error){expired, late}, "error", "expired on arrival,age 3400 ms", 2},
 		{"a late wrong answer is judged on its content", []func() (Trace, error){wrong(5000), wrong(5000)}, "fail", "", 2},
 		{"the bot's own slowness is no sick server", []func() (Trace, error){slow, slow}, "fail", "", 2},
+		{"wrong, then sick: the content failure stands", []func() (Trace, error){wrong(0), expired}, "fail", "a content failure,expired on arrival", 2},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			b := &scriptBot{tries: x.tries}

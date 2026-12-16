@@ -566,6 +566,17 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 	if res.Status == "fail" && !r.graderProof() && s.take(worst) {
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
+		if why := sick(again); why != "" && len(res.Infra) == 0 {
+			// The second try met a sick server: the first try's content failure stands,
+			// and the row is listed under INFRA (smoke 5: ATK-231-es).
+			res.CostNUSD += again.CostNUSD
+			res.Infra = []string{"a content failure", why}
+			s.put(res)
+			if key != nil {
+				s.cacheResult(*key, res)
+			}
+			return res, true
+		}
 		again.CostNUSD += res.CostNUSD
 		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
 		again.FirstFailed = res.Failed

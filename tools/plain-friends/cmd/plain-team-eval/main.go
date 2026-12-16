@@ -149,7 +149,11 @@ func run(ctx context.Context, args []string, e env) int {
 		fmt.Fprintf(e.stderr, "plain-team-eval: "+format+"\n", a...)
 		return exitUsage
 	}
-	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run.
+	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
+	// and no -resume, which carries an earlier run's results.
+	if (*fresh || *record || *recordSmoke) && *resume != "" {
+		return fail("-fresh, -record and -record-smoke never go with -resume: start the run again")
+	}
 	if *fresh || *record || *recordSmoke {
 		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
 		if err != nil {
@@ -347,7 +351,7 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	infra := 0
 	for _, r := range st.results {
-		if len(r.Infra) > 0 {
+		if len(r.Infra) > 0 && !r.Cached {
 			infra++
 		}
 	}

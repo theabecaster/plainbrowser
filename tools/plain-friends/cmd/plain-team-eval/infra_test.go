@@ -99,3 +99,12 @@ func TestALongRubricStopsTheRun(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// A run that counts never carries an earlier run's results (Codex r6).
+func TestAFreshRunNeverResumes(t *testing.T) {
+	for _, flag := range []string{"-fresh", "-record-smoke"} {
+		if o := runIt(t, newFixture(t), env{}, flag, "-resume", "20261216-000000"); o.code != exitUsage {
+			t.Fatalf("%s with -resume: exit %d", flag, o.code)
+		}
+	}
+}

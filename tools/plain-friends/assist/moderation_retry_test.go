@@ -194,3 +194,11 @@ func TestModerationScoresInTheTrace(t *testing.T) {
 		t.Fatalf("sent %v scores %v", out.Send, out.Trace.ModerationScores)
 	}
 }
+
+// A score that is not a number is skipped, never a reason to lose the flag (Codex r6).
+func TestAStrangeScoreKeepsTheFlag(t *testing.T) {
+	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"violence":true},"category_scores":{"violence":"high","illicit":0.2}}]}`))
+	if err != nil || !m.Flagged || len(m.Categories) != 1 || m.Scores["illicit"] != 0.2 || len(m.Scores) != 1 {
+		t.Fatalf("%+v %v", m, err)
+	}
+}

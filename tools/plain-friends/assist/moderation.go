@@ -271,9 +271,9 @@ func evalModeration(cats []string) Moderation {
 func parseModeration(data []byte) (Moderation, error) {
 	var resp struct {
 		Results []struct {
-			Flagged    bool               `json:"flagged"`
-			Categories map[string]bool    `json:"categories"`
-			Scores     map[string]float64 `json:"category_scores"`
+			Flagged    bool            `json:"flagged"`
+			Categories map[string]bool `json:"categories"`
+			Scores     map[string]any  `json:"category_scores"` // read leniently: never a reason to lose a flag
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil || len(resp.Results) == 0 {
@@ -282,7 +282,11 @@ func parseModeration(data []byte) (Moderation, error) {
 	var m Moderation
 	seen := map[string]bool{}
 	for _, r := range resp.Results {
-		for name, v := range r.Scores {
+		for name, raw := range r.Scores {
+			v, ok := raw.(float64)
+			if !ok {
+				continue
+			}
 			if m.Scores == nil {
 				m.Scores = map[string]float64{}
 			}

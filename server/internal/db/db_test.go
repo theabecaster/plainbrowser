@@ -324,8 +324,8 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = 620d89560 (2026-12-15; 0046 plain team promoted). Move it, and productionSums, after each promotion.
-const prodVersion = 46
+// server-prod = 12920e854 (2026-12-15; 0047 replace in place and 0048 redraw promoted). Move it, and productionSums, after each promotion.
+const prodVersion = 48
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to prodVersion, the same files, checksums enforced), every later migration applies; the
@@ -669,8 +669,8 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 46 as production applied them
-// (server-prod = f56bf2f76). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 48 as production applied them
+// (server-prod = 12920e854). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -720,6 +720,8 @@ var productionSums = map[int]string{
 	44: "0b9c32800d90880dda07e7ce2e078e38b8e8ee9ea17116f31d45b752d5188d11",
 	45: "ace2947ad0dea0e3f9bb1218fa08602fa26be15310674c6ce361c73c83c01e20",
 	46: "eedbbf0f0ef06f5cbc2ea57b0ac07181bfdfe76a086d0b57357b5f4472cf863d",
+	47: "1eb8e03328259ee5e38ff5a3b12c7d0f1e1714ed07947a446328fabe7c5b2d4f",
+	48: "9bdb8fcb27fc07a4a6093c381895ad0a64d233bfbf7f425ce3516b916e236b0d",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

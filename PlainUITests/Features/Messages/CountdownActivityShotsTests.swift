@@ -18,23 +18,42 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
 
-    private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
+    // The card in each app icon's colors (countdown-card-colors): one test per icon and
+    // appearance, three looks each (In chosen, unanswered, Now), so each stays far under the
+    // test's time allowance. "two" puts a second card up, so the island shows the minimal form.
+    func testDawnLight() throws { try icon("Dawn", .light) }
+    func testDawnDark() throws { try icon("Dawn", .dark) }
+    func testNightLight() throws { try icon("Night", .light) }
+    func testNightDark() throws { try icon("Night", .dark) }
+    func testCoralLight() throws { try icon("Coral", .light) }
+    func testCoralDark() throws { try icon("Coral", .dark) }
+    func testPaperLight() throws { try icon("Paper", .light) }
+    func testPaperDark() throws { try icon("Paper", .dark) }
+
+    private func icon(_ name: String, _ appearance: XCUIDevice.Appearance) throws {
+        try presentations(in: [appearance], styles: ["answer", "open", "now", "two"].map { "\($0)@\(name)" })
+    }
+
+    private func presentations(in appearances: [XCUIDevice.Appearance], styles fixed: [String]? = nil) throws {
         // A design capture (minutes of screenshots): on request only, as the other captures.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
-        let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
+        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone); "<look>@<icon>"
+        // draws it in that app icon's colors ("answer@Coral").
+        let styles = fixed ?? ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
+        answerTheFirstCardQuestion()
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
             for style in styles {
                 let app = show(style)
+                let name = style.replacingOccurrences(of: "@", with: "-")
                 // Away from Plain (its own card hides in the island while it is in front).
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 springboard.activate()
                 // The island takes the card a moment after Plain leaves.
                 settle(4)
-                shot("\(style)-\(mode)-island")
+                shot("\(name)-\(mode)-island")
                 // The expanded island: a long press on it, near the top centre.
                 // On a wide, short screen (the Duo's outer one) the island stands upright at the
                 // top right; elsewhere it lies at the top centre.
@@ -43,7 +62,10 @@ final class CountdownActivityShotsTests: XCTestCase {
                 let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
                 springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
                 settle(1.5)
-                shot("\(style)-\(mode)-expanded")
+                // A shot without the card (a press that opened Control Center, a card not up yet)
+                // fails the test: the card is waited for first, then photographed.
+                XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-expanded")
+                shot("\(name)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)
                 settle(1)
                 // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
@@ -54,11 +76,22 @@ final class CountdownActivityShotsTests: XCTestCase {
                 settle(5)
                 // The system's first-card question sits under the card until answered.
                 // Answering it plays the system's own highlight on the card: let it settle.
+                var answered = false
                 for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
                     springboard.buttons[title].firstMatch.tap()
                     settle(4)
+                    answered = true
                 }
-                shot("\(style)-\(mode)-lock")
+                // The highlight outlasts the wait: close the cover sheet and pull it down again.
+                if answered {
+                    let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                    bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+                    settle(1.5)
+                    top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+                    settle(5)
+                }
+                XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-lock")
+                shot("\(name)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)
@@ -95,10 +128,47 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     // MARK: Helpers
 
+    /// On a freshly reset simulator the first card waits for the system's question ("Allow Live
+    /// Activities?"): until it is answered the island does not expand (on the Duo's outer screen
+    /// the press opens Control Center instead), and answering it paints the card yellow for longer
+    /// than a shot waits. So one card goes up first, the question is answered on the Lock Screen,
+    /// and the looks are photographed after that. No-op once answered.
+    private func answerTheFirstCardQuestion() {
+        let app = show("open")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.activate()
+        settle(3)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+        settle(4)
+        var answered = false
+        for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
+            springboard.buttons[title].firstMatch.tap()
+            answered = true
+        }
+        // The system's highlight after the answer: let it run out before any look.
+        if answered { settle(15) }
+        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+        bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        settle(1.5)
+        app.terminate()
+    }
+
+    /// Whether the probe's card is on screen: its one combined element, whose label starts with the
+    /// card's headline (the probe's made-up senders, "You" as a word, never "YouTube", or
+    /// "Countdown" without the words). The compact and minimal island expose no text to the test; their shots are read on
+    /// the sheet.
+    private func cardShows(in springboard: XCUIApplication) -> Bool {
+        let headline = NSPredicate(
+            format: "label BEGINSWITH 'Ana' OR label BEGINSWITH 'Leo' OR label BEGINSWITH 'Marta' OR label == 'You' OR label BEGINSWITH 'You,' OR label BEGINSWITH 'You ' OR label BEGINSWITH 'Countdown' OR label BEGINSWITH 'Your countdown'"
+        )
+        return springboard.descendants(matching: .any).matching(headline).firstMatch.waitFor(timeout: 5)
+    }
+
     private func show(_ style: String) -> XCUIApplication {
         let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
         let text = app.staticTexts["activity.probe"].firstMatch.label
-        let cards = style == "two" ? 2 : 1
+        let cards = style.hasPrefix("two") ? 2 : 1
         XCTAssertTrue(text.contains("style=\(style) started=\(cards) live=\(cards) done"), "probe show \(style): \(text)")
         return app
     }

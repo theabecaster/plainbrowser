@@ -402,6 +402,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// each face in it (row coordinates, first to last), and "+N" past the pile.
     var seen: CGRect?
     var seenFaces: [CGRect] = []
+    /// The strip's people, in order: the message's `seenBy`, everybody who read it, whether they
+    /// answered a countdown or not (answers are reactions: answers-as-reactions, owner 2026-12-15).
+    var seenPeople: [ChatPerson] = []
     var seenMore: CGRect?
     var seenMoreText: String?
     /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
@@ -410,8 +413,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var byline: CGRect?
     var bylineText: String?
     /// A countdown (chat-timer-plan §4.1): the line inside the bubble under the text (the ring
-    /// and the time, or the settled record), and the answers row under the bubble: three
-    /// capsules for a recipient who has not answered while it runs, else the answerers' faces.
+    /// and the time, or the settled record), and under the bubble the three capsules for a
+    /// recipient who has not answered while it runs. Answers show as the message's reactions
+    /// (👍 In, ⏳ Late, 👎 Can't: answers-as-reactions, owner 2026-12-15), never as faces.
     var countdownLine: CGRect?
     var countdownRing: CGRect?
     var countdownTime: CGRect?
@@ -419,9 +423,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var countdownRecord: String?
     var answers: CGRect?
     var answerCapsules: [(answer: CountdownAnswer, frame: CGRect)] = []
-    var answerFaces: [(answer: CountdownAnswer, frame: CGRect)] = []
-    var answerMore: CGRect?
-    var answerMoreText: String?
+    /// Where the row's countdown stood when it was measured: a row shown again after its
+    /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
+    var countdownPhase: ChatMeasureCache.CountdownPhase = .none
 
     var id: ChatTimeline.RowID { row.id }
 
@@ -467,9 +471,6 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.countdownRecord = nil
         covered.answers = nil
         covered.answerCapsules = []
-        covered.answerFaces = []
-        covered.answerMore = nil
-        covered.answerMoreText = nil
         covered.cover = content
         return covered
     }
@@ -761,6 +762,7 @@ nonisolated enum ChatMeasurer {
         expanded: Bool, editsShown: Bool, now: Date = Date()
     ) -> ChatRowLayout {
         var layout = ChatRowLayout(row: row)
+        layout.countdownPhase = ChatMeasureCache.CountdownPhase.of(row, at: now)
         switch row {
         case .separator(_, let text), .notice(_, let text):
             let isNotice = if case .notice = row { true } else { false }
@@ -967,19 +969,27 @@ nonisolated enum ChatMeasurer {
             }
         }
 
-        if !message.reactions.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
-            let text = message.reactions.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
+        // A count of 0: the user's own answer's reaction, kept for the menus only (no chip).
+        let chips = message.reactions.filter { $0.count > 0 }
+        if !chips.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
+            let text = chips.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
             let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
-            // On the bubble's lower edge, toward the middle of the conversation.
-            let x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
-            layout.reactions = CGRect(x: x, y: y - 8, width: pill.width, height: pill.height)
+            // On the bubble's lower edge, toward the middle of the conversation. Wider than the
+            // bubble, it grows inwards: never past the bubble's outer edge (answers-as-reactions).
+            var x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
+            if own { x = max(margin, min(x, focus.maxX - pill.width)) } else { x = min(width - margin - pill.width, max(x, focus.minX)) }
+            // A countdown's line at the bubble's foot (the ring and the time, "Now", the record)
+            // stays free: the chip starts at least 4 pt under its glyphs.
+            var top = y - 8
+            if let line = layout.countdownLine { top = max(top, line.maxY + 4) }
+            layout.reactions = CGRect(x: x, y: top, width: pill.width, height: pill.height)
             layout.reactionText = text
-            y = y - 8 + pill.height
+            y = top + pill.height
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {
-            y = Self.answersRow(c, into: &layout, below: focus, y: y, own: own, fonts: fonts, width: width, margin: margin, now: now)
+            y = Self.answersRow(c, into: &layout, below: focus, y: y, own: own, isGroup: isGroup, fonts: fonts, width: width, margin: margin, now: now)
         }
 
         var footerParts: [String] = []
@@ -1040,31 +1050,17 @@ nonisolated enum ChatMeasurer {
         // A group's faces: the people who read up to here, in a strip of their own under
         // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
         // place, docs/research/group-seen.md).
-        if !message.seenBy.isEmpty {
-            // Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
-            let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
-            let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
-            let shown = min(message.seenBy.count, FixedChoices.messagesSeenFaces)
-            let extra = message.seenBy.count - shown
-            let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
-            let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
-            let moreGap: CGFloat = moreText == nil ? 0 : 4
-            let pile = side + CGFloat(shown - 1) * step
-            let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
-            let stripWidth = pile + moreGap + ceil(moreSize.width)
-            let strip = CGRect(x: width - margin - stripWidth, y: y + 3, width: stripWidth, height: stripHeight)
-            layout.seen = strip
-            layout.seenFaces = (0..<shown).map { index in
-                CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
-            }
-            if let moreText {
-                layout.seenMore = CGRect(
-                    x: strip.minX + pile + moreGap, y: strip.minY + (stripHeight - ceil(moreSize.height)) / 2, width: ceil(moreSize.width),
-                    height: ceil(moreSize.height)
-                )
-                layout.seenMoreText = moreText
-            }
-            y = strip.maxY
+        // Everybody who read it, a countdown's answerers too: an answer is a reaction on the
+        // bubble, never a face, so nobody shows twice (answers-as-reactions).
+        let seenPeople = message.seenBy
+        if !seenPeople.isEmpty {
+            let strip = Self.seenStrip(seenPeople, top: y + 3, fonts: fonts, width: width, margin: margin)
+            layout.seen = strip.strip
+            layout.seenPeople = strip.people
+            layout.seenFaces = strip.faces
+            layout.seenMore = strip.more
+            layout.seenMoreText = strip.moreText
+            y = strip.strip.maxY
         }
         // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
         if bubble.endsRun, let byline = message.team?.byline {
@@ -1087,6 +1083,43 @@ nonisolated enum ChatMeasurer {
         }
         layout.time = MessagesDates.time(message.date)
         layout.height = y
+    }
+}
+
+/// A group's seen strip, measured (`ChatMeasurer.seenStrip`): in row coordinates.
+nonisolated struct ChatSeenStrip: Hashable {
+    var strip: CGRect
+    var faces: [CGRect]
+    var people: [ChatPerson]
+    var more: CGRect?
+    var moreText: String?
+}
+
+nonisolated extension ChatMeasurer {
+    /// The faces of `people` in a strip at the column's trailing edge from `top`: up to four, then
+    /// "+N". Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
+    static func seenStrip(_ people: [ChatPerson], top: CGFloat, fonts: ChatFonts, width: CGFloat, margin: CGFloat) -> ChatSeenStrip {
+        let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
+        let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
+        let shown = min(people.count, FixedChoices.messagesSeenFaces)
+        let extra = people.count - shown
+        let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
+        let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
+        let moreGap: CGFloat = moreText == nil ? 0 : 4
+        let pile = side + CGFloat(shown - 1) * step
+        let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
+        let stripWidth = pile + moreGap + ceil(moreSize.width)
+        let strip = CGRect(x: width - margin - stripWidth, y: top, width: stripWidth, height: stripHeight)
+        let faces = (0..<shown).map { index in
+            CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
+        }
+        let more = moreText.map { _ in
+            CGRect(
+                x: strip.minX + pile + moreGap, y: strip.minY + (stripHeight - ceil(moreSize.height)) / 2, width: ceil(moreSize.width),
+                height: ceil(moreSize.height)
+            )
+        }
+        return ChatSeenStrip(strip: strip, faces: faces, people: people, more: more, moreText: moreText)
     }
 }
 
@@ -1124,58 +1157,38 @@ nonisolated extension ChatMeasurer {
         return (CGSize(width: min(maxWidth, ceil(size.width)), height: ceil(size.height)), ring, record)
     }
 
-    /// The answers row under the bubble, on the message's side: three capsules for a recipient
-    /// who has not answered while it runs; else the faces (In, then Late, then Can't), up to the
-    /// seen faces' count, then "+N". Returns the new `y`.
+    /// The three capsules under the bubble, on the message's side, for a recipient who has not
+    /// answered while it runs. Everything else an answer says is the message's reactions
+    /// (answers-as-reactions). Returns the new `y`.
     static func answersRow(
-        _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, fonts: ChatFonts, width: CGFloat,
-        margin: CGFloat, now: Date = Date()
+        _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, isGroup: Bool = true, fonts: ChatFonts,
+        width: CGFloat, margin: CGFloat, now: Date = Date()
     ) -> CGFloat {
         let top = y + 4
-        if !c.isMine, c.myAnswer == nil, c.isRunning(at: now) {
-            var x: CGFloat = 0
-            var frames: [(CountdownAnswer, CGRect)] = []
-            let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
-            for answer in CountdownAnswer.allCases {
-                let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
-                frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
-                x += w + ChatRowLayout.capsuleGap
-            }
-            let total = x - ChatRowLayout.capsuleGap
-            // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
-            // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
-            let room = own ? bubble.maxX - margin : width - margin - bubble.minX
-            var rows = 1
-            if total > room {
-                rows = frames.count
-                frames = frames.enumerated().map { i, f in (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + 4), width: f.1.width, height: height)) }
-            }
-            let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
-            let originX = own ? bubble.maxX - rowWidth : bubble.minX
-            layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
-            let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
-            layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
-            return maxY
+        guard !c.isMine, c.myAnswer == nil, c.isRunning(at: now) else { return y }
+        var x: CGFloat = 0
+        var frames: [(CountdownAnswer, CGRect)] = []
+        let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
+        for answer in CountdownAnswer.allCases {
+            let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
+            frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
+            x += w + ChatRowLayout.capsuleGap
         }
-        guard !c.answers.isEmpty else { return y }
-        let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
-        let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
-        let shown = min(c.answers.count, FixedChoices.messagesSeenFaces)
-        let extra = c.answers.count - shown
-        let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
-        let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
-        let pile = side + CGFloat(shown - 1) * step
-        let rowWidth = pile + (moreText == nil ? 0 : 4 + ceil(moreSize.width))
+        let total = x - ChatRowLayout.capsuleGap
+        // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
+        // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
+        let room = own ? bubble.maxX - margin : width - margin - bubble.minX
+        var rows = 1
+        if total > room {
+            rows = frames.count
+            frames = frames.enumerated().map { i, f in (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + 4), width: f.1.width, height: height)) }
+        }
+        let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
         let originX = own ? bubble.maxX - rowWidth : bubble.minX
-        layout.answerFaces = (0..<shown).map { i in
-            (c.answers[i].answer, CGRect(x: originX + CGFloat(i) * step, y: top, width: side, height: side))
-        }
-        if let moreText {
-            layout.answerMore = CGRect(x: originX + pile + 4, y: top + (side - ceil(moreSize.height)) / 2, width: ceil(moreSize.width), height: ceil(moreSize.height))
-            layout.answerMoreText = moreText
-        }
-        layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: side)
-        return top + side
+        layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
+        let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
+        layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
+        return maxY
     }
 }
 

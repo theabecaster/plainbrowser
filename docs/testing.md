@@ -321,14 +321,29 @@ a build that does not touch Messages, and it does not replace the tiers.
   `build/phone-smoke/<time>/` (`summary.txt`); exit 1 on any FAIL, about 3 minutes:
   A, with Plain Dev terminated, a message's banner shows its decrypted words (the extension ran; a
   screenshot read with Vision, `scripts/lib/ocr.swift`); B, a 2-minute countdown is taken by the
-  server and Plain holds exactly one Live Activity card for it; D, a second countdown while it
-  runs is skipped (one running countdown per chat) and there is still one card (both read from
-  Plain's database: NOT OBSERVABLE while Plain has not stored the countdown, then the screenshot
-  is the evidence); C, with Plain Dev terminated, the cancel reaches the extension (a decrypted
+  server and Plain holds exactly one Live Activity card for it; D, the sender's second, longer
+  countdown while it runs replaces it (owner, 2026-12-15) and the card changes in place: the
+  screenshots before and after (`B-activity.png`, `D-activity.png`) show one activity whose time
+  moved, and Plain, opened for one pass and closed again, holds exactly one card, D's, none for B
+  (both read from Plain's database: NOT OBSERVABLE while Plain has not stored the countdown, then
+  the screenshots are the evidence; the notification extension never stores messages, Plain does
+  when it runs: on the test iPhone on 2026-12-15 none of a run's messages were stored while Plain
+  Dev was terminated, all eight after one 40 s launch). Where the dev server does not move cards
+  yet, it ends B's card and starts D's: still one card, but the screenshots cannot tell a moved
+  card from a new one (no tool lists activities); C, with Plain Dev terminated, the cancel reaches the extension (a decrypted
   banner or a new extension process; iOS reuses one extension process across pushes, so a
   process that was already there proves nothing: NOT OBSERVABLE);
   E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **T, TD: the time moves.** Shots of the island at +5, +15 and +25 s after B (T) and after D
+  (TD), with Plain closed; the time read off each (Vision OCR on the island's right half, ImageMagick
+  crop) must differ: a FAIL when two read the same (b84 to b88 froze it, a gradient on the timer
+  text), NOT OBSERVABLE when fewer than two can be read. The Lock Screen card and the expanded
+  island cannot be shown by a script (the phone stays unlocked, no long-press): there the source
+  check in `CountdownCardThemeTests` holds.
+- **`--after-zero`**: D comes 76 s after B's zero instead of while B runs (TestFlight b84, the
+  owner's case: two cards). `B-now.png` shows B's card at Now before D; D passes only with one card,
+  D's, and none for B, as above.
 - **`--tap-in`** (one tap per run: "I'm In" on the countdown when the script asks; the countdown
   is then 4 minutes): R, Plain's record shows the reminder armed and its verification record
   written; C2, past the end Plain's record holds no reminder (armed or rung is a FAIL). Whether a
@@ -341,8 +356,8 @@ a build that does not touch Messages, and it does not replace the tiers.
   own list of Live Activities and of pending or delivered notifications (no tool lists them);
   device logs (`log collect --device` needs root on this Mac), so ActivityKit's start and end
   lines are not read.
-- **Limits.** The server allows 4 countdowns an hour per sender and chat and 12 a day per sender:
-  a run starts one. A run cut short can leave B running; start the next one after its 2 minutes.
+- **Limits.** No hourly or daily countdown cap (owner, 2026-12-15); a run starts two countdowns
+  (B, then D replacing it). A run cut short can leave D running: the next run's B replaces it.
 
 ## CI
 

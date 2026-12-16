@@ -115,38 +115,4 @@ final class CountdownCapsule: UIButton {
     }
 }
 
-/// One answer face: the person's picture, a small clock for Late, dimmed for Can't.
-final class CountdownFaceView: UIView {
-    let avatar = ChatAvatarView()
-    private let badge = UIImageView(image: UIImage(systemName: "clock.fill"))
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addSubview(avatar)
-        addSubview(badge)
-        badge.tintColor = Palette.inkSecondary
-        badge.backgroundColor = Palette.paperCard
-        badge.contentMode = .scaleAspectFit
-        badge.clipsToBounds = true
-        isUserInteractionEnabled = false
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(_ answer: ChatCountdown.Answer, side: CGFloat) {
-        avatar.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        avatar.layer.cornerRadius = side / 2
-        avatar.layer.borderWidth = 1.5
-        avatar.layer.borderColor = Palette.paperCard.resolvedColor(with: traitCollection).cgColor
-        avatar.show(answer.person)
-        // Late's clock big enough to read beside the face; Can't dimmed but legible (design
-        // read, Codex #3).
-        let b = round(side * 0.62)
-        badge.frame = CGRect(x: side - b + 2, y: side - b + 2, width: b, height: b)
-        badge.layer.cornerRadius = b / 2
-        badge.isHidden = answer.answer != .late
-        avatar.alpha = answer.answer == .out ? 0.55 : 1
-    }
-}
 #endif

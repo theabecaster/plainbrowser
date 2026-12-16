@@ -114,6 +114,23 @@ extension MessagesEngine {
         return true
     }
 
+    /// Before a person's reaction row on a message is replaced or removed: a plain 👍, ⏳ or 👎
+    /// whose countdown event was stored without an answer (before plain reactions counted) gets
+    /// that answer written on its event, once, so the fold keeps counting it after the row moves
+    /// on, and a finished countdown's result never changes (Codex on b87). Idempotent: only an
+    /// event with no answer yet; a message that is no countdown has no such event.
+    nonisolated static func keepLegacyAnswer(messageRow: Int64, reactor: Int64, in db: Database) throws {
+        guard let r = try Row.fetchOne(
+            db,
+            sql: "SELECT r.emoji, r.client_id, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.message_id = ? AND r.reactor_id = ?",
+            arguments: [messageRow, reactor]
+        ), let emoji = r["emoji"] as String?, let answer = CountdownAnswer.allCases.first(where: { $0.emoji == emoji }) else { return }
+        try db.execute(
+            sql: "UPDATE countdown_event SET answer = ? WHERE account = ? AND client_id = ? AND kind = ? AND answer IS NULL",
+            arguments: [answer.rawValue, r["account_id"] as String, r["client_id"] as Data, StoredCountdownEvent.reaction.rawValue]
+        )
+    }
+
     /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
     /// fold reads it only for a countdown; the row it adds otherwise is never read. Returns `true`
     /// when a row was inserted into `countdown_event`.
@@ -177,6 +194,10 @@ extension MessagesEngine {
         /// Own and on its way, and a later own send in this chat, also on its way, replaces it
         /// (owner, 2026-12-15): no `state` yet, shown and treated as replaced.
         var provisionalReplaced: Bool = false
+        /// The key of the sender's next countdown in this chat (acked or on its way): the one that
+        /// replaced this one, or came after it ended or was cancelled, so a Live Activity of this
+        /// one can change in place to it (owner, 2026-12-15; after zero: TestFlight b84).
+        var replacedByKey: String?
         var state: CountdownTimeline.State?
         /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
@@ -247,6 +268,12 @@ extension MessagesEngine {
         // unsend events for the one-running-per-chat rule (owner, 2026-12-14) and hourly cap (§14 L3).
         var ackedEntries: [CountdownTimeline.Entry] = []
         var ackedSeqToMessage = [UInt64: Int64]()
+        // Each kept countdown's key by its (acked or synthetic) seq, to name a replacer.
+        let chatServerID: ID16? = rows.first.flatMap { row -> ID16? in
+            let id: String = row["server_id"]
+            return ID16(uuidString: id)
+        }
+        var keyBySeq = [UInt64: String]()
         for r in try Row.fetchAll(
             db,
             sql: """
@@ -277,6 +304,9 @@ extension MessagesEngine {
                 seq: seq, at: at, durationS: durationS, sender: sender, events: events, unsentWithoutSeq: unsent && unsentSeq == nil
             ))
             ackedSeqToMessage[seq] = messageID
+            if let chatServerID, let client = ID16(blob: clientData) {
+                keyBySeq[seq] = CountdownBody.key(conversation: chatServerID, sender: sender, clientID: client)
+            }
         }
         var voided = Set<Int64>()
         let ackedVoid = CountdownTimeline.voided(ackedEntries)
@@ -293,7 +323,7 @@ extension MessagesEngine {
         let unackedRows = try Row.fetchAll(
             db,
             sql: """
-                SELECT d.message_id, d.sender_account, d.duration_s, m.sent_at, m.state
+                SELECT d.message_id, d.sender_account, d.client_id, d.duration_s, m.sent_at, m.state
                 FROM countdown d JOIN message m ON m.id = d.message_id
                 WHERE d.conversation_id = ? AND d.void = 0 AND (m.seq IS NULL OR m.server_at IS NULL) AND m.state != ?
                 ORDER BY m.id ASC
@@ -332,6 +362,9 @@ extension MessagesEngine {
                 ))
                 syntheticToMessage.append((seq: synthSeq, message: messageID))
                 syntheticSeqs[messageID] = synthSeq
+                if let chatServerID, let client = (r["client_id"] as Data?).flatMap(ID16.init(blob:)) {
+                    keyBySeq[synthSeq] = CountdownBody.key(conversation: chatServerID, sender: sender, clientID: client)
+                }
             }
             let combinedVoid = CountdownTimeline.voided(combined)
             for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
@@ -380,6 +413,7 @@ extension MessagesEngine {
             if let synth = syntheticSeqs[messageID], let r = replacers[synth], let entry = keptBySeq[synth] {
                 let origin = CountdownTimeline.Origin(seq: entry.seq, at: entry.at, durationS: entry.durationS, sender: entry.sender)
                 read.provisionalReplaced = CountdownTimeline.fold(origin, events: [r]).terminal == .replaced
+                if read.provisionalReplaced { read.replacedByKey = keyBySeq[r.seq] }
             }
             if let seq = r["seq"] as Int64?, let at = r["server_at"] as Int64? {
                 let origin = CountdownTimeline.Origin(seq: UInt64(seq), at: UInt64(at), durationS: duration, sender: sender)
@@ -390,10 +424,12 @@ extension MessagesEngine {
                 for e in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT account, client_id, kind, answer, seq, at, author_device FROM countdown_event
-                        WHERE conversation_id = ? AND target_sender = ? AND target_client = ? AND seq IS NOT NULL AND at IS NOT NULL
+                        SELECT e.account, e.client_id, e.kind, e.answer, e.seq, e.at, e.author_device,
+                          (SELECT r.emoji FROM reaction r WHERE r.client_id = e.client_id AND r.message_id = ?) AS reaction_emoji
+                        FROM countdown_event e
+                        WHERE e.conversation_id = ? AND e.target_sender = ? AND e.target_client = ? AND e.seq IS NOT NULL AND e.at IS NOT NULL
                         """,
-                    arguments: [conversationRow, sender.uuidString, client.bytes]
+                    arguments: [messageID, conversationRow, sender.uuidString, client.bytes]
                 ) {
                     guard let account = ID16(uuidString: e["account"]), let kind = StoredCountdownEvent(rawValue: e["kind"]) else { continue }
                     let eventSeq = UInt64(e["seq"] as Int64)
@@ -406,7 +442,13 @@ extension MessagesEngine {
                     let k: CountdownTimeline.Kind = switch kind {
                     case .extend: .extend
                     case .cancel: .cancel
-                    case .reaction: .reaction((e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:)))
+                    // A plain 👍, ⏳ or 👎 stored before plain reactions counted (no `answer` in its
+                    // row) counts by the emoji its reaction row still holds, so every phone of this
+                    // build folds it the same (answers-as-reactions).
+                    case .reaction: .reaction(
+                        (e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
+                            ?? (e["reaction_emoji"] as String?).flatMap { emoji in CountdownAnswer.allCases.first { $0.emoji == emoji } }
+                    )
                     }
                     if kind == .reaction {
                         storedEventSeqs.insert(eventSeq)
@@ -434,6 +476,13 @@ extension MessagesEngine {
                 }
                 let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
                 read.state = state
+                // The sender's later countdown in this chat takes this one's card also when this
+                // one had ended (past zero) or was cancelled before it came (owner, TestFlight
+                // b84): only the card changes hands, the fold (and the chat) stays as it is. An
+                // unsent one keeps the link so a chain reads through it; it hands no card on.
+                if let r = replacers[UInt64(seq)] {
+                    read.replacedByKey = keyBySeq[r.seq]
+                }
                 var countedEventSeqs = Set<UInt64>()
                 for e in events {
                     if let cid = e.clientID, state.countedClientIDs.contains(cid) {
@@ -618,7 +667,9 @@ extension MessagesEngine {
         }
         let order: [CountdownAnswer] = [.going, .late, .out]
         let answers = state.answers.compactMap { account, answer -> MessageCountdown.Answer? in
-            guard let person = people[account.uuidString] else { return nil }
+            guard var person = people[account.uuidString] else { return nil }
+            // This account's own answer is said apart on screen ("Your answer"), never by name.
+            person.isMe = person.isMe || account.uuidString.caseInsensitiveCompare(me) == .orderedSame
             return .init(person: person, answer: answer)
         }.sorted {
             let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!
@@ -652,9 +703,25 @@ extension MessagesEngine {
         } else {
             mine = nil
         }
+        // The user's own answer counts at once, everywhere (fix-answers-followup): a tap still on
+        // its way (offline) or a change not confirmed yet stands in the answers in place of what
+        // the fold last confirmed, so the row never shows nothing or the previous choice.
+        var shown = answers
+        if !isMine, phase == .running, shown.first(where: { $0.person.isMe })?.answer != mine {
+            let person = shown.first(where: { $0.person.isMe })?.person
+                ?? people[me].map { var p = $0; p.isMe = true; return p }
+                ?? MessageItem.Sender(accountID: me, handle: nil, isMe: true)
+            shown.removeAll { $0.person.isMe }
+            // Taken back (offline too): no face of theirs is left beside the capsules.
+            if let mine { shown.append(.init(person: person, answer: mine)) }
+            shown.sort {
+                let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!
+                return a != b ? a < b : $0.person.shownName.localizedStandardCompare($1.person.shownName) == .orderedAscending
+            }
+        }
         return MessageCountdown(
             key: read.key, phase: phase, end: Date(timeIntervalSince1970: TimeInterval(wall(state.end)) / 1000), durationS: Int(read.durationS),
-            extensions: state.extensions, answers: answers, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
+            extensions: state.extensions, answers: shown, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
         )
     }
 
@@ -788,6 +855,7 @@ extension MessagesEngine {
             let current: String? = existing?["emoji"]
             let emoji = answer?.emoji
             guard let wire = emoji ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, reactor, emoji, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now), answer?.rawValue]
@@ -1508,7 +1576,7 @@ extension MessagesEngine {
                     return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
                 case .cut:
                     return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
-                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                case .tap(var action, let clearStop, let markRowAnsweredNothing):
                     var outboxPayload: CountdownActionOutboxPayload? = nil
                     var ordinaryReactionPayload: CountdownActionOutboxPayload? = nil
                     if !action.unread, action.sentState == .queued, let target = lookup {
@@ -1521,6 +1589,9 @@ extension MessagesEngine {
                             nowMs: now,
                             in: db
                         )
+                        // Nothing to send (the same reaction again): stored as ignored, never
+                        // left queued with no outbox (Codex on 1e04f0139).
+                        if outboxPayload == nil, tap.plainReaction != nil { action.sentState = .ignored }
                     } else if let plain = tap.plainReaction,
                               !action.unread,
                               action.sentState == .ignored,
@@ -1852,6 +1923,7 @@ extension MessagesEngine {
             let one: String? = plain.remove ? nil : plain.emoji
             guard current != one else { return nil }
             guard let wire = one ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",
                 arguments: [
@@ -1878,6 +1950,7 @@ extension MessagesEngine {
         }
         let emoji = answer?.emoji
         guard let wire = emoji ?? current else { return nil }
+        try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
         try db.execute(
             sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arguments: [
@@ -2946,6 +3019,11 @@ public enum CountdownChoices {
     public static let reminderMinLeadMs: UInt64 = 5_000
     /// A Live Activity needs this much left (§14 T8).
     public static let activityMinLeadMs: UInt64 = 30_000
+    /// How long after a replacing countdown's start Plain keeps the replaced one's pushed card for
+    /// its server's move (owner, 2026-12-15: the card changes in place). The move is one channel
+    /// push, seconds after the start; past this the card is treated as not moved (it ends, and the
+    /// new countdown may start its own), so a lost push never leaves the old card waiting.
+    public static let handoffWaitMs: UInt64 = 120_000
     /// At most this many pending countdown reminders, the soonest ends (§14 S21; iOS keeps 64).
     public static let reminderBudget = 20
     /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).
@@ -3066,6 +3144,18 @@ public enum CountdownChoices {
     /// Polling interval between nonblocking `flock(LOCK_EX | LOCK_NB)` attempts so lock waiters
     /// yield cooperatively instead of pinning a cooperative-pool or GCD thread (F9).
     public static let fileLockPollIntervalMs: UInt64 = 10
+    /// How long a one-shot `SharedFileLock.tryLock` polls for a background assertion that is still
+    /// starting before it answers busy (a start is never a refusal). The start is a dispatch hop,
+    /// well under a millisecond; a second is far past any healthy start.
+    public static let sharedLockAssertionStartMs: UInt64 = 1_000
+    /// When a lock holder's background time runs out, how long it has to let go by itself before
+    /// `SharedFileLock` drops the lock for it. Holds are milliseconds; iOS calls the expiry a few
+    /// seconds before it suspends, so half a second leaves the rest as margin (0xdead10cc).
+    public static let sharedLockExpiryGraceMs: UInt64 = 500
+    /// How long the shared background assertion stays after its last lock is let go, so a burst
+    /// of locks shares one start: each start is a trip to the system, up to about 100 ms at p95 on
+    /// the simulator (measured 2026-12-15). Short, well under a second; ended at once at expiry.
+    public static let sharedLockLingerMs: UInt64 = 300
     /// Maximum time an ordinary runner effect op (`CountdownEffectsRunner.executeWork` `.begin`)
     /// waits for `CountdownEffectLock` before deferring the key for retry (F9). Ordinary ops run
     /// off the main thread on the background serial pass loop (urgent user-facing stops and Hide
@@ -3085,6 +3175,20 @@ public enum CountdownChoices {
     /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
     /// the rest of the budget.
     public static let nseEffectLockDeadlineMs: UInt64 = 5_000
+    /// The notification extension writes a countdown card's record only while the countdown can
+    /// still be on screen: up to 15 minutes past its end (the "Now" a card keeps, as
+    /// `messagesCountdownSettle`); a later push draws nothing.
+    public static let nseRecordEndMarginMs: UInt64 = 15 * 60 * 1_000
+    /// The most the extension spends on that record, after the notification is decided: 3 s, a
+    /// tenth of its 30 s, so a held lock or a slow disk can never hold the notification itself up.
+    public static let nseRecordBudgetMs: UInt64 = 3_000
+    /// A woken Plain's countdown pass (push-to-start, or the extension's word that it wrote a
+    /// record): 20 s to read, write and redraw, then the background task ends whatever is left.
+    public static let backgroundPassSeconds: Double = 20
+    /// How long a background launch waits for a countdown card to be listed before it lets
+    /// Messages stay asleep: the push-to-start's card came within about a second of the launch
+    /// on the test iPhone; 10 s leaves room on a slow phone and costs nothing when none comes.
+    public static let backgroundCardWaitSeconds: Double = 10
     /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
     /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
     /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out

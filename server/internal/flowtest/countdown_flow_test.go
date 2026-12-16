@@ -35,6 +35,14 @@ func activityTag(fill byte) string {
 // It returns the activity token.
 func (e *env) registerActivity(token string, fill byte, env string, activity any) string {
 	e.t.Helper()
+	return e.registerActivityBuild(token, fill, env, activity, false)
+}
+
+// registerActivityBuild is registerActivity for a build that does (inPlace,
+// b77 on) or does not (older builds) send activity_in_place: its Live
+// Activity follows the content state's "k".
+func (e *env) registerActivityBuild(token string, fill byte, env string, activity any, inPlace bool) string {
+	e.t.Helper()
 	raw := make([]byte, 32)
 	secret := make([]byte, 32)
 	act := make([]byte, 32)
@@ -54,6 +62,9 @@ func (e *env) registerActivity(token string, fill byte, env string, activity any
 	case string:
 		body["activity_token"] = v
 		body["activity_tag"] = e.secret(activityTag(fill))
+	}
+	if inPlace {
+		body["activity_in_place"] = true
 	}
 	e.want(e.call("PUT", "/v1/devices/me/push", token, body), 204, "")
 	return hexAct
@@ -280,7 +291,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.cdRun()
 	bc := e.chanOps("broadcast")
 	if len(bc) != 1 || bc[0].Channel != ch || bc[0].B.Priority != 10 || !bc[0].B.Expiration.Equal(start.Add(8*time.Hour)) ||
-		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(end, false, e.clock.Now().Unix())) {
+		string(bc[0].B.Payload) != string(countdowns.UpdatePayload(end, false, e.clock.Now().Unix(), "")) {
 		t.Fatalf("update %+v %s", bc, bc[0].B.Payload)
 	}
 	// The old zero passes quietly.
@@ -292,7 +303,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end)
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, true, end.Unix())) {
+	if len(bc) != 2 || string(bc[1].B.Payload) != string(countdowns.UpdatePayload(end, true, end.Unix(), "")) {
 		t.Fatalf("zero: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[1].B.Payload); aps["content-state"].(map[string]any)["z"] != float64(1) {
@@ -305,7 +316,7 @@ func TestCountdownZeroFollowsChanges(t *testing.T) {
 	e.clock.Set(end.Add(countdowns.Settle))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, e.clock.Now().Unix())) {
+	if len(bc) != 3 || string(bc[2].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end, true, e.clock.Now().Unix(), "")) {
 		t.Fatalf("end: %d %s", len(bc), bc[len(bc)-1].B.Payload)
 	}
 	if aps := apsOf(t, bc[2].B.Payload); aps["event"] != "end" || aps["dismissal-date"] != float64(e.clock.Now().Unix()) {
@@ -819,7 +830,10 @@ func TestCountdownStoredFieldsInventory(t *testing.T) {
 		"countdowns.published_e", "countdowns.published_z", "countdowns.published_w",
 		// Holds whether the stored published tuple is the final end for retries (plan §13.5 row 9), no account data.
 		"countdowns.published_end",
-		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag",
+		// The replaced countdown whose channel this one took (owner, 2026-12-15), an anonymous key.
+		"countdowns.inherits",
+		// Whether this install's Live Activity follows "k" (owner, 2026-12-15), no account data.
+		"devices.activity_token", "devices.activity_token_at", "devices.activity_tag", "devices.activity_in_place",
 		"sent_bundles.countdown",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -960,7 +974,7 @@ func TestCountdownZeroRetried(t *testing.T) {
 		t.Fatal("the pending zero was not dropped when the end was stored")
 	}
 	bc2 = e.chanOps("broadcast")[bcBefore:]
-	if len(bc2) != 7 || string(bc2[6].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end2, true, e.clock.Now().Unix())) {
+	if len(bc2) != 7 || string(bc2[6].B.Payload) != string(countdowns.EndPayload(e.clock.Now(), end2, true, e.clock.Now().Unix(), "")) {
 		t.Fatalf("settle end: %d %s", len(bc2), bc2[len(bc2)-1].B.Payload)
 	}
 	// APNs recovers and the zero's old retry time (end + 16m45s) passes: no

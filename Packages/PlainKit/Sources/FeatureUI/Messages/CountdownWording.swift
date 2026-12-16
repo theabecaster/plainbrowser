@@ -87,11 +87,19 @@ nonisolated public enum CountdownWording {
         }
     }
 
+    /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's
+    /// own is said apart, "Your answer: I'm In"). On screen the 👍, ⏳ and 👎 chips say it
+    /// (answers-as-reactions, owner 2026-12-15).
+    public static func answersByName(_ c: ChatCountdown) -> String {
+        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(capsule($0.answer))" }.joined(separator: ", ")
+    }
+
     /// The answers row to VoiceOver: "Ana and Leo in, Sam late".
     public static func answersSpoken(_ c: ChatCountdown) -> String {
         var parts: [String] = []
         for a in CountdownAnswer.allCases {
-            let names = c.answers.filter { $0.answer == a }.map(\.person.name)
+            // The user's own is said apart ("Your answer: I'm In"), never by their name.
+            let names = c.answers.filter { $0.answer == a && !$0.isMe }.map(\.person.name)
             guard !names.isEmpty else { continue }
             let list = ListFormatter.localizedString(byJoining: names)
             switch a {

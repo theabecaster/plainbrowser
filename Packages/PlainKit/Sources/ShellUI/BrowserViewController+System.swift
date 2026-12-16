@@ -37,8 +37,9 @@ extension BrowserViewController {
         // In the app `SceneDelegate` routes them through `AppServices` so cold launch waits for
         // the account; handling them here too keeps direct `perform` calls consistent.
         switch command {
-        case .openChat(let conversationID, let messageID):
-            return openMessagesFromNotification(conversationID: conversationID, messageID: messageID, cause: cause)
+        case .openChat(let conversationID, let messageID, let accountTag):
+            // A card's tap names its account; this direct path cannot check it, so then the list.
+            return openMessagesFromNotification(conversationID: accountTag == nil ? conversationID : nil, messageID: accountTag == nil ? messageID : nil, cause: cause)
         case .openMessages:
             return openMessagesFromNotification(conversationID: nil, messageID: nil, cause: cause)
         default:

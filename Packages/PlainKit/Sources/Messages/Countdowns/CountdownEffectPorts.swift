@@ -120,14 +120,16 @@ public enum CountdownActivityMapping {
         let pushed = isPushed(origin: attributes.o)
         let intentID = CountdownActivityAttributes.parseLocalStartIntentID(from: attributes.o)
         let stamp = state.w ?? 0
+        let shown = state.key(for: attributes)
         let content = CountdownCardContent(
             endServerMs: milliseconds(fromUnixSeconds: state.e),
             zero: state.z == 1,
-            stamp: stamp
+            stamp: stamp,
+            shownKey: shown == attributes.c ? nil : shown
         )
         return CountdownCardSnapshot(
             id: cardID,
-            key: attributes.c,
+            key: shown,
             accountTag: attributes.a,
             isPushed: pushed,
             content: content,
@@ -136,7 +138,8 @@ public enum CountdownActivityMapping {
             drawn: drawn,
             drawnWallMs: drawnWallMs,
             isStaleAtDraw: isStaleAtDraw,
-            localStartIntentID: intentID
+            localStartIntentID: intentID,
+            startKey: attributes.c
         )
     }
 
@@ -161,14 +164,15 @@ public enum CountdownActivityMapping {
     }
 
     /// Maps `CountdownCardContent` into ActivityKit `ContentState` (server-time `e`, `z` always
-    /// `0` or `1`, and `w = content.stamp`; §13.4).
+    /// `0` or `1`, `w = content.stamp`, and `k` when the card shows a replacing countdown; §13.4).
     public static func contentState(
         for content: CountdownCardContent
     ) -> CountdownActivityAttributes.ContentState {
         CountdownActivityAttributes.ContentState(
             e: unixSeconds(fromMilliseconds: content.endServerMs),
             z: content.zero ? 1 : 0,
-            w: content.stamp
+            w: content.stamp,
+            k: content.shownKey
         )
     }
 
@@ -216,10 +220,74 @@ public protocol CountdownRecordStoreLike: Sendable {
     func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws
     /// Whether the App Group container is readable (first-unlock status; `true` in L2).
     func isUnlocked() async -> Bool
+    /// `update` with `precheck` run while the record lock is held (declared here so a call
+    /// through `any CountdownRecordStoreLike` reaches the store's own, locked version).
+    func updateChecked<T: Sendable>(
+        precheck: @escaping @Sendable () -> Bool,
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T?
+    /// Photos a write could not remove are tried again (declared for the same reason).
+    func repairOwedPhotos() async
+    /// `updateChecked` in one synchronous hold, bounded by `wait` and by `gate` (the
+    /// notification extension's path; see `SystemCountdownRecordStore.updateCheckedNow`).
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T?
+    /// The records as they are now, read without the lock (a look before deciding whether a hold
+    /// is needed at all); nil when unknown, so the caller takes the hold.
+    func peekRecords() -> [String: CountdownRecordContent]?
+}
+
+/// The door a deadline closes on a record write (the notification extension's hand-back): the
+/// check and the write run inside it, and `close()` waits for one already inside to finish
+/// (milliseconds of file work: no await, network or decoding in there), so after it returns
+/// nothing writes and nothing holds the record lock for that writer.
+public final class CountdownWriteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    public init() {}
+
+    public var isClosed: Bool { lock.withLock { closed } }
+
+    /// Runs `body` unless the gate is closed (then nil).
+    public func run<T>(_ body: () -> T) -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed ? nil : body()
+    }
+
+    public func close() { lock.withLock { closed = true } }
 }
 
 public extension CountdownRecordStoreLike {
     func isUnlocked() async -> Bool { true }
+
+    /// `update` that first runs `precheck` with the record lock held (a fake store: just before),
+    /// and changes nothing when it says no: a write decided on a setting read before the lock
+    /// is checked again right before it lands (owner's rule, 2026-12-15). Nil when refused.
+    func updateChecked<T: Sendable>(
+        precheck: @escaping @Sendable () -> Bool,
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T? {
+        guard precheck() else { return nil }
+        return try await update(transform)
+    }
+
+    /// Photos a redaction could not remove are tried again (System store); nothing elsewhere.
+    func repairOwedPhotos() async {}
+
+    /// A store with no synchronous lock writes nothing on this path.
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T? { nil }
+
+    func peekRecords() -> [String: CountdownRecordContent]? { nil }
 
     /// Atomically removes every record belonging to `accountTag` (and legacy untagged records)
     /// and advances `revCounter` so any concurrent write that read prior state fails its revision

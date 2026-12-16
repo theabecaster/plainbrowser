@@ -268,6 +268,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        #if DEBUG
+        SuspendLockProbe.installIfRequested()
+        #endif
         // A window a test run opened never comes back in the owner's app.
         if SceneState.isTestSession(session) {
             SceneState.destroy(session)
@@ -664,9 +667,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             IntroMusic.commandArrived()
             let ticket = pending.ticket ?? browser.sidePaneTicket()
             switch pending.command {
-            case .openChat(let conversationID, let messageID):
+            case .openChat(let conversationID, let messageID, let accountTag):
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
-                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, browser: browser, ticket: ticket)
+                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, accountTag: accountTag, browser: browser, ticket: ticket)
             case .openMessages:
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
                 services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)

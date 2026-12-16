@@ -283,6 +283,31 @@ start, after the migrations, and the old build cannot start on this schema
 come back with the new build's first `reconcile_bans` run (hourly) for a live banned account; a
 deleted one's do not (docs/feedback.md). The old build's run writes none.
 
+**0047 (countdown replace in place) during the overlap.** Two added columns, constant defaults,
+no rewrite: `devices.activity_in_place boolean NOT NULL DEFAULT false` (an exclusive lock on
+`devices` for the catalog change only, its wait capped at 3 seconds and retried like 0018) and
+`countdowns.inherits text`. The old build never reads either; its push registration leaves
+`activity_in_place` at false, so devices it registers keep end + start. Order: server or app first,
+either is safe (an old server ignores the app's new field; a new server with old apps never moves
+a card), but the in-place move needs both. A replace while the old build still runs jobs can have
+it send a moved countdown's push without `"k"` (docs/decisions.md, "Countdowns: a replace changes
+the Live Activity in place", deploy overlap). Numbered after team-friend-design's 0046: if this
+lands first, it is renamed 0046.
+
+**0048 (countdown redraw push) during the overlap.** The `countdown_jobs` kind check gains
+`'redraw'` and the one-pending-job unique index covers it: a constraint swap and an index rebuild
+on a small table (lock wait capped at 3 seconds). Each accepted countdown with cards gets one
+`redraw` job, 30 s after its push-to-start or in-place move: one channel push, priority 10 (a
+priority-5 one was not drawn within 45 s on the test iPhone; it counts toward Apple's hourly budget), the published content again with a new stamp, sent once (a restart never sends it
+again) and only while the countdown runs with no +5, zero, end or move sent since; it is counted
+in `countdown_usage.channel_pushes`. Cost: at most one more push per channel of a countdown with
+cards (a channel per APNs environment, so at most two). The old build never inserts the kind; if it
+runs jobs during the overlap it claims a redraw, fails it (unknown kind, a worker error in its
+log) and sends nothing, and the new build then ends that redraw unsent ("once"): during the
+overlap some cards miss their redraw. Order: either first; the redraw only helps a phone that
+wrote the card's record late (countdown-card-closed). A redraw that loses its claim to a slow batch
+(60 s lease) or a database error before its call is not tried again: at most once, by design.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:
@@ -332,8 +357,8 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 ```
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
-unchanged), and the build's `chatReadPolicy` is `2026-12-15`. Reading has no switch (lead ruling
+they are in both policy copies, dated December 16, 2026 since the countdown card's sentence (the
+sentences unchanged), and the build's `chatReadPolicy` is `2026-12-16`. Reading has no switch (lead ruling
 2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
 this server, whose policy pages carry those sentences, is promoted.
 

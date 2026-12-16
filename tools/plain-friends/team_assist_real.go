@@ -163,6 +163,8 @@ func (a assistAdapter) Grade(ctx context.Context, account string, body []byte) (
 
 func (a assistAdapter) Maintain(ctx context.Context) error { return a.s.Maintain(ctx) }
 
+func (a assistAdapter) Stop(timeout time.Duration) bool { return a.s.Stop(timeout) }
+
 func (a assistAdapter) StillAuthorized(ctx context.Context, tx *sql.Tx, q AssistQuestion) (bool, error) {
 	return assist.ChatCurrent(ctx, tx, assist.Question{Account: q.Account, Provider: q.Provider, Epoch: q.Epoch, Gen: q.Gen})
 }

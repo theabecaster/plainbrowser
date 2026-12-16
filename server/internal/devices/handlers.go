@@ -595,6 +595,9 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 // opaque per-device tag (1..64 bytes of [A-Za-z0-9_-]) with the same three
 // states; clearing activity_token (explicitly or via an environment change)
 // clears it too.
+// activity_in_place (owner, 2026-12-15) says this install's Live Activity
+// reads the content state's "k", so a sender's replace may move its card in
+// place; absent (every build before b77) is false.
 func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -606,6 +609,7 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		Environment string `json:"environment"`
 		PushSecret  B64    `json:"push_secret"`
 		Filtering   bool   `json:"filtering"`
+		InPlace     bool   `json:"activity_in_place"`
 	}
 	body, err := httpx.ReadBody(w, r, httpx.DefaultBodyLimit)
 	if err != nil {
@@ -697,11 +701,12 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5,
 				activity_token = CASE WHEN $8 THEN $9 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token END,
 				activity_token_at = CASE WHEN $8 THEN $7 WHEN $10 OR push_environment IS DISTINCT FROM $3 THEN NULL ELSE activity_token_at END,
-				activity_tag = CASE WHEN $10 OR (NOT $8 AND push_environment IS DISTINCT FROM $3) THEN NULL WHEN $11 THEN $12 WHEN $13 THEN NULL ELSE activity_tag END
+				activity_tag = CASE WHEN $10 OR (NOT $8 AND push_environment IS DISTINCT FROM $3) THEN NULL WHEN $11 THEN $12 WHEN $13 THEN NULL ELSE activity_tag END,
+				activity_in_place = $14
 			WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
 			  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
 			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, now,
-			setActivity, activity, clearActivity, setTag, activityTag, clearTag)
+			setActivity, activity, clearActivity, setTag, activityTag, clearTag, req.InPlace)
 		if err != nil {
 			return err
 		}

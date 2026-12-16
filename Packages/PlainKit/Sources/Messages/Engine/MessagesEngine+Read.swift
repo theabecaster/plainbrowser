@@ -704,9 +704,13 @@ extension MessagesEngine {
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
                 if state != .unsent, let read = countdowns[rowID] {
-                    items[items.count - 1].countdown = Self.countdownItem(
+                    let countdown = Self.countdownItem(
                         read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
                     )
+                    items[items.count - 1].countdown = countdown
+                    if let countdown {
+                        items[items.count - 1].reactions = Self.withPendingAnswer(items[items.count - 1].reactions, of: countdown, me: me)
+                    }
                 }
                 if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
@@ -764,6 +768,36 @@ extension MessagesEngine {
             return (items, hasEarlier, latest, newestPage)
         }
         return page ?? ([], false, 0, nil)
+    }
+
+    /// The user's answer as their reaction from the tap on (answers-as-reactions): an answer still
+    /// waiting in the countdown runner's journal (a held clock, a read gate) has no reaction row
+    /// yet, so its emoji stands in for the stored one until it drains: the chip is there at once
+    /// and the capsules hand over to it. Only on someone else's countdown that runs.
+    nonisolated static func withPendingAnswer(_ reactions: [MessageItem.Reaction], of countdown: MessageCountdown, me: String) -> [MessageItem.Reaction] {
+        guard !countdown.isMine, countdown.phase == .running else { return reactions }
+        let stored = reactions.first { $0.includesMe }?.emoji
+        let wanted = countdown.myAnswer?.emoji
+        // A stored answer emoji while the user's answer is none: taken back, on its way.
+        let answerEmoji = Set(CountdownAnswer.allCases.map(\.emoji))
+        guard stored != wanted, wanted != nil || stored.map(answerEmoji.contains) == true else { return reactions }
+        let meID = me.lowercased()
+        var out = reactions
+        if let stored, let i = out.firstIndex(where: { $0.emoji == stored }) {
+            out[i].count -= 1
+            out[i].includesMe = false
+            out[i].senders.removeAll { $0.lowercased() == meID }
+            if out[i].count <= 0 { out.remove(at: i) }
+        }
+        guard let wanted else { return out }
+        if let i = out.firstIndex(where: { $0.emoji == wanted }) {
+            out[i].count += 1
+            out[i].includesMe = true
+            out[i].senders.append(meID)
+        } else {
+            out.append(.init(emoji: wanted, count: 1, includesMe: true, senders: [meID]))
+        }
+        return out
     }
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before

@@ -17,17 +17,26 @@ public struct MessagesSharedEnvironment: Sendable {
         public let lock: CountdownEffectLock
         public let remover: any CountdownPendingReminderRemoving
         public let wallNowMs: @Sendable () -> UInt64
+        /// The countdown card's record store (the App Group's), which the extension writes a
+        /// closed Plain's card record to (countdown-card-closed); nil: none written.
+        public let recordStore: (any CountdownRecordStoreLike)?
+        /// Show Previews as iOS has it now for Plain: (Always, When Unlocked).
+        public let previews: @Sendable () async -> CountdownNSERecord.Previews
 
         public init(
             nseFiles: any CountdownNSEFilesLike,
             lock: CountdownEffectLock,
             remover: any CountdownPendingReminderRemoving,
-            wallNowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+            wallNowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
+            recordStore: (any CountdownRecordStoreLike)? = nil,
+            previews: @escaping @Sendable () async -> CountdownNSERecord.Previews = { .never }
         ) {
             self.nseFiles = nseFiles
             self.lock = lock
             self.remover = remover
             self.wallNowMs = wallNowMs
+            self.recordStore = recordStore
+            self.previews = previews
         }
 
         #if os(iOS)
@@ -43,7 +52,9 @@ public struct MessagesSharedEnvironment: Sendable {
                     lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
                 ),
                 remover: SystemCountdownPendingReminderRemover(),
-                wallNowMs: { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+                wallNowMs: { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
+                recordStore: SystemCountdownRecordStore(),
+                previews: { await CountdownNSERecord.Previews.system() }
             )
         }
         #endif
@@ -115,6 +126,12 @@ public struct MessagesSharedEnvironment: Sendable {
         return String(shared[...dot]) + bundlePrefix
     }
 
+    /// The Darwin notification the extension posts after it writes or redacts a countdown card's
+    /// record: a running Plain looks again and redraws the card (countdown-card-closed).
+    public var countdownRecordNotification: String { Self.countdownRecordNotification(bundlePrefix: bundlePrefix) }
+    /// The same name from the app's side (its bundle id is the prefix; `current()` reads keys only
+    /// the extensions' Info.plists carry).
+    public static func countdownRecordNotification(bundlePrefix: String) -> String { bundlePrefix + ".countdown.record" }
     /// The Darwin notification the app posts after each snapshot write (protocol §14).
     public var trustNotification: String { bundlePrefix + ".messages.trust" }
     /// The Darwin notification the Share extension posts after it publishes a handoff record, so a
@@ -450,13 +467,8 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        let deadline = ContinuousClock.now + wait
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
-            usleep(10_000)
-        }
-        defer { flock(fd, LOCK_UN) }
-        return body()
+        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
+        return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
     /// Long enough for the other process's one small write, short enough that a frozen holder
@@ -556,13 +568,8 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         let fd = open(files.signOutMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        let deadline = ContinuousClock.now + wait
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
-            usleep(10_000)
-        }
-        defer { flock(fd, LOCK_UN) }
-        return body()
+        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
+        return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
     static let lockWait: Duration = .milliseconds(300)

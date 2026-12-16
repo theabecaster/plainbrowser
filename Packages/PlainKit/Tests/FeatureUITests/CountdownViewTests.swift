@@ -90,15 +90,15 @@ struct CountdownViewTests {
         #expect(ys.count == 3, "they wrap under each other")
     }
 
-    /// P14: four faces at most, then "+N".
-    @Test func answersRowCaps() {
+    /// Once answered, no row under the bubble: the answer is the message's reaction.
+    @Test func answeredShowsNoRow() {
         let people = (0..<7).map { ChatCountdown.Answer(person: ChatPerson(id: UUID(), name: "P\($0)", handle: "p\($0)"), answer: .going) }
         var c = countdown(answers: people)
         c.myAnswer = .going
         var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
-        _ = ChatMeasurer.answersRow(c, into: &layout, below: CGRect(x: 16, y: 0, width: 200, height: 60), y: 60, own: false, fonts: ChatFonts(category: .large), width: 402, margin: 16)
-        #expect(layout.answerFaces.count == FixedChoices.messagesSeenFaces)
-        #expect(layout.answerMoreText != nil)
+        let y = ChatMeasurer.answersRow(c, into: &layout, below: CGRect(x: 16, y: 0, width: 200, height: 60), y: 60, own: false, fonts: ChatFonts(category: .large), width: 402, margin: 16)
+        #expect(y == 60)
+        #expect(layout.answers == nil && layout.answerCapsules.isEmpty)
     }
 
     /// The sender never gets capsules.

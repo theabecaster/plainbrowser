@@ -90,21 +90,6 @@ extension ConversationViewController {
         return items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)]
     }
 
-    /// Answers (a tap on the faces): the names by answer; a recipient changes theirs there.
-    func answersMenuItems(for message: ChatMessage) -> [UIMenuElement] {
-        guard let c = message.countdown else { return [] }
-        Signposts.signposter.emitEvent(Signposts.messagesSeenList, "countdown")
-        var sections: [UIMenuElement] = []
-        for answer in CountdownAnswer.allCases {
-            let people = c.answers.filter { $0.answer == answer }
-            guard !people.isEmpty else { continue }
-            let rows = people.map { UIAction(title: $0.person.name, subtitle: $0.person.handleLine) { _ in } }
-            sections.append(UIMenu(title: CountdownWording.answer(answer), options: .displayInline, children: rows))
-        }
-        sections += countdownMenuItems(for: message).filter { _ in !c.isMine }
-        return sections
-    }
-
     /// VoiceOver's countdown actions (§14 A2).
     func countdownAccessibilityActions(for message: ChatMessage) -> [UIAccessibilityCustomAction] {
         guard let c = message.countdown, !message.isCovered else { return [] }
@@ -117,14 +102,25 @@ extension ConversationViewController {
             })
         }
         if !c.isMine, c.isRunning(at: now) {
-            for answer in CountdownAnswer.allCases { add(CountdownWording.answer(answer)) { [weak self] in self?.answerCountdown(answer, on: message) } }
+            // The chosen one takes the answer back, as its reaction does in the menu.
+            for answer in CountdownAnswer.allCases {
+                let chosen = c.myAnswer == answer
+                add(chosen ? MessagesWording.removeReaction(CountdownWording.answer(answer)) : CountdownWording.answer(answer)) { [weak self] in
+                    self?.answerCountdown(chosen ? nil : answer, on: message)
+                }
+            }
         }
         if c.canExtend, c.isRunning(at: now) { add(CountdownWording.addFive) { [weak self] in self?.changeCountdown(.extend, of: message) } }
         if c.canCancel, c.isRunning(at: now) { add(CountdownWording.cancel) { [weak self] in self?.changeCountdown(.cancel, of: message) } }
         if !nudgeHandles(for: message).isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
-        if !c.answers.isEmpty {
+        if !c.answers.isEmpty, c.isRunning(at: now) || c.isNow(at: now) {
             // Answers' menu to VoiceOver: the names by answer, said.
-            add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: CountdownWording.answersSpoken(c)) }
+            // The others by name, then the user's own: never an empty announcement.
+            let spoken = ([CountdownWording.answersByName(c)] + [c.myAnswer.map(CountdownWording.yourAnswer)].compactMap { $0 })
+                .filter { !$0.isEmpty }.joined(separator: ", ")
+            if !spoken.isEmpty {
+                add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: spoken) }
+            }
         }
         return out
     }
@@ -145,6 +141,8 @@ extension ConversationViewController {
             stopCountdownTicker()
             return
         }
+        // Rows on screen whose countdown moved on while the chat was away are measured again.
+        for case let cell as ChatMessageCell in collectionView.visibleCells { remeasureIfCountdownMovedOn(cell) }
         let now = Date()
         let countdowns = latestCountdowns ?? shownMessages().compactMap(\.countdown)
         let counting = countdowns.contains { $0.isRunning(at: now) || $0.isNow(at: now) }
@@ -153,6 +151,19 @@ extension ConversationViewController {
             return
         }
         startCountdownTicker(now: now)
+    }
+
+    /// A row shown again whose countdown moved on since it was measured (it settled off screen,
+    /// or while the chat was away): measured again, so its answers never outlive the phase that
+    /// shows them.
+    func remeasureIfCountdownMovedOn(_ cell: ChatMessageCell) {
+        guard let layout = cell.layout, layout.countdownPhase != .none,
+              ChatMeasureCache.CountdownPhase.of(layout.row, at: Date()) != layout.countdownPhase else { return }
+        if heldMessage != nil {
+            countdownMeasureWaits = true
+        } else {
+            measure(shownMessages(), width: columnWidth)
+        }
     }
 
     /// Starts the ticker when a counting row scrolls onto screen, without re-reading the history.

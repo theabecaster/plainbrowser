@@ -33,15 +33,21 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// `aps.timestamp`; local: verification stamp `w` or initial `w - 1`; §13.4 Stamps).
         /// Optional on decode so pre-L2 cards without `w` still decode. The view never reads `w`.
         public var w: Int64?
+        /// The countdown this card shows now when it is not `attributes.c`: a sender's new
+        /// countdown replaced the one the card started for, and the same card changed in place to
+        /// it (owner, 2026-12-15). Absent on every other card, and on builds before b77, which
+        /// ignore it. Read only through `key(for:)`.
+        public var k: String?
 
-        public init(e: Double, z: Int? = nil, w: Int64? = nil) {
+        public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil) {
             self.e = e
             self.z = z
             self.w = w
+            self.k = k
         }
 
         private enum CodingKeys: String, CodingKey {
-            case e, z, w
+            case e, z, w, k
         }
 
         public init(from decoder: any Decoder) throws {
@@ -49,6 +55,15 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             e = try container.decode(Double.self, forKey: .e)
             z = try container.decodeIfPresent(Int.self, forKey: .z)
             w = try container.decodeIfPresent(Int64.self, forKey: .w)
+            // A pointer of the wrong shape is ignored, never a failed decode: the card then shows
+            // the countdown it started for.
+            k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        /// The key of the countdown this card shows: the pointer when there is one, else the
+        /// card's own `c`.
+        public func key(for attributes: CountdownActivityAttributes) -> String {
+            k ?? attributes.c
         }
 
         /// Converts server-time `e` (Unix seconds) to this phone's wall clock using the App Group
@@ -68,6 +83,20 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// record; §13.4). Never reads `w`.
         public func wallEnd(for record: CountdownActivityRecord?) -> Date {
             wallEnd(offsetSeconds: record?.offset)
+        }
+
+        /// Where the ring starts: the record's start; with no record yet, the card's stamp `w` when
+        /// it lies before both the end and now (a card the server started: its first stamp is the
+        /// moment it started, owner's ring finding 2026-12-15), else ten minutes before the end.
+        /// A card Plain started itself always has its record first, and its stamp lies ahead of
+        /// now on purpose, so it never takes the stamp.
+        public func ringStart(for record: CountdownActivityRecord?, now: Date = Date()) -> Date {
+            if let record { return Date(timeIntervalSince1970: record.start) }
+            let end = wallEnd(for: nil)
+            if let w, case let stamp = Date(timeIntervalSince1970: Double(w)), stamp < end, stamp <= now {
+                return stamp
+            }
+            return end.addingTimeInterval(-600)
         }
     }
 
@@ -142,14 +171,29 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var shortLabel: String?
     /// Who the card is from, drawn in its ring: only with the words, nil without them.
     public var face: CountdownCardFace?
+    /// Only on the record of a replaced countdown whose card waits for its server to move it to
+    /// `key` (owner, 2026-12-15): `key`'s end, Unix seconds on the server's clock. The card draws
+    /// it instead of its own content's `e`, which is still the replaced countdown's.
+    public var end: Double?
+    /// When the countdown is over, Unix seconds on the server's clock (its card's own end: zero,
+    /// then the 15 minutes of "Now"); past it the record is deleted at the next run of Plain or
+    /// the notification extension. Nil on records written before ends were kept.
+    public var over: Double?
+    /// The sender's account ID: a newer countdown of theirs in the chat replaces this one.
+    public var senderID: String?
+    /// The +5 pushes counted into `over` (row seqs), so one delivered twice counts once.
+    public var extendSeqs: [UInt64]?
+    /// Written by the notification extension, not yet by Plain.
+    public var fromExtension: Bool?
 
     public init(
         key: String, conversationID: String, messageID: String, label: String?, sender: String?, start: Double, canAnswer: Bool, answer: String?,
         rev: Int = 0, offset: Double = 0, accountTag: String? = nil, goingNames: [String] = [], isMine: Bool = false,
         shortLabel: String? = nil,
-        face: CountdownCardFace? = nil
+        face: CountdownCardFace? = nil, end: Double? = nil
     ) {
         self.shortLabel = shortLabel
+        self.end = end
         self.face = face
         self.key = key
         self.conversationID = conversationID
@@ -167,7 +211,8 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face
+        case key, conversationID, messageID, label, sender, start, canAnswer, answer, rev, offset, accountTag, goingNames, isMine, shortLabel, face, end
+        case over, senderID, extendSeqs, fromExtension
     }
 
     public init(from decoder: any Decoder) throws {
@@ -189,6 +234,34 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         // A face of the wrong shape is dropped, never a failed decode: the card then shows the
         // ring alone.
         face = (try? c.decodeIfPresent(CountdownCardFace.self, forKey: .face)) ?? nil
+        end = try? c.decodeIfPresent(Double.self, forKey: .end)
+        over = try? c.decodeIfPresent(Double.self, forKey: .over)
+        senderID = try? c.decodeIfPresent(String.self, forKey: .senderID)
+        extendSeqs = try? c.decodeIfPresent([UInt64].self, forKey: .extendSeqs)
+        fromExtension = try? c.decodeIfPresent(Bool.self, forKey: .fromExtension)
+    }
+
+    /// Past its card's own end (the end it draws, then the 15 minutes of "Now"), on the server's
+    /// clock through this record's offset: the card draws no words, name or picture from it any
+    /// more, and the record waits only for its deletion.
+    public func isOver(
+        _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes, now: Date = Date()
+    ) -> Bool {
+        let end = drawnState(state, attributes: attributes).e + Double(FixedChoices.messagesCountdownSettle)
+        return now.timeIntervalSince1970 + offset >= end
+    }
+
+    /// The content state a card draws with this record: its own, except on a card that still
+    /// shows a replaced countdown (`key` is another countdown) while it waits to be moved, which
+    /// draws `key`'s end and running.
+    public func drawnState(
+        _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes
+    ) -> CountdownActivityAttributes.ContentState {
+        guard let end, key != state.key(for: attributes) else { return state }
+        var shown = state
+        shown.e = end
+        shown.z = 0
+        return shown
     }
 
     /// The card's title: the short text when the message is too long, else the message.
@@ -285,28 +358,41 @@ public enum CountdownCardPhotos {
     }
 
     /// Removes every photo in `directory` that `keep` (account tag, photo id) does not name, and
-    /// every account folder left empty; the whole folder when nothing is kept.
-    public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) {
-        guard let directory else { return }
+    /// every account folder left empty; the whole folder when nothing is kept. False when a photo
+    /// that should go is still there (the caller owes it and tries again).
+    @discardableResult
+    public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) -> Bool {
+        guard let directory else { return true }
         let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path) else { return true }
         guard !keep.isEmpty else {
             try? fm.removeItem(at: directory)
-            return
+            return !fm.fileExists(atPath: directory.path)
         }
-        for tag in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
+        // A folder that cannot be listed is never taken for empty: nothing in it is removed, and
+        // the caller owes it (a photo a record still uses must never go).
+        guard let tags = try? fm.contentsOfDirectory(atPath: directory.path) else { return false }
+        var clean = true
+        for tag in tags where !tag.hasPrefix(".") {
             let folder = directory.appending(path: tag, directoryHint: .isDirectory)
-            let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+            guard let files = try? fm.contentsOfDirectory(atPath: folder.path) else {
+                clean = false
+                continue
+            }
             var left = 0
             for file in files {
                 let id = file.hasSuffix(".jpg") ? String(file.dropLast(4)) : ""
                 if keep.contains(CountdownCardPhotoName(accountTag: tag, photo: id)) {
                     left += 1
                 } else {
-                    try? fm.removeItem(at: folder.appending(path: file))
+                    let url = folder.appending(path: file)
+                    try? fm.removeItem(at: url)
+                    if fm.fileExists(atPath: url.path) { clean = false; left += 1 }
                 }
             }
             if left == 0 { try? fm.removeItem(at: folder) }
         }
+        return clean
     }
 
     /// The photos a set of records names.
@@ -349,6 +435,27 @@ public enum CountdownActivityRecords {
         return record
     }
 
+    /// The record a card draws: `record(_:accountTag:)`, and none once it is over (`isOver`).
+    public static func drawn(
+        for state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes, now: Date = Date()
+    ) -> CountdownActivityRecord? {
+        guard let record = record(state.key(for: attributes), accountTag: attributes.a),
+              !record.isOver(state, attributes: attributes, now: now)
+        else { return nil }
+        return record
+    }
+
+    /// The soonest moment, on this phone's clock, when one of `records` that is not over yet will
+    /// be: Plain asks iOS to wake it then (a help, never a promise), to delete it.
+    public static func nextOver(in records: [String: CountdownActivityRecord], now: Date = Date()) -> Date? {
+        records.values.compactMap { r -> Date? in
+            // One written before ends were kept: its card's longest life.
+            let wall = r.over.map { Date(timeIntervalSince1970: $0 - r.offset) }
+                ?? Date(timeIntervalSince1970: r.start + Double(FixedChoices.messagesCountdownCardLife))
+            return wall > now ? wall : nil
+        }.min()
+    }
+
     /// Replaces the whole set: the app writes exactly the countdowns it shows, so a record goes
     /// with its card (§14.8 G9: the label leaves the App Group at every end).
     public static func write(_ records: [String: CountdownActivityRecord]) {
@@ -359,7 +466,7 @@ public enum CountdownActivityRecords {
             return
         }
         guard let data = try? JSONEncoder().encode(records) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? CountdownCardFiles.writeAtomically(data, to: url)
     }
 }
 

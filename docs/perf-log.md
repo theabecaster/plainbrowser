@@ -321,3 +321,26 @@ What it took on the way, found by the probe: a dead band that judged stillness f
 again in a paused state (turns that waited for a fresh code stalled); and, older than this lane, the
 Passport's whole list evaluated again for every new code (one 100 ms frame at the first view of the
 back and at each renewal: the card now reads the code itself).
+||||||| c17c83de3
+
+## Shared file lock cost, 2026-12-15 (lane `fix-suspend-lock`)
+
+Uncontended lock and unlock through `SharedFileLock` (the 0xdead10cc fix, docs/decisions.md, "No file
+lock across a suspension"). Cold = the shared background assertion had ended, so the lock started a
+new one; warm = within its 300 ms linger. Phone numbers come from the DEBUG bench
+(`-PlainSuspendLockProbe bench`, `Plain/SuspendLockProbe.swift`), simulator numbers from a package test
+not kept in the repo (`build/fix-suspend-lock-proof/LockLatencyBench.swift`).
+
+| Where | Case | n | Median | p95 | Worst |
+|---|---|---|---|---|---|
+| iPhone 14 Pro, foreground | cold | 300 | 381 µs | 490 µs | 1.9 ms |
+| iPhone 14 Pro, foreground | warm | 300 | 28 µs | 39 µs | 105 µs |
+| iPhone 14 Pro, right after going to the background | cold | 20 | 2.0 ms | 7.9 ms | 7.9 ms |
+| iPhone 14 Pro, right after going to the background | warm | 20 | 31 µs | 149 µs | 149 µs |
+| iPhone 17 simulator, dev (no fix) | effect lock | 300 | 245 µs | 11.5 ms | |
+| iPhone 17 simulator, dev (no fix) | journal read | 300 | 144 µs | 60.8 ms | |
+| iPhone 17 simulator, with the fix | effect lock | 300 | 274 µs | 19.5 ms | |
+| iPhone 17 simulator, with the fix | journal read | 300 | 287 µs | 21.2 ms | |
+
+Property walk (`seededPropertyWalks`, iPhone 17 simulator): 35.3 s on dev, 35.4 s and 35.8 s with the fix.
+Simulator p95s swing by several times between runs; the phone is the measure.

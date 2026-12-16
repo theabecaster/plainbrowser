@@ -514,7 +514,7 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 // it to that policy's date in the same commit; the sentences must carry
 // chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
 // three together). A var only so tests can set it.
-var chatReadPolicy = "2026-12-15"
+var chatReadPolicy = "2026-12-16"
 
 // chatReadMarker is a phrase the owner's reading-log sentences carry (approved
 // 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
@@ -580,9 +580,12 @@ func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, err
 	return cfg, nil
 }
 
-// runTeam runs the bot until a signal; exit codes as plain-friends': 0
-// replaced by another instance, 2 halted after a database restore, 1 a
-// signal or a failure (Railway restarts on failure).
+// runTeam runs the bot until a signal. Exit codes: 0 replaced by another
+// instance, or stopped by SIGTERM or SIGINT once its work has stopped and the
+// state is closed (a redeploy: Litestream, its parent, then makes its final
+// sync and ends 0 too, so Railway sees no crash); 2 halted after a database
+// restore; 1 a failure, or a stop whose work did not end in time (Railway's
+// ON_FAILURE policy restarts on those).
 func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	logger := log.New(stderr, "", log.LstdFlags)
 	cfg, err := teamConfigFromEnv(path, getenv)
@@ -634,14 +637,54 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		logger.Print("plain-team: ", err)
 		return 1
 	}
-	switch err := f.run(ctx); {
+	err = f.run(ctx)
+	signaled := ctx.Err() != nil // read before stop() ends the context itself
+	stop()                       // every loop's context ends here, whatever ended the run
+	return teamExit(err, signaled, t, logger)
+}
+
+// teamStopWait is how long a stop waits for an answer or a mail under way
+// (Railway gives a stopping container 30 s before it kills it).
+var teamStopWait = 20 * time.Second
+
+// teamExit is runTeam's exit code once the run ended with err; signaled when
+// SIGTERM or SIGINT ended it.
+func teamExit(err error, signaled bool, t *Team, logger *log.Logger) int {
+	switch {
 	case errors.Is(err, errReplaced):
 		logger.Print("stopped: another instance holds this device's event stream; one replica only")
 		return 0
 	case errors.Is(err, errHalted):
 		logger.Print("stopped: halted after a server database restore; run plain-team new-device (docs/messages-prod-deploy.md)")
 		return 2
+	case !signaled || (err != nil && !errors.Is(err, context.Canceled)):
+		logger.Print("stopped: ", err)
+		return 1
 	}
-	logger.Print("stopped by a signal")
-	return 1
+	// A stop asked for (a redeploy, a restart): nothing is half done. Each row is
+	// written in one transaction and acknowledged only behind the replica, so an
+	// answer or a mail under way stays pending for the next start; the state
+	// closes when runTeam returns, and Litestream ships the last of it.
+	if !t.stopWorkers(teamStopWait) {
+		logger.Print("stopped by a signal, but work did not end within ", teamStopWait)
+		return 1
+	}
+	if st, ok := t.ai.(AssistStopper); ok && !st.Stop(teamStopWait) {
+		logger.Print("stopped by a signal, but the assistant's own work did not end within ", teamStopWait)
+		return 1
+	}
+	// A worker's failed save that came after the receive loop's last look: a
+	// real failure, never a clean stop.
+	select {
+	case ferr := <-t.fatalCh:
+		logger.Print("stopped by a signal after a failure: ", ferr)
+		return 1
+	default:
+	}
+	if fatal.isStopping() {
+		logger.Print("stopped by a signal during a fatal stop")
+		return 1
+	}
+	logger.Print("stopped by a signal: work ended, the state closes")
+	return 0
 }

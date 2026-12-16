@@ -265,27 +265,6 @@ final class ChatMessageCell: UICollectionViewCell {
         return label
     }()
     private var countdownCapsules: [CountdownCapsule] = []
-    private var countdownFaces: [CountdownFaceView] = []
-    /// The faces sit in one button whose menu is Answers (names by answer; a recipient changes
-    /// theirs there), as the seen faces open "Seen by".
-    private lazy var answersButton: UIButton = {
-        let button = UIButton(type: .custom)
-        button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(title: CountdownWording.answers, children: [
-            UIDeferredMenuElement.uncached { [weak self] done in done(self?.answersMenu?() ?? []) },
-        ])
-        button.accessibilityIdentifier = "chat.countdown.answers"
-        body.addSubview(button)
-        return button
-    }()
-    /// The Answers menu's items, from the conversation.
-    var answersMenu: (() -> [UIMenuElement])?
-    private lazy var countdownMore: UILabel = {
-        let label = UILabel()
-        label.textColor = Palette.inkSecondary
-        body.addSubview(label)
-        return label
-    }()
     private var hasCountdownViews = false
     /// The message whose capsules were showing: an answer turns them into faces in place, in a
     /// crossfade (ui-motion §4.2: the content changes, the place does not).
@@ -367,6 +346,10 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A row reused as a separator or a notice never shows the last bubble's faces.
         if hasSeenView { seenView.clear() }
+        // A chip coming in after an answer's capsule never fades the next message's chip.
+        reactions.layer.removeAllAnimations()
+        reactions.alpha = 1
+        reactions.transform = .identity
         countdown = nil
         countdownSaidNow = false
         // A flip cut short by reuse never leaves the time invisible.
@@ -705,7 +688,17 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
         if hasMediaView, !mediaView.isHidden { spoken.append(mediaView.spokenDescription) }
         if let text = layout.attributedText?.string { spoken.append(text) }
-        if let reactionText = layout.reactionText { spoken.append(reactionText) }
+        // A countdown's 👍, ⏳ and 👎 are its answers, said by name below ("Ana Reyes: In"), never
+        // as "thumbs up"; other reactions as ever.
+        // Once it has ended they are plain reactions again (the record says who was in).
+        if let c = message.countdown, c.isRunning(at: Date()) || c.isNow(at: Date()) {
+            let answerEmoji = Set(CountdownAnswer.allCases.map(\.emoji))
+            let others = message.reactions.filter { !answerEmoji.contains($0.emoji) && $0.count > 0 }
+                .map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
+            if !others.isEmpty { spoken.append(others) }
+        } else if let reactionText = layout.reactionText {
+            spoken.append(reactionText)
+        }
         spoken.append(layout.time ?? "")
         if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         if let seen = MessagesWording.seenBy(message.seenBy) { spoken.append(seen) }
@@ -715,10 +708,18 @@ final class ChatMessageCell: UICollectionViewCell {
         if let c = message.countdown {
             let now = Date()
             var after: [String] = []
-            let answers = CountdownWording.answersSpoken(c)
-            if !answers.isEmpty { after.append(answers) }
-            if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
+            // While it runs, who answered what, each once ("Ana Reyes: In"; the user's own as
+            // "Your answer"): the 👍, ⏳ and 👎 chips say it on screen (answers-as-reactions).
+            if c.isRunning(at: now) || c.isNow(at: now) {
+                let answers = CountdownWording.answersByName(c)
+                if !answers.isEmpty { after.append(answers) }
+                if let mine = c.myAnswer { after.append(CountdownWording.yourAnswer(mine)) }
+            }
             spokenAround = (spoken, after)
+            // Settled: who was in, from the record ("Ended 9:20 PM · Ana, Leo in"), after "Countdown ended".
+            if c.phase != .cancelled, c.phase != .replaced, let record = layout.countdownRecord, let dot = record.range(of: " · ") {
+                after.append(String(record[dot.upperBound...]))
+            }
             spoken += [CountdownWording.spoken(c, at: now)] + after
         }
         if let byline = layout.bylineText { spoken.append(byline) }
@@ -1035,7 +1036,7 @@ final class ChatMessageCell: UICollectionViewCell {
     /// the time (or the record) in the bubble, and the answers row under it.
     var countdownPartsForTest: (ring: CountdownRingView, time: UILabel, answers: [UIView])? {
         guard hasCountdownViews else { return nil }
-        return (countdownRing, countdownTime, countdownCapsules + [answersButton, countdownMore])
+        return (countdownRing, countdownTime, countdownCapsules)
     }
 
     /// What a held countdown shows, for a UI test (`-PlainHoldProbe`): whether the time is a part
@@ -1416,10 +1417,7 @@ final class ChatMessageCell: UICollectionViewCell {
             if hasCountdownViews {
                 countdownRing.isHidden = true
                 countdownTime.isHidden = true
-                countdownMore.isHidden = true
                 countdownCapsules.forEach { $0.isHidden = true }
-                countdownFaces.forEach { $0.isHidden = true }
-                answersButton.isHidden = true
             }
             return
         }
@@ -1451,17 +1449,36 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownTime.numberOfLines = 0
             countdownTime.text = layout.countdownRecord
         }
-        // The answers row: capsules or faces. Capsules that give way to faces on the same message
-        // fade as the faces come (`Motion.crossfadeDuration`), never pop.
+        // An answer turns the capsules into its reaction (answers-as-reactions): the chosen one
+        // travels to the chip where its emoji lands and fades as it arrives; the others fade where
+        // they are (`Motion.content`; Reduce Motion: they fade in place).
         let answered = capsulesShownFor == message.id && layout.answerCapsules.isEmpty && window != nil
         if answered {
+            let chip = layout.reactions.map(placed)
             for capsule in countdownCapsules where !capsule.isHidden {
                 guard let ghost = capsule.snapshotView(afterScreenUpdates: false) else { continue }
                 ghost.frame = capsule.frame
                 body.addSubview(ghost)
-                UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
-                    ghost.alpha = 0
-                } completion: { _ in ghost.removeFromSuperview() }
+                let travels = capsule.answer == c.myAnswer && chip != nil && !Motion.prefersCrossfade
+                if travels, let chip {
+                    // The capsule flies whole to the chip (`Motion.contentSpring`), shrinking to its
+                    // size, and fades only as it lands; the chip answers with a small pop.
+                    let scale = min(1, chip.height / max(1, ghost.bounds.height))
+                    Motion.animate(spring: Motion.contentSpring) {
+                        ghost.center = CGPoint(x: chip.midX, y: chip.midY)
+                        ghost.transform = CGAffineTransform(scaleX: scale, y: scale)
+                    } completion: {
+                        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                            ghost.alpha = 0
+                        } completion: { _ in ghost.removeFromSuperview() }
+                        self.reactions.transform = CGAffineTransform(scaleX: 1.15, y: 1.15)
+                        Motion.animate(spring: Motion.quickSpring) { self.reactions.transform = .identity }
+                    }
+                } else {
+                    UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
+                        ghost.alpha = 0
+                    } completion: { _ in ghost.removeFromSuperview() }
+                }
             }
         }
         capsulesShownFor = layout.answerCapsules.isEmpty ? nil : message.id
@@ -1499,36 +1516,6 @@ final class ChatMessageCell: UICollectionViewCell {
             capsule.configuration = config
             capsule.accessibilityLabel = CountdownWording.answer(item.answer)
             capsule.accessibilityIdentifier = "chat.countdown.answer.\(item.answer.rawValue)"
-        }
-        let row = layout.answerFaces.isEmpty ? nil : layout.answers.map(placed)
-        answersButton.isHidden = row == nil
-        if let row { answersButton.frame = row.insetBy(dx: 0, dy: -max(0, (44 - row.height) / 2)) }
-        while countdownFaces.count < layout.answerFaces.count {
-            let face = CountdownFaceView()
-            answersButton.addSubview(face)
-            countdownFaces.append(face)
-        }
-        for (i, face) in countdownFaces.enumerated() {
-            guard i < layout.answerFaces.count, i < c.answers.count else {
-                face.isHidden = true
-                continue
-            }
-            face.isHidden = false
-            let frame = body.convert(placed(layout.answerFaces[i].frame), to: answersButton)
-            face.frame = frame
-            face.show(c.answers[i], side: frame.width)
-        }
-        if answered, !answersButton.isHidden {
-            answersButton.alpha = 0
-            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.answersButton.alpha = 1 }
-        } else {
-            answersButton.alpha = 1
-        }
-        countdownMore.isHidden = layout.answerMore == nil
-        if let more = layout.answerMore {
-            countdownMore.frame = placed(more)
-            countdownMore.font = fonts.footerStrong
-            countdownMore.text = layout.answerMoreText
         }
     }
 
@@ -1603,7 +1590,7 @@ final class ChatMessageCell: UICollectionViewCell {
     var furnitureViews: [UIView] {
         var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner]
         if hasSeenView { views.append(seenView) }
-        if hasCountdownViews { views += countdownCapsules + [answersButton, countdownMore] }
+        if hasCountdownViews { views += countdownCapsules }
         for (bubble, label) in editBubbles { views += [bubble, label] }
         return views.filter { !$0.isHidden && $0.superview != nil }
     }

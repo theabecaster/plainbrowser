@@ -165,9 +165,14 @@ The rules around it, all server-side:
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
-| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` and `activity_tag` (countdowns, §5 "Countdowns") | 204. A token names one install: any other device row holding the same token loses it (and its activity token and tag) in the same transaction |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool), optional `activity_token` and `activity_tag` (countdowns, §5 "Countdowns"), optional `activity_in_place` (bool, below) | 204. A token names one install: any other device row holding the same token loses it (and its activity token and tag) in the same transaction |
 | `DELETE /v1/devices/me/push` | — | 204. The activity token and tag go with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
+
+**`activity_in_place`** (owner, 2026-12-15): this install's Live Activity reads the content
+state's `"k"`, so a sender's replace may move its card in place. Builds from b77 send `true` on every
+registration; an absent field (b68 to b76) stores `false`, and every registration stores what it
+says, so a downgrade turns it off. Stored in `devices.activity_in_place` (migration 0047).
 
 **`activity_token` and `activity_tag`** (countdowns tier B, plan `docs/research/chat-timer-plan.md`
 §5.3, §13.3): `activity_token` is the Live Activities push-to-start token from
@@ -1130,7 +1135,8 @@ and publishing a different `(e, z)` takes `max(now in whole seconds, published_w
 | Channel create, once per countdown and environment used | `POST /1/apps/<bundle id>/channels` on `api-manage-broadcast[.sandbox].push.apple.com` (2196 production, 2195 sandbox) | provider token | body `{"message-storage-policy": 1, "push-type": "LiveActivity"}`; 201 with `apns-channel-id` |
 | +5 Min | `POST /4/broadcasts/apps/<bundle id>` on the device push host (UNVERIFIED host, see `apns.go`) | `apns-channel-id`, `apns-push-type: liveactivity`, `apns-priority: 10`, `apns-expiration`: the start + 8 h | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <w>}`, `stale-date` |
 | Zero | same, at the end (moved by each +5; dropped at cancel, replacement, unsend, account deletion) | same | `timestamp` (`w`), `event: "update"`, `content-state` `{"e": <end>, "z": 1, "w": <w>}` (drawn "Now") |
-| End | same, 15 min after zero, or at once after a cancel, replacement or unsend | same | `timestamp` (`w`), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <w>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
+| Replace in place | same, at once when the sender's new countdown replaces their own running one and the old one's channel moved to it (below) | same | `timestamp` (`w`, above the old countdown's last), `event: "update"`, `content-state` `{"e": <new end>, "z": 0, "w": <w>, "k": <new key>}` |
+| End | same, 15 min after zero, or at once after a cancel, replacement (one that did not move the card) or unsend | same | `timestamp` (`w`), `event: "end"`, `content-state` `{"e": <end>, "z": 0|1, "w": <w>}` (`"z": 1` when zero was reached, `0` otherwise), `dismissal-date`: now |
 | Channel delete | `DELETE /1/apps/<bundle id>/channels` with `apns-channel-id` | provider token | 204. At the start + 8 h (the sweep), or at once after the end when the sender's account is deleted |
 | Channel list | `GET /1/apps/<bundle id>/all-channels` | provider token | every 6 h (`countdown_reconcile`): a channel APNs holds that the database does not know is deleted (a crash between its creation and its row). Assumes no other server uses this bundle id |
 
@@ -1144,6 +1150,17 @@ No `alert` on any channel push. The content state is `{"e": Int, "z": Int, "w": 
 `0` or `1`, `w` equals `aps.timestamp`): `e` is Unix seconds, so the app's `ContentState` declares
 it as a number, never a `Date` (the system decodes with a default `JSONDecoder`). Older clients
 decoding only `{c}` and `{e, z?}` ignore the extra keys `a`, `o`, and `w`.
+
+**A replace moves the card in place** (owner, 2026-12-15). When a sender's new countdown B replaces
+their own running A, the server hands A's channels to B (the channel rows' key, A's targets that
+may hold the card, A's stamp floor + 1), drops A's zero and end jobs, and queues one `update` for B: the cards started for
+A change to B's end and name it in `"k"` (B's key). Every later push of B (`+5`, zero, end) carries
+`"k"` too. The app resolves a card's countdown as `k ?? c` (widget record, tap, answers, its own
+rules). The hand-off happens only when A's start job is done, every A channel exists at APNs and has
+not ended, no publisher of A is mid-call, and every device A's start may have reached (sent, or no
+answer) registered `activity_in_place` and is in B's fan-out (accepted, not muted, not blocking);
+else A ends and B starts its own cards, as before. A device
+whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 
 ## 14. Errors
 

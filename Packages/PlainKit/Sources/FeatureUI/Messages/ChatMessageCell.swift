@@ -1627,10 +1627,10 @@ final class ChatMessageCell: UICollectionViewCell {
             light.cornerRadius = capsule.bounds.height / 2
             light.startPoint = CGPoint(x: 0, y: 0.5)
             light.endPoint = CGPoint(x: 1, y: 0.5)
-            // White is lost on the paper face: the light is Plain's one accent, thin (Lagoon at
-            // 18% by day, 28% by night), so it reads as a sheen passing, never as a selection.
+            // White is lost on the paper face: the light is Plain's one accent (Lagoon at 30% by
+            // day, 40% by night), seen without looking for it, gone in under a second.
             let glow = Palette.accentOnPaper.resolvedColor(with: traitCollection)
-                .withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.18).cgColor
+                .withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.4 : 0.3).cgColor
             light.colors = [UIColor.clear.cgColor, glow, UIColor.clear.cgColor]
             light.locations = [0, 0.5, 1]
             // One band of light the width of a button, crossing the row left to right: each

@@ -31,10 +31,10 @@ extension FixedChoices {
     public static let messagesCountdownCardPressSeconds = 0.15
     /// The first countdown a person can answer (owner, 2026-12-16, countdown-answers-clear): one
     /// sweep of light crosses its three buttons once, slow enough to follow with the eye (0.9 s,
-    /// about three of ui-motion's content moves) and after the row has settled on screen (0.35 s),
+    /// about three of ui-motion's content moves) and half a second after the row is on screen,
     /// so it reads as "these are for you" and never as loading.
     public static let messagesCountdownIntroSweepSeconds = 0.9
-    public static let messagesCountdownIntroSweepDelay = 0.35
+    public static let messagesCountdownIntroSweepDelay = 0.5
     /// What the one-time moment is remembered as, in the account's settings record (`taught`):
     /// once per account, on every phone of it.
     public static let messagesCountdownIntroTopic = "countdown-answers"

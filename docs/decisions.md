@@ -18218,8 +18218,8 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
 - **The one-time moment** (owner: "This person has set up a countdown. You can click these
   buttons"; HIG "Offering help": short, in context, at the moment it helps): one line in the
   footer's ink over the first answerable countdown, "Ana started a countdown. Tap one to answer.",
-  and one sweep of light across the buttons (a thin band of Lagoon, 18% by day, 28% by night:
-  white is lost on the paper face; 0.9 s after 0.35 s, `FixedChoices`), none under
+  and one sweep of light across the buttons (a band of Lagoon, 30% by day, 40% by night:
+  white is lost on the paper face; 0.9 s, half a second after the row shows, `FixedChoices`), none under
   Reduce Motion. It ends at the first answer anywhere or when the chat closes after it showed; no
   Got it button. The card's headline says "Ana started a countdown" while it is due.
 - **Once per account:** `taught` in the account's settings record (end-to-end encrypted; unknown

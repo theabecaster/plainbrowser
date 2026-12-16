@@ -491,7 +491,7 @@ import Testing
         let textID = await ana.send("waits for a usable key", in: conversationID)
         let text = try #require(ID16(uuidString: textID))
         // The test's wall clock stands still between jumps, so each retry waits for one.
-        func outboxRow() async -> (attempts: Int, state: Int) {
+        @Sendable func outboxRow() async -> (attempts: Int, state: Int) {
             guard let store = await ana.engine.store else { return (0, -1) }
             let row = (try? await store.base.read { db -> (Int, Int)? in
                 guard let r = try Row.fetchOne(db, sql: "SELECT attempts, state FROM outbox WHERE client_id = ?", arguments: [text.bytes])

@@ -10,8 +10,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/jackc/pgx/v5"
-
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
@@ -512,32 +510,22 @@ func TestMentionBlockAndBan(t *testing.T) {
 	if got := e.shownMentions(host, id); len(got) != 1 {
 		t.Fatalf("unbanned hidden: %v", got)
 	}
-	// A block by either side, in the block's transaction (the devices layer
-	// calls DropMentionsBetween): rows gone.
-	e.dropBetween(rob, ana)
+	// A block, through the real route (PUT /v1/blocks): its transaction
+	// deletes the rows between the two for good.
+	e.want(e.call("PUT", "/v1/blocks/"+ana.id.String(), rob.token, nil), 204, "")
 	if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
 		t.Fatalf("block kept: %v", got)
 	}
-	// A row stored while a block stood (a raced post) is hidden by reads.
+	// A row stored while the block stood (a raced post) is hidden by reads.
 	e.exec(`INSERT INTO comment_mentions (comment_id, account_id, s, l, name) VALUES ($1, $2, 3, 6, 'R')`, id, rob.id)
-	e.exec(`INSERT INTO blocks VALUES ($1, $2, $3)`, ana.id, rob.id, e.clock.Now())
 	if got := e.shownMentions(host, id); len(got) != 0 {
 		t.Fatalf("hidden under a block: %v", got)
 	}
-	e.exec(`DELETE FROM blocks`)
-	e.dropBetween(ana, rob) // the unblock's transaction
-	if got := e.shownMentions(host, id); len(got) != 0 {
+	// The unblock, through the real route (DELETE /v1/blocks): its
+	// transaction deletes the raced row, so it never comes back.
+	e.want(e.call("DELETE", "/v1/blocks/"+ana.id.String(), rob.token, nil), 204, "")
+	if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
 		t.Fatalf("back after unblock: %v", got)
-	}
-}
-
-func (e *env) dropBetween(a, b *user) {
-	e.t.Helper()
-	ctx := context.Background()
-	if err := pgx.BeginFunc(ctx, e.app.Pool, func(tx pgx.Tx) error {
-		return comments.DropMentionsBetween(ctx, tx, a.id, b.id)
-	}); err != nil {
-		e.t.Fatal(err)
 	}
 }
 

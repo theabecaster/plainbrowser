@@ -139,9 +139,13 @@ final class PlainTeamLiveTests: XCTestCase {
         // (Covered by Handoff's targets: a page's Share is checked by eye in the shots.)
 
         // 9. Delete the chat; the way back is `plain.team` in New Message, empty.
+        // Delete is in Info's More menu (the header's ellipsis), not a row.
         openInfo(app)
+        let moreForDelete = app.buttons["chat.info.more"].firstMatch
+        XCTAssertTrue(moreForDelete.waitFor(timeout: 5), "Info's More")
+        moreForDelete.tap()
         let delete = app.buttons["chat.info.delete"].firstMatch
-        for _ in 0..<4 where !delete.isHittable { app.descendants(matching: .any)["chat.info.list"].firstMatch.swipeUp() }
+        XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
         delete.tap()
         let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
         if confirm.waitFor(timeout: 5) { confirm.tap() } else {

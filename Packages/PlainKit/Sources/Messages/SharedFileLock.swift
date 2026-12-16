@@ -127,6 +127,17 @@ public enum SharedFileLock {
         }
     }
 
+    #if DEBUG
+    /// Device proof only (`-PlainSuspendLockProbe raw`): holds the lock on `fd` for `seconds`
+    /// WITHOUT an assertion, as every App Group lock did before this helper, so a suspension in the
+    /// middle of it shows the 0xdead10cc kill. Never used by app code.
+    public static func debugHoldWithoutAssertion(fd: Int32, seconds: UInt32) {
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return }
+        sleep(seconds)
+        _ = flock(fd, LOCK_UN)
+    }
+    #endif
+
     // MARK: Assertion port
 
     /// The source of background assertions: `ProcessInfo` in the app and the extensions; tests

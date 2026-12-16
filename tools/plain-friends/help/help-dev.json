@@ -9707,6 +9707,18 @@
      "text": "an answer shows once under a countdown, in words, such as Ana is in; a cancelled or ended countdown shows no answers beside its record."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "In a group countdown you see who is in, late or cannot come before you tap In, Late or Can't yourself."
+    }
+   ]
   }
  ]
 }

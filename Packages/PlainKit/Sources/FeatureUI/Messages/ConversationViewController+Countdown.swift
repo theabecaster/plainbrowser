@@ -124,7 +124,12 @@ extension ConversationViewController {
         if !nudgeHandles(for: message).isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
         if !c.answers.isEmpty, c.isRunning(at: now) || c.isNow(at: now) {
             // Answers' menu to VoiceOver: the names by answer, said.
-            add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: CountdownWording.answersSpoken(c)) }
+            // The others by name, then the user's own: never an empty announcement.
+            let spoken = ([CountdownWording.answersSpoken(c)] + [c.myAnswer.map(CountdownWording.yourAnswer)].compactMap { $0 })
+                .filter { !$0.isEmpty }.joined(separator: ", ")
+            if !spoken.isEmpty {
+                add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: spoken) }
+            }
         }
         return out
     }

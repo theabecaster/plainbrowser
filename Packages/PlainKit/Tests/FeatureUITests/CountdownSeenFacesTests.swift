@@ -62,15 +62,22 @@ import UIKit
         #expect(row.seenPeople.map(\.id) == [sam.id])
     }
 
-    /// The capsules show (a received countdown the user has not answered): nobody's answer face
-    /// does, so everyone who saw it keeps their seen face.
-    @Test func capsulesKeepEverySeenFace() throws {
+    /// The capsules show (a received group countdown the user has not answered): those who
+    /// already answered show under them, in words and faces; nobody twice, the rest keep their
+    /// seen faces (fix-answers-followup).
+    @Test func capsulesThenTheOthersAnswers() throws {
         let ana = crew[0], leo = crew[1], sam = crew[2]
         let squads = message(from: ana, countdown: countdown([(leo, .going)], mine: false), seenBy: [leo, sam])
         let row = try #require(layout(of: squads, in: [squads]))
         #expect(!row.answerCapsules.isEmpty)
-        #expect(row.answerFaces.isEmpty)
-        #expect(row.seenPeople.map(\.id) == [leo.id, sam.id])
+        #expect(row.answerTexts.map(\.text) == ["In"])
+        #expect(row.answerFaces.map(\.person.id) == [leo.id])
+        let capsulesBottom = try #require(row.answerCapsules.map(\.frame.maxY).max())
+        #expect(row.answerFaces[0].frame.minY >= capsulesBottom + 8, "under the capsules, clear of their taps")
+        #expect(row.seenPeople.map(\.id) == [sam.id], "Leo once, Sam's seen face stays")
+        // A DM: the sender never answers their own, so the capsules stand alone.
+        let dm = try #require(layout(of: squads, in: [squads], group: false))
+        #expect(dm.answerFaces.isEmpty && dm.answerTexts.isEmpty)
     }
 
     /// Someone who answered and read on: their seen face stands under the later message as usual,

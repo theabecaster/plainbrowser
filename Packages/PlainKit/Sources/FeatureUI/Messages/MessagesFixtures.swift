@@ -903,7 +903,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         games.countdown = ChatCountdown(
             key: "games", phase: .running, start: start, end: start.addingTimeInterval(3600), answers: [.init(person: leo, answer: .going)], isMine: true
         )
-        // Leo's 👍 is his In, shown in words, not as a chip (`MessagesEngine.withoutAnswers`).
+        // Leo's 👍 is his In, shown in words, not as a chip (`MessagesEngine.isAnswerReaction`).
         games.seenBy = [leo, sam]
         // A cancelled one before it: "Cancelled" alone, no answers.
         var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
@@ -925,7 +925,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
                 key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
             )
             // No chip: the answer's own reaction (what older builds show) is the answer, shown
-            // once in words (`MessagesEngine.withoutAnswers`).
+            // once in words (`MessagesEngine.isAnswerReaction`).
             return m
         }
         if let dad = people["ramon"] {

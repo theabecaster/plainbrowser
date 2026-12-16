@@ -213,21 +213,60 @@ func TestTeamExpiredGreetingDoneWhenPersonWrites(t *testing.T) {
 
 // The team_backfill job greets accounts from before Plain Team seen in the
 // last 14 days, in the command's 200 a day; one away longer is greeted the
-// hour after it is seen again; no Plain Team, nothing and no error.
+// hour after it is seen again; no Plain Team, nothing and no error. It waits
+// until Plain Team has a live device and has delivered one welcome it wrote
+// (not a greeting done because the person wrote first); the command does not
+// wait, so the owner's own check opens it.
 func TestTeamBackfillJob(t *testing.T) {
 	e, team, td := teamEnv(t)
-	var ana, ben *person
+	var own, ana, ben *person
 	e.beforeTeam(team, func() {
-		var atok, btok string
+		var otok, atok, btok string
+		own, _, otok = e.signUp("own")
+		own.first(otok)
 		ana, _, atok = e.signUp("ana")
 		ana.first(atok)
 		ben, _, btok = e.signUp("ben")
 		ben.first(btok)
 	})
 	e.exec(`UPDATE sessions SET last_seen_at = $2 WHERE account_id = $1`, ben.account, e.clock.Now().Add(-20*24*time.Hour))
-	if out := e.mustOps("team", "backfill", "--dry-run"); !strings.Contains(out, "would greet 1 of 1 eligible") {
+	if out := e.mustOps("team", "backfill", "--dry-run"); !strings.Contains(out, "would greet 2 of 2 eligible") {
 		t.Fatalf("dry run:\n%s", out)
 	}
+	// Closed: no welcome delivered yet.
+	e.run("team_backfill")
+	if e.friendsWithTeam(team, ana) || e.friendsWithTeam(team, own) {
+		t.Fatal("the job ran before Plain Team delivered a welcome")
+	}
+	// A greeting done because the person wrote first does not open it.
+	pat, _, ptok := e.signUp("pat")
+	pd := pat.first(ptok)
+	pc := e.dmChat(pat, pd, team)
+	pc.say(pat, pd.token, protocol.NotifyNormal)
+	pc.say(team, td.token, protocol.NotifyNormal) // the bot's answer
+	if st, _ := e.greeting(pat); st != "done" {
+		t.Fatalf("pat %q", st)
+	}
+	e.run("team_backfill")
+	if e.friendsWithTeam(team, ana) {
+		t.Fatal("the job opened on a greeting the person ended by writing")
+	}
+	// The owner's own check: the command greets him, Plain Team's welcome lands.
+	if out := e.mustOps("team", "backfill", "--account", own.account.String()); !strings.Contains(out, "greeted 1 of 1 eligible") {
+		t.Fatalf("--account:\n%s", out)
+	}
+	oc := e.dmChat(team, td, own)
+	oc.say(team, td.token, protocol.NotifyNormal)
+	if st, _ := e.greeting(own); st != "done" {
+		t.Fatalf("own %q", st)
+	}
+	// Plain Team's device signed out: still closed.
+	e.exec(`UPDATE devices SET signed_out_at = $2 WHERE device_id = $1`, td.id, e.clock.Now())
+	e.run("team_backfill")
+	if e.friendsWithTeam(team, ana) {
+		t.Fatal("the job ran with no live device of Plain Team")
+	}
+	e.exec(`UPDATE devices SET signed_out_at = NULL WHERE device_id = $1`, td.id)
 	e.run("team_backfill")
 	if !e.friendsWithTeam(team, ana) || e.greets(td, ana) != 1 || e.friendsWithTeam(team, ben) || e.greets(td, ben) != 0 {
 		t.Fatal("the job: ana greeted, ben (away 20 days) not")
@@ -243,7 +282,7 @@ func TestTeamBackfillJob(t *testing.T) {
 	if !e.friendsWithTeam(team, ben) || e.greets(td, ben) != 1 {
 		t.Fatal("ben not greeted once seen again")
 	}
-	if n := e.count(`SELECT count(*) FROM team_greetings WHERE source = 'backfill'`); n != 2 {
+	if n := e.count(`SELECT count(*) FROM team_greetings WHERE source = 'backfill'`); n != 3 {
 		t.Fatalf("%d backfill greetings", n)
 	}
 	// The day's cap is shared with the command.

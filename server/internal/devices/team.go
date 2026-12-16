@@ -509,7 +509,25 @@ type BackfillResult struct {
 // as the command, so an account seen again after weeks away, or one the
 // day's cap left for tomorrow, is greeted without anyone running it. No
 // Plain Team: nothing to do.
+//
+// It waits, with no switch, until Plain Team has proved itself on this
+// server: a device of its signed in, and one welcome it wrote that was
+// stored (a greeting done by Plain Team's own first message, not one done
+// because the person wrote first). The command is free of that rule, so the
+// owner's own `team backfill --account` is what opens it (lead, 2026-12-16).
 func (s *Service) BackfillJob(ctx context.Context) error {
+	team := s.team()
+	if team == ids.Nil {
+		return nil
+	}
+	var proved bool
+	if err := s.Pool.QueryRow(ctx, `SELECT
+			EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND in_list AND signed_out_at IS NULL)
+			AND EXISTS (SELECT 1 FROM team_greetings g JOIN conversation_members m ON m.account_id = g.account_id
+				JOIN team_dms d ON d.conversation_id = m.conversation_id
+				WHERE g.state = 'done' AND d.first_at = g.done_at)`, team).Scan(&proved); err != nil || !proved {
+		return err
+	}
 	res, err := s.Backfill(ctx, nil, false)
 	if errors.Is(err, ErrNoTeam) {
 		return nil

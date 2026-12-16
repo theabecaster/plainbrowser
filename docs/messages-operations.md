@@ -614,7 +614,10 @@ Commands:
   greeted. `--dry-run` lists and writes nothing;
   `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`). The
   `team_backfill` job runs the same backfill each hour (owner, 2026-12-16: every account has the
-  chat), so nobody needs to run it again day after day. `team status` counts expired greetings
+  chat), so nobody needs to run it again day after day. The job waits until Plain Team has a
+  device signed in and has delivered one welcome it wrote on this server (not a greeting done
+  because the person wrote first); the command does not wait, so the owner's own `team backfill
+  --account <id>` is what opens it. `team status` counts expired greetings
   too: the `team_greetings` job arms each again once a day while its account can be welcomed.
 
 **Watchdog** (`team_watch`, every 5 minutes, from the server's own data): Plain Team's device holds

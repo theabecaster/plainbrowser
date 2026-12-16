@@ -20,7 +20,7 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     // The card in each app icon's colors (countdown-card-colors): one test per icon and
     // appearance, three looks each (In chosen, unanswered, Now), so each stays far under the
-    // test's time allowance.
+    // test's time allowance. "two" puts a second card up, so the island shows the minimal form.
     func testDawnLight() throws { try icon("Dawn", .light) }
     func testDawnDark() throws { try icon("Dawn", .dark) }
     func testNightLight() throws { try icon("Night", .light) }
@@ -31,7 +31,7 @@ final class CountdownActivityShotsTests: XCTestCase {
     func testPaperDark() throws { try icon("Paper", .dark) }
 
     private func icon(_ name: String, _ appearance: XCUIDevice.Appearance) throws {
-        try presentations(in: [appearance], styles: ["answer", "open", "now"].map { "\($0)@\(name)" })
+        try presentations(in: [appearance], styles: ["answer", "open", "now", "two"].map { "\($0)@\(name)" })
     }
 
     private func presentations(in appearances: [XCUIDevice.Appearance], styles fixed: [String]? = nil) throws {
@@ -72,9 +72,19 @@ final class CountdownActivityShotsTests: XCTestCase {
                 settle(5)
                 // The system's first-card question sits under the card until answered.
                 // Answering it plays the system's own highlight on the card: let it settle.
+                var answered = false
                 for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
                     springboard.buttons[title].firstMatch.tap()
                     settle(4)
+                    answered = true
+                }
+                // The highlight outlasts the wait: close the cover sheet and pull it down again.
+                if answered {
+                    let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                    bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+                    settle(1.5)
+                    top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+                    settle(5)
                 }
                 shot("\(name)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))

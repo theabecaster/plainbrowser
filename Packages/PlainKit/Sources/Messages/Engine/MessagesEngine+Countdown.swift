@@ -3076,6 +3076,10 @@ public enum CountdownChoices {
     /// `SharedFileLock` drops the lock for it. Holds are milliseconds; iOS calls the expiry a few
     /// seconds before it suspends, so half a second leaves the rest as margin (0xdead10cc).
     public static let sharedLockExpiryGraceMs: UInt64 = 500
+    /// How long the shared background assertion stays after its last lock is let go, so a burst
+    /// of locks shares one start: each start is a trip to the system, up to about 100 ms at p95 on
+    /// the simulator (measured 2026-12-15). Short, well under a second; ended at once at expiry.
+    public static let sharedLockLingerMs: UInt64 = 300
     /// Maximum time an ordinary runner effect op (`CountdownEffectsRunner.executeWork` `.begin`)
     /// waits for `CountdownEffectLock` before deferring the key for retry (F9). Ordinary ops run
     /// off the main thread on the background serial pass loop (urgent user-facing stops and Hide

@@ -34,6 +34,8 @@ import Testing
         init(root: URL) {
             self.root = root.resolvingSymlinksInPath().path
             hub.port = self
+            hub.lingerMs = 0  // the linger has its own test
+
         }
 
         func start(
@@ -615,6 +617,29 @@ import Testing
         #expect(port.asks == 1)
         #expect(port.events == ["refused"])
         #expect(port.allFree())
+    }
+
+        /// After the last release the assertion lingers: a lock taken within the linger reuses it
+    /// (one start for a burst); once idle past the linger it ends.
+    @Test func lingerSharesOneStartAcrossABurst() async throws {
+        let dir = try tempDir("linger")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fd = open(dir.appending(path: "x.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        defer { close(fd) }
+        let port = RecordingPort(root: dir)
+        port.hub.lingerMs = 300
+        await SharedFileLock.withAssertionPort(port) {
+            for _ in 0..<20 {
+                let hold = SharedFileLock.begin(fd: fd, reason: "test")
+                #expect(hold.tryLock() == .locked)
+                hold.release()
+            }
+            #expect(port.asks == 1)
+            #expect(port.events.filter { $0.hasPrefix("end") }.isEmpty)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while port.events.filter({ $0.hasPrefix("end") }).isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        }
+        #expect(port.events == ["begin", "end"])
     }
 
         // MARK: Source check

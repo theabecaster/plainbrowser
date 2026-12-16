@@ -316,10 +316,14 @@ final class AssertionHub: @unchecked Sendable {
         fileprivate var holds: [ObjectIdentifier: SharedFileLock.Hold] = [:]
         fileprivate var expired = false
         fileprivate var ended = false
+        /// Bumped at each last leave: a linger timer ends the session only if no hold came since.
+        fileprivate var lingerToken = 0
     }
 
     /// Set once, right after the port is made, before any hold.
     weak var port: (any SharedLockAssertionPort)?
+    /// `CountdownChoices.sharedLockLingerMs`; tests set it before any hold (0: end at the last leave).
+    var lingerMs = CountdownChoices.sharedLockLingerMs
     private let mutex = NSLock()
     private var current: Session?
     /// The session whose start is in flight, and the holds waiting for it.
@@ -443,9 +447,19 @@ final class AssertionHub: @unchecked Sendable {
                 session.holds[id] = nil
                 hold.hubState = .none
                 guard session.holds.isEmpty, !session.ended else { return nil }
-                session.ended = true
-                if current === session { current = nil }
-                return session.assertion
+                // An expired one ends now; a running one lingers briefly, so a burst of locks
+                // shares one start (each start costs a trip to the system).
+                guard !session.expired, current === session, lingerMs > 0 else {
+                    session.ended = true
+                    if current === session { current = nil }
+                    return session.assertion
+                }
+                session.lingerToken += 1
+                let token = session.lingerToken
+                DispatchQueue.global(qos: .utility).asyncAfter(
+                    deadline: .now() + .milliseconds(Int(lingerMs))
+                ) { [weak self] in self?.endIfStillIdle(session, token: token) }
+                return nil
             case .none, .refused:
                 hold.hubState = .none
                 return nil
@@ -454,10 +468,22 @@ final class AssertionHub: @unchecked Sendable {
         endNow?.end()
     }
 
+    private func endIfStillIdle(_ session: Session, token: Int) {
+        let endNow: (any SharedLockAssertion)? = mutex.withLock {
+            guard session.holds.isEmpty, !session.ended, session.lingerToken == token else { return nil }
+            session.ended = true
+            if current === session { current = nil }
+            return session.assertion
+        }
+        endNow?.end()
+    }
+
     private func expire(_ session: Session) {
         let holds: [SharedFileLock.Hold] = mutex.withLock {
             session.expired = true
             if current === session { current = nil }
+            // Lingering with no hold: over now (the activity ends when this handler returns).
+            if session.holds.isEmpty { session.ended = true }
             return Array(session.holds.values)
         }
         // Every hold first stops taking locks, then all share one grace.

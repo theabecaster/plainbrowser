@@ -763,20 +763,24 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// others once a newer card is there, so moving any other one could leave
 	// it with none.
 	if nearest := append(append([]string(nil), replaced...), lingering...); len(nearest) > 0 {
-		devs, err := handOffCountdownChannel(ctx, tx, nearest[0], candidates)
-		if err != nil {
-			return nil, "", err
+		movable := true
+		if len(replaced) == 0 {
+			// A card past zero moves only well before its phones dismiss it at
+			// settle, judged by the clock now: this bundle may have waited on
+			// the conversation's lock.
+			if err := tx.QueryRow(ctx, `SELECT ends_at > $2 FROM countdowns WHERE key = $1`,
+				nearest[0], s.now().Add(-countdowns.Settle+time.Minute)).Scan(&movable); err != nil {
+				return nil, "", err
+			}
 		}
-		if len(devs) > 0 {
-			handedFrom, handed = nearest[0], devs
-		}
-	}
-	if handedFrom != "" {
-		// A lingering countdown handed on: none of its jobs but the moved
-		// cards' new ones may reach the channel (its end job goes below).
-		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
-			WHERE key = $1 AND kind IN ('zero', 'update', 'redraw') AND done_at IS NULL`, handedFrom, now); err != nil {
-			return nil, "", err
+		if movable {
+			devs, err := handOffCountdownChannel(ctx, tx, nearest[0], candidates)
+			if err != nil {
+				return nil, "", err
+			}
+			if len(devs) > 0 {
+				handedFrom, handed = nearest[0], devs
+			}
 		}
 	}
 	if len(handed) > 0 {
@@ -840,6 +844,12 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		// countdown rows (lock order step 5).
 		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'handed'
 			WHERE key = $1 AND kind = 'end' AND done_at IS NULL`, handedFrom, now); err != nil {
+			return nil, "", err
+		}
+		// A countdown past zero handed on: none of its other jobs may reach
+		// the channel either (a replaced one's went with endCountdown).
+		if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
+			WHERE key = $1 AND kind IN ('zero', 'update', 'redraw') AND done_at IS NULL`, handedFrom, now); err != nil {
 			return nil, "", err
 		}
 		// The stamp floor goes up by one at each hand-off, so a chain of

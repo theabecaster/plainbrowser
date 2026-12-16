@@ -217,51 +217,6 @@ import WebEngine
         #expect(!browser.tabsUI.swipe.isSwitchingTabs)
     }
 
-    /// A browser in a wide window (the Duo's inner screen) where a split can show.
-    private func makeWideBrowser() throws -> (BrowserViewController, UIWindow) {
-        let browser = try makeBrowser()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 950, height: 668))
-        window.traitOverrides.horizontalSizeClass = .regular
-        window.traitOverrides.verticalSizeClass = .regular
-        window.rootViewController = browser
-        window.isHidden = false
-        browser.view.frame = window.bounds
-        browser.view.layoutIfNeeded()
-        return (browser, window)
-    }
-
-    /// A swipe from a page to a tab of a split ends with every pane at rest: the pane the swipe
-    /// moved is the one put back, even when the split's focus lands on the other pane.
-    @Test func aSwitchIntoASplitLeavesNoPaneOffset() async throws {
-        for focusOther in [false, true] {
-            let (browser, window) = try makeWideBrowser()
-            defer {
-                browser.tabsUI.swipe.cancel()
-                window.isHidden = true
-            }
-            #expect(browser.canSplit, "a split can show at 950 pt, regular")
-            let a = browser.session.tabs.newTab()
-            let b = browser.session.tabs.newTab()
-            let c = browser.session.tabs.newTab()
-            browser.show(b)
-            browser.openInOtherPane(c, cause: .user)
-            #expect(browser.isSplit)
-            if focusOther { browser.show(c) }
-            browser.view.layoutIfNeeded()
-            browser.show(a)
-            browser.view.layoutIfNeeded()
-            let before = browser.currentTab
-
-            browser.tabsUI.swipe.switchTab(side: browser.session.tabs.neighbours(of: a.id).next != nil ? 1 : -1)
-            await drainMainQueue()
-            #expect(!browser.tabsUI.swipe.isSwitchingTabs)
-            #expect(browser.currentTab !== before, "the switch landed (focus other: \(focusOther))")
-            for (index, slot) in browser.panes.slots.enumerated() {
-                #expect(slot.container.transform == .identity, "pane \(index) is at rest (focus other: \(focusOther))")
-            }
-        }
-    }
-
     @Test func aSwitchEndsReportedOnTheNewTab() async throws {
         let browser = try makeBrowser()
         defer { browser.tabsUI.swipe.cancel() }

@@ -124,11 +124,18 @@ final class ReactionsCardCaptureTests: XCTestCase {
         return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
+    /// Every screen (the Duo's inner screen is not `main` while it is open); the matrix keeps the
+    /// one the app is on.
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 }
 #endif

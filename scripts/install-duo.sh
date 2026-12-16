@@ -14,11 +14,14 @@ require_device
 LAUNCH=1
 if [[ "${1:-}" == --no-launch ]]; then LAUNCH=0; shift; fi
 BUILD=${1:-$(date +%y%m%d%H%M)}
+# PLAIN_DEVICE_DERIVED: another build folder (the phone check's, so it never shares the archive's).
+DERIVED=${PLAIN_DEVICE_DERIVED:-build/device}
 
-xcodegen generate --quiet
+# PLAIN_NO_XCODEGEN=1: the project is current (the phone check runs beside an archive; never rewrite it then).
+[[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] || xcodegen generate --quiet
 mkdir -p build
 if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -destination "id=$PLAIN_DEVICE" \
-    -derivedDataPath build/device -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+    -derivedDataPath $DERIVED -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
     CURRENT_PROJECT_VERSION=$BUILD PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" \
     build > build/install-duo.log 2>&1; then
   grep -E 'error:' build/install-duo.log | sort -u | head -20 || true
@@ -26,7 +29,7 @@ if ! xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -d
   exit 1
 fi
 if ! xcrun devicectl device install app --device "$PLAIN_DEVICE" --timeout 120 \
-    build/device/Build/Products/Release-iphoneos/Plain.app > build/install-duo-device.log 2>&1; then
+    $DERIVED/Build/Products/Release-iphoneos/Plain.app > build/install-duo-device.log 2>&1; then
   grep -iE 'error|locked|unavailable|timed out' build/install-duo-device.log | head -5 || true
   echo "note: build $BUILD built but not installed (device locked or unreachable); log: build/install-duo-device.log"
   exit 0

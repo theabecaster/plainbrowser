@@ -90,7 +90,12 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4), .completed,
                        "the demo did not turn blocking on")
         toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, "0")
+        // The switch's value reaches the accessibility tree a moment after the touch: read too
+        // soon it is still on (probed 2026-12-16: every tap turns it, and the demo's own play
+        // never turns it back, before, during or after it).
+        let off = NSPredicate(format: "value == '0'")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: off, object: toggle)], timeout: 3), .completed,
+                       "the tap did not turn blocking off")
 
         // Without the default-browser step, the demo is the last step.
         let go = app.buttons["introLetsGo"]
@@ -419,11 +424,19 @@ final class IntroTests: XCTestCase {
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
         // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
+        // The moment of the return, for a recording's strip (`matrix.sh --record`).
+        print("intro-return-at \(Date().timeIntervalSince1970)")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
+        // What a person can tap: the one button, its words changed, and Turn On gone. The tap's
+        // rule (never Settings once ready) is IntroGateTests'; here the accessibility snapshot
+        // gets a moment to show the new name.
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitFor(timeout: 3))
+        let hittable = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: go)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 2), .completed, "the button can be tapped as the step is ready")
+        // A matrix run records the swap: the step stays a moment before the tap.
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
         go.tap()
         assertSearchFieldFocused(app)
     }

@@ -192,6 +192,59 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// The phone's own motion, no replay or fixed tilt (b91 ended on the first motion sample on every
+    /// real phone; a simulator has none, so this matters on the test iPhone): open, 20 s of samples,
+    /// a turn there and back, the Passport closed and opened 5 times, the app sent away and back.
+    func testOnAPhoneWithItsOwnMotion() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "installed", "-PlainFlipProbe"]
+        app.launch()
+        let card = app.descendants(matching: .any)["passportCard"].firstMatch
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        func open(_ i: Int) {
+            let row = app.buttons["settings.passport"].firstMatch
+            if !row.exists {
+                let field = app.textFields["searchField"]
+                if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+                XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+                app.buttons["more"].tap()
+                XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
+                app.buttons["menu.settings"].tap()
+            }
+            XCTAssertTrue(row.waitFor(timeout: 10), "Settings' Passport row (\(i))")
+            row.tap()
+            XCTAssertTrue(card.waitFor(timeout: 10), "no card (\(i))")
+        }
+        open(0)
+        // Samples arrive at 30 a second while the front shows: 20 s of them.
+        pause(20)
+        XCTAssertEqual(app.state, .runningForeground, "the app ended while the card took motion samples")
+        card.tap()
+        waitForFace(card, "Code", "the card did not turn to its back")
+        card.tap()
+        waitForFace(card, "Front", "the card did not turn to its front")
+        // The sensor delivered: the turns' lines carry the samples received (Debug).
+        let turns = printProbe(app).filter { $0.contains("kind=tap") }
+        let samples = turns.last.flatMap { $0.components(separatedBy: "motion=").last }.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+        print("PHONEMOTION samples=\(samples)")
+        #if !targetEnvironment(simulator)
+        XCTAssertGreaterThan(samples, 300, "the phone's sensor delivered no motion samples")
+        #endif
+        for i in 1...5 {
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")
+            open(i)
+            pause(2)
+            XCTAssertEqual(app.state, .runningForeground, "the app ended after opening again (\(i))")
+        }
+        XCUIDevice.shared.press(.home)
+        pause(2)
+        app.activate()
+        XCTAssertTrue(card.waitFor(timeout: 10), "no card after coming back")
+        pause(3)
+        XCTAssertEqual(app.state, .runningForeground, "the app ended after coming back")
+    }
+
     /// Closing the Passport in the middle of a turn, and opening and closing it ten times quickly,
     /// some before its pictures are made.
     func testClosingMidTurnAndOpeningTenTimes() {

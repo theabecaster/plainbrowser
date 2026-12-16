@@ -87,8 +87,12 @@ public enum FixedChoices {
     /// paper where the page should be reads as "empty"; 40 ms is under three frames, and the
     /// launch screen is still up meanwhile.
     public static let launchPictureWait: Duration = .milliseconds(40)
-    /// The live page takes over from the picture once it has finished loading, or after this long
-    /// at most, so a slow network never leaves a frozen picture on screen.
+    /// A remembered page's picture (the last tab at launch, a post opened from Messages or a
+    /// proof) gives way only once the live page has painted, failed or been left
+    /// (`LaunchHoldRules`). Past this long it eases back to about half strength over the page's
+    /// paper, so a slow page's picture reads as the remembered one, not a frozen live page, while
+    /// the bar shows the load. Until 2026-12-16 the picture simply went at this point, often to a
+    /// white page (fix-relaunch-white).
     public static let launchPictureMaxHold: Duration = .seconds(3)
     /// Content-rule compiles after the priority list (a first install, a format change) wait
     /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main

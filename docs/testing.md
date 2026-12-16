@@ -144,6 +144,28 @@ rename or delete a test, fix the map and the plans in the same commit. `scripts/
 (also run by every `check.sh` and by CI) fails when a path matches no file or a class or test
 does not exist.
 
+## The phone check
+
+Before every TestFlight cut, `scripts/testflight.sh` runs `scripts/phone-check.sh` on the test
+iPhone (never the owner's Duo) beside the archive, through the queue's device host, and waits for
+it before the upload (at most 10 minutes). It checks what a simulator cannot (b91 passed every
+simulator test and crashed on every phone at the Passport's first motion sample), and each check
+proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
+
+- the Passport card with live motion: over 300 samples, turns, 5 reopenings, background
+  (`PassportFlipTests/testOnAPhoneWithItsOwnMotion`);
+- a held message: its haptic asked for, and the haptic engine started;
+- a countdown's Live Activity: started with an id, verified, ended (`-PlainActivityProbe`);
+- the Passport's scanner: camera frames counted.
+
+A crash or a failed check stops the upload, with the reason; the phone's crash reports, the
+evidence and the result bundle stay in `build/testflight-phone`. The phone away, locked or not
+paired, or no verdict in 10 minutes: the log says so loudly and the cut goes on, so a cut never hangs
+on the cable. On Xcode Cloud, which uploads by itself, the check is waited for before the cloud
+build starts. Each cut has a token, so a late run never answers another cut. A normal Plain Dev
+goes back on the phone after, read back by its build number; its account is never touched. The
+gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
+
 ## Flaky tests
 
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it
@@ -159,6 +181,15 @@ does not exist.
   whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
   when every test of it the run reports ended without failing; otherwise the whole bundle goes to
   the second try.
+- A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
+  hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
+  `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the
+  summary with its signature, keeps the `.ips` in `build/test`, and names the tests it took with no
+  second try; the run fails. A report written late is waited for (20 s, when xcodebuild says a test
+  process stopped), the second try is checked too, and a check that cannot run fails the run
+  (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`). ShellUITests' process died
+  this way four times (2026-12-11 to 12-16, `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]`
+  on a freed view; test only: no TestFlight or device report has it).
 - A run that ended cleanly but where every test asked skipped itself (a test for another kind of
   screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
   asked for tests and ran none, or fewer than its list holds, is never a pass.

@@ -60,6 +60,7 @@ import Testing
         // Rewind the cursor so the next pass reads those records again and must store it.
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.setEngineValue("history.cursor", nil) }
+        let passesAtRewind = await ana.engine.historyReadPassesForTest()
 
         let before = await ana.engine.historyRetryDelaysRecorded().count
         // Remove the database files under the running engine, as a store deleted under it.
@@ -67,10 +68,10 @@ import Testing
         for name in ["messages.sqlite-wal", "messages.sqlite-shm"] {
             try? FileManager.default.removeItem(at: root.appending(path: name))
         }
-        // The rewind reached the removal untouched (read through the still open file): the next
-        // pass must write, so it meets the removed file.
-        let rewound = try await store.read { db in try db.engineValue("history.cursor") }
-        try #require(rewound == nil, "a history pass stored the cursor between the rewind and the removal")
+        // No pass ran between the rewind and the removal: the next one must store the cursor, so
+        // it meets the removed file.
+        let passesAtRemoval = await ana.engine.historyReadPassesForTest()
+        try #require(passesAtRemoval == passesAtRewind, "a history pass ran between the rewind and the removal")
         _ = await ana.engine.readHistory()
         _ = await ana.engine.readHistory()
 

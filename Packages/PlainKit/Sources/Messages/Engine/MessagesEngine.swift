@@ -1216,6 +1216,7 @@ actor MessagesEngine: MessagesBackend {
     func historyRetryStoppedForTest() -> Bool { scope?.historyRetry.stopped ?? false } // test seam
     /// Tests only: whether this session's history stop is terminal (HistoryRetry). // test seam
     func historyRetryTerminalForTest() -> Bool { scope?.historyRetry.terminal ?? false } // test seam
+    func historyReadPassesForTest() -> Int { scope?.historyReadPasses ?? 0 } // test seam
     /// Tests only: stops this session's history retries as a busy spell past the last wait would. // test seam
     func stopHistoryRetriesForTest() { // test seam
         guard let s = scope else { return }

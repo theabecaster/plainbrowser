@@ -55,13 +55,13 @@ enum PassportCardPictures {
         let size = PassportCardMetrics.size(width: width)
         let unit = width / 354
         // The code first, off the main thread, as the live back draws it.
-        var qr: UIImage?
+        var qr: CGImage?
         if let string = key.code {
             let side = size.height - 2 * Spacing.l
             let pixels = Int((side * scale).rounded(.down))
             let rendered = await Task.detached(priority: .utility) { PassportQR.render(string, sidePixels: pixels) }.value
             guard !Task.isCancelled else { return nil }
-            qr = rendered.map { UIImage(cgImage: $0.image, scale: scale, orientation: .up) }
+            qr = rendered?.image
         }
         func slice() async -> Bool {
             try? await Task.sleep(for: .milliseconds(16))
@@ -78,7 +78,8 @@ enum PassportCardPictures {
         let face = key.face
         guard let front = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .card), size), await slice(),
               let ink = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .ink), size), await slice(),
-              let back = render(PassportCardBack(code: codeObject, environment: passport, width: width, picture: qr), size), await slice(),
+              // The code is drawn in after, pixel for pixel (`ImageRenderer` left it out).
+              let back = render(PassportCardBack(code: codeObject, environment: passport, width: width, picture: .some(nil)), size), await slice(),
               let shadowFront = render(PassportCardGround(shadowed: true).padding(PassportCardPictureLayout.shadowMargin), padded), await slice(),
               let shadowBack = render(PassportCardGround(color: Color(uiColor: BrandArt.paperField), shadowed: true)
                 .padding(PassportCardPictureLayout.shadowMargin).environment(\.colorScheme, .light), padded), await slice(),
@@ -100,7 +101,7 @@ enum PassportCardPictures {
         let inputs = Inputs(
             key: key.id, width: size.width, height: size.height, scale: scale,
             front: front, ink: ink, back: back, shadowFront: shadowFront, shadowBack: shadowBack, sheen: sheen,
-            frontMark: frontMark, frontMarkRect: frontMarkRect, backMark: backMark, backMarkRect: backMarkRect,
+            frontMark: frontMark, frontMarkRect: frontMarkRect, backMark: backMark, backMarkRect: backMarkRect, code: qr,
             ground: rgb(ground), edge: rgb(ground) * 0.5 + rgb(paperField) * 0.5,
             shadowFrontColor: rgb(Palette.floatingShadow.resolvedColor(with: traits)),
             shadowBackColor: rgb(Palette.floatingShadow.resolvedColor(with: light)),
@@ -120,6 +121,10 @@ enum PassportCardPictures {
 
     /// The mark as Core Animation draws it on screen, at `scale`, premultiplied BGRA.
     static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat, kit: PaperCardKit) -> CGImage? {
+        // Its layers are made and laid out in their own transaction, committed before Core
+        // Animation's renderer reads them (an uncommitted tree draws nothing).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let view = StemMarkView(shadowed: false, theme: SplashTheme.theme(for: icon))
         view.frame = CGRect(origin: .zero, size: size)
         view.layoutIfNeeded()
@@ -136,6 +141,8 @@ enum PassportCardPictures {
         view.layer.anchorPoint = .zero
         view.layer.position = .zero
         root.addSublayer(view.layer)
+        CATransaction.commit()
+        CATransaction.flush()
         let renderer = CARenderer(mtlTexture: texture, options: [
             kCARendererColorSpace: SplashColor.space, kCARendererMetalCommandQueue: kit.queue,
         ])
@@ -151,6 +158,18 @@ enum PassportCardPictures {
         cb.waitUntilCompleted()
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        if !bytes.contains(where: { $0 != 0 }) {
+            // Core Animation's renderer gave nothing: the layer tree drawn by Core Graphics.
+            bytes.withUnsafeMutableBytes { raw in
+                guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: SplashColor.space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+                else { return }
+                ctx.translateBy(x: 0, y: CGFloat(height))
+                ctx.scaleBy(x: scale, y: -scale)
+                view.layer.render(in: ctx)
+            }
+        }
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: SplashColor.space,
@@ -169,6 +188,8 @@ enum PassportCardPictures {
         var frontMarkRect: CGRect
         var backMark: CGImage
         var backMarkRect: CGRect
+        /// The code's picture, drawn whole pixels to a module, centred, as the live back shows it.
+        var code: CGImage?
         var ground, edge, shadowFrontColor, shadowBackColor: SIMD3<Float>
         var sheenMode: Float
         var showsSheen: Bool
@@ -178,7 +199,7 @@ enum PassportCardPictures {
             let m = Int((PassportCardPictureLayout.shadowMargin * scale).rounded())
             guard let frontBits = bgra(front, w, h, mark: (frontMark, frontMarkRect)),
                   let inkBits = coverage(ink, w, h, mark: (frontMark, frontMarkRect)),
-                  let backBits = bgra(back, w, h, mark: (backMark, backMarkRect)),
+                  let backBits = bgra(back, w, h, mark: (backMark, backMarkRect), code: code),
                   let sheenBits = bgra(sheen, sheen.width, 1, mark: nil),
                   let cardCover = coverage(front, w, h, mark: nil),
                   let shadowF = shadow(shadowFront, cover: cardCover, w: w, h: h, margin: m),
@@ -194,7 +215,7 @@ enum PassportCardPictures {
         }
 
         /// Draws `image` (and the mark over it) into premultiplied BGRA, sRGB, top row first.
-        private func bgra(_ image: CGImage, _ w: Int, _ h: Int, mark: (CGImage, CGRect)?) -> PaperBitmap? {
+        private func bgra(_ image: CGImage, _ w: Int, _ h: Int, mark: (CGImage, CGRect)?, code: CGImage? = nil) -> PaperBitmap? {
             var data = Data(count: w * h * 4)
             let ok = data.withUnsafeMutableBytes { raw -> Bool in
                 guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
@@ -202,6 +223,11 @@ enum PassportCardPictures {
                                           bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
                 else { return false }
                 draw(image, mark: mark, in: ctx, w, h)
+                if let code {
+                    ctx.interpolationQuality = .none
+                    let x = ((CGFloat(w) - CGFloat(code.width)) / 2).rounded(), y = ((CGFloat(h) - CGFloat(code.height)) / 2).rounded()
+                    ctx.draw(code, in: CGRect(x: x, y: y, width: CGFloat(code.width), height: CGFloat(code.height)))
+                }
                 return true
             }
             return ok ? PaperBitmap(bytes: data, width: w, height: h, bytesPerRow: w * 4, format: .bgra8Unorm) : nil

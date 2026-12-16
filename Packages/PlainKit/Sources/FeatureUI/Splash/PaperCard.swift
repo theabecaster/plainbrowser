@@ -225,7 +225,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     private var msaa: MTLTexture?
     private var depth: MTLTexture?
     /// The last frame's sheen position (pixels) and angle, so a still phone draws nothing.
-    private var lastDrawn: (angle: Double, sheen: SIMD2<Float>, quiet: Bool)?
+    private var lastDrawn: (angle: Double, sheen: SIMD2<Float>, quiet: Bool, time: Double)?
     private var idleSince: CFTimeInterval?
     /// Held while a frame is worked out, encoded and committed: the render thread's frames and the
     /// main thread's first frame never overlap (they share the targets and `lastDrawn`).
@@ -241,9 +241,12 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     let frames = Atomic(0)
     static let allFrames = Atomic(0)
 
-    /// Below this many pixels of sheen movement a frame is not drawn: a phone lying still on a
-    /// table reads a few thousandths of a radian of noise.
-    static let stillPixels: Float = 0.25
+    /// Below this many pixels of sheen movement a frame is not drawn while the sheen moves; once
+    /// nothing has been drawn for `settleTime`, it must move `stillPixels` to start again. A phone
+    /// lying on a table reads a few thousandths of a radian of noise: a pixel or three of sheen.
+    static let movingPixels: Float = 0.25
+    static let stillPixels: Float = 4
+    static let settleTime: Double = 0.25
     /// The display link stops this long after the last frame it had to draw.
     static let idleStop: CFTimeInterval = 0.5
     /// The motion samples' interval: draws lag this much behind the newest so every frame lies
@@ -435,15 +438,16 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
                 }
             }
             if case .drag = s.drive { s.shown.angle = angle }
-            let tilt = Self.interpolated(s.tilt, at: time - Self.sampleLag)
+            // One sample behind the newest, on the clock the samples carry: between two of them.
+            let tilt = Self.interpolated(s.tilt, at: CACurrentMediaTime() - Self.sampleLag)
             let sheenPx = SIMD2(Float(p.width) * 0.55 * tilt.x, Float(p.height) * 0.25 * tilt.y) * Float(p.scale)
             let frontShows = PaperCardMotion.frontIsUp(angle)
             defer { s.dirty = false }
-            if !s.dirty, landed == nil, let last = lastDrawn, last.angle == angle, last.quiet == s.quiet,
-               !(frontShows && p.showsSheen && simd_length(last.sheen - sheenPx) >= Self.stillPixels) {
-                return nil
+            if !s.dirty, landed == nil, let last = lastDrawn, last.angle == angle, last.quiet == s.quiet {
+                let threshold = time - last.time > Self.settleTime ? Self.stillPixels : Self.movingPixels
+                if !(frontShows && p.showsSheen && simd_length(last.sheen - sheenPx) >= threshold) { return nil }
             }
-            lastDrawn = (angle, sheenPx, s.quiet)
+            lastDrawn = (angle, sheenPx, s.quiet, time)
             return Frame(angle: angle, tilt: tilt, quiet: s.quiet, landed: landed)
         }
     }
@@ -469,7 +473,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         // The two faces' shadows cross over the middle of the turn.
         let backShare = Float(SplashTimeline.smooth((1 - Double(c)) / 2 * 3 - 1))
         return PaperCardUniforms(
-            view: SIMD4(Float(layerSize.width), Float(layerSize.height), eye, 0),
+            view: SIMD4(Float(layerSize.width), Float(layerSize.height), eye, Float(PaperCardLook.lightShare)),
             card: SIMD4(w, h, thickness, bow),
             turn: SIMD4(c, s, 0.5 * thickness * abs(c), 0),
             sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
@@ -578,6 +582,10 @@ nonisolated enum PaperCardLook {
     /// above and in front.
     static let hover = 48.0
     static let shadowFall = 6.0 / 48.0
+    /// How much of the paper light's swing the card takes: a card turned 60 degrees from the light
+    /// would fall to 65% under the whole of it, muddy for a card held in the hand; at half it falls to
+    /// 82%. The light's direction and model are the splash's.
+    static let lightShare = 0.5
     /// The sheen band's slant, as the live card's.
     static let sheenAngle = 24.0
 }

@@ -381,7 +381,9 @@ final class PassportTilt {
             }
         } else {
             manager.stopDeviceMotionUpdates()
-            feed.receive(.zero, at: CACurrentMediaTime())
+            // The live card's sheen rests at its middle; the drawn one keeps its last place (it is
+            // stopped under the back, and starts again before the front comes up).
+            feed.resetLive()
         }
     }
 }
@@ -409,6 +411,18 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
     var sink: (@Sendable (SIMD2<Float>, Double) -> Void)? {
         get { state.withLock { $0.sink } }
         set { state.withLock { $0.sink = newValue } }
+    }
+
+    /// The live card's value back to rest, as when motion stops; the renderer is not told.
+    func resetLive() {
+        let publishes = state.withLock { s -> Bool in
+            s.latest = .zero
+            return s.publishes
+        }
+        guard publishes else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onPublish?(.zero) }
+        }
     }
 
     func receive(_ value: CGSize, at time: Double) {
@@ -868,6 +882,14 @@ final class PassportCardTurn {
             renderer.noteTurnStart()
         }
         heading = target
+        // The face it heads for is the card's face from now, as the live card's binding has
+        // always changed at the tap or the release: VoiceOver's value, the code's visibility.
+        let back = !PaperCardMotion.frontIsUp(target)
+        if let showsBack, showsBack.wrappedValue != back {
+            landing = true
+            showsBack.wrappedValue = back
+            landing = false
+        }
         let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
                                      start: CACurrentMediaTime(), timeScale: renderer.timeScale)
         renderer.update { $0.drive = .spring(spring) }
@@ -897,7 +919,8 @@ final class PassportCardTurn {
             self.pending = nil
             install(pending, renderer: renderer)
         }
-        // The one SwiftUI update of the turn: the face VoiceOver reads, the code's visibility.
+        // The binding already says this face (`spring`); a turn caught and dragged back to where
+        // it began says so here.
         if let showsBack, showsBack.wrappedValue != back {
             landing = true
             showsBack.wrappedValue = back

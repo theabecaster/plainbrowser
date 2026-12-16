@@ -45,6 +45,8 @@ final class PassportFlipTests: XCTestCase {
         let (app, card) = launch(["-PlainFlipProbe"])
         attachMainScreen("flip-front")
         card.tap()
+        // The turn on its way, as fast as shots come.
+        for i in 0..<3 { attachMainScreen("flip-turning-\(i)") }
         waitForFace(card, "Code", "a tap did not turn the card to the code")
         pause(1)
         attachMainScreen("flip-back")
@@ -174,7 +176,7 @@ final class PassportFlipTests: XCTestCase {
             if i % 2 == 0 { pause(1) }
             card.tap()
             let passport = app.descendants(matching: .any)["passport"].firstMatch
-            passport.buttons["Done"].firstMatch.tap()
+            app.buttons["Done"].firstMatch.tap()
             XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")
         }
         XCTAssertEqual(app.state, .runningForeground)

@@ -3,7 +3,7 @@ import simd
 
 /// Mirrors `Uniforms` in `paperCardShaderSource`, field for field.
 nonisolated struct PaperCardUniforms {
-    /// The layer's size (points), the eye's distance, unused.
+    /// The layer's size (points), the eye's distance, the share of the light's swing.
     var view: SIMD4<Float>
     /// The card's width, height and thickness, and its bow (points).
     var card: SIMD4<Float>
@@ -49,7 +49,7 @@ constant uint SC = \(PaperCardMesh.shadowColumns);
 constant uint SR = \(PaperCardMesh.shadowRows);
 
 struct Uniforms {
-    float4 view;
+    float4 view;       // layer size.wh, eye distance, the share of the light's swing
     float4 card;
     float4 turn;
     float4 sheen0;
@@ -134,6 +134,7 @@ fragment float4 face_fragment(FaceOut in [[stage_in]],
         c = back.sample(smooth, in.uv, level(0.0));
     }
     if (c.a <= 0.002) { discard_fragment(); }
+    lit = 1.0 - u.view.w * (1.0 - lit);
     return float4(greyed(c.rgb * min(lit, 1.06), u), c.a);
 }
 
@@ -155,6 +156,7 @@ vertex EdgeOut edge_vertex(uint vid [[vertex_id]], const device float4 *outline 
 fragment float4 edge_fragment(EdgeOut in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     float3 n = normalize(in.n);
 \(PaperMetal.lightSource)
+    lit = 1.0 - u.view.w * (1.0 - lit);
     return float4(greyed(u.edge.rgb * min(lit, 1.06), u), 1.0);
 }
 

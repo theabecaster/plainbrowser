@@ -1200,6 +1200,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Done
 
+- **"The passport animation flip should be remade more performant like the intro folding one
+  works", then "the whole card", the shine too (owner, 2026-12-15; lane `passport-flip-mesh`, not
+  yet in a build):** the card is drawn by the splash's Metal parts from pictures made once, at rest
+  and in the turn: no view body runs for a turn or for the sheen's motion, the sheen is interpolated
+  at the display's rate and nothing is drawn while the phone lies still; the splash's shaders are
+  unchanged. Numbers and the design: docs/decisions.md, "Passport: the card turns as paper";
+  docs/perf-log.md, "Passport card".
+
 - **"Nothing shows when I hold the send button and the + button doesn't have a countdown option
   anymore" (owner, TestFlight b75, 2026-12-15; lane `fix-countdown-blocked-state`, not yet in a
   build):** he had hit the daily cap and the composer removed both ways in without a word. Done:

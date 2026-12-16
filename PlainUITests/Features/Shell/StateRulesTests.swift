@@ -146,7 +146,7 @@ final class StateRulesTests: XCTestCase {
             XCTAssertTrue(pill.exists, "the pane's Find is beside the page: the bar stays")
             XCTAssertTrue(app.buttons["more"].firstMatch.isHittable, "the bar's buttons stay in reach")
             app.buttons["sidePane.close"].tap()
-            let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !pane.exists || !pane.isHittable }, object: nil)
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !pane.exists }, object: nil)
             XCTAssertEqual(fastWait(for: [closed], timeout: 5), .completed, "the pane closes")
             XCTAssertTrue(pill.exists, "the bar is there when the pane closes")
         } else {

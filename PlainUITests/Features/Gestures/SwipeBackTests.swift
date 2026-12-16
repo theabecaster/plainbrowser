@@ -198,7 +198,7 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertTrue(pane.exists && pane.isHittable, "the pane stays open")
         // From the list the same swipe closes the pane.
         across(0.12, 0.98)
-        XCTAssertTrue(pane.waitForAbsence(timeout: 4) || !pane.isHittable, "from the list the swipe closes the pane")
+        XCTAssertTrue(pane.waitForAbsence(timeout: 4), "from the list the swipe closes the pane")
     }
 
     /// A photo's viewer closes with a swipe down; a short one springs back.

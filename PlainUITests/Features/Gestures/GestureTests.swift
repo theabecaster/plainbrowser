@@ -90,7 +90,7 @@ final class GestureTests: XCTestCase {
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3), "⌘⇧\\ shows all tabs")
         try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
-        wait({ !gallery.exists || !gallery.isHittable }, "⌘⇧\\ again goes back to the page")
+        wait({ !gallery.exists }, "⌘⇧\\ again goes back to the page")
         // Escape (the overview's and the field's) isn't checked here: the simulator's typed Escape
         // never reaches a key command or a field; check it with a keyboard on the device.
     }

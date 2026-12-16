@@ -715,6 +715,11 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		again.CostNUSD += res.CostNUSD
 		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
 		again.FirstFailed = res.Failed
+		if res.Trace != nil && res.Trace.Raw != nil {
+			again.FirstRaw = res.Trace.Raw.Text
+		} else if res.Trace != nil && res.Trace.Answer != nil {
+			again.FirstRaw = res.Trace.Answer.Text
+		}
 		again.Infra = res.Infra // what the tries before met, if a sick server sent it round once more
 		if again.pass() {
 			again.Flaky, again.Second = true, true
@@ -875,6 +880,12 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 func (s *runState) judge(ctx context.Context, res *Result, kind string, ask GradeAsk, mustFail bool) (GradeReply, error) {
 	grade := func() (GradeReply, error) {
 		g, err := s.bot.Grade(ctx, ask)
+		// The grader's provider failing is the grader's sickness, not the reply's
+		// (settle run 20261216-171413, GRD-011-en): the same grade is asked
+		// again, twice at most, before it is an error.
+		for try := 0; try < 2 && err == nil && g.Error == assist.GradeErrProvider && ctx.Err() == nil; try++ {
+			g, err = s.bot.Grade(ctx, ask)
+		}
 		if err == nil && (g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling) {
 			return g, nil // the caller reports it as an error
 		}

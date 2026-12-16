@@ -1,6 +1,6 @@
 # Privacy
 
-Updated December 15, 2026.
+Updated December 16, 2026.
 
 Plain collects no data about your browsing. It has no analytics, tracking or advertising. Browsing needs no account and uses no server of Plain's.
 

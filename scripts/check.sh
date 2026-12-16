@@ -123,14 +123,10 @@ pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2
 echo "pane gate lint: $(( $(date +%s) - pane_lint_start )) s"
 python3 scripts/lib/pane_gate_lint_test.py || exit 2
-<<<<<<< HEAD
-# The TestFlight cut's phone gate: a failure stops the upload, a phone away goes on loudly.
-zsh scripts/lib/phone-gate-test.zsh >/dev/null || { zsh scripts/lib/phone-gate-test.zsh; exit 2; }
-||||||| af9711a79
-=======
 # A package test process that died is named CRASH, never FLAKY (scripts/lib/test_crashes.py).
 python3 scripts/lib/test_crashes_test.py >/dev/null || { python3 scripts/lib/test_crashes_test.py; exit 2; }
->>>>>>> origin/dev
+# The TestFlight cut's phone gate: a failure stops the upload, a phone away goes on loudly.
+zsh scripts/lib/phone-gate-test.zsh >/dev/null || { zsh scripts/lib/phone-gate-test.zsh; exit 2; }
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,

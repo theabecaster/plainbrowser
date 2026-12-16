@@ -205,10 +205,6 @@ if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
   }
   sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
 fi
-# --merge only: the view-free probe in the package tests' ShellUITests process (scripts/test.sh,
-# scripts/lib/view-free-probe.m): a UIView freed off the main thread or during a commit, named.
-view_probe_env=""
-(( tier == 2 )) && view_probe_env="PLAIN_VIEW_PROBE=1 "
 xcb_idle_env=""
 if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
   if [[ ! $PLAIN_XCODEBUILD_IDLE =~ '^[1-9][0-9]*$' ]] || (( PLAIN_XCODEBUILD_IDLE <= 300 )); then
@@ -227,7 +223,7 @@ fi
 cmd="print -r -- \"plain-check tree \$($tree_cmd)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; ${sim_reset_env}${xcb_idle_env}${view_probe_env}scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),

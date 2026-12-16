@@ -8,10 +8,12 @@ bundle under this checkout), keeps a copy in build/test, and prints the summary 
 
   CRASH <label>: the test process died (<exception>) at <time> (<kept .ips>)
     signature: <the crashed thread's top frames>
-    probe: <the view-free probe's last lines in the run's log, scripts/lib/view-free-probe.m>
 
-  test_crashes.py report --since <epoch> --root <checkout> --keep <dir> --log <log> --label <text>
-    exit 0 and the lines above when the run left one or more reports, exit 1 when none.
+  test_crashes.py report --since <epoch> --root <checkout> --keep <dir> --log <log> --label <text> [--wait <s>]
+    exit 0 and the lines above when the run left one or more reports, exit 1 when none, exit 2
+    when the check itself failed (the caller fails closed). --wait: ReportCrash writes the report
+    a moment after the death; when the run's log says a test process stopped unexpectedly, the
+    reports are looked for again until they are there or the wait is over.
   PLAIN_CRASH_REPORTS (a folder) stands in for ~/Library/Logs/DiagnosticReports (the tests).
 """
 import argparse
@@ -23,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-PROBE_LINES = 8
+RESTART = "Restarting after unexpected exit, crash, or test timeout"
 
 
 def reports_dir():
@@ -74,47 +76,61 @@ def ours(body, uuids):
     return any(str(im.get("uuid", "")).lower() in uuids for im in body.get("usedImages", []))
 
 
-def found(since, root, uuids=None):
-    """This run's test-process crash reports, oldest first."""
-    uuids = {u.lower() for u in uuids} if uuids else bundle_uuids(root)
-    hits = []
+def found(since, uuids):
+    """This run's test-process crash reports, oldest first (a report in Retired counted once)."""
+    hits, names = [], set()
     folder = reports_dir()
     for path in sorted(folder.glob("xctest*.ips")) + sorted(folder.glob("Retired/xctest*.ips")):
         try:
-            if path.stat().st_mtime < since:
+            if path.name in names or path.stat().st_mtime < since:
                 continue
         except OSError:
             continue
         parsed = read_ips(path)
         if parsed and ours(parsed[1], uuids):
             hits.append((path, parsed))
+            names.add(path.name)
     return hits
 
 
-def probe_lines(log):
+def restarted(log):
+    """Whether xcodebuild says a test process stopped unexpectedly (a crash, or a timeout)."""
     try:
-        lines = [l.rstrip("\n") for l in open(log, errors="replace") if "VIEWPROBE" in l]
+        with open(log, errors="replace") as f:
+            return any(RESTART in line for line in f)
     except OSError:
-        return []
-    return lines[-PROBE_LINES:]
+        return False
+
+
+def keep_copy(path, keep):
+    """A copy in build/test; the report may move to Retired meanwhile. The copy's path, or why not."""
+    for source in (path, path.parent / "Retired" / path.name):
+        try:
+            return str(shutil.copy2(source, keep / path.name))
+        except OSError:
+            continue
+    return f"not kept: {path.name} could not be copied"
 
 
 def report(args):
-    hits = found(args.since, args.root, args.uuid)
+    uuids = {u.lower() for u in args.uuid} if args.uuid else bundle_uuids(args.root)
+    hits = found(args.since, uuids)
+    # The report comes a moment after the death: when the log says a process stopped, wait for it.
+    if not hits and args.wait > 0 and restarted(args.log):
+        end = time.time() + args.wait
+        while not hits and time.time() < end:
+            time.sleep(1)
+            hits = found(args.since, uuids)
     if not hits:
         return 1
     keep = Path(args.keep)
     keep.mkdir(parents=True, exist_ok=True)
     out = []
     for path, (head, body) in hits:
-        kept = keep / path.name
-        shutil.copy2(path, kept)
+        kept = keep_copy(path, keep)
         what, frames = signature(body)
-        when = head.get("timestamp") or time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(path.stat().st_mtime))
-        out.append(f"CRASH {args.label}: the test process died ({what}) at {when} ({kept})")
+        out.append(f"CRASH {args.label}: the test process died ({what}) at {head.get('timestamp') or 'time unknown'} ({kept})")
         out.append(f"  signature: {frames}")
-    lines = probe_lines(args.log)
-    out.extend(f"  probe: {l}" for l in lines) if lines else out.append("  probe: no VIEWPROBE line in the run's log")
     print("\n".join(out))
     return 0
 
@@ -130,8 +146,13 @@ def main():
     r.add_argument("--label", required=True)
     # The tests' stand-in for the bundles' UUIDs, read from the checkout otherwise.
     r.add_argument("--uuid", action="append")
+    r.add_argument("--wait", type=float, default=0)
     args = p.parse_args()
-    return report(args)
+    try:
+        return report(args)
+    except Exception as error:  # the check failed: never read as "no crash"
+        print(f"test_crashes: the crash check failed: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

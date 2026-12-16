@@ -337,6 +337,29 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     func clearWrittenRecords() { state.withLock { $0.writtenRecords.removeAll() } }
 
     func readAll() async -> (revCounter: Int, records: [String: CountdownRecordContent]) { snapshot() }
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T? {
+        gate.run { () -> T? in
+            guard precheck() else { return nil }
+            return state.withLock { s -> T? in
+                var nextRev = s.revCounter
+                var nextRecords = s.records
+                let result = transform(&nextRev, &nextRecords)
+                if nextRev != s.revCounter || nextRecords != s.records {
+                    s.writeAttempts += 1
+                    if s.failWrites { return nil }
+                    s.revCounter = nextRev
+                    s.records = nextRecords
+                    s.writtenRecords.append(contentsOf: nextRecords.values)
+                }
+                return result
+            }
+        } ?? nil
+    }
     func write(revCounter newRev: Int, records newRecords: [String: CountdownRecordContent]) async throws {
         try state.withLock { s in
             s.writeAttempts += 1

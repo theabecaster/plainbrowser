@@ -523,6 +523,50 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return outcome.value
     }
 
+    /// One read-check-write in a single synchronous hold on the calling thread: no suspension
+    /// point inside it (SharedFileLock), for the notification extension, which must never hand
+    /// its notification back while it holds the lock. The lock is waited for at most `wait`, and
+    /// no longer once `gate` is closed; the check and the write run inside `gate`, so once
+    /// `gate.close()` returns nothing here writes or holds the lock. A hold whose assertion ran
+    /// out (`lostLock`) writes nothing. Nil when nothing was written for any of these reasons,
+    /// the check said no, or the records file is unreadable (never written over).
+    public nonisolated func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T? {
+        guard url != nil, let lockURL, !gate.isClosed else { return nil }
+        try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records") else { return nil }
+        defer { hold.release() }
+        let deadline = ContinuousClock.now + wait
+        while true {
+            switch hold.tryLock() {
+            case .locked:
+                // Thumbnails a write finds missing are the app's to make (no decoding here).
+                defer { _ = owedThumbnails.drain() }
+                return gate.run { () -> T? in
+                    guard !hold.lostLock, precheck(), let before = self.readAllLockedStrict(baseRev: 0) else { return nil }
+                    var rev = before.revCounter
+                    var records = before.records
+                    let value = transform(&rev, &records)
+                    guard rev != before.revCounter || records != before.records else { return value }
+                    guard !hold.lostLock, (try? self.writeLocked(revCounter: rev, records: records)) != nil else { return nil }
+                    return value
+                } ?? nil
+            case .busy:
+                guard ContinuousClock.now < deadline, !gate.isClosed else { return nil }
+                usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+            case .expired, .failed:
+                return nil
+            }
+        }
+    }
+
     /// Photos a write could not remove (`photos/.owed`) are tried again against the records on
     /// disk, under the record lock: each pass of the app calls it.
     public func repairOwedPhotos() async {

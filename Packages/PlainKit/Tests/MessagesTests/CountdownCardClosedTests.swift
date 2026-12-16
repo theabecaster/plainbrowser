@@ -33,8 +33,9 @@ import Testing
         signedIn: Bool = true, marked: Set<String> = [], avatars: URL? = nil, tag: String? = tag
     ) async -> CountdownNSERecord.Outcome {
         await CountdownNSERecord.apply(
-            plan: plan, accountTag: tag, store: store, previews: { previews }, sameSession: { signedIn }, stillShows: { signedIn },
-            markedKeys: { marked }, avatars: avatars, wallNowMs: nowMs
+            plan: plan, accountTag: tag, store: store, gate: CountdownWriteGate(), previews: { previews }, sameSession: { signedIn }, stillShows: { signedIn },
+            markedKeys: { marked }, avatars: avatars, wallNowMs: nowMs,
+            lockWait: .seconds(1)
         )
     }
 
@@ -68,8 +69,9 @@ import Testing
         let ended = Self.plan(durationS: 0)
         // Past the end and its margin: a late push.
         let outcome = await CountdownNSERecord.apply(
-            plan: ended, accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
-            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs + CountdownChoices.nseRecordEndMarginMs + 1
+            plan: ended, accountTag: Self.tag, store: store, gate: CountdownWriteGate(), previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs + CountdownChoices.nseRecordEndMarginMs + 1,
+            lockWait: .seconds(1)
         )
         #expect(outcome == .nothing)
     }
@@ -145,9 +147,10 @@ import Testing
         let store = FakeRecordStore()
         let reads = Counter()
         let outcome = await CountdownNSERecord.apply(
-            plan: Self.plan(), accountTag: Self.tag, store: store,
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
             previews: { reads.next() == 0 ? Self.whenUnlocked : .never }, sameSession: { true }, stillShows: { true },
-            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs,
+            lockWait: .seconds(1)
         )
         #expect(outcome == .wrote)
         let r = store.record(for: "k1")
@@ -159,9 +162,10 @@ import Testing
         let store = FakeRecordStore()
         let reads = Counter()
         _ = await CountdownNSERecord.apply(
-            plan: Self.plan(), accountTag: Self.tag, store: store,
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
             previews: { reads.next() == 0 ? Self.always : Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
-            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs,
+            lockWait: .seconds(1)
         )
         #expect(store.record(for: "k1")?.face?.sensitive == true)
         #expect(store.record(for: "k1")?.label == "Game at 9")
@@ -172,14 +176,16 @@ import Testing
     @Test func aPlanThatNoLongerShowsLandsNothing() async {
         let store = FakeRecordStore()
         let gone = await CountdownNSERecord.apply(
-            plan: Self.plan(), accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { false },
-            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(), previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { false },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs,
+            lockWait: .seconds(1)
         )
         #expect(gone == .nothing)
         let marks = Counter()
         let cancelled = await CountdownNSERecord.apply(
-            plan: Self.plan(), accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
-            markedKeys: { marks.next() == 0 ? ["k1"] : ["k1"] }, avatars: nil, wallNowMs: Self.nowMs
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(), previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { marks.next() == 0 ? ["k1"] : ["k1"] }, avatars: nil, wallNowMs: Self.nowMs,
+            lockWait: .seconds(1)
         )
         #expect(cancelled == .nothing)
         #expect(store.record(for: "k1") == nil)
@@ -196,6 +202,113 @@ import Testing
         let store = SystemCountdownRecordStore(url: url)
         #expect(await Self.apply(Self.plan(), store: store) == .nothing)
         #expect(try String(contentsOf: url, encoding: .utf8) == "not json")
+    }
+
+    /// Never by the time it wrote: every record of the account loses its words, not only the
+    /// one written here (codex 2a-lock F3).
+    @Test func aSwitchToNeverDuringTheWriteRedactsTheWholeAccount() async throws {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        var second = Self.plan()
+        second.countdown = .countdown(key: "k2", durationS: 600, senderTs: Self.nowMs - 1_000, sender: Self.sender, seq: 4)
+        let reads = Counter()
+        let outcome = await CountdownNSERecord.apply(
+            plan: second, accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
+            previews: { reads.next() == 0 ? Self.whenUnlocked : .never }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs, lockWait: .seconds(1)
+        )
+        #expect(outcome == .wrote)
+        #expect(store.record(for: "k1")?.words == .redacted && store.record(for: "k1")?.face == nil)
+        #expect(store.record(for: "k2")?.words == .redacted && store.record(for: "k2")?.face == nil)
+    }
+
+    /// Plain wrote its own record for the key between the write and the second read: the
+    /// extension's late re-mark leaves Plain's record alone (codex 2a-lock F5).
+    @Test func theLateMarkNeverTouchesARecordPlainWroteSince() async throws {
+        let store = FakeRecordStore()
+        let reads = Counter()
+        let outcome = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
+            previews: {
+                guard reads.next() > 0 else { return Self.always }
+                // Plain's pass lands its own record (marked not private) before the re-read.
+                var plains = await store.readAll().records["k1"]!
+                plains.label = "Plain's words"
+                plains.face?.sensitive = false
+                let landed = plains
+                _ = try? await store.update { rev, records in
+                    rev += 1
+                    var r = landed
+                    r.rev = rev
+                    records["k1"] = r
+                }
+                return Self.whenUnlocked
+            },
+            sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs, lockWait: .seconds(1)
+        )
+        #expect(outcome == .wrote)
+        #expect(store.record(for: "k1")?.label == "Plain's words")
+        #expect(store.record(for: "k1")?.face?.sensitive == false)
+    }
+
+    /// The hand-back's deadline closes the gate: a write not yet inside it never lands, and a
+    /// correction after it is not tried (codex 2a-lock F2).
+    @Test func aClosedGateWritesNothing() async {
+        let store = FakeRecordStore()
+        let gate = CountdownWriteGate()
+        gate.close()
+        let outcome = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: gate,
+            previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs, lockWait: .seconds(1)
+        )
+        #expect(outcome == .nothing)
+        #expect(store.record(for: "k1") == nil)
+        // Closed after the write, before the second read: the late correction writes nothing.
+        let later = CountdownWriteGate()
+        let reads = Counter()
+        _ = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store, gate: later,
+            previews: {
+                if reads.next() == 0 { return Self.whenUnlocked }
+                later.close()
+                return .never
+            },
+            sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs, lockWait: .seconds(1)
+        )
+        #expect(store.record(for: "k1")?.words == .full)
+    }
+
+    /// The real store: the synchronous write waits for the lock no longer than asked while
+    /// another holder has it, and writes nothing then; once the lock is free it writes.
+    @Test func theSynchronousWriteIsBoundedByItsWait() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-now-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
+        let lockURL = try #require(store.lockURL)
+        let other = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        #expect(other >= 0)
+        guard case let .locked(hold) = SharedFileLock.tryLock(fd: other, reason: "test holder") else {
+            Issue.record("test holder had no lock"); close(other); return
+        }
+        let started = ContinuousClock.now
+        let blocked: Bool? = store.updateCheckedNow(wait: .milliseconds(200), gate: CountdownWriteGate(), precheck: { true }) { rev, _ in
+            rev += 1
+            return true
+        }
+        #expect(blocked == nil)
+        #expect(ContinuousClock.now - started < .seconds(2))
+        hold.release()
+        close(other)
+        let wrote: Bool? = store.updateCheckedNow(wait: .milliseconds(200), gate: CountdownWriteGate(), precheck: { true }) { rev, records in
+            rev += 1
+            records["k9"] = nil
+            return true
+        }
+        #expect(wrote == true)
     }
 
     @Test func anAccountSwitchBeforeTheWriteLandsNothing() async {

@@ -185,39 +185,35 @@ public enum NotificationPresenter {
         let nseFiles = deps.nseFiles
         let previews = deps.previews
         let wallNowMs = deps.wallNowMs()
-        // Only a new countdown, or a setting of Never, gives the record anything to do: every
-        // other push returns at once.
-        let isCountdown: Bool = if case .countdown? = plan?.countdown { true } else { false }
-        let now = await previews()
-        guard isCountdown || !now.showsWords else { return }
         // Checked again with the record lock held: the same session (account, device and
         // generation) is signed in, and for a write, the plan still shows (the chat, a sender
         // not blocked, nothing hidden or Hide Media since), with a fresh trust snapshot.
         let sameSession: @Sendable () -> Bool = { processor.activeSessionGate() == .active(session) }
         let stillShows: @Sendable () -> Bool = { plan.map { processor.stillShows($0, session: session) } ?? false }
         let marked: @Sendable () -> Set<String> = { nseFiles.markedKeys(accountTag: accountTag) }
+        // The wait never passes the extension's own deadline (the notification is ready and
+        // waits on nothing else).
+        let budget = Duration.milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs))
+        let bound = min(deadline, ContinuousClock.now + budget)
+        let gate = CountdownWriteGate()
         let done = CountdownNSERecordDone()
-        let work = Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) {
             let outcome = await CountdownNSERecord.apply(
-                plan: plan, accountTag: accountTag, store: store, previews: previews,
-                sameSession: sameSession, stillShows: stillShows, markedKeys: marked, avatars: files.avatars, wallNowMs: wallNowMs
+                plan: plan, accountTag: accountTag, store: store, gate: gate, previews: previews,
+                sameSession: sameSession, stillShows: stillShows, markedKeys: marked, avatars: files.avatars,
+                wallNowMs: wallNowMs, lockWait: budget
             )
             if outcome != .nothing { DarwinNotification.post(signal) }
             done.finish()
         }
-        // The wait never passes the extension's own deadline (the notification is ready and
-        // waits on nothing else); at the deadline the record's work is cancelled.
-        let bound = min(deadline, ContinuousClock.now + .milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs)))
         while !done.isDone, ContinuousClock.now < bound {
             try? await Task.sleep(for: .milliseconds(25))
         }
         // Never hand the notification back while the record lock may be held (SharedFileLock):
-        // cancelled, the work takes no lock any more, and a hold already taken is short and
-        // synchronous, so waiting for it to end costs milliseconds.
-        if !done.isDone {
-            work.cancel()
-            await work.value
-        }
+        // closing the gate waits only for a write already inside it (milliseconds of file work);
+        // after that the task writes nothing and takes the lock no more. A settings read it is
+        // still waiting on holds nothing.
+        gate.close()
     }
 
     static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {

@@ -82,69 +82,80 @@ public enum CountdownNSERecord {
         plan: NotificationPlan?,
         accountTag: String?,
         store: any CountdownRecordStoreLike,
+        gate: CountdownWriteGate,
         previews: @escaping @Sendable () async -> Previews,
         sameSession: @escaping @Sendable () -> Bool,
         stillShows: @escaping @Sendable () -> Bool,
         markedKeys: @escaping @Sendable () -> Set<String>,
         avatars: URL?,
-        wallNowMs: UInt64
+        wallNowMs: UInt64,
+        lockWait: Duration
     ) async -> Outcome {
         guard let tag = accountTag, !tag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(tag), sameSession() else {
             return .nothing
         }
+        let isCountdown: Bool = if case .countdown? = plan?.countdown { true } else { false }
         let now = await previews()
+        // Never: every record of this account loses its words, at every push (account-wide).
         if !now.showsWords {
-            let changed = try? await store.updateChecked(precheck: { sameSession() }) { rev, records in
-                var any = false
-                for (key, r) in records where r.accountTag == tag && r.words == .full {
-                    any = true
-                    var redacted = CountdownEffects.redacted(r)
-                    rev += 1
-                    redacted.rev = rev
-                    records[key] = redacted
-                }
-                return any
-            }
-            return changed == true ? .redacted : .nothing
+            return redactAll(tag: tag, store: store, gate: gate, sameSession: sameSession, lockWait: lockWait) ? .redacted : .nothing
         }
-        guard let plan, let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars)
+        guard isCountdown, let plan,
+              let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars)
         else { return .nothing }
         let key = record.key
         // What can change between the decision and the write, read again with the lock held
         // (synchronous reads only, SharedFileLock): the session, the plan (hidden, Hide Media,
         // blocked, the chat) and the extension's own cancel and replace marks. Show Previews,
         // an async read, is read just before (`now`) and just after.
-        let precheck: @Sendable () -> Bool = {
-            guard !Task.isCancelled, sameSession(), stillShows() else { return false }
-            return !markedKeys().contains(key)
-        }
-        let wrote = try? await store.updateChecked(precheck: precheck) { rev, records in
-            guard records[key] == nil else { return false }
+        let written: CountdownRecordContent?? = store.updateCheckedNow(
+            wait: lockWait, gate: gate,
+            precheck: { sameSession() && stillShows() && !markedKeys().contains(key) }
+        ) { rev, records in
+            guard records[key] == nil else { return nil }
             rev += 1
             var stamped = record
             stamped.rev = rev
             records[key] = stamped
-            return true
+            return stamped
         }
-        guard wrote == true else { return .nothing }
-        // Switched while it wrote: the words go again (Never), or the mark follows the setting.
-        // Cancelled (the notification is due): Plain's next pass reads the setting itself.
-        if Task.isCancelled { return .wrote }
+        guard case let stamped?? = written else { return .nothing }
+        // Switched while it wrote. Never: every record of the account loses its words. Otherwise
+        // the mark follows the setting, on the record written here only while it is unchanged
+        // (Plain may have written its own since). Past the deadline the gate is closed and this
+        // writes nothing: Plain's next pass, or the next push, reads the setting again.
         let after = await previews()
-        if after != now {
-            _ = try? await store.updateChecked(precheck: { sameSession() }) { rev, records in
-                guard var r = records[key], r.accountTag == tag, r.words == .full else { return }
-                rev += 1
-                if after.showsWords {
-                    r.face?.sensitive = !after.always
-                } else {
-                    r = CountdownEffects.redacted(r)
-                }
-                r.rev = rev
-                records[key] = r
-            }
+        guard after != now else { return .wrote }
+        if !after.showsWords {
+            _ = redactAll(tag: tag, store: store, gate: gate, sameSession: sameSession, lockWait: lockWait)
+            return .wrote
+        }
+        _ = store.updateCheckedNow(wait: lockWait, gate: gate, precheck: { sameSession() }) { rev, records in
+            guard var r = records[key], r == stamped else { return }
+            rev += 1
+            r.face?.sensitive = !after.always
+            r.rev = rev
+            records[key] = r
         }
         return .wrote
+    }
+
+    /// Takes the words, name and photo off every record of `tag` (Show Previews is Never).
+    private static func redactAll(
+        tag: String, store: any CountdownRecordStoreLike, gate: CountdownWriteGate,
+        sameSession: @escaping @Sendable () -> Bool, lockWait: Duration
+    ) -> Bool {
+        store.updateCheckedNow(wait: lockWait, gate: gate, precheck: { sameSession() }) { rev, records in
+            var any = false
+            for (key, r) in records where r.accountTag == tag && r.words == .full {
+                any = true
+                var redacted = CountdownEffects.redacted(r)
+                rev += 1
+                redacted.rev = rev
+                records[key] = redacted
+            }
+            return any
+        } == true
     }
 }
 

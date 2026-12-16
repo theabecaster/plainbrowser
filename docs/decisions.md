@@ -15727,10 +15727,16 @@ is closed".
 - **The notification extension writes the record** from the push it decrypts, under Plain's own
   rules (Show Previews Always or When Unlocked; never a hidden message, Hide Media or Never). It
   only adds: a record Plain wrote always wins. Everything that can change between its decision and
-  the write is checked again with the record lock held (the setting, the session, a fresh trust
-  snapshot, its cancel marks). It runs after the notification is ready and waits at most 3 s,
-  never past 25 s into the extension's 30 s. A picture already in the App Group or the initial;
-  nothing is fetched. Under Never it takes the words off every record of the account.
+  the write is checked again with the record lock held (the session, a fresh trust snapshot, its
+  cancel marks: synchronous reads only, SharedFileLock). Show Previews is an async read, so it is
+  read just before and just after the write, never under the lock; switched to Never in between,
+  the words come off every record of the account, and a late When Unlocked mark touches only the
+  record it wrote while unchanged. It runs after the notification is ready and waits at most 3 s,
+  never past 25 s into the extension's 30 s. The check and the write are one synchronous hold
+  inside a gate: at the bound the gate closes, waiting only for a write already inside
+  (milliseconds), so the notification is never handed back with the lock held and nothing lands
+  after it. A picture already in the App Group or the initial; nothing is fetched. Under Never it
+  takes the words off every record of the account.
 - **Plain, woken in the background by the card's push-to-start,** starts Messages, writes the
   record from its own copy and redraws the card, in one pass bounded at 20 s; the extension's
   Darwin notification asks a running Plain to look again.

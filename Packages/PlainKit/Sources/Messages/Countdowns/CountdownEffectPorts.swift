@@ -228,6 +228,36 @@ public protocol CountdownRecordStoreLike: Sendable {
     ) async throws -> T?
     /// Photos a write could not remove are tried again (declared for the same reason).
     func repairOwedPhotos() async
+    /// `updateChecked` in one synchronous hold, bounded by `wait` and by `gate` (the
+    /// notification extension's path; see `SystemCountdownRecordStore.updateCheckedNow`).
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T?
+}
+
+/// The door a deadline closes on a record write (the notification extension's hand-back): the
+/// check and the write run inside it, and `close()` waits for one already inside to finish
+/// (milliseconds of file work: no await, network or decoding in there), so after it returns
+/// nothing writes and nothing holds the record lock for that writer.
+public final class CountdownWriteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+
+    public init() {}
+
+    public var isClosed: Bool { lock.withLock { closed } }
+
+    /// Runs `body` unless the gate is closed (then nil).
+    public func run<T>(_ body: () -> T) -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed ? nil : body()
+    }
+
+    public func close() { lock.withLock { closed = true } }
 }
 
 public extension CountdownRecordStoreLike {
@@ -246,6 +276,14 @@ public extension CountdownRecordStoreLike {
 
     /// Photos a redaction could not remove are tried again (System store); nothing elsewhere.
     func repairOwedPhotos() async {}
+
+    /// A store with no synchronous lock writes nothing on this path.
+    func updateCheckedNow<T>(
+        wait: Duration,
+        gate: CountdownWriteGate,
+        precheck: () -> Bool,
+        _ transform: (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) -> T? { nil }
 
     /// Atomically removes every record belonging to `accountTag` (and legacy untagged records)
     /// and advances `revCounter` so any concurrent write that read prior state fails its revision

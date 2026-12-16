@@ -49,8 +49,11 @@ final class ReactionsCardCaptureTests: XCTestCase {
         report(card, "again")
         XCTAssertFalse(mine.exists)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.reactions.row").count, 2)
-        // A tap outside closes it.
-        app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        // A tap outside closes it: on the history, clear of the card's rows.
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        let shown = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.frame)
+        let cardMid = shown.isEmpty ? history.frame.midY : (shown.map(\.minY).min()! + shown.map(\.maxY).max()!) / 2
+        history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: cardMid < history.frame.midY ? 0.92 : 0.08)).tap()
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 

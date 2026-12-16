@@ -12,7 +12,7 @@ import WebKit
 extension WebViewPool {
     /// One probe's longest wait: the caller asks again at its next beat, so a page that never
     /// draws holds no promise, timer or web view for longer than this.
-    static let paintProbeLimitMs = 2000
+    public static let paintProbeLimitMs = 2000
 
     /// The world the probe runs in: apart from the page's and from the engine's other scripts.
     static let paintWorld = WKContentWorld.world(name: "PlainFirstPaint")

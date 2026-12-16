@@ -409,6 +409,11 @@ extension BrowserViewController {
     /// Whether `point` (in `sheet`'s coordinates) lies over the visible side pane, so `sheet`
     /// lets the touch through to the pane instead of taking it as an outside tap.
     func searchSheetPassesTouchToSidePane(at point: CGPoint) -> Bool {
+        // The divider's handle sits outside the pane's view: a touch there goes through too.
+        if isEditingAddress, sidePaneDividerMayActOnceSearchCloses, let divider = sidePaneUI.divider,
+           !divider.strip.isNull, divider.strip.contains(view.convert(point, from: sheet)) {
+            return true
+        }
         guard isEditingAddress,
               let paneView = sidePaneUI.controller?.viewIfLoaded,
               paneView.window != nil,

@@ -735,8 +735,13 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
     /// Only touches that start on the strip, while the divider may move (or is settling).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let browser, !strip.isNull, browser.sidePaneDividerMayAct || driver.isRunning else { return false }
-        return strip.contains(touch.location(in: browser.view))
+        guard let browser, !strip.isNull, strip.contains(touch.location(in: browser.view)) else { return false }
+        // Under the search sheet (it lets this touch through): the sheet closes as the touch
+        // starts, and the divider takes it, as the pane's own controls do (`SidePaneTouchWatcher`).
+        if browser.isEditingAddress, browser.sidePaneDividerMayActOnceSearchCloses {
+            browser.dismissSearchSheet(.messages)
+        }
+        return browser.sidePaneDividerMayAct || driver.isRunning
     }
 
     /// Sideways only: a page or list scrolled up or down near the seam still scrolls.

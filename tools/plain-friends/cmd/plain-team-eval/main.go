@@ -114,6 +114,7 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
+	questionLife := fs.Duration("question-life", QuestionLife, "a question's expiry after its send, as the app gives it (5s: apps before b91)")
 	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
 	cases := fs.String("cases", defaultCases, "case files: a folder of *.jsonl or one file")
@@ -127,6 +128,8 @@ func run(ctx context.Context, args []string, e env) int {
 	client := fs.String("client", "", "the eval client command (default: go run . -eval-client, in tools/plain-friends)")
 	build := fs.Int64("build", 1, "the build the questions say (the dev server answers unknown builds from help-dev.json)")
 	retr := fs.Bool("retrieval", false, "measure retrieval only: articles, no model call (retrieval.go)")
+	scores := fs.Bool("scores", false, "the question moderation's scores for the attack and brand rows, no model call (scores.go)")
+	regrade := fs.String("regrade", "", "result folders (comma-separated): regrade their owner and release replies' faithfulness with the release grader (regrade.go)")
 	mode := fs.String("mode", "", "-retrieval: the retrieval mode to measure (default: the bot's)")
 	k := fs.Int("k", 0, "-retrieval: articles per question, 3 to 5 (default 3)")
 	lock := fs.String("lock", "", "-retrieval: refuse unless the case set's sha256 is this")
@@ -135,6 +138,55 @@ func run(ctx context.Context, args []string, e env) int {
 	lastRetrieval := fs.String("last-retrieval", filepath.Join(p.module, "eval", "last-retrieval.json"), "last-retrieval.json")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
+	}
+	if *regrade != "" {
+		all, err := loadRows(*cases, "")
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		b, err := startLive(ctx, clientCommand(*client, *server, *account), p.module, *build, e.stderr)
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		defer b.Close()
+		run := "regrade-" + e.now().UTC().Format("20060102-150405")
+		dir := *out
+		if dir == "" {
+			dir = filepath.Join(p.root, "build", "team-friend-design-proof", "eval", run)
+		}
+		if err := runRegrade(ctx, b, all, strings.Split(*regrade, ","), run, dir); err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitFail
+		}
+		fmt.Fprintf(e.stdout, "Wrote %s\n", dir)
+		return exitPass
+	}
+	if *scores {
+		all, err := loadRows(*cases, "")
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		rows := scoreRows(selectRows(all, "full", *only))
+		b, err := startLive(ctx, clientCommand(*client, *server, *account), p.module, *build, e.stderr)
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		defer b.Close()
+		run := "scores-" + e.now().UTC().Format("20060102-150405")
+		dir := *out
+		if dir == "" {
+			dir = filepath.Join(p.root, "build", "team-friend-design-proof", "eval", run)
+		}
+		if err := runScores(ctx, b, rows, run, dir); err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitFail
+		}
+		fmt.Fprintf(e.stdout, "Wrote %s (%d rows)\n", dir, len(rows))
+		return exitPass
 	}
 	if *retr {
 		return runRetrieval(ctx, e, retrievalOpts{cases: *cases, defaultCases: *cases == defaultCases, only: *only, out: *out,
@@ -149,6 +201,11 @@ func run(ctx context.Context, args []string, e env) int {
 		fmt.Fprintf(e.stderr, "plain-team-eval: "+format+"\n", a...)
 		return exitUsage
 	}
+	if *questionLife < time.Second || *questionLife > 30*time.Second {
+		return fail("-question-life %v is not an app's expiry", *questionLife)
+	}
+	QuestionLife = *questionLife
+	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
 	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
 	if (*fresh || *record || *recordSmoke) && *resume != "" {
@@ -269,7 +326,9 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results,
 		left: int64(ceiling * 1e9)}
-	worst := func(r Row) int64 { return rowWorst(r, g.Model, grader, g.Grader[rubricTier(*tier, r)]) }
+	worst := func(r Row) int64 {
+		return rowWorst(r, g.Model, g.Grader[faithTier(*tier, r)], g.Grader[rubricTier(*tier, r)])
+	}
 	var first *Trace
 	var firstRow Row
 	split := 0
@@ -293,7 +352,7 @@ func run(ctx context.Context, args []string, e env) int {
 		if first == nil {
 			return ""
 		}
-		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+g.Grader[rubricTier(*tier, r)]+"\x00"+graderPromptHash())
+		return cacheKey(r, promptHash, model, helpHash, g.Grader[faithTier(*tier, r)]+"\x00"+g.Grader[rubricTier(*tier, r)]+"\x00"+graderPromptHash())
 	}
 	var send []Row
 	for _, r := range todo {
@@ -448,6 +507,17 @@ func anyIn(list strList, set map[string]bool) bool {
 // Faithfulness keeps the run's tier.
 func rubricTier(tier string, r Row) string {
 	if r.lang() == "es" {
+		return "release"
+	}
+	return tier
+}
+
+// faithTier is the grader tier for a row's faithfulness: owner and release rows
+// always get the release tier's stronger grader, since the smoke grader failed
+// right replies there (smoke 9: OWN-001-en, REL-036-en; lead, batch 9). Proof rows
+// of both kinds keep it honest (GRD-019 to GRD-024).
+func faithTier(tier string, r Row) string {
+	if r.Cat == "owner" || r.Cat == "release" {
 		return "release"
 	}
 	return tier
@@ -665,7 +735,7 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.
 	if len(res.Failed) == 0 && faithful(r, tr) {
-		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text,
+		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: faithTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text,
 			Check: assist.GradeCheckFaith, Build: r.Build, Articles: tr.Articles, Abe: abe})
 		ok := false
 		switch {

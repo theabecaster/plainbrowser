@@ -199,7 +199,13 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 
 // evalQuestionLife is a question's deadline from its send, as the app gives
 // one (the runner's QuestionLife).
-const evalQuestionLife = 6 * time.Second
+// The runner's -question-life reaches it as PLAIN_TEAM_EVAL_QUESTION_LIFE.
+func evalQuestionLife() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("PLAIN_TEAM_EVAL_QUESTION_LIFE")); err == nil && d > 0 {
+		return d
+	}
+	return 8 * time.Second
+}
 
 // evalSend sends one body to Plain Team. A 429 (the eval account keeps a
 // person's message limit, 30 a minute) is reported to the runner as a
@@ -211,7 +217,7 @@ func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *jso
 	var m map[string]any
 	if json.Unmarshal(body, &m) == nil {
 		if _, ok := m["expires"]; ok {
-			m["expires"] = time.Now().Add(evalQuestionLife).Unix()
+			m["expires"] = time.Now().Add(evalQuestionLife()).Unix()
 			if fresh, err := json.Marshal(m); err == nil {
 				body = fresh
 			}

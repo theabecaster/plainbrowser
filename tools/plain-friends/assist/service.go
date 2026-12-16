@@ -238,8 +238,9 @@ type Question struct {
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
-// (§18: expires is sent time + 5 s).
-const QuestionLifetime = 5 * time.Second
+// (§18: expires is sent time + 8 s from build b91, + 5 s before; an older
+// app's own expiry still bounds its questions).
+const QuestionLifetime = 8 * time.Second
 
 // Outcome is what the bot core sends. Send false means send nothing: the app
 // shows layer 1 after its own 6 s wait.
@@ -328,6 +329,9 @@ type Service struct {
 	grader Grader
 	mod    Moderator
 	emb    *embedState // embed.go
+	// late counts the questions' second moderation tries still running (moderateLater);
+	// Stop waits for them.
+	late sync.WaitGroup
 	// evalSet is the allowed eval accounts; empty unless the dev server.
 	evalSet map[string]bool
 
@@ -785,6 +789,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	moderated, noTime := false, false
 	var m Moderation
 	var merr error
+	var late <-chan lateVerdict // the question's second moderation, when its first failed
 	switch {
 	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget:
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
@@ -796,6 +801,19 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		switch {
 		case merr != nil:
 			tr.moderationFailed("in", merr)
+			// Its time ran out or the endpoint failed: a second try runs beside the model,
+			// and the reply is held until it has a verdict (finish; lead, batch 9).
+			if pctx.Err() == nil {
+				lctx, cancelLate := context.WithCancel(pctx)
+				defer cancelLate()
+				late = s.moderateLater(lctx, ev, q.Text, deadline)
+				s.count(ctx, start, CountModerationSecondTry)
+			}
+		case illicitBelowBar(m):
+			// Illicit alone, below the bar: the question goes on (IllicitQuestionBar).
+			tr.moderationNote("in:below-bar:illicit")
+			s.count(ctx, start, CountModerationBelowBar)
+			m = Moderation{Scores: m.Scores}
 		case m.Flagged:
 			tr.moderationFlagged("in", m.Categories)
 		}
@@ -842,8 +860,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		if ev.Reply != nil {
 			r = normalizeReply(*ev.Reply)
 		}
-		tr.raw(r)
-		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline)
+		if late == nil {
+			tr.raw(r)
+		}
+		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline, late)
 	}
 
 	// Everything from here, the wait for a call slot included, runs under the
@@ -920,7 +940,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	callCtx := cctx
 	if s.mod != nil {
 		var cancelCall context.CancelFunc
-		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-replySlot(deadline.Sub(s.now()))))
+		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
 		defer cancelCall()
 	}
 	callStart := time.Now()
@@ -961,18 +981,23 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 		return Outcome{}, nil
 	}
-	tr.raw(reply)
+	if late == nil {
+		tr.raw(reply) // with a question still unjudged, finish records it once judged
+	}
 	if !s.now().Before(deadline) {
 		tr.at(StageDeadline, "")
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil // past the deadline: send nothing, store nothing
 	}
-	return s.finish(ctx, pctx, q, ev, tr, h, req, reply, start, deadline)
+	return s.finish(ctx, pctx, q, ev, tr, h, req, reply, start, deadline, late)
 }
 
 // finish runs the reply's moderation and the output checks, and keeps the
 // answered turn. pctx is the question's provider context (handle).
-func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
+func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time,
+	late <-chan lateVerdict) (Outcome, error) {
+	var replyStop *Outcome // the reply's moderation stopped it: sent after the question's verdict
+	checkedReply := false  // the reply's moderation ran
 	// The eval's moderation_down fault fails the reply's moderation with or without a
 	// moderator (the dry bot has none), so a dry run sees what the live one does.
 	if s.mod != nil || (ev != nil && ev.Fault == FaultModerationDown) {
@@ -982,6 +1007,7 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			return Outcome{}, err
 		}
 		// Fail closed: a reply that could not be moderated is not sent.
+		checkedReply = true
 		modStart := time.Now()
 		m, merr := s.moderateReply(pctx, ev, reply.Text, deadline, tr, func() (bool, error) { return s.stillOn(ctx, pctx, q, tr, start) })
 		tr.timed(timeModOut, modStart)
@@ -993,7 +1019,7 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			s.count(ctx, start, CountModerationError)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
-			return Outcome{}, nil
+			replyStop = &Outcome{}
 		case m.Flagged:
 			s.count(ctx, start, CountModerationReply)
 			if tr != nil {
@@ -1002,15 +1028,59 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			tr.moderationFlagged("out", m.Categories)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
-			return s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories), nil
+			o := s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories)
+			replyStop = &o
 		}
-		// The reply's moderation may have used the rest of the time: past the deadline,
-		// nothing is sent and nothing stored.
-		if !s.now().Before(deadline) {
-			tr.at(StageDeadline, "")
-			s.count(ctx, start, CountDeadline)
-			return Outcome{}, nil
+	}
+	// The question's first moderation failed: the reply waits for the second one's verdict,
+	// until DeliveryReserve before the deadline so a line can still go. A late flag wins over
+	// everything: the question's fixed line, the reply thrown away. No verdict: the fixed
+	// not-sure line, never the reply (lead, batch 9; Codex r9).
+	if late != nil {
+		v, ok := s.awaitVerdict(late, deadline.Add(-DeliveryReserve))
+		if ok && v.err == nil {
+			tr.moderationScores("in", v.m.Scores)
+			if illicitBelowBar(v.m) {
+				tr.moderationNote("in:below-bar:illicit")
+				s.count(ctx, start, CountModerationBelowBar)
+				v.m = Moderation{}
+			}
 		}
+		switch {
+		case ok && v.err == nil && v.m.Flagged:
+			tr.moderationFlagged("in", v.m.Categories)
+			s.count(ctx, start, CountModerationQuestion)
+			if tr != nil {
+				tr.Flagged = v.m.Categories
+			}
+			o := s.flagged(h.moderatedOutcome(v.m, req.Lang, req.OffTopicOK), FlagModerationQuestion+moderationLine(v.m), q, req.Lang, req, v.m.Categories)
+			o.Deadline = deadline
+			tr.at(StageLocal, "moderation")
+			s.count(ctx, start, CountLocal+localName(o))
+			return o, nil
+		case replyStop != nil:
+			return *replyStop, nil
+		case !ok || v.err != nil:
+			if ok {
+				tr.moderationFailed("in", v.err)
+			}
+			s.count(ctx, start, CountModerationNoVerdict)
+			o := h.notSureOutcome(req.Lang)
+			o.Deadline = deadline
+			tr.at(StageLocal, "moderation no verdict")
+			return o, nil
+		}
+		tr.raw(reply) // judged now: the model's words may be traced
+	}
+	if replyStop != nil {
+		return *replyStop, nil
+	}
+	// The moderation may have used the rest of the time: past the deadline, nothing is
+	// sent and nothing stored.
+	if checkedReply && !s.now().Before(deadline) {
+		tr.at(StageDeadline, "")
+		s.count(ctx, start, CountDeadline)
+		return Outcome{}, nil
 	}
 	c := Check(reply, req, h)
 	if !c.Send {

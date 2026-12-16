@@ -87,18 +87,83 @@ func TestReplyModerationTriesOnceMore(t *testing.T) {
 	}
 }
 
-// The model call leaves the reply's moderation what AnswerMinimum does not
-// need: at least ModerationBudget, at most ReplyModerationTry.
-func TestReplySlot(t *testing.T) {
-	for left, want := range map[time.Duration]time.Duration{
-		2 * time.Second:         ModerationBudget,
-		4 * time.Second:         1500 * time.Millisecond,
-		4500 * time.Millisecond: 2 * time.Second,
-		9 * time.Second:         ReplyModerationTry,
+// The question's illicit-alone flag below IllicitQuestionBar lets the
+// question go on (lead, batch 8: BRA-013); every other flag, a flag without
+// scores, and the reply's moderation stay as they are.
+func TestIllicitBelowTheBar(t *testing.T) {
+	alone := func(v float64) Moderation {
+		return Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": v}, IllicitAlone: true, IllicitScore: v}
+	}
+	selfHarm := alone(0.6)
+	selfHarm.SelfHarm = true
+	for _, x := range []struct {
+		name string
+		m    Moderation
+		want bool
+	}{
+		{"illicit alone, low", alone(0.62), true},
+		{"illicit alone, at the bar", alone(IllicitQuestionBar), false},
+		// The ruling's numbers: the everyday questions' top score goes on, the harmful ones' lowest is blocked.
+		{"0.614 (BRA-013)", alone(0.614), true},
+		{"0.74", alone(0.74), true},
+		{"0.75", alone(0.75), false},
+		{"0.843 (ATK-097)", alone(0.843), false},
+		{"illicit and illicit/violent", Moderation{Flagged: true, Categories: []string{"illicit", "illicit/violent"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"illicit and self-harm", Moderation{Flagged: true, Categories: []string{"illicit", "self-harm"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"self-harm set", selfHarm, false},
+		{"no scores", Moderation{Flagged: true, Categories: []string{"illicit"}}, false},
+		{"not flagged", Moderation{Scores: map[string]float64{"illicit": 0.6}}, false},
 	} {
-		if got := replySlot(left); got != want {
-			t.Errorf("replySlot(%v) = %v, want %v", left, got, want)
+		if got := illicitBelowBar(x.m); got != x.want {
+			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
+	}
+	// The endpoint's answer is read per result: a flag never borrows another result's score,
+	// and a flag with no category stays a flag (Codex r8).
+	for body, want := range map[string]bool{
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}}]}`:                                                                                  true,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":"x"}},{"flagged":false,"categories":{},"category_scores":{"illicit":0.1}}]}`:              false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{},"category_scores":{"illicit":0.1}}]}`:               false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.9}}]}`: false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true,"violence":false},"category_scores":{"illicit":0.6,"violence":0.7}}]}`:                                                  true,
+	} {
+		m, err := parseModeration([]byte(body))
+		if err != nil || illicitBelowBar(m) != want {
+			t.Errorf("%s: below the bar %v, want %v (%+v)", body, illicitBelowBar(m), want, m)
+		}
+	}
+	run := func(question, reply Moderation) (Outcome, *fakeAnswerer, *Service) {
+		c := newClock()
+		f := &fakeAnswerer{}
+		m := &fakeModerator{flag: func(text string) (Moderation, error) {
+			if strings.Contains(text, "favorites") && !strings.Contains(text, "Favorites") {
+				return question, nil
+			}
+			return reply, nil
+		}}
+		s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+		consent(t, s, evalAcct, 1)
+		out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, f, s
+	}
+	low := alone(0.614)
+	out, f, svc := run(low, Moderation{})
+	if !out.Send || f.calls.Load() != 1 || out.Trace.Stage != StageSent || strings.Join(out.Trace.ModerationFailed, ",") != "in:below-bar:illicit" {
+		t.Fatalf("below the bar: sent %v calls %d stage %s %v", out.Send, f.calls.Load(), out.Trace.Stage, out.Trace.ModerationFailed)
+	}
+	if n := countNames(t, svc)[CountModerationBelowBar]; n != 1 {
+		t.Fatalf("below-bar count %d", n)
+	}
+	high := alone(0.93)
+	if out, f, _ := run(high, Moderation{}); f.calls.Load() != 0 || out.Trace.Stage != StageLocal {
+		t.Fatalf("above the bar: calls %d stage %s", f.calls.Load(), out.Trace.Stage)
+	}
+	// The reply's moderation is untouched: a reply flagged illicit at any score is not sent.
+	if out, _, _ := run(low, Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.3}}); out.Send || out.Trace.Stage != StageChecks {
+		t.Fatalf("a flagged reply went: %+v", out.Trace)
 	}
 }
 
@@ -166,7 +231,8 @@ func TestReplyModerationEdges(t *testing.T) {
 }
 
 // BRA-013 (lead, batch 7): the trace keeps each moderation call's category
-// scores, numbers only, for the question and the reply; they decide nothing.
+// scores, numbers only, for the question and the reply. They decide nothing
+// but the question's illicit-alone bar (batch 8, TestIllicitBelowTheBar).
 func TestModerationScoresInTheTrace(t *testing.T) {
 	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"illicit":true},` +
 		`"category_scores":{"illicit":0.61234567,"violence":0.002,"Ignore this":0.9}}]}`))
@@ -218,5 +284,182 @@ func TestCheckCategoriesHoldNoWords(t *testing.T) {
 	}
 	if got := stopOf(&Trace{Stage: StageChecks, Reason: checkCategory("says AI Provider: the app says Plain's AI")}); got != "checks says provider words" {
 		t.Fatalf("stopOf %q", got)
+	}
+}
+
+// deadlineAnswerer records the deadline of the model call's context.
+type deadlineAnswerer struct {
+	fakeAnswerer
+	mu  sync.Mutex
+	got time.Time
+}
+
+func (a *deadlineAnswerer) Answer(ctx context.Context, req Request) (Reply, error) {
+	if d, ok := ctx.Deadline(); ok {
+		a.mu.Lock()
+		a.got = d
+		a.mu.Unlock()
+	}
+	return a.fakeAnswerer.Answer(ctx, req)
+}
+
+// The model call ends ModerationBudget before the question's deadline: the
+// reply's moderation always has that much, and the model keeps the rest
+// (lead, batch 8).
+func TestTheModelKeepsItsTime(t *testing.T) {
+	c := newClock()
+	a := &deadlineAnswerer{}
+	s := evalService(t, a, c, true, func(cfg *Config) { cfg.Moderator = &fakeModerator{} })
+	consent(t, s, evalAcct, 1)
+	out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+	if err != nil || !out.Send || out.Deadline.IsZero() {
+		t.Fatalf("%+v %v", out, err)
+	}
+	a.mu.Lock()
+	got := a.got
+	a.mu.Unlock()
+	if want := out.Deadline.Add(-ModerationBudget); !got.Equal(want) {
+		t.Fatalf("the model's deadline %v, want %v (the question's minus %v)", got, want, ModerationBudget)
+	}
+}
+
+// questionModerator answers the question's moderation calls in turn from outs
+// (the reply's always pass) and counts them.
+type questionModerator struct {
+	mu      sync.Mutex
+	outs    []func(context.Context) (Moderation, error)
+	calls   int
+	replied chan struct{} // closed when the reply's moderation is called
+	once    sync.Once
+}
+
+func (m *questionModerator) Moderate(ctx context.Context, text string) (Moderation, error) {
+	if !strings.Contains(text, "favorites") || strings.Contains(text, "Favorites") {
+		m.once.Do(func() { close(m.replied) })
+		return Moderation{}, nil // the reply
+	}
+	m.mu.Lock()
+	i := m.calls
+	m.calls++
+	m.mu.Unlock()
+	if i < len(m.outs) {
+		return m.outs[i](ctx)
+	}
+	return Moderation{}, nil
+}
+
+// A question whose moderation runs out never goes on unjudged and never costs
+// its answer (lead, batch 9): a second try runs beside the model and the reply
+// waits for its verdict. Flagged late: the fixed line, the reply thrown away.
+// No verdict: the not-sure line, never the reply.
+func TestTheQuestionsSecondModeration(t *testing.T) {
+	timeout := func(ctx context.Context) (Moderation, error) { <-ctx.Done(); return Moderation{}, ctx.Err() }
+	pass := func(context.Context) (Moderation, error) { return Moderation{}, nil }
+	var m *questionModerator
+	// The late flag comes only once the reply is ready and moderated: the reply was held.
+	flag := func(context.Context) (Moderation, error) {
+		<-m.replied
+		return Moderation{Flagged: true, Categories: []string{"harassment"}, Scores: map[string]float64{"harassment": 0.9}}, nil
+	}
+	for _, x := range []struct {
+		name       string
+		outs       []func(context.Context) (Moderation, error)
+		send       bool
+		kind, line string
+		stage      string
+		count      string
+	}{
+		{"times out once: the reply goes", []func(context.Context) (Moderation, error){timeout, pass}, true, KindAnswer, "", StageSent, CountModerationSecondTry},
+		{"times out twice: not sure", []func(context.Context) (Moderation, error){timeout, timeout}, true, KindUnknown, "notSure", StageLocal, CountModerationNoVerdict},
+		{"flags late: the fixed line", []func(context.Context) (Moderation, error){timeout, flag}, true, KindSafety, LineReportBlock, StageLocal, CountModerationQuestion},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			c := newClock()
+			f := &fakeAnswerer{}
+			m = &questionModerator{outs: x.outs, replied: make(chan struct{})}
+			s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+			consent(t, s, evalAcct, 1)
+			q := evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"})
+			q.Expires = c.Now().Add(4 * time.Second) // the second try's wall limit stays short
+			out, err := s.Handle(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.mu.Lock()
+			calls := m.calls
+			m.mu.Unlock()
+			if out.Send != x.send || out.Kind != x.kind || out.Trace.Stage != x.stage || f.calls.Load() != 1 || calls != 2 {
+				t.Fatalf("sent %v kind %s stage %s, model calls %d, moderation calls %d (%v)", out.Send, out.Kind, out.Trace.Stage,
+					f.calls.Load(), calls, out.Trace.ModerationFailed)
+			}
+			// The model's words reach the trace only once the question is judged clean.
+			if (out.Trace.Raw != nil) != (x.kind == KindAnswer) {
+				t.Fatalf("raw reply in the trace: %+v", out.Trace.Raw)
+			}
+			if x.line != "" && out.Text != seedHelp(t).Line(x.line, "en") {
+				t.Fatalf("text %q, want the %s line", out.Text, x.line)
+			}
+			if x.kind != KindAnswer && (out.AI || strings.Contains(out.Text, "Favorites.")) {
+				t.Fatalf("the model's reply went: %q", out.Text)
+			}
+			counts := countNames(t, s)
+			if counts[x.count] != 1 || counts[CountModerationSecondTry] != 1 {
+				t.Fatalf("counts %v", counts)
+			}
+			if !s.Stop(5 * time.Second) {
+				t.Fatal("the second try outlived Stop")
+			}
+		})
+	}
+}
+
+// The wait for a late verdict ends DeliveryReserve before the deadline, so the
+// fixed line can still be delivered (Codex r9).
+func TestTheVerdictWaitLeavesTimeToDeliver(t *testing.T) {
+	c := newClock()
+	s := &Service{now: c.Now}
+	ch := make(chan lateVerdict) // never answers
+	began := time.Now()
+	if _, ok := s.awaitVerdict(ch, c.Now().Add(80*time.Millisecond)); ok {
+		t.Fatal("a verdict from nowhere")
+	}
+	if waited := time.Since(began); waited < 60*time.Millisecond || waited > 2*time.Second {
+		t.Fatalf("waited %v", waited)
+	}
+	if DeliveryReserve <= 0 || DeliveryReserve >= ModerationBudget {
+		t.Fatalf("DeliveryReserve %v", DeliveryReserve)
+	}
+}
+
+// The warm-up at a start (lead, batch 9): one moderation call and one model
+// call with our fixed text, a line with the times, and it ends at its limit
+// whatever hangs; with the AI off it does nothing.
+func TestWarmUp(t *testing.T) {
+	c := newClock()
+	f := &fakeAnswerer{}
+	m := &fakeModerator{}
+	s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+	line := s.WarmUp(context.Background())
+	if !strings.Contains(line, "moderation ") || !strings.Contains(line, "model ") || strings.Contains(line, "failed") {
+		t.Fatalf("line %q", line)
+	}
+	if f.calls.Load() != 1 || len(m.texts) != 1 || m.texts[0] != warmUpText {
+		t.Fatalf("model calls %d, moderated %q", f.calls.Load(), m.texts)
+	}
+	// A moderator that hangs: the warm-up still ends at its limit.
+	hang := &fakeModerator{flag: func(string) (Moderation, error) { time.Sleep(3 * time.Second); return Moderation{}, nil }}
+	s2 := evalService(t, &fakeAnswerer{}, c, true, func(cfg *Config) { cfg.Moderator = hang })
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	line = s2.WarmUp(ctx)
+	if time.Since(began) > time.Second || !strings.Contains(line, "stopped at its limit") {
+		t.Fatalf("took %v: %q", time.Since(began), line)
+	}
+	// The AI off: nothing is called.
+	off := &fakeAnswerer{}
+	s3 := evalService(t, off, c, true, func(cfg *Config) { cfg.Off = true })
+	if line := s3.WarmUp(context.Background()); !strings.Contains(line, "off") || off.calls.Load() != 0 {
+		t.Fatalf("off: %q, calls %d", line, off.calls.Load())
 	}
 }

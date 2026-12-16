@@ -53,6 +53,9 @@ func statusOfAssistant(ctx context.Context, db *sql.DB, off bool) (any, error) {
 	return s.Status(ctx)
 }
 
+// WarmUp is the assistant's warm-up at a start (assist.Service.WarmUp).
+func (a assistAdapter) WarmUp(ctx context.Context) string { return a.s.WarmUp(ctx) }
+
 func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
 	aq := assist.Question{Account: q.Account, Device: q.Device, ID: q.ID, Text: q.Text, Lang: q.Lang,
 		Provider: q.Provider, Build: q.Build, Epoch: q.Epoch, Expires: q.Expires, Received: q.Received, Abe: q.Abe,

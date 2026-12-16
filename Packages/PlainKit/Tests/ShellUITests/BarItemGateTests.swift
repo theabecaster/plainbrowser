@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import WebKit
 @testable import ShellUI
@@ -147,6 +148,21 @@ import UIKit
         #expect(onPage == 0)
         #expect(each < .microseconds(20), "a touch's start costs \(each)")
         _ = root
+    }
+
+    /// A touch whose end the gate never hears of holds at most `barChangeHoldLimit`, then the bar
+    /// is as it would have been anyway.
+    @Test func aMissedEndLetsGoAtTheLimit() async throws {
+        let gate = BarItemGate()
+        gate.menuIsVisible = { true }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.toolbarItems) { runs += 1 }
+        try await Task.sleep(for: .seconds(FixedChoices.barChangeHoldLimit - 1))
+        #expect(runs == 0)
+        let deadline = ContinuousClock.now + .seconds(4)
+        while runs == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(runs == 1 && !gate.isHeld)
     }
 }
 #endif

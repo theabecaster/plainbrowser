@@ -292,4 +292,15 @@ final class PassportFlipTests: XCTestCase {
         }
         return dark > crop.width * crop.height / 10
     }
+
+    /// The first turn of a launch, to the back: as smooth as every other (owner's first touch).
+    /// `-PlainProfileMe` lets a profiler find the app; the shots show the turn.
+    func testTheFirstTurnOfALaunch() {
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainProfileMe"])
+        pause(2)
+        card.tap()
+        for i in 0..<4 { attachMainScreen("first-turn-\(i)") }
+        waitForFace(card, "Code", "the first tap did not turn the card")
+        assertTheRendererDrew(app)
+    }
 }

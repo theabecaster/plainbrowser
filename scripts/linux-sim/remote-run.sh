@@ -171,9 +171,14 @@ for t in alltests:
         mac_tests.append(t)
     else:
         here_tests.append(t)
-# Run here by class (fewer, larger selections), skipping inside a class what must not run here.
-here_classes = sorted({'/'.join(t.split('/')[:2]) for t in here_tests})
-skips = sorted({t for t in mac_tests if '/'.join(t.split('/')[:2]) in here_classes} |
+# Run here by the selection's own size: a test the caller or the plan named runs as that test; a
+# test of a whole target runs with its class (fewer, larger selections). Inside a class, what must
+# not run here is skipped.
+def selector(t):
+    u = max((u for u in units if within(t, u)), key=len)
+    return u if u.count('/') >= 1 else '/'.join(t.split('/')[:2])
+here_classes = sorted({selector(t) for t in here_tests})
+skips = sorted({t for t in mac_tests if any(within(t, h) for h in here_classes)} |
                {s for s in skip if any(within(s, c) or within(c, s) for c in here_classes)})
 open(os.path.join(out, 'here.txt'), 'w').write(''.join(c + '\n' for c in here_classes))
 open(os.path.join(out, 'expected.txt'), 'w').write(''.join(t + '\n' for t in here_tests))
@@ -182,13 +187,9 @@ open(os.path.join(out, 'skips.txt'), 'w').write(''.join(s + '\n' for s in skips)
 for u in units:
     if not any(within(t, u) for t in alltests):
         print('MAC', u)
-# To the Mac: whole classes where no test of the class runs here, else the single tests.
-for c in sorted({'/'.join(t.split('/')[:2]) for t in mac_tests}):
-    if c in here_classes:
-        for t in mac_tests:
-            if t.startswith(c + '/'): print('MAC', t)
-    else:
-        print('MAC', c)
+# To the Mac: test by test, so it runs exactly what the plan or the caller selected.
+for t in sorted(mac_tests):
+    print('MAC', t)
 PY
 
 mapfile -t here <"$out/here.txt"

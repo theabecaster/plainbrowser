@@ -450,7 +450,7 @@ import UIKit
     @Test func aPinnedChatsDraftLeavesThePinnedRowAlone() async {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
-        let tiles = controller.pinnedTilesForTest.map(ObjectIdentifier.init)
+        let tiles = controller.pinnedTilesForTest
         #expect(tiles.count == 2)
         let incrementalBefore = controller.incrementalRefreshesForTest
 
@@ -460,7 +460,8 @@ import UIKit
 
         #expect(controller.incrementalRefreshesForTest == incrementalBefore + 1)
         #expect(!controller.lastReconfiguredItemsForTest.contains(.pinned))
-        #expect(controller.pinnedTilesForTest.map(ObjectIdentifier.init) == tiles)
+        #expect(controller.pinnedTilesForTest.count == tiles.count)
+        #expect(zip(controller.pinnedTilesForTest, tiles).allSatisfy { $0 === $1 }, "the same tile views")
     }
 
     /// A change a tile draws (unread) updates the tiles in place: the same tile views stay, so
@@ -468,7 +469,7 @@ import UIKit
     @Test func aPinnedChatsUnreadKeepsTheSameTiles() async {
         let (model, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
-        let tiles = controller.pinnedTilesForTest.map(ObjectIdentifier.init)
+        let tiles = controller.pinnedTilesForTest
         #expect(tiles.count == 2)
 
         model.conversations[0].unreadCount = 3
@@ -476,7 +477,8 @@ import UIKit
         controller.view.layoutIfNeeded()
 
         #expect(controller.lastReconfiguredItemsForTest == [.pinned])
-        #expect(controller.pinnedTilesForTest.map(ObjectIdentifier.init) == tiles)
+        #expect(controller.pinnedTilesForTest.count == tiles.count)
+        #expect(zip(controller.pinnedTilesForTest, tiles).allSatisfy { $0 === $1 }, "the same tile views, held")
         #expect(controller.pinnedTilesForTest.first?.accessibilityLabel?.contains(MessagesWording.unread) == true)
         #expect(controller.pinnedTilesForTest.first?.chatID == model.conversations[0].id)
     }

@@ -84,6 +84,20 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         public func wallEnd(for record: CountdownActivityRecord?) -> Date {
             wallEnd(offsetSeconds: record?.offset)
         }
+
+        /// Where the ring starts: the record's start; with no record yet, the card's stamp `w` when
+        /// it lies before both the end and now (a card the server started: its first stamp is the
+        /// moment it started, owner's ring finding 2026-12-15), else ten minutes before the end.
+        /// A card Plain started itself always has its record first, and its stamp lies ahead of
+        /// now on purpose, so it never takes the stamp.
+        public func ringStart(for record: CountdownActivityRecord?, now: Date = Date()) -> Date {
+            if let record { return Date(timeIntervalSince1970: record.start) }
+            let end = wallEnd(for: nil)
+            if let w, case let stamp = Date(timeIntervalSince1970: Double(w)), stamp < end, stamp <= now {
+                return stamp
+            }
+            return end.addingTimeInterval(-600)
+        }
     }
 
     public var c: String

@@ -151,8 +151,8 @@ db_snap() {
   {
     print "# countdown_local: key rem_state(0 none,1 arming,2 armed,3 removing,4 consumed) rem_fire_ms verification_end_ms stop_mark fired"
     sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, rem_state, ifnull(rem_fire_ms,'-'), ifnull(verification_end_ms,'-'), stop_mark, fired from countdown_local order by key"
-    print "# countdown_card_local: key is_local seen verified ending"
-    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, is_local, seen, verified, ending from countdown_card_local order by key"
+    print "# countdown_card_local: key is_local seen verified ending activity_id"
+    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, is_local, seen, verified, ending, activity_id from countdown_card_local order by key"
     print "# countdown: client duration_s void unsent_seq"
     sqlite3 -readonly -separator ' ' $d/messages.sqlite "select lower(hex(client_id)), duration_s, void, ifnull(unsent_seq,'-') from countdown order by message_id desc limit 10"
   } >$OUT/$name-db.txt 2>&1
@@ -216,6 +216,11 @@ if [[ -z $KB ]]; then
   result B FAIL "the server did not take the countdown (countdown=$(jget countdown "$b") $(jget error "$b"))"
 else
   seen=$(watch_procs B 20); shot B-activity
+  # Plain opened for one pass and closed again, so its database holds B's card and its activity id
+  # (D compares it with the card after the replace).
+  xcrun devicectl device process launch --device $PLAIN_DEVICE --timeout 60 -q $APP >/dev/null 2>&1; sleep 15
+  terminate_app || log "B: Plain Dev could not be confirmed terminated after its pass"
+  shot B-activity-2
   db_snap B || log "B: no database copy"
   n=$(cards B $KB); all=$(cards B '*')
   if [[ $n == 1 && $all == 1 ]]; then result B PASS "one Live Activity card for $KB (B-db.txt, B-activity.png; processes: $seen)"
@@ -249,7 +254,13 @@ else
   shot D-activity-2
   db_snap D || log "D: no database copy"
   n=$(cards D $KB) new=$(cards D $KD) all=$(cards D '*')
-  if [[ $n == 0 && $new == 1 && $all == 1 ]]; then result D PASS "the replace left one card, D's, none for B (D-db.txt; B-activity.png, D-activity.png, D-activity-2.png)"
+  # The same Live Activity before and after (owner, 2026-12-15): B's card id, then D's.
+  idB=$(awk -v k=$KB '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && $1==k && $5==0 {print $6}' $OUT/B-db.txt | head -1)
+  idD=$(awk -v k=$KD '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && $1==k && $5==0 {print $6}' $OUT/D-db.txt | head -1)
+  if [[ -n $idB && $idB == $idD ]]; then log "D: the same activity before and after (in place)"
+  elif [[ -n $idB && -n $idD ]]; then log "D: a new activity after the replace (end + start)"
+  else log "D: activity ids not both read (B: ${idB:-none}, D: ${idD:-none})"; fi
+  if [[ $n == 0 && $new == 1 && $all == 1 ]]; then result D PASS "the replace left one card, D's, none for B; activity ${idB:+$([[ $idB == $idD ]] && print same || print new)} (D-db.txt; B-activity*.png, D-activity*.png)"
   elif [[ $all == 0 ]] && ! stored D ${(L)$(jget client "$d")}; then
     result D "NOT OBSERVABLE" "Plain has not stored D yet, so its database holds no card; look at D-activity*.png (D-db.txt)"
   else result D FAIL "$n cards for B, $new for D, $all live in all (D-db.txt, D-activity*.png)"; fi

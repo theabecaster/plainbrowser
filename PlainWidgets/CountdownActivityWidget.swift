@@ -315,7 +315,7 @@ private struct CountdownRing: View {
 
     var body: some View {
         let end = state.wallEnd(for: record)
-        let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
+        let start = state.ringStart(for: record)
         let lagoon = CountdownColors.lagoon(onIsland: onIsland, dark: scheme == .dark)
         ZStack {
             if state.z == 1 || end <= Date() || start >= end {

@@ -6,7 +6,7 @@ import UIKit
 /// The people a group's composer offers after `@` (docs/research/group-mentions-design.md §3.2):
 /// one paper card above the field, a row each (avatar, name, @username), up to
 /// `FixedChoices.messagesMentionRows` before it scrolls. A tap or Return picks.
-final class ComposerMentionList: UIView {
+final class ComposerMentionList: UIView, UIScrollViewDelegate {
     var onPick: (ChatPerson) -> Void = { _ in }
     /// The tallest the card may be (a share of the conversation's height, set by the composer).
     var maxHeight: CGFloat = .greatestFiniteMagnitude {
@@ -20,6 +20,9 @@ final class ComposerMentionList: UIView {
     private let rows = UIStackView()
     private var height: NSLayoutConstraint!
     private(set) var people: [ChatPerson] = []
+    /// The rows built, for the first people in order (`FixedChoices.messagesMentionRowsBuilt` at a
+    /// time): the rest are built as the list scrolls near its end or the arrows reach them.
+    private var built: [MentionRow] = []
     /// The row a hardware keyboard's arrows have reached (Return picks it): the first until an
     /// arrow moves it. Drawn only once an arrow was used, so a touch screen shows no highlight.
     private(set) var highlighted = 0
@@ -38,6 +41,7 @@ final class ComposerMentionList: UIView {
             view.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
         }
         scroll.alwaysBounceVertical = false
+        scroll.delegate = self
         scroll.showsVerticalScrollIndicator = true
         rows.axis = .vertical
         for view in [scroll, rows] { view.translatesAutoresizingMaskIntoConstraints = false }
@@ -61,7 +65,7 @@ final class ComposerMentionList: UIView {
         // their old fonts both ways): the card gives its rows their fonts for the new size, then
         // measures them, in the same pass.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in
-            for row in view.rows.arrangedSubviews { (row as? MentionRow)?.setTextSize(view.traitCollection) }
+            for row in view.built { row.setTextSize(view.traitCollection) }
             view.fit()
         }
     }
@@ -85,19 +89,15 @@ final class ComposerMentionList: UIView {
             return false
         }
         self.people = people
-        let existing = rows.arrangedSubviews.compactMap { $0 as? MentionRow }
+        // Diffed by id, in one pass each way: a row that stays is kept (typing more letters
+        // never rebuilds it), the others go.
+        let wanted = Set(people.prefix(FixedChoices.messagesMentionRowsBuilt).map(\.id))
         var byID = [UUID: MentionRow]()
-        for row in existing { byID[row.person.id] = row }
-        for row in existing where !people.contains(where: { $0.id == row.person.id }) { row.removeFromSuperview() }
-        for (index, person) in people.enumerated() {
-            let row = byID[person.id] ?? MentionRow(person, traits: traitCollection)
-            row.update(person)
-            row.onTap = { [weak self] in self?.onPick(person) }
-            if rows.arrangedSubviews.firstIndex(of: row) != index {
-                row.removeFromSuperview()
-                rows.insertArrangedSubview(row, at: index)
-            }
+        for row in built {
+            if wanted.contains(row.person.id) { byID[row.person.id] = row } else { row.removeFromSuperview() }
         }
+        built = []
+        build(upTo: FixedChoices.messagesMentionRowsBuilt, reusing: byID)
         highlighted = 0
         arrowsUsed = false
         markHighlight()
@@ -106,12 +106,43 @@ final class ComposerMentionList: UIView {
         return true
     }
 
+    /// Builds the rows for `people` up to `count` (at most all of them), in order after those
+    /// already built; `reusing` holds rows kept from the people shown before.
+    private func build(upTo count: Int, reusing byID: [UUID: MentionRow] = [:]) {
+        let end = min(count, people.count)
+        guard built.count < end else { return }
+        for index in built.count ..< end {
+            let person = people[index]
+            let row = byID[person.id] ?? MentionRow(person, traits: traitCollection)
+            row.update(person)
+            row.onTap = { [weak self] in self?.onPick(person) }
+            if rows.arrangedSubviews[safe: index] !== row {
+                row.removeFromSuperview()
+                rows.insertArrangedSubview(row, at: index)
+            }
+            built.append(row)
+        }
+        markHighlight()
+    }
+
+    /// Near the end of the rows built, the next ones are built before they come into view.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // Only a scroll away from the top: setting the offset back to zero builds nothing.
+        guard built.count < people.count, scrollView.contentOffset.y > 0 else { return }
+        let left = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height
+        if left < scrollView.bounds.height { build(upTo: built.count + FixedChoices.messagesMentionRowsBuilt) }
+    }
+
     /// The arrows of a hardware keyboard: the highlight moves and stays in view.
     func move(by step: Int) {
         guard !people.isEmpty else { return }
         // The first arrow shows where Return stands before it moves anything.
         if arrowsUsed { highlighted = (highlighted + step + people.count) % people.count }
         arrowsUsed = true
+        if highlighted >= built.count {
+            build(upTo: highlighted + FixedChoices.messagesMentionRowsBuilt)
+            rows.layoutIfNeeded()
+        }
         markHighlight()
         if let row = rows.arrangedSubviews[safe: highlighted] {
             scroll.scrollRectToVisible(row.frame, animated: false)
@@ -121,8 +152,12 @@ final class ComposerMentionList: UIView {
     var highlightedPerson: ChatPerson? { people[safe: highlighted] }
 
     private func markHighlight() {
-        for (index, view) in rows.arrangedSubviews.enumerated() { (view as? MentionRow)?.isKeyHighlighted = arrowsUsed && index == highlighted }
+        for (index, row) in built.enumerated() { row.isKeyHighlighted = arrowsUsed && index == highlighted }
     }
+
+    #if DEBUG
+    var builtRowCountForTest: Int { built.count }
+    #endif
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
     private func fit() {

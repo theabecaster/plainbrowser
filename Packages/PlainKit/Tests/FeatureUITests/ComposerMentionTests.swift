@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import UIKit
+import BrowserCore
 import DesignSystem
 @testable import FeatureUI
 
@@ -224,6 +225,70 @@ import DesignSystem
 
     /// Independent round 45, item 4: reopening `ComposerMentionList` from hidden resets its
     /// highlight to row 0 and scrolls to the top even when the candidate rows did not change.
+    /// `@` with hundreds of friends builds a batch of rows, not one per friend; the rest come
+    /// as the list scrolls near its end or the arrows reach them, and narrowing keeps the rows
+    /// that stay.
+    @Test func manyPeopleBuildRowsABatchAtATime() {
+        let people = (0 ..< 500).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let batch = FixedChoices.messagesMentionRowsBuilt
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        #expect(list.builtRowCountForTest == batch)
+
+        // The arrows reach past the rows built: the next batch is built, the highlight holds.
+        for _ in 0 ... batch + 1 { list.move(by: 1) }
+        #expect(list.highlighted == batch + 1)
+        #expect(list.highlightedPerson == people[batch + 1])
+        #expect(list.builtRowCountForTest == 2 * batch)
+
+        // Up from the first row wraps to the last person, who is built and reachable.
+        let wrapped = ComposerMentionList()
+        window.addSubview(wrapped)
+        wrapped.frame = list.frame
+        #expect(wrapped.show(people))
+        wrapped.move(by: -1)
+        wrapped.move(by: -1)
+        #expect(wrapped.highlightedPerson == people[499])
+        #expect(wrapped.builtRowCountForTest == people.count)
+
+        // Narrowing to people already built keeps their rows; showing a new list starts a batch.
+        let narrowed = Array(people.prefix(3))
+        #expect(list.show(narrowed))
+        #expect(list.builtRowCountForTest == 3)
+        #expect(list.show(people))
+        #expect(list.builtRowCountForTest == batch)
+    }
+
+    /// Scrolling near the end of the rows built builds the next batch, so a finger reaches
+    /// everyone.
+    @Test func scrollingNearTheEndBuildsTheNextRows() throws {
+        let people = (0 ..< 200).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        let scroll = try #require(list.subviews.compactMap { $0 as? UIScrollView }.first)
+        scroll.layoutIfNeeded()
+        let bottom = scroll.contentSize.height - scroll.bounds.height
+        #expect(bottom > 0)
+        scroll.contentOffset = CGPoint(x: 0, y: bottom)
+        #expect(list.builtRowCountForTest == 2 * FixedChoices.messagesMentionRowsBuilt)
+    }
+
     @Test func reopeningWithUnchangedCandidatesResetsHighlightAndScroll() {
         let people = [
             ChatPerson(id: UUID(), name: "Ada One", handle: "ada"),

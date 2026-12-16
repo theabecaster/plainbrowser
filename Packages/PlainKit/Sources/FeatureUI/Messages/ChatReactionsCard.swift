@@ -29,6 +29,7 @@ final class ChatReactionsCard: UIView {
     static let width: CGFloat = 300
     static let corner: CGFloat = 22
     static let avatar: CGFloat = 30
+    static let emojiMax: CGFloat = 32
 
     init(_ reactors: ChatReactors) {
         self.reactors = reactors
@@ -134,7 +135,10 @@ final class ChatReactionsCard: UIView {
         name.numberOfLines = traits.preferredContentSizeCategory.isAccessibilityCategory ? 2 : 1
         let emoji = UILabel()
         emoji.text = row.emoji
-        emoji.font = ChatMetrics.font(.title3, traits: traits)
+        // The emoji grows with the text, up to a size that still fits its row beside a long name.
+        emoji.font = UIFontMetrics(forTextStyle: .title3).scaledFont(
+            for: .systemFont(ofSize: 20), maximumPointSize: Self.emojiMax, compatibleWith: traits
+        )
         emoji.textAlignment = .center
         emoji.setContentCompressionResistancePriority(.required, for: .horizontal)
         emoji.setContentHuggingPriority(.required, for: .horizontal)
@@ -147,7 +151,8 @@ final class ChatReactionsCard: UIView {
             v.isUserInteractionEnabled = false
             view.addSubview(v)
         }
-        let side: CGFloat = 36
+        // The user's own emoji's capsule: room around the emoji at every text size.
+        let side = max(36, ceil(emoji.font.lineHeight) + 12)
         mark.layer.cornerRadius = side / 2
         NSLayoutConstraint.activate([
             view.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + ChatMetrics.xs),

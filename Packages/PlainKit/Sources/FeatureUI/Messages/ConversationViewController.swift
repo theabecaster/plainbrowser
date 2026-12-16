@@ -1028,10 +1028,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         titleButton.show(summary, animated: viewIfLoaded?.window != nil, helpLine: team?.label)
-        if let team {
-            // The cloud's real typing dots while an answer is written (§2.4); none otherwise.
-            typingChanged(team.isWriting ? summary.people : [])
-        }
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
         // Countdowns only in a chat that can take them: not a request, not read-only; dimmed with
@@ -1042,6 +1038,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         if team == nil { typingChanged(summary.isReadOnly ? [] : summary.typing) }
         let (messages, patches) = hiddenModelChanged()
+        if let team {
+            // An empty Plain Team chat (got into before its welcome came): the welcome's place
+            // shows as loading, the typing dots, for a while (lead, 2026-12-16).
+            typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome) ? summary.people : [])
+        }
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
         // Who a held message waits for: a DM's other person, by first name (the header has the

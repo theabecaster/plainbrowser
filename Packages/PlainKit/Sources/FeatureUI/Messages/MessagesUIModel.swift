@@ -100,6 +100,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var hidesMedia = false
     /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
     public var isHelpChat = false
+    /// Left out of the Messages list (and its search), still reachable by id: Plain Team's chat
+    /// before its trust is known or its first message came.
+    public var hidesFromList = false
 
     /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
     /// a chat's messages outside the conversation (its gallery) judges them by.
@@ -472,7 +475,9 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
     /// automatic answers; nil under the person's own questions and under anything Abe wrote
     /// (owner, 2026-12-10: only those two labels; no label means Abe).
-    public enum Byline: Hashable, Sendable { case automatic, ai }
+    /// `notVerified`: a Plain Team message that would carry no label (and so read as Abe's) while
+    /// its key is not the shipped one (lead, 2026-12-16).
+    public enum Byline: Hashable, Sendable { case automatic, ai, notVerified }
 
     public var byline: Byline?
     /// The places the answer opens (none, one, or two for the one-question form).
@@ -592,11 +597,15 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// Taken by itself (a friend nobody on the account verified): the quiet notice, "Leo's key
     /// changed." with Check Code. Nothing waits, so there is no Accept.
     public var isQuiet: Bool
+    /// The quiet notice's second line in place of the usual reason, with no Check Code: a key
+    /// no code can settle (Plain Team's, when it is not the one the app ships).
+    public var reason: String?
 
-    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false) {
+    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil) {
         self.isPending = isPending
         self.isDevicesOnly = isDevicesOnly
         self.isQuiet = isQuiet
+        self.reason = reason
     }
 }
 

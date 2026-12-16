@@ -15,8 +15,25 @@ extension MessagesService {
     /// key is known and after it changed: its messages then show as plain text, with no card and
     /// no byline, and nothing is sent to it.
     public func plainTeamTrusted() async -> Bool {
-        guard let anchor = plainTeamAnchor, !anchor.accountKey.isEmpty, let pinned = await backend.plainTeamAccountKey() else { return false }
-        return pinned == anchor.accountKey
+        await readPlainTeamTrust() == true
+    }
+
+    /// Reads Plain Team's pinned key from the store, keeps whether it is the shipped one in
+    /// `plainTeamTrust` (the one value the list and every chat read), and returns it. Nil: no key
+    /// pinned yet, or no Plain Team on this server. A read for an account that left, or older than
+    /// a read already kept, changes nothing (Codex, 2026-12-16).
+    @discardableResult
+    func readPlainTeamTrust() async -> Bool? {
+        guard let anchor = plainTeamAnchor else { return nil }
+        plainTeamTrustTickets += 1
+        let ticket = plainTeamTrustTickets
+        let account = self.account.account?.id
+        let pinned = await backend.plainTeamAccountKey()
+        guard account == self.account.account?.id, ticket > plainTeamTrustKept else { return plainTeamTrust }
+        plainTeamTrustKept = ticket
+        let trusted = pinned.map { !anchor.accountKey.isEmpty && $0 == anchor.accountKey }
+        if plainTeamTrust != trusted { plainTeamTrust = trusted }
+        return trusted
     }
 
     /// Queues a typed body for Plain Team (`TeamBodies`); returns its client id. Only to the
@@ -38,8 +55,23 @@ extension MessagesService {
     /// Where each of `clientIDs` stands; an id this device does not know is missing.
     public func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { await backend.teamSendStates(clientIDs) }
 
-    /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
-    public func teamAssist() async -> TeamAssistOffer? { await backend.teamAssist() }
+    /// The cloud provider while the server lets cloud answers run (§8.6), else nil. Kept as the
+    /// last read, for the next chat's first frame.
+    public func teamAssist() async -> TeamAssistOffer? {
+        let account = self.account.account?.id
+        let offer = await backend.teamAssist()
+        // Kept only for the account it was read for.
+        if account == self.account.account?.id { lastTeamAssist = .some(offer) }
+        return offer
+    }
+
+    /// Reads Plain Team's pinned key from the store and keeps whether it is the shipped one
+    /// (`plainTeamTrust`). `list`: the conversations about to show; nothing to read while none of
+    /// them is Plain Team's.
+    func refreshPlainTeamTrust(then list: [ConversationSummary]) {
+        guard plainTeamAnchor != nil, list.contains(where: { $0.kind == .dm && $0.peer.map { isPlainTeam($0.id) } == true }) else { return }
+        Task { await readPlainTeamTrust() }
+    }
 
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
     public func teamHelpLogURL(account: String) -> URL? {

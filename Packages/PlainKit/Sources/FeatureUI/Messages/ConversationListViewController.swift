@@ -708,7 +708,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let oldPendingJoinIsPad = pendingJoinIsPad
         let oldSetupProblemIsOffline = setupProblemIsOffline
         let oldPinned = pinned
-        let all = model.conversations
+        // Plain Team's row before its trust and first message is not a row yet.
+        let all = model.conversations.filter { !$0.hidesFromList }
         let connection = model.connection
         passportAvatar?.show(model.me)
         requestCount = model.requestCount

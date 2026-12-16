@@ -303,16 +303,25 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
   unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
   upload that crosses the hold still delivers the picture.
-- **Countdowns: synchronous retirement does disk work on the engine actor (PRE-EXISTING in the
-  lane, Codex review of the pool fix, 2026-12-14):** the three engine steps that stay synchronous
-  to keep one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`)
-  call the journal's synchronous path (`MessagesEngine+Account.swift` ~4735, `CountdownIntakeJournal`
-  `withJournalLock` ~1667). Even uncontended, it reads, writes and `fsync`s `journal.json` on the
-  engine's executor, and `MessagesSharedEnvironment.swift` ~447 does the same. It never waits on a
-  lock, but a slow disk holds a shared thread. Fix: record the retirement in the actor turn as
-  an in-memory intent, and write it from the journal's queue before the next journal read. Test:
-  stall the journal's file writes across engines, and require an unrelated task to finish promptly.
-- **Countdowns: `CountdownTimeline.overCap` still voids the 5th countdown in an hour (open ruling,
+- **Countdowns: synchronous retirement does disk work on the engine actor (known cost, kept; lead
+  ruling 2026-12-16, "durability first"):** the three engine steps that stay synchronous to keep
+  one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`) call the
+  journal's synchronous path (`markAllTapsLostSync`, `CountdownIntakeJournal.withJournalLock`), so
+  they read, write and `fsync` `journal.json` on the engine's executor; `MessagesSharedEnvironment`
+  does the same. It never waits on a lock (a busy lock falls back to an async retry), but a slow
+  disk holds a shared thread for that write. The trade-off: writing in the same turn is what makes
+  the retirement durable before the session's token goes, so a crash or kill right after can never
+  let a retired session's taps send under the next one. Moving the write to the journal's queue
+  (an in-memory intent written before the next journal read) would free the thread but open that
+  window. Kept as is; revisit only with a design that keeps the write ordered before the token
+  leaves.
+- **Countdowns: a send after the wall clock steps back (closed 2026-12-16, lane ui-followups):**
+  the failed send seen in the removed cap-era test (`clockMovedBackwardBetweenFourthAndFifth...`)
+  came with the hourly cap, which is gone (e4abf9ab8). A characterization test now holds the
+  current behaviour: after a 5-minute backward step, a sender's replacing countdown and a plain
+  message are both acked (`CountdownEffectsIntegrationTests.sendsAfterTheWallClockStepsBackAreAcked`).
+  Codex found no seal, chain or outbox wall-time compare that a step back breaks.
+- **Countdowns: `CountdownTimeline.overCap` (closed: the cap and `overCap` are gone since e4abf9ab8, 2026-12-15; was an open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
   makes a countdown void. Open ruling for the lead; L3b does not change it.

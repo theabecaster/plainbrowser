@@ -199,13 +199,32 @@ extension BrowserViewController {
     /// Just before the first frame: the picture, if it is decoded by now or within
     /// `FixedChoices.launchPictureWait`; otherwise it fades in the moment it is.
     func showLaunchPicture() {
-        guard let cover = launchUI.cover, let picture = launchUI.plan.picture else { return }
-        if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
-            cover.image = image
+        guard let cover = launchUI.cover, let picture = launchUI.plan.picture else {
+            #if DEBUG
+            launchUI.cover?.accessibilityValue = "noPicture save=[\(LaunchDiagnostics.lastSave)]"
+            #endif
             return
         }
+        #if DEBUG
+        let save = LaunchDiagnostics.lastSave
+        let shownAt = ContinuousClock.now
+        #endif
+        if let image = picture.take(waitingUpTo: FixedChoices.launchPictureWait) {
+            cover.image = image
+            #if DEBUG
+            cover.accessibilityValue = "take=ready \(picture.diagnostic) save=[\(save)]"
+            #endif
+            return
+        }
+        #if DEBUG
+        cover.accessibilityValue = "take=timedOut \(picture.diagnostic) save=[\(save)]"
+        #endif
         Task { [weak self, weak cover] in
             let image = await picture.whenReady()
+            #if DEBUG
+            cover?.accessibilityValue = "take=timedOut late=\(image == nil ? "none" : "\(LaunchDiagnostics.ms(ContinuousClock.now - shownAt))ms") "
+                + "\(picture.diagnostic) coverKept=\(cover != nil && cover === self?.launchUI.cover) save=[\(save)]"
+            #endif
             guard let self, let cover, cover === self.launchUI.cover, let image else { return }
             cover.alpha = 0
             cover.image = image
@@ -331,11 +350,21 @@ extension BrowserViewController {
         // exactly once, on time or when the time runs out).
         let generation = memory.beginSave()
         let work = BackgroundWork.begin("Plain.launchPicture")
+        #if DEBUG
+        LaunchDiagnostics.startSave()
+        LaunchDiagnostics.noteSave("snapshot work=\(work == nil ? "none" : "held")")
+        #endif
         session.pool.snapshot(of: tab, width: webContainer.bounds.width, timeout: LaunchChoices.snapshotTimeout) {
             [weak self] image in
+            #if DEBUG
+            LaunchDiagnostics.noteSave(image != nil ? "shot" : "noShot")
+            #endif
             // No picture (the page did not answer, and no card thumbnail): open to search rather
             // than to a bar over bare paper.
             guard let picture = image ?? self?.session.pool.thumbnails.cachedThumbnail(for: tab.id) else {
+                #if DEBUG
+                LaunchDiagnostics.noteSave("noPictureCleared")
+                #endif
                 memory.clear(ifCurrent: generation)
                 work?.end()
                 return
@@ -343,6 +372,9 @@ extension BrowserViewController {
             memory.save(hint, picture: picture, generation: generation)
             Task {
                 await memory.waitForWrites()
+                #if DEBUG
+                LaunchDiagnostics.noteSave("workEnded")
+                #endif
                 work?.end()
             }
         }

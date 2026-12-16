@@ -1,0 +1,61 @@
+#if DEBUG
+import XCTest
+
+/// Whether the last page's picture survives a leave and a relaunch (fix-relaunch-white: on the Duo
+/// one run had none). Ten times: leave the page, give the save its 3 s, end the app, relaunch, and
+/// read what the app says it did (Debug: the picture's value, `LaunchDiagnostics`): the save's
+/// steps (snapshot, written, published, background work ended), whether the file was there,
+/// whether it decoded within the first frame's 40 ms or later, and the first frame's colour.
+@MainActor
+final class RelaunchPictureRepeatTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch(_ arguments: [String]) throws -> XCUIApplication {
+        continueAfterFailure = true
+        if server == nil { server = try startTestServer() }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += arguments
+        app.launch()
+        return app
+    }
+
+    func testTheLastPagesPictureComesBackTenTimes() throws {
+        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        if !field.hasKeyboardFocus { app.buttons["addressPill"].tap() }
+        field.typeText(server.address("/launch") + "\n")
+        app.waitForPage("Launch Page")
+        var missing = 0
+        for round in 1...10 {
+            XCUIApplication.leaveForAnotherApp()
+            pause(3)
+            app.terminate()
+            app = try launch(["-PlainTestStore"])
+            let first = XCUIScreen.main.screenshot()
+            let blue = isBlue(first)
+            let picture = app.otherElements["launchPicture"]
+            let value = picture.waitFor(timeout: 2) ? ((picture.value as? String) ?? "") : "no cover element"
+            pause(1)
+            let later = picture.exists ? ((picture.value as? String) ?? "") : "gone"
+            print("PICTURE round=\(round) firstFrameBlue=\(blue) value=[\(value)] later=[\(later)]")
+            if !blue { missing += 1 }
+            app.waitForPage("Launch Page", timeout: 15)
+        }
+        print("PICTURE missing=\(missing)/10")
+        XCTAssertEqual(missing, 0, "the last page's picture is on the first frame every time")
+    }
+
+    private func isBlue(_ shot: XCUIScreenshot) -> Bool {
+        guard let image = shot.image.cgImage,
+              let pixel = image.cropping(to: CGRect(x: image.width / 3, y: image.height / 10, width: 1, height: 1)) else { return false }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return rgba[2] > 200 && rgba[0] < 100
+    }
+}
+#endif

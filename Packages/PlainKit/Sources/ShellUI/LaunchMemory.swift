@@ -80,13 +80,22 @@ public final class LaunchMemory {
         let directory = directory
         enqueue { [weak self] in
             let written = await Self.writeJPEG(picture, to: url)
+            #if DEBUG
+            LaunchDiagnostics.noteSave(written ? "written" : "notWritten")
+            #endif
             guard let self, written, generation == self.generation else {
+                #if DEBUG
+                LaunchDiagnostics.noteSave("dropped")
+                #endif
                 await Self.delete(url)
                 return
             }
             var hint = hint
             hint.picture = name
             self.publish(hint)
+            #if DEBUG
+            LaunchDiagnostics.noteSave("published")
+            #endif
             await Self.deletePictures(of: window, in: directory, keeping: name)
         }
     }
@@ -170,15 +179,30 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
     private var finished = false
     private var image: UIImage?
 
+    #if DEBUG
+    /// What a launch's picture did, for the UI tests (`LaunchDiagnostics`).
+    private var decodeNote = "decoding"
+    var diagnostic: String { lock.withLock { decodeNote } }
+    private let madeAt = ContinuousClock.now
+    #endif
+
     init(file: URL) {
         let interval = Signposts.signposter.beginInterval(Signposts.launchPictureDecode)
         Task.detached(priority: .userInitiated) { [self] in
+            #if DEBUG
+            let exists = FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+            let started = ContinuousClock.now
+            #endif
             // Decoded here, at the picture's own size (the page's points at 2x), so Core
             // Animation draws it without a decode on the main thread.
             let decoded = UIImage(contentsOfFile: file.path(percentEncoded: false))?.preparingForDisplay()
             lock.withLock {
                 image = decoded
                 finished = true
+                #if DEBUG
+                decodeNote = "file=\(exists ? "yes" : "no") decode=\(decoded == nil ? "none" : "ok") "
+                    + "start=\(LaunchDiagnostics.ms(started - madeAt))ms end=\(LaunchDiagnostics.ms(ContinuousClock.now - madeAt))ms"
+                #endif
             }
             done.signal()
             Signposts.signposter.endInterval(Signposts.launchPictureDecode, interval, "\(decoded == nil ? "none" : "decoded")")
@@ -210,6 +234,30 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
         }
     }
 }
+
+#if DEBUG
+/// What the last save and this launch's picture did, for the UI tests that count lost pictures
+/// (fix-relaunch-white): the save's steps in the isolated defaults, read at the next launch.
+enum LaunchDiagnostics {
+    static let saveKey = "plain.launch.debug.save"
+
+    static func ms(_ d: Duration) -> Int {
+        Int(d.components.seconds) * 1000 + Int(d.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    static func noteSave(_ step: String) {
+        let defaults = TestIsolation.defaults
+        let earlier = defaults.string(forKey: saveKey) ?? ""
+        defaults.set(earlier + step + " ", forKey: saveKey)
+    }
+
+    static func startSave() {
+        TestIsolation.defaults.set("", forKey: saveKey)
+    }
+
+    static var lastSave: String { TestIsolation.defaults.string(forKey: saveKey) ?? "" }
+}
+#endif
 
 /// Values for the launch picture, with their reasons. Its size is the bar swipe's full-screen
 /// preview (`WebViewPool.snapshot(of:width:)`, 2 px per point): sharp at full width for the second

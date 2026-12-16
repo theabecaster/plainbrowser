@@ -901,10 +901,26 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
-    /// Every sheet, menu and alert the browser presents: the suggestion gives way to it.
+    /// Every sheet, menu and alert the browser presents: the suggestion gives way to it. A surface
+    /// that covers the bar ends the address editing first (fix-hold-keyboard): nothing out of
+    /// sight keeps the keyboard, or it comes back over the next menu (a held message's).
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
+        if isEditingAddress, Self.coversTheBar(viewController) { endAddressEditing() }
         super.present(viewController, animated: animated, completion: completion)
+    }
+
+    /// A presentation that takes the screen from the bar: everything but an alert (asked over
+    /// the field, which keeps the keyboard behind it) and a popover beside the field.
+    static func coversTheBar(_ viewController: UIViewController) -> Bool {
+        !(viewController is UIAlertController) && viewController.modalPresentationStyle != .popover
+    }
+
+    /// Something covers the address bar now, so the field must not take the keyboard: the
+    /// full-screen Messages, the post viewer, or a presentation over the browser (an alert
+    /// aside). The gallery manages its own way in and out of the field.
+    var addressBarIsCovered: Bool {
+        isMessagesSurfaceOpen || isShowingPostViewer || (presentedViewController.map(Self.coversTheBar) ?? false)
     }
 
     override public func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
@@ -1396,6 +1412,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         #endif
         // Locked private tabs open nothing until they are unlocked.
         guard !isPrivateLocked else { return }
+        // Never under a surface that covers the bar (a late launch step under Messages opened by
+        // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
+        guard !addressBarIsCovered else { return }
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
         currentTab?.endAppHandoff()
         // The drawer over the bar steps back: the field and its rows take the screen.

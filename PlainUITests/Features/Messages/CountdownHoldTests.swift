@@ -42,6 +42,7 @@ final class CountdownHoldTests: XCTestCase {
             probe(in: app, until: { $0.menu && $0.mirror && $0.seconds != nil }),
             "the probe reads the held countdown in the system's mirror of the lifted message"
         )
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the held countdown's menu (fix-hold-keyboard)")
         XCTAssertTrue(first.inLift, "the time lifts with the message: \(first.raw)")
         XCTAssertTrue(first.inPath, "the time is inside the lifted outline: \(first.raw)")
         XCTAssertGreaterThan(first.alpha, 0.95, "the time is drawn: \(first.raw)")

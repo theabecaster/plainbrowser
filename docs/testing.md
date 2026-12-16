@@ -108,7 +108,8 @@ The Check plan names one test per flow, the fastest that proves it: launch, the 
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
-blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
+blocked page, import, History, Appearance, the edge swipe back, a link from another app, and a
+held message and a held countdown under their menu (no keyboard, nothing moves; fix-hold-keyboard).
 
 Wide runs on an iPad Pro 13-inch simulator (1032 pt wide upright), because `simctl` cannot unfold
 the Duo. A phone never launches the Wide tests just to skip them. `PLAIN_WIDE=1`

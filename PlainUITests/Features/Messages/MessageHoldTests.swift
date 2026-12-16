@@ -47,6 +47,9 @@ final class MessageHoldTests: XCTestCase {
         pause(0.8)
         let during = XCUIScreen.main.screenshot().image
         attach(during, "hold-group-menu")
+        // No keyboard over the menu: Messages opened over the launch search, whose field must not
+        // keep the keyboard out of sight (fix-hold-keyboard, 2026-12-16).
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over a held message's menu")
         let held = tint(of: column, against: control, in: during)
         print("hold-face rest=\(face) held=\(held)")
         // Behind the menu the conversation blurs, the face with it: still there, in its place,

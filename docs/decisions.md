@@ -18342,3 +18342,20 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
   NN/g on weak signifiers and on contextual tips over tutorials (nngroup.com/articles/
   flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
   styles. Pictures and the blind test: build/countdown-answers-clear-proof/.
+
+## Nothing out of sight keeps the keyboard (2026-12-16, fix-hold-keyboard)
+
+- **Found:** the hold tests failed from b83 to b89 on both test Macs. The software keyboard stood over a held message's menu.
+  A Debug probe named its owner: the address bar's search field (`AddressField`, `searchField`), focused by a
+  late launch step (the restore's fallback search) under the full-screen Messages, which a notification or a link
+  (`-PlainMessagesOpen` in the tests) had opened over the launch search. Out of sight, it kept first responder.
+  The hold's menu made UIKit show its keyboard again.
+- **Rule:** while something covers the bar, the field never takes the keyboard. That means the full-screen Messages,
+  the post viewer, or a presentation over the browser (`addressBarIsCovered`, checked in `beginAddressEditing`, the
+  update intro's `restoreLaunchSearchFocus` and the return after time away). A presentation that covers the bar ends
+  the editing first: one place, the browser's `present` (`coversTheBar`). An alert over the field and a popover
+  beside it keep it. The full-screen Messages already ended it; the gallery has its own way in and out. Beside the
+  page (the side pane), Messages and the open search stand together, the field visible. A field the new surface
+  focuses itself (the composer, chat search) takes the keyboard after this, as before.
+- **Guard:** `CoveredBarKeyboardTests` (package), and both hold tests in the Check plan, each asserting no keyboard
+  under the menu.

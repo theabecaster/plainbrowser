@@ -139,7 +139,7 @@ extension BrowserViewController {
     /// The update intro closed over an untouched launch search: the field takes focus again if
     /// it lost it, so the keyboard rises under the dissolve.
     public func restoreLaunchSearchFocus() {
-        guard isEditingAddress, !pill.textField.isFirstResponder else { return }
+        guard isEditingAddress, !pill.textField.isFirstResponder, !addressBarIsCovered else { return }
         _ = pill.beginEditing()
     }
 
@@ -353,6 +353,7 @@ extension BrowserViewController {
     public func appDidReturn(awayFrom leftAt: Date, now: Date) {
         let showsPage = currentTab.map { !session.tabs.isEmpty($0.id) } ?? false
         let occupied = isEditingAddress || isShowingGallery || presentedViewController != nil || view.window == nil
+            || isMessagesSurfaceOpen || isShowingPostViewer
             || isPrivateLocked
             || currentTab?.isBusy == true
         guard let opening = LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: showsPage, isOccupied: occupied)

@@ -515,7 +515,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             // A finger's turn shows on the next refresh, not the one after.
             link.preferredFrameLatency = 1
             link.delegate = self
-            link.isPaused = !read(\.dirty)
+            // Running from the start (a turn may be under way); with nothing to draw it pauses
+            // itself after `idleStop`.
+            link.isPaused = false
             link.add(to: .current, forMode: .default)
             self.link = link
             linkActive.store(true, ordering: .relaxed)

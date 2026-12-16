@@ -21,6 +21,28 @@ New items go under "Open" or "New".
 
 ## New
 
+### Held messages and countdowns (2026-12-15, fix-countdown-hold-lift)
+
+- **A held row can still change shape under its menu:** a countdown that reaches zero while its
+  message is held is measured once the message lands (`countdownMeasureWaits`), but a measure
+  for another reason during the hold (a read receipt, a reaction elsewhere) applies the rows in
+  place (`.same` shape) with the countdown's new phase, so the held row closes up under the menu.
+  Fix: hold back a phase change for the held row in every in-place apply until it lands.
+- **Emoji alone under a card or photo is outside the lift:** a caption that is only emoji has
+  `layout.text` and no bubble, the card or photo is the focus, and `liftPath()` adds a caption
+  only when it has a bubble, so the emoji goes blank under the menu (as on dev). Fix: add the
+  emoji text's frame to the outline when it is not the focus.
+- **Two measures after a long history's hold at zero:** with rows held under the menu and a
+  countdown measure waiting, `releaseRows` measures the long history again for the held rows and
+  then once more for the countdown. Fix: let the countdown's flag ride on the release's own
+  measure (and animate that one).
+- **The open menu keeps I'm In, Late and Can't after zero:** the menu is built when it opens
+  (`countdownActions`, `ConversationViewController+Countdown.swift`), so a menu opened before
+  zero still offers the answers. A tap after zero does nothing: `answerCountdown` returns at its
+  guard (`c.isRunning(at: Date())`, line 15) and nothing is sent or shown; the system only
+  closes the menu. Fix: rebuild the menu's countdown section at zero (a deferred element), or
+  dim the answers with "Now" once it is not running.
+
 ### Launch after the app died in the foreground (2026-12-11, phone-bar-plain)
 
 - A launch after a crash or a memory kill in the foreground opens to search, keyboard up, over the

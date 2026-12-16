@@ -291,6 +291,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private var flightToken: UUID?
     /// The message whose first-time sweep of light already played in this cell (once a visit).
     private var introSweptFor: UUID?
+    /// The row shows the one-time line on screen (configured with it in a window, or moved into one).
+    var onCountdownIntroShown: ((ChatMessageCell) -> Void)?
     /// An answer from VoiceOver's double tap on a button (the conversation answers as for a tap).
     var onCountdownAnswer: ((ChatMessage, CountdownAnswer) -> Void)?
     /// VoiceOver's message element while the answers are their own elements: its actions are the
@@ -1598,6 +1600,9 @@ final class ChatMessageCell: UICollectionViewCell {
             countdownIntro.text = text
             countdownIntro.frame = placed(frame)
             countdownIntro.textAlignment = own == (effectiveUserInterfaceLayoutDirection == .leftToRight) ? .right : .left
+            // On screen with the line, however the row got it (a re-measure configures the
+            // visible row in place): the conversation counts it as shown.
+            if window != nil { onCountdownIntroShown?(self) }
         } else if hasCountdownIntro {
             countdownIntro.isHidden = true
         }
@@ -1607,6 +1612,11 @@ final class ChatMessageCell: UICollectionViewCell {
     private func land(_ view: UIView) {
         view.removeFromSuperview()
         flightViews.removeAll { $0 === view }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, showsCountdownIntro { onCountdownIntroShown?(self) }
     }
 
     /// The row shows the one-time line (the conversation plays its sweep once a visit).

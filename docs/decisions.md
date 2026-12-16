@@ -18001,21 +18001,37 @@ is what shows until the pictures for exactly this card are ready.
   and cost do not change.
 - **The pictures.** The front without its sheen (BGRA), its ink's coverage (R8, what lies over the
   sheen), the sheen's gradient as one row, the back (BGRA), and each face's drop shadow alone (R8,
-  with mips). SwiftUI draws its views only on the main thread (`ImageRenderer`): those steps run one
-  per run-loop turn, 0.6 s after the Passport opens; the mark is a Core Animation drawing
-  (`StemMarkView`), so Core Animation's own renderer (`CARenderer`) draws it; the QR code, the pixel
-  work and the upload run on a utility queue. Under the card, where the live picture shows paper, the
-  shadow is drawn by Core Graphics; elsewhere it is the live picture's pixels.
-- **The key** (`PassportCardArtKey`): handle, member since, number, stamp, the code's link, the app
-  icon, light or dark, contrast, text size, card width, display scale. The card shows no photo. The
+  with mips): 9.4 MB at 3x on a 354 pt card, plus the layer's two drawables while the Passport is
+  open. SwiftUI draws its views only on the main thread (`ImageRenderer`): those steps run one per
+  run-loop turn, 0.6 s after the Passport opens; the pixel work and the upload run on a utility
+  queue. Under the card, where the live picture shows paper, the shadow is drawn by Core Graphics;
+  elsewhere it is the live picture's pixels. Every part is required: one that fails leaves the live
+  card, with the reason logged (`passport.cardLive`).
+- **The mark has one source.** The card's mark is the splash's own drawing of it (`SplashArt`: the
+  dawn in the window, the paper, the folded corner), made once per icon, size and scale
+  (`PassportMark`), on the live card, in its pictures and in the turn, so it never changes as the
+  card comes to rest. It replaces the card's `StemMarkView` (a Core Animation drawing that a picture
+  could only copy by reading it back from the GPU, which failed).
+- **The code is apart.** It is issued as the back first comes up and renewed after ten minutes, so
+  it is not in the pictures: the renderer has its own texture of it, drawn off the main thread,
+  cleared the moment the code changes (never an old one), whole if it arrives before the back
+  shows, else fading in as the live back's image does. A tap toward the back with no code yet waits
+  just short of edge-on, at most 0.4 s; after that the back shows as dev's does without its code,
+  and the code comes in when it is there. The code is not issued earlier: its ten minutes start
+  when someone can see it.
+- **The key** (`PassportCardArtKey`): handle, member since, number, stamp, the app icon, light or
+  dark, contrast, text size, card width, display scale. The card shows no photo. The
   renderer draws only pictures whose key is the card's now (`PassportCard.usesRenderer`): after any
   change the live card shows at once, never an old code or handle, until the new pictures are in.
-  One entry, kept for the next opening while the key matches; freed on a memory warning or when the
-  app goes to the background (after the turn, if one is under way).
+  One entry, kept for the next opening while the key matches. A memory warning gives it back (after
+  the turn, if one is under way; the live card shows) and it is made again 5 s later; in the
+  background only a closed Passport's pictures go.
 - **The turn.** An ID-1 card's thickness (0.76/85.6 of its width), its edge a lit band round the
-  rounded outline, both faces lit by the paper light, the back read from its own side (never
-  mirrored), perspective as before (`rotation3DEffect`'s 0.45), a bow of at most 0.3% of the width
-  mid-turn. At 0 and 180 degrees every vertex lands on its own pixel: the frame is the pictures. The
+  rounded outline, both faces lit by the paper light at half its swing (a card turned 60 degrees
+  falls to 82%, not 65%; lighter paper goes toward white, never another hue), the back read from its
+  own side (never mirrored), perspective as before (`rotation3DEffect`'s 0.45), a bow of at most
+  0.3% of the width mid-turn. It moves back as it turns (0.6 of its near edge's rise), so the near
+  edge never rises under the sheet's pinned header. At 0 and 180 degrees every vertex lands on its own pixel: the frame is the pictures. The
   shadow is the card's own, each point dropped to the page by how far the turn lifts it (6 pt per
   48 pt of height) and softened by smaller mips, the two faces' shadows crossing over mid-turn.
 - **The sheen** is drawn in the shader under the ink, placed and blended as the live overlay does
@@ -18026,14 +18042,17 @@ is what shows until the pictures for exactly this card are ready.
   stops with the Passport closed, the back up, the app in the background, Reduce Motion, Low Power
   Mode, and a serious thermal state. A turn leaving the back starts it, so the front comes up lit
   where the hand holds it.
-- **Behaviour.** A tap turns, always the same way; a drag follows the finger 1:1 either way (before,
+- **Behaviour.** The binding (VoiceOver's value, the code's visibility) changes at the tap or the
+  release, as before. A tap turns, always the same way; a drag follows the finger 1:1 either way (before,
   a left drag turned the card as a right one did), and a drag that changes its mind passes through
   rest without a jump; the face that comes up is the same either way. A drag caught in the middle
   takes the angle on screen. A release goes to the face a flick points at, else the nearer one, on
   `Motion.sidePaneSettle` with the finger's speed. The quarter-turn haptic latch, Reduce Motion (the
   live crossfade, the drag does nothing), the quiet grey (`passportQuiet`), VoiceOver's label, actions,
-  value and identifier, and the `passport.flip` signpost stay. A turn makes one SwiftUI update, as it
-  lands (the face VoiceOver reads); none during it, none for the sheen.
+  value and identifier, and the `passport.flip` signpost stay. A turn makes one SwiftUI update, at
+  the tap or the release (the binding); none while it moves, none for the sheen. The card keeps its
+  own hit shape: under the renderer the live faces are clear, and SwiftUI does not hit-test clear
+  views.
 - **Fallback.** Without Metal, before the pictures are ready, after a key change until the new ones
   are, and under Reduce Motion, the live card turns as before (`rotation3DEffect`), the known path
   that needs nothing made ahead. A turn never changes method in the middle: pictures that arrive

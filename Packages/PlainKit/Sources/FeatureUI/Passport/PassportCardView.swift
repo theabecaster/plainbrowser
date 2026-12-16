@@ -505,6 +505,8 @@ struct PassportCard: View {
     var width: CGFloat
     @Binding var showsBack: Bool
     var tilt: PassportTilt?
+    /// Whether the code will be issued anew as the back comes up (asked as a turn starts).
+    var codeRenews: () -> Bool = { false }
 
     @State private var turn = PassportCardTurn()
     /// The live faces' turn (the fallback): 0 is the front, 180 the back.
@@ -584,6 +586,7 @@ struct PassportCard: View {
         .onAppear {
             angle = showsBack ? 180 : 0
             turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
+            turn.codeRenews = codeRenews
             tilt?.publishes = !drawn
         }
         .onDisappear { turn.detach() }
@@ -880,6 +883,8 @@ final class PassportCardTurn {
     // MARK: The code
 
     @ObservationIgnored private var codeString: String?
+    /// Whether the code will be issued anew as the back comes up.
+    @ObservationIgnored var codeRenews: () -> Bool = { false }
     /// When a turn waiting for the code reaches the back's edge (for the probe).
     @ObservationIgnored private var awaitEdge: Double?
     @ObservationIgnored private var codeTask: Task<Void, Never>?
@@ -951,6 +956,8 @@ final class PassportCardTurn {
             }
             dragStart = start
             renderer.noteTurnStart()
+            // A code whose life has run out is never shown again, even under the finger.
+            if codeRenews() { renderer.setCode(nil) }
         }
         let angle = PaperCardMotion.dragged(from: dragStart ?? 0, translation: t, width: Double(width))
         dragAngle = angle
@@ -1005,7 +1012,9 @@ final class PassportCardTurn {
             showsBack.wrappedValue = back
             landing = false
         }
-        // Toward the back with its code still on its way: the turn waits for it, briefly.
+        // Toward the back with its code to be issued anew: the one the renderer has is never shown
+        // again, and the turn waits for the new one, briefly.
+        if back, codeRenews() { renderer.setCode(nil) }
         if back, !renderer.hasCode {
             let now = CACurrentMediaTime()
             renderer.update { $0.codeAwaited = now + PassportCardTurn.codeWait }

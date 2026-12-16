@@ -65,6 +65,15 @@ public final class PassportHomeModel {
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored let isOnline: @Sendable () -> Bool
     @ObservationIgnored private var codeIssued: ContinuousClock.Instant?
+
+    /// The back's code will be issued anew when the back next comes up (none yet, or its life has
+    /// run out): the card's renderer must not show the one it has (`PassportCardTurn`).
+    public var codeRenewsOnShow: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") { return true }
+        #endif
+        return codeIssued.map { ContinuousClock.now - $0 >= .seconds(FixedChoices.metCodeLife) } ?? true
+    }
     @ObservationIgnored private var codeTimer: Task<Void, Never>?
     @ObservationIgnored private var codeViews = 0
     @ObservationIgnored private var listener: Task<Void, Never>?

@@ -254,6 +254,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     private var depth: MTLTexture?
     /// The last frame's sheen position (pixels) and angle, so a still phone draws nothing.
     private var lastDrawn: (angle: Double, sheen: SIMD2<Float>, quiet: Bool, time: Double)?
+    /// Where the sheen last moved from, and when: within `settleTime` of it the sheen is moving and
+    /// follows every quarter pixel; after it, it must move `stillPixels` from there to start again.
+    private var anchor: (sheen: SIMD2<Float>, time: Double)?
     private var idleSince: CFTimeInterval?
     /// Held while a frame is worked out, encoded and committed: the render thread's frames and the
     /// main thread's first frame never overlap (they share the targets and `lastDrawn`).
@@ -520,9 +523,13 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             // The code fading in on the back: every frame until it is whole.
             let fading = !frontShows && codeShare(at: time) < 1 && code.withLock { $0.texture != nil }
             defer { s.dirty = fading }
+            // Still or moving, judged from the anchor, not from the last frame (a frame drawn for
+            // noise would keep a still phone "moving").
+            if anchor == nil || simd_length(anchor!.sheen - sheenPx) >= Self.stillPixels { anchor = (sheenPx, time) }
+            let moving = time - (anchor?.time ?? 0) <= Self.settleTime
             if !s.dirty, landed == nil, let last = lastDrawn, last.angle == angle, last.quiet == s.quiet {
-                let threshold = time - last.time > Self.settleTime ? Self.stillPixels : Self.movingPixels
-                if !(frontShows && p.showsSheen && simd_length(last.sheen - sheenPx) >= threshold) { return nil }
+                let changed = frontShows && p.showsSheen && moving && simd_length(last.sheen - sheenPx) >= Self.movingPixels
+                if !changed { return nil }
             }
             lastDrawn = (angle, sheenPx, s.quiet, time)
             return Frame(angle: angle, tilt: tilt, quiet: s.quiet, landed: landed, codeShare: codeShare(at: time))

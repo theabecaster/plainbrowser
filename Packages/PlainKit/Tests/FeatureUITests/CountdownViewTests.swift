@@ -173,6 +173,22 @@ struct CountdownViewTests {
         #expect(ConversationViewController.withCountdownIntro(shown, on: nil)[0].countdown?.intro == false)
     }
 
+    /// At the largest text a pill of many reactions never runs past the column: it wraps inside
+    /// it and grows taller (Codex on answers-as-reactions, 2026-12-16).
+    @Test func aWideReactionPillWrapsInTheColumn() throws {
+        let emoji = ["👍", "⏳", "👎", "❤️", "😂", "🔥", "🎉", "😮", "🙏", "👀"]
+        let message = ChatMessage(
+            id: UUID(), sender: ana, isOwn: false, text: "Squads in 10", date: Date(),
+            reactions: emoji.map { ChatReaction(emoji: $0, count: 12, isMine: false) }
+        )
+        let fonts = ChatFonts(category: .accessibilityExtraExtraExtraLarge)
+        let width: CGFloat = 375
+        let rows = ChatMeasurer.measure(ChatTimeline(messages: [message], isGroup: true, now: Date()).rows, width: width, isGroup: true, fonts: fonts)
+        let pill = try #require(rows.compactMap(\.reactions).first)
+        #expect(pill.minX >= ChatMetrics.margin - 0.5 && pill.maxX <= width - ChatMetrics.margin + 0.5)
+        #expect(pill.height > ceil(fonts.reaction.lineHeight) + 8, "it wraps onto more lines")
+    }
+
     /// The sender never gets capsules.
     @Test func senderHasNoCapsules() {
         var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))

@@ -284,6 +284,10 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The reaction chip's words before the latest configure of the same message, or nil.
     private var reactionsBefore: String?
     private var reactionsMessage: UUID?
+    /// An answer's snapshots in the air (the emoji, the fading buttons) and the configuration
+    /// they belong to.
+    private var flightViews: [UIView] = []
+    private var flightToken: UUID?
     /// The message whose first-time sweep of light already played in this cell (once a visit).
     private var introSweptFor: UUID?
     /// An answer from VoiceOver's double tap on a button (the conversation answers as for a tap).
@@ -383,6 +387,14 @@ final class ChatMessageCell: UICollectionViewCell {
         capsulesShownFor = nil
         introSweptFor = nil
         reactionsMessage = nil
+        // An answer's flight never lands in another message's row.
+        flightToken = nil
+        for view in flightViews {
+            view.layer.removeAllAnimations()
+            view.removeFromSuperview()
+        }
+        flightViews = []
+        countdownCapsules.forEach { $0.layer.sublayers?.filter { $0 is CAGradientLayer }.forEach { $0.removeFromSuperlayer() } }
         onCountdownAnswer = nil
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
@@ -604,7 +616,9 @@ final class ChatMessageCell: UICollectionViewCell {
             reactions.font = fonts.reaction
             reactions.textColor = Palette.ink
             reactions.text = layout.reactionText
-            reactions.layer.cornerRadius = frame.height / 2
+            reactions.numberOfLines = 0
+            // A wrapped pill (the largest text) keeps the one-line pill's corners.
+            reactions.layer.cornerRadius = min(frame.height, ceil(fonts.reaction.lineHeight) + 8) / 2
         }
         footerLabel.numberOfLines = 0
         footerLabel.isHidden = layout.footer == nil
@@ -1502,6 +1516,10 @@ final class ChatMessageCell: UICollectionViewCell {
         // answers-as-reactions on 2026-12-16.
         let answered = capsulesShownFor == message.id && layout.answerCapsules.isEmpty && window != nil
         if answered {
+            // One flight per answer, owned by this configuration: a reuse takes its snapshots
+            // away and its completions do nothing (Codex on answers-as-reactions, 2026-12-16).
+            let token = UUID()
+            flightToken = token
             let chip = layout.reactions.map(placed)
             var fading: [UIView] = countdownCapsules.filter { !$0.isHidden }
             if hasCountdownIntro, !countdownIntro.isHidden { fading.append(countdownIntro) }
@@ -1509,14 +1527,16 @@ final class ChatMessageCell: UICollectionViewCell {
                 guard let ghost = view.snapshotView(afterScreenUpdates: false) else { continue }
                 ghost.frame = view.frame
                 body.addSubview(ghost)
+                flightViews.append(ghost)
                 UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                     ghost.alpha = 0
-                } completion: { _ in ghost.removeFromSuperview() }
+                } completion: { [weak self] _ in self?.land(ghost) }
             }
             if let capsule = countdownCapsules.first(where: { !$0.isHidden && $0.answer == c.myAnswer }), let chip, !Motion.prefersCrossfade,
                let emoji = capsule.emojiView.snapshotView(afterScreenUpdates: false) {
                 emoji.frame = capsule.convert(capsule.emojiView.frame, to: body)
                 body.addSubview(emoji)
+                flightViews.append(emoji)
                 // The chip counts the answer when the emoji lands, not before it leaves: until
                 // then it reads as it did (or is not there yet, for a first reaction).
                 let landed = reactions.text
@@ -1527,12 +1547,12 @@ final class ChatMessageCell: UICollectionViewCell {
                 Motion.animate(spring: Motion.contentSpring) {
                     emoji.center = landing
                     emoji.transform = CGAffineTransform(scaleX: scale, y: scale)
-                } completion: {
+                } completion: { [weak self] in
+                    // A reuse mid-flight took the emoji away and reset the chip itself.
+                    guard let self, self.flightToken == token, self.message?.id == message.id else { return }
                     UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                         emoji.alpha = 0
-                    } completion: { _ in emoji.removeFromSuperview() }
-                    // Still the same message (a reuse mid-flight resets the chip itself).
-                    guard self.message?.id == message.id else { return }
+                    } completion: { [weak self] _ in self?.land(emoji) }
                     self.reactions.text = landed
                     self.reactions.alpha = 1
                     self.reactions.transform = CGAffineTransform(scaleX: 1.15, y: 1.15)
@@ -1574,6 +1594,12 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasCountdownIntro {
             countdownIntro.isHidden = true
         }
+    }
+
+    /// A flying or fading snapshot is done: it leaves the row.
+    private func land(_ view: UIView) {
+        view.removeFromSuperview()
+        flightViews.removeAll { $0 === view }
     }
 
     /// The row shows the one-time line (the conversation plays its sweep once a visit).

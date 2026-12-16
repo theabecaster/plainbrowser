@@ -989,7 +989,12 @@ nonisolated enum ChatMeasurer {
         if !chips.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
             let text = chips.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
-            let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
+            // Never wider than the column (the accessibility sizes, many chips): the chips wrap
+            // inside it and the pill grows taller (Codex on answers-as-reactions, 2026-12-16).
+            let widest = max(0, width - 2 * margin - 16)
+            let pill = ceil(size.width) <= widest
+                ? CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
+                : CGSize(width: widest + 16, height: height(of: text, attributes: fonts.reactionAttrs, width: widest) + 8)
             // On the bubble's lower edge, toward the middle of the conversation. Wider than the
             // bubble, it grows inwards: never past the bubble's outer edge (answers-as-reactions).
             var x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)

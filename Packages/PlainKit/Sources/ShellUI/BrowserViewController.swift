@@ -271,6 +271,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             view.addSubview(subview)
         }
         tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
+        // A pane control acting on VoiceOver's own activation (no touch): as focus moving in.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(paneControlActivatesWithoutTouch(_:)), name: .plainActivatesWithoutTouch, object: nil
+        )
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds
@@ -842,6 +846,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A Core Animation spring (same curve): as a SwiftUI animation UIKit stepped it and kept
         // its state open when a tab change cut it, and UI tests waited 60 s (ci-green-2 idle probe).
         Motion.animate(spring: Motion.reflowSpring) { self.view.layoutIfNeeded() }
+    }
+
+    /// Full Keyboard Access moving into the side pane with the search sheet up closes the sheet,
+    /// as a touch there does (`SidePaneTouchWatcher`): a control acted on without a touch never
+    /// acts under a sheet left open over the page.
+    override public func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        sidePaneTookFocus(context.nextFocusedItem)
     }
 
     override public func viewSafeAreaInsetsDidChange() {

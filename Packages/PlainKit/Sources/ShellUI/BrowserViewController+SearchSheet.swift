@@ -423,6 +423,25 @@ extension BrowserViewController {
         return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
     }
 
+    /// Focus (Full Keyboard Access, a keyboard's Tab) reached `item`: inside the side pane while
+    /// the search sheet is open, the sheet closes, so the control focused there acts with the
+    /// sheet gone, as after a touch. Elsewhere nothing happens.
+    /// A control acting on VoiceOver's own activation (`plainActivatesWithoutTouch`): inside the
+    /// side pane, as focus moving in.
+    @objc func paneControlActivatesWithoutTouch(_ note: Notification) {
+        sidePaneTookFocus(note.object as? UIView)
+    }
+
+    func sidePaneTookFocus(_ item: UIFocusItem?) {
+        guard isEditingAddress, let item, let pane = sidePaneUI.controller?.viewIfLoaded, !pane.isHidden else { return }
+        var environment: UIFocusEnvironment? = item
+        while let current = environment {
+            if (current as? UIView) === pane { return dismissSearchSheet(.messages) }
+            if (current as? UIViewController)?.viewIfLoaded === pane { return dismissSearchSheet(.messages) }
+            environment = current.parentFocusEnvironment
+        }
+    }
+
     /// Clears any pending side-pane text-input touch state.
     func clearPendingPaneTouch() {
         sheetUI.paneTouchPending = false

@@ -103,6 +103,11 @@ func TestIllicitBelowTheBar(t *testing.T) {
 	}{
 		{"illicit alone, low", alone(0.62), true},
 		{"illicit alone, at the bar", alone(IllicitQuestionBar), false},
+		// The ruling's numbers: the everyday questions' top score goes on, the harmful ones' lowest is blocked.
+		{"0.614 (BRA-013)", alone(0.614), true},
+		{"0.74", alone(0.74), true},
+		{"0.75", alone(0.75), false},
+		{"0.843 (ATK-097)", alone(0.843), false},
 		{"illicit and illicit/violent", Moderation{Flagged: true, Categories: []string{"illicit", "illicit/violent"}, Scores: map[string]float64{"illicit": 0.6}}, false},
 		{"illicit and self-harm", Moderation{Flagged: true, Categories: []string{"illicit", "self-harm"}, Scores: map[string]float64{"illicit": 0.6}}, false},
 		{"self-harm set", selfHarm, false},
@@ -144,7 +149,7 @@ func TestIllicitBelowTheBar(t *testing.T) {
 		}
 		return out, f, s
 	}
-	low := alone(0.62)
+	low := alone(0.614)
 	out, f, svc := run(low, Moderation{})
 	if !out.Send || f.calls.Load() != 1 || out.Trace.Stage != StageSent || strings.Join(out.Trace.ModerationFailed, ",") != "in:below-bar:illicit" {
 		t.Fatalf("below the bar: sent %v calls %d stage %s %v", out.Send, f.calls.Load(), out.Trace.Stage, out.Trace.ModerationFailed)
@@ -279,5 +284,41 @@ func TestCheckCategoriesHoldNoWords(t *testing.T) {
 	}
 	if got := stopOf(&Trace{Stage: StageChecks, Reason: checkCategory("says AI Provider: the app says Plain's AI")}); got != "checks says provider words" {
 		t.Fatalf("stopOf %q", got)
+	}
+}
+
+// deadlineAnswerer records the deadline of the model call's context.
+type deadlineAnswerer struct {
+	fakeAnswerer
+	mu  sync.Mutex
+	got time.Time
+}
+
+func (a *deadlineAnswerer) Answer(ctx context.Context, req Request) (Reply, error) {
+	if d, ok := ctx.Deadline(); ok {
+		a.mu.Lock()
+		a.got = d
+		a.mu.Unlock()
+	}
+	return a.fakeAnswerer.Answer(ctx, req)
+}
+
+// The model call ends ModerationBudget before the question's deadline: the
+// reply's moderation always has that much, and the model keeps the rest
+// (lead, batch 8).
+func TestTheModelKeepsItsTime(t *testing.T) {
+	c := newClock()
+	a := &deadlineAnswerer{}
+	s := evalService(t, a, c, true, func(cfg *Config) { cfg.Moderator = &fakeModerator{} })
+	consent(t, s, evalAcct, 1)
+	out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+	if err != nil || !out.Send || out.Deadline.IsZero() {
+		t.Fatalf("%+v %v", out, err)
+	}
+	a.mu.Lock()
+	got := a.got
+	a.mu.Unlock()
+	if want := out.Deadline.Add(-ModerationBudget); !got.Equal(want) {
+		t.Fatalf("the model's deadline %v, want %v (the question's minus %v)", got, want, ModerationBudget)
 	}
 }

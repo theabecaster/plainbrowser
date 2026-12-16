@@ -301,10 +301,10 @@ extension BrowserViewController: GalleryHost {
     private func prewarmWhenQuiet() {
         let window = view.window as? BrowserWindow
         let moment = tabsUI.prewarmMoment ?? QuietMoment(
-            fingerIsDown: { [weak window] in window?.isTouching ?? false },
+            fingerIsDown: { [weak window] in window?.fingersDown ?? false },
             whenFingerLifts: { [weak window] body in
                 guard let window else { return body() }
-                window.whenTouchesLift(body)
+                window.whenFingersLift(body)
             }
         )
         moment.run { [weak self] in self?.prewarmGallery() }

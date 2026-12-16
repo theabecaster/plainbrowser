@@ -14,7 +14,9 @@ import Testing
         moment.run { runs += 1 }
         #expect(runs == 0)
         down = false
-        lifted?()
+        let lift = lifted
+        lifted = nil
+        lift?()
         #expect(runs == 1)
     }
 
@@ -32,7 +34,8 @@ import Testing
     }
 
     @Test func pastTheLongestWaitTheRuleGivesWay() async {
-        var clock = ContinuousClock.now
+        let start = ContinuousClock.now
+        var clock = start
         var moment = QuietMoment(fingerIsDown: { false }, whenFingerLifts: { $0() }, isQuiet: {
             clock += .seconds(2)
             return false
@@ -43,7 +46,7 @@ import Testing
         await withCheckedContinuation { done in
             moment.run { done.resume() }
         }
-        #expect(clock >= ContinuousClock.now + .seconds(5))
+        #expect(clock >= start + .seconds(5))
     }
 
     @Test func pastTheLongestWaitAFingerStillHolds() {

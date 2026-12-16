@@ -15753,6 +15753,19 @@ is closed".
   server's).
 - **Show Previews Never while Plain is closed:** iOS tells no process; the extension redacts at
   its next push, Plain at its next run, and the drawn card changes at its next update.
+- **Deleted after the countdown ends, the next time Plain or the extension runs** (the privacy
+  policy, owner's wording 2026-12-15). Every record carries its card's own end (`over`: zero, then
+  the 15 minutes of "Now", server time, placed on the phone's clock with the record's own offset)
+  and its sender. Every push the extension handles for the account deletes, in its one bounded
+  hold and after adding the new countdown's record, the account's records that are over,
+  cancelled (the cancel push, or its mark), or replaced (a newer countdown of the same sender in
+  the chat); a +5 moves `over` by five minutes, once per row seq. When nothing is to be done (a
+  lock-free look) it takes no lock. A thumbnail goes in the same write when no record names it any
+  more. Plain deletes a record once no card is live (cards end at the settle), at every pass: its
+  launch, a card's push-to-start, the extension's Darwin note, and every background refresh, which
+  it asks iOS for at the next `over` (a help, not a promise). The card draws no words, name or
+  picture from a record past its end. Limit: with Plain never opened and no push after the end, no
+  process runs, so the record stays (never drawn) until the next run; the policy says so.
 - **Reminders under Never** carry only "Countdown" (no name, group or words); a scheduled one is
   replaced at Plain's next pass. Delivered rows stay: iOS already shows them without content
   under Never, and removing them would take the person's reminder away.

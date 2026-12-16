@@ -510,22 +510,30 @@ func TestMentionBlockAndBan(t *testing.T) {
 	if got := e.shownMentions(host, id); len(got) != 1 {
 		t.Fatalf("unbanned hidden: %v", got)
 	}
-	// A block, through the real route (PUT /v1/blocks): its transaction
-	// deletes the rows between the two for good.
-	e.want(e.call("PUT", "/v1/blocks/"+ana.id.String(), rob.token, nil), 204, "")
-	if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
-		t.Fatalf("block kept: %v", got)
+	// A block by either side, through the real routes (PUT and DELETE
+	// /v1/blocks), Ana staying the comment's author.
+	raced := func() {
+		e.exec(`INSERT INTO comment_mentions (comment_id, account_id, s, l, name) VALUES ($1, $2, 3, 6, 'R')`, id, rob.id)
 	}
-	// A row stored while the block stood (a raced post) is hidden by reads.
-	e.exec(`INSERT INTO comment_mentions (comment_id, account_id, s, l, name) VALUES ($1, $2, 3, 6, 'R')`, id, rob.id)
-	if got := e.shownMentions(host, id); len(got) != 0 {
-		t.Fatalf("hidden under a block: %v", got)
-	}
-	// The unblock, through the real route (DELETE /v1/blocks): its
-	// transaction deletes the raced row, so it never comes back.
-	e.want(e.call("DELETE", "/v1/blocks/"+ana.id.String(), rob.token, nil), 204, "")
-	if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
-		t.Fatalf("back after unblock: %v", got)
+	for _, d := range []struct{ by, other *user }{{rob, ana}, {ana, rob}} {
+		if e.count(`SELECT count(*) FROM comment_mentions`) == 0 {
+			raced()
+		}
+		// The block's transaction deletes the rows between the two for good.
+		e.want(e.call("PUT", "/v1/blocks/"+d.other.id.String(), d.by.token, nil), 204, "")
+		if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
+			t.Fatalf("block by %s kept: %v", d.by.handle, got)
+		}
+		// A row stored while the block stood (a raced post) is hidden by reads.
+		raced()
+		if got := e.shownMentions(host, id); len(got) != 0 {
+			t.Fatalf("hidden under a block by %s: %v", d.by.handle, got)
+		}
+		// The unblock's transaction deletes the raced row: it never comes back.
+		e.want(e.call("DELETE", "/v1/blocks/"+d.other.id.String(), d.by.token, nil), 204, "")
+		if got := e.shownMentions(host, id); len(got) != 0 || e.count(`SELECT count(*) FROM comment_mentions`) != 0 {
+			t.Fatalf("back after unblock by %s: %v", d.by.handle, got)
+		}
 	}
 }
 

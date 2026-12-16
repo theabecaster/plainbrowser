@@ -346,20 +346,24 @@ final class PassportFlipTests: XCTestCase {
         }
     }
 
-    /// Ink in the card's place (its words, stamp, mark or code): the page there has none.
+    /// Something other than the page in the card's place (the card, or its edge when it is
+    /// edge-on): the page there is one colour, sampled just above the card.
     private static func showsACard(_ shot: XCUIScreenshot, in frame: CGRect) -> Bool {
         guard let image = shot.image.cgImage else { return false }
         let scale = CGFloat(image.width) / shot.image.size.width
         let px = frame.insetBy(dx: 4, dy: 4).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-        guard let crop = image.cropping(to: px), let data = crop.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let pagePoint = CGRect(x: frame.midX, y: frame.minY - 10, width: 1, height: 1).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        guard let crop = image.cropping(to: px), let data = crop.dataProvider?.data, let bytes = CFDataGetBytePtr(data),
+              let pageCrop = image.cropping(to: pagePoint), let pageData = pageCrop.dataProvider?.data,
+              let page = CFDataGetBytePtr(pageData) else { return false }
         let stride = crop.bytesPerRow, bpp = crop.bitsPerPixel / 8
-        var ink = 0
+        var other = 0
         for y in Swift.stride(from: 0, to: crop.height, by: 2) {
             for x in Swift.stride(from: 0, to: crop.width, by: 2) {
                 let p = bytes + y * stride + x * bpp
-                if Int(p[0]) + Int(p[1]) + Int(p[2]) < 300 { ink += 1 }
+                if abs(Int(p[0]) - Int(page[0])) + abs(Int(p[1]) - Int(page[1])) + abs(Int(p[2]) - Int(page[2])) > 24 { other += 1 }
             }
         }
-        return ink > (crop.width / 2) * (crop.height / 2) / 500
+        return other > (crop.width / 2) * (crop.height / 2) / 1000
     }
 }

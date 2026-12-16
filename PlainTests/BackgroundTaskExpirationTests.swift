@@ -10,7 +10,7 @@ final class BackgroundTaskExpirationTests: XCTestCase {
     func testTheExpirationRunsOffTheMainThreadAndCancels() {
         // Work that runs until it is cancelled.
         let work = Task<Void, Never> { while !Task.isCancelled { await Task.yield() } }
-        let expire = AppServices.expiration(cancelling: work)
+        nonisolated(unsafe) let expire = AppServices.expiration(cancelling: work)
         let done = expectation(description: "expired off the main thread")
         DispatchQueue.global(qos: .utility).async {
             expire()

@@ -9,7 +9,7 @@ import Testing
     @MainActor @Test func aRefusalOffTheMainThreadReachesTheMainActor() async {
         var ran = false
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let refusal = Windows.refusal {
+            nonisolated(unsafe) let refusal = Windows.refusal {
                 ran = true
                 done.resume()
             }

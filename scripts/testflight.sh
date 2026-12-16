@@ -257,7 +257,7 @@ if [[ $WHERE == cloud ]]; then
   phone_gate_start $PHONE ${PWD:t}
   trap phone_gate_stop EXIT
   say "waiting for the phone check before Xcode Cloud builds and uploads (at most 10 minutes; $PHONE)"
-  phone_gate_wait || die "phone check failed: $PHONE_GATE_REASON. Not built or uploaded ($PHONE)"
+  phone_gate_wait || die "$(phone_gate_words). Not built or uploaded ($PHONE)"
   trap - EXIT
   if node scripts/xcode-cloud.mjs start "$BRANCH" > $OUT/cloud.log 2>&1; then
     cat $OUT/cloud.log; RUN=$(tail -1 $OUT/cloud.log)
@@ -325,7 +325,7 @@ EOF
     || { grep -E 'error:' $OUT/archive.log | sort -u | head -20; die "archive failed"; }
   restore_help; trap 'phone_gate_stop; uncut_notes' EXIT; trap 'phone_gate_stop; uncut_notes; exit 130' INT TERM
   say "waiting for the phone check (at most 10 minutes from its start)"
-  phone_gate_wait || die "phone check failed: $PHONE_GATE_REASON. Not uploaded ($PHONE)"
+  phone_gate_wait || die "$(phone_gate_words). Not uploaded ($PHONE)"
   trap uncut_notes EXIT; trap 'uncut_notes; exit 130' INT TERM
   say "uploading (log: $OUT/upload.log)"
   xcodebuild -exportArchive -archivePath $OUT/Plain.xcarchive -exportOptionsPlist $OUT/ExportOptions.plist \

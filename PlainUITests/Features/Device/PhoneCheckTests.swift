@@ -31,9 +31,16 @@ final class PhoneCheckTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 25), "Ivy's message")
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
         let before = probe(app)["hapticFires"] ?? 0
-        row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 74, dy: 20)).press(forDuration: 0.9)
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
-        XCTAssertTrue(menu.waitFor(timeout: 5), "the message's menu opens")
+        // On the message's text, past the face: its first line (a read message's row is taller), then
+        // lower and higher on the bubble, as the hold tests do on every screen.
+        let height = row.frame.height
+        let first = row.label.contains("Seen by") || height > 60 ? min(40, height / 2) : min(20, height / 2)
+        for dy in [first, height * 0.35, height * 0.5, 16] where !menu.exists {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 16 + 28 + 6 + 24, dy: dy)).press(forDuration: 0.9)
+            _ = menu.waitFor(timeout: 3)
+        }
+        XCTAssertTrue(menu.exists, "the message's menu opens")
         XCTAssertTrue(waitUntil(timeout: 5) { (self.probe(app)["hapticEngine"] ?? 0) > 0 }, "the haptic engine did not start: \(probe(app))")
         let counts = probe(app)
         print("PHONECHECK hold \(counts)")
@@ -61,8 +68,8 @@ final class PhoneCheckTests: XCTestCase {
         app.launchArguments += ["-PlainHardwareProbe", "-PlainPassport", "scanner"]
         // The camera's permission, asked once on a phone (kept after): allowed.
         addUIInterruptionMonitor(withDescription: "camera") { alert in
-            for name in ["Allow", "OK"] where alert.buttons[name].exists {
-                alert.buttons[name].tap()
+            for name in ["Allow", "OK"] where alert.buttons[name].firstMatch.exists {
+                alert.buttons[name].firstMatch.tap()
                 return true
             }
             return false
@@ -71,7 +78,7 @@ final class PhoneCheckTests: XCTestCase {
         let scanner = app.descendants(matching: .any)["scanner"].firstMatch
         XCTAssertTrue(scanner.waitFor(timeout: 15), "the scanner")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for name in ["Allow", "OK"] where springboard.buttons[name].waitFor(timeout: 2) { springboard.buttons[name].tap() }
+        for name in ["Allow", "OK"] where springboard.buttons[name].firstMatch.waitFor(timeout: 2) { springboard.buttons[name].firstMatch.tap() }
         XCTAssertTrue(waitUntil(timeout: 10) { (self.probe(app)["cameraFrames"] ?? 0) > 30 }, "the camera delivered no frames: \(probe(app))")
         print("PHONECHECK camera \(probe(app))")
         XCTAssertEqual(app.state, .runningForeground)

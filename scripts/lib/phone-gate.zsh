@@ -72,6 +72,11 @@ phone_gate_wait() {
     pass*)
       print -r -- "phone check: PASS ${v#pass }"
       return 0 ;;
+    "fail the check did not build"*)
+      # Not the phone, not a crash: the cut's own commit does not build for the phone.
+      PHONE_GATE_REASON=${v#fail }
+      print -r -- "phone check: ${PHONE_GATE_REASON} (the cut's commit does not build for the phone; nothing ran on it; $PHONE_GATE_OUT)"
+      return 1 ;;
     fail*)
       PHONE_GATE_REASON=${v#fail }
       print -r -- "phone check: FAIL ${PHONE_GATE_REASON} (evidence and reports in $PHONE_GATE_OUT)"
@@ -83,4 +88,13 @@ phone_gate_wait() {
       print -r -- ""
       return 0 ;;
   esac
+}
+
+# The stop's words for the cut's log: a build that failed is said as such, never as a phone failure.
+phone_gate_words() {
+  if [[ $PHONE_GATE_REASON == "the check did not build"* ]]; then
+    print -r -- "the phone check did not build (${PHONE_GATE_REASON#the check did not build: })"
+  else
+    print -r -- "the phone check failed: $PHONE_GATE_REASON"
+  fi
 }

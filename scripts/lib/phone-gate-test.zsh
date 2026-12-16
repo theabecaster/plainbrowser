@@ -26,6 +26,9 @@ check "a pass goes on" '[[ $(<$T/pass.rc) == 0 ]] && grep -q "phone check: PASS 
 run fail 'print -r -- "$2 fail 1 of 4 failed: PhoneCheckTests/testTheScannerGetsCameraFrames; Plain crashed on the phone (Plain-x.ips, kept)" > $1/verdict; exit 1'
 check "a failure stops the upload, with its reason" '[[ $(<$T/fail.rc) == 1 ]] && grep -q "Plain crashed on the phone" $T/fail.reason && grep -q "phone check: FAIL" $T/fail.out'
 
+run nobuild 'print -r -- "$2 fail the check did not build: PassportCardView.swift:12: error: x" > $1/verdict; exit 1'
+check "a check that did not build stops the cut, said as a build, not a phone failure" '[[ $(<$T/nobuild.rc) == 1 ]] && grep -q "does not build for the phone" $T/nobuild.out && ! grep -q "FAIL" $T/nobuild.out && [[ $(PHONE_GATE_REASON=$(<$T/nobuild.reason) phone_gate_words) == "the phone check did not build (PassportCardView.swift:12: error: x)" ]]'
+
 run away 'print -r -- "$2 away the test phone does not answer (cable, Wi-Fi or pairing)" > $1/verdict; exit 3'
 check "a phone away goes on, loudly" '[[ $(<$T/away.rc) == 0 ]] && grep -q "!!! PHONE CHECK NOT RUN: the test phone does not answer" $T/away.out'
 

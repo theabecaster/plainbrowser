@@ -103,6 +103,10 @@ failedtests=(${(f)"$(grep -oE "Test Case '-\[PlainUITests\.[A-Za-z]+ [A-Za-z]+\]
 code=0
 if (( rc == 0 && ${#crashes} == 0 && ran == ${#TESTS} )); then
   verdict "pass $(tr '\n' ';' < $OUT/evidence.txt)"
+elif (( ran == 0 && ${#crashes} == 0 )) && grep -qE "BUILD FAILED|TEST BUILD FAILED|Testing cancelled because the build failed" $OUT/xcodebuild.log; then
+  # The cut's commit does not build for the phone: no phone, no crash, nothing checked.
+  verdict "fail the check did not build: $(grep -E " error:" $OUT/xcodebuild.log | sort -u | head -1 | sed -E 's|^.*/||' | cut -c1-200)"
+  code=1
 elif (( ran == 0 && ${#crashes} == 0 )) && grep -qiE "is locked|passcode|not paired|pairing|Unable to find a destination|device is (busy|unavailable)|could not be found" $OUT/xcodebuild.log; then
   verdict "away the phone could not run the tests: $(grep -iE "is locked|passcode|not paired|pairing|Unable to find a destination|device is (busy|unavailable)|could not be found" $OUT/xcodebuild.log | head -1 | cut -c1-160)"
   code=3

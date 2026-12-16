@@ -567,7 +567,7 @@ import Testing
         let now = Date()
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3_700)], ofItemAtPath: old.path)
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3_700)], ofItemAtPath: other.path)
-        CountdownCardFiles.removeLeftovers(in: dir, depth: 1, olderThan: 3_600, now: now)
+        CountdownCardLeftovers.remove(in: dir, depth: 1, olderThan: 3_600, now: now)
         #expect(!FileManager.default.fileExists(atPath: old.path))
         #expect(FileManager.default.fileExists(atPath: young.path))
         #expect(FileManager.default.fileExists(atPath: other.path))

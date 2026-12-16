@@ -136,7 +136,7 @@ final class FeatureSheetTests: XCTestCase {
         sheet.staticTexts["Plain Test A"].tap()
 
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
     }
 
     /// The Favorites sheet opens a favorite on a tap (clarity audit 7); rename is in its row's

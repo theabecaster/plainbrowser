@@ -72,6 +72,11 @@ final class CountdownRingView: UIView {
         fill.add(animation, forKey: "fill")
     }
 
+    #if DEBUG
+    /// The fill is moving to full by itself (`ChatMessageLiftTests`).
+    var isFilling: Bool { fill.animation(forKey: "fill") != nil }
+    #endif
+
     private static func withoutAnimation(_ change: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)

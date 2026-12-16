@@ -1411,9 +1411,16 @@ import Testing
         ids.append(await ben.send("b2: nice", in: chat))
         ids.append(await ana1.send("a1: back on the first", in: chat))
         try await eventually("ben has five") { await ben.texts(in: chat).count == 5 }
-        try await eventually("ana1 and ana2 have five") {
-            let a = await ana1.texts(in: chat).count, b = await ana2.texts(in: chat).count
-            return a == 5 && b == 5
+        do {
+            try await eventually("ana1 and ana2 have five") {
+                let a = await ana1.texts(in: chat).count, b = await ana2.texts(in: chat).count
+                return a == 5 && b == 5
+            }
+        } catch {
+            // Timed out once in 12 full runs under load (2026-12-15), cause not found: say what
+            // each phone had.
+            Issue.record("ana1: \(await ana1.texts(in: chat)), ana2: \(await ana2.texts(in: chat)), ben: \(await ben.texts(in: chat))")
+            throw error
         }
         try await ana2.engine.react(emoji: "😀", messageID: ids[1], conversationID: chat)
         try await ana1.engine.edit(messageID: ids[2], conversationID: chat, text: "a2: from my other phone (edited on the first)")
@@ -2657,9 +2664,14 @@ import Testing
         await ana1.engine.readHistory()
         try await eventually("ana1 learned the floor") { await floor() == Data("1".utf8) }
         try await eventually("ana1's reads ended") { await ana1.engine.loopsWorkEnded }
+        // Closed while the server is rolled back and checked: an upload or forget of the open
+        // phone landed between the roll-back and the check (1 of 8 full runs under load,
+        // 2026-12-15). Open again, it reads the restored log.
+        try await ana1.engine.closeForTest()
         await server.rollBackHistory("ana", to: restorePoint)
         #expect(await deletions(of: "ana", keys: keys) == 0)
         #expect(await logHolds("gone", of: "ana", keys: keys))
+        await ana1.engine.setActive(true)
         await ana1.engine.readHistory()
         try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
         // The restored log's floor is learned again: a trim there sends it up once more.

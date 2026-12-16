@@ -172,12 +172,10 @@ final class PageFeatureTests: XCTestCase {
     func testPageMenuFitsTheScreen() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         app.go(to: server.address("/b"), heading: "Page B")
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
@@ -226,7 +224,8 @@ final class PageFeatureTests: XCTestCase {
 
     /// The tabs' items live with the tabs: More has none of New Private Tab, Reopen Closed Tab or
     /// Archived Tabs, even with a closed tab and an archive; the tabs menu has them. On the phone
-    /// bar, which has no "+", New Tab leads the places.
+    /// bar, which has no "+" and no Tabs button, New Tab and Show All Tabs make a row of their own
+    /// above the places; where only New Tab is on the sheet, it leads the places.
     func testPageSheetLeavesTheTabItemsToTheTabs() throws {
         let app = try launch(["-PlainSeedArchive"])
         app.go(to: server.address("/a"), heading: "Page A")
@@ -241,18 +240,25 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertFalse(sheet.buttons[id].exists, "\(id) is not on the page sheet's face")
         }
         let newTab = sheet.buttons["more.newTab"]
-        if newTab.exists {
+        let allTabs = sheet.buttons["more.allTabs"]
+        if newTab.exists, allTabs.exists {
+            // The phone bar's grabber stands for Tabs (lead, 2026-12-11): New Tab and Show All
+            // Tabs are a row of their own, New Tab first, above the places.
+            XCTAssertLessThan(newTab.frame.minX, allTabs.frame.minX, "New Tab leads the tabs' row")
+            XCTAssertEqual(newTab.frame.midY, allTabs.frame.midY, accuracy: 2, "one row")
+            XCTAssertLessThan(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, "above the places")
+        } else if newTab.exists {
             XCTAssertLessThan(newTab.frame.minX, sheet.buttons["menu.history"].frame.minX, "New Tab leads the places")
             XCTAssertEqual(newTab.frame.midY, sheet.buttons["menu.history"].frame.midY, accuracy: 2, "in the places' row")
         }
         closeMenu(app)
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         for id in ["menu.newPrivateTab", "menu.reopenClosedTab", "menu.archivedTabs"] {
             XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the tabs menu")
         }
         closeMenu(app)
         // And visibly, without the long press: the switcher's Private side and its More menu.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3), "the switcher's Private side")
         app.buttons["galleryMenu"].tap()
         XCTAssertTrue(app.buttons["Reopen Closed Tab"].waitFor(timeout: 3), "Reopen Closed Tab in the switcher's More")

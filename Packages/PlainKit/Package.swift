@@ -186,7 +186,9 @@ let package = Package(
             dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "MessagesCore", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
-            resources: [.copy("Resources/AppIcons")],
+            // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
+            // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
+            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json")],
             swiftSettings: mainActorByDefault
         ),
 
@@ -200,7 +202,7 @@ let package = Package(
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
         // source tree (docs/research/post-previews.md); MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared", "PlainTestSupport"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
@@ -228,7 +230,7 @@ let package = Package(
         // Listen to Page's player with a scripted voice, session and lock screen (macOS).
         .testTarget(name: "ListenTests", dependencies: ["Listen", "BrowserCore"]),
         .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
-        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
+        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack", "PlainTestSupport"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore", "PlainTestSupport"]),

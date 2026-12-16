@@ -197,10 +197,16 @@ extension ConversationViewController {
         for cell in collectionView.visibleCells {
             guard let cell = cell as? ChatMessageCell, let c = cell.countdown else { continue }
             touched += 1
-            if cell.tickCountdown(now: now) { remeasure = true }
+            if cell.tickCountdown(now: now, held: heldMessage != nil && cell.message?.id == heldMessage) { remeasure = true }
             if c.isRunning(at: now) || c.isNow(at: now) { counting = true }
+            #if DEBUG
+            if cell.message?.id == holdProbeMessage { holdProbeTicks += 1 }
+            #endif
         }
         Signposts.signposter.endInterval(Signposts.messagesCountdownTick, interval, "\(touched)")
+        #if DEBUG
+        publishHoldProbe()
+        #endif
         if remeasure {
             animateNextLayout = true
             measure(shownMessages(), width: columnWidth)
@@ -213,5 +219,41 @@ extension ConversationViewController {
             stopCountdownTicker()
         }
     }
+
+    #if DEBUG
+    private static let holdProbeOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHoldProbe")
+
+    /// The held message's countdown as drawn, for a UI test (`-PlainHoldProbe`): one element in
+    /// the conversation's window and one in the window the menu lifted the message into, both
+    /// `plainHoldProbe`, read while the menu is up and after it closes.
+    func publishHoldProbe() {
+        guard Self.holdProbeOn, let id = holdProbeMessage else { return }
+        let visible = collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
+        let cell = visible ?? holdProbeCell
+        let value = "visible \(visible != nil ? 1 : 0) ticks \(holdProbeTicks) menu \(menuMessage == id ? 1 : 0) landed \(menuLandings) "
+            + (cell?.countdownHoldProbe() ?? "time none")
+        var windows: [UIWindow] = []
+        for window in [view.window, cell?.liftView.window].compactMap(\.self) where !windows.contains(where: { $0 === window }) {
+            windows.append(window)
+        }
+        holdProbeMarks.removeAll { mark in
+            guard let window = mark.window, windows.contains(where: { $0 === window }) else {
+                mark.removeFromSuperview()
+                return true
+            }
+            return false
+        }
+        for window in windows where !holdProbeMarks.contains(where: { $0.window === window }) {
+            let mark = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            mark.isUserInteractionEnabled = false
+            mark.isAccessibilityElement = true
+            mark.accessibilityIdentifier = "plainHoldProbe"
+            mark.accessibilityLabel = "Hold probe"
+            window.addSubview(mark)
+            holdProbeMarks.append(mark)
+        }
+        for mark in holdProbeMarks { mark.accessibilityValue = value }
+    }
+    #endif
 }
 #endif

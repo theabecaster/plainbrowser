@@ -82,7 +82,7 @@ final class SplitCardTests: XCTestCase {
     }
 
     private func openSwitcher(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 5), "the switcher opened", file: file, line: line)
     }
 

@@ -16,10 +16,16 @@
 #   --host <name>   a test Mac alias from PLAIN_BUILD_HOSTS (mac1, mac2), its ssh name, or local
 #                   (this Mac, through the queue); default PLAIN_TEST_HOST, else the first test Mac
 #   --base <ref>    compare with this instead of dev
-#   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt and
-#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), and run the job
-#                   queue's own tests (scripts/lib/plain-remote-test.zsh: fake hosts, about 2 minutes)
+#   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
+#                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
+#                   (scripts/help-lint.py) and no AI provider's name (scripts/provider-name-lint.py),
+#                   and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
+#                   hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
+#
+# --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev
+# after the merge, and production's AI stays off until it is recorded; TestFlight never waits for it
+# (docs/testing.md, "Plain Team's eval").
 #
 # The lane (the job's folder on the test Mac) is PLAIN_LANE or this checkout's folder name.
 # Simulators come from the Mac's set (scripts/lib/sim.zsh). Results come back to
@@ -43,7 +49,7 @@ while (( $# )); do
     --base) base=$2; shift ;;
     --lint) lint=1 ;;
     --status) want_status=1; [[ ${2:-} != -* && -n ${2:-} ]] && { status_rev=$2; shift; } ;;
-    -h|--help) sed -n '2,25p' $0; exit 0 ;;
+    -h|--help) sed -n '2,28p' $0; exit 0 ;;
     *) print -u2 "check.sh: unknown argument $1 (see --help)"; exit 2 ;;
   esac
   shift
@@ -76,6 +82,36 @@ fi
 
 if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
+  exit 2
+fi
+# Plain Team's help (docs/research/team-friend-design.md §5.4): the articles, their quoted control
+# names, nothing internal, the compiled bundle up to date, and every control the code makes
+# explained by an article (docs/help/coverage-code.tsv). The self-test proves rule 6 still fails
+# on a gap row before the lint trusts it.
+if ! python3 -I scripts/help-lint.py --self-test || ! python3 -I scripts/help-lint.py; then
+  print -u2 "check.sh: fix docs/help first (scripts/help-lint.py; scripts/help-build.sh compiles the bundle)"
+  exit 2
+fi
+# No AI provider's name in the app's strings or its shipped help (owner, 2026-12-10): the privacy
+# policy names it. The self-test proves the matcher still finds a name before the lint trusts it.
+if ! python3 -I scripts/provider-name-lint.py --self-test || ! python3 -I scripts/provider-name-lint.py; then
+  print -u2 "check.sh: remove the provider's name (scripts/provider-name-lint.py; tools/plain-friends/assist/provider_names.txt)"
+  exit 2
+fi
+# The offline retrieval gate: BM25 (the bot's own search over the committed bundle) must not
+# fall below its recorded baseline (tools/plain-friends/eval/retrieval-baseline.json). The 98 %
+# bar is on the deployed retrieval, measured on dev; the production bot checks it before its AI
+# answers (plain-team check-config), never TestFlight.
+if ! command -v go >/dev/null; then
+  print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
+  exit 2
+fi
+if ! python3 -I tools/plain-friends/eval/check_cases.py --self-test || ! python3 -I tools/plain-friends/eval/check_cases.py --all >/dev/null; then
+  print -u2 "check.sh: fix Plain Team's eval cases: python3 -I tools/plain-friends/eval/check_cases.py --all"
+  exit 2
+fi
+if ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
+  print -u2 "check.sh: the retrieval gate failed (BM25 fell below its baseline): cd tools/plain-friends && go test -v ./eval/"
   exit 2
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
@@ -111,6 +147,18 @@ if (( lint )); then
   # The job queue's tests: fake hosts in a temp folder, no test Mac and no real slot.
   zsh scripts/lib/plain-remote-test.zsh || { print -u2 "check.sh: the job queue's tests failed (scripts/lib/plain-remote-test.zsh)"; exit 2; }
   print "check lint: ok"; exit 0
+fi
+
+# Tier 2 only: a change to Plain Team's prompt, model or help is evaluated live once it is on dev:
+# the smoke eval runs through the dev bot, which serves only what is deployed there, so it cannot
+# run before the merge. Offline, the retrieval gate and help-eval already ran (--lint).
+# Production's AI stays off until the last passing smoke and retrieval records match what the bot
+# runs (plain-team check-config); they never block a TestFlight build.
+if (( tier == 2 )); then
+  eval_paths=(tools/plain-friends/assist/ tools/plain-friends/help/ docs/help/)
+  touched=$( { git diff --name-only "${base:-dev}...HEAD"; git status --porcelain --untracked-files=all | cut -c4-; } \
+    | grep -E "^(${(j:|:)eval_paths})" || true)
+  [[ -n $touched ]] && print "check: Plain Team's prompt, model or help changed: once dev is deployed, run the smoke eval (go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke) and commit tools/plain-friends/eval/last-smoke.json, then the retrieval run (-retrieval -mode bm25 -record) and commit last-retrieval.json; production's AI stays off until both match (TestFlight never waits)"
 fi
 
 # host: a test Mac's alias or local (this Mac, through the queue); ssh_host: what rsync gets.

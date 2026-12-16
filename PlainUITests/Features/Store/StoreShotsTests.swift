@@ -98,8 +98,7 @@ final class StoreShotsTests: XCTestCase {
         let pages = [Self.news, Self.article, Self.recipe]
         let app = launch(["-PlainOpen", pages.joined(separator: ",")])
         settle(app, 10)
-        let tabs = app.buttons["tabs"].firstMatch
-        if tabs.waitFor(timeout: 5) { tabs.tap() }
+        if app.hasPhoneBar(timeout: 5) || app.tabsButton.exists { app.openSwitcher() }
         pause(2.5)
         attachEveryScreen("store-6-tabs")
     }

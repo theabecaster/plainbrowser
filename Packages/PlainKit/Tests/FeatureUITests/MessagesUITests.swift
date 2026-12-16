@@ -70,6 +70,29 @@ import Testing
         #expect(bubbles.map(\.status) == [.failed, nil, .delivery(.delivered), nil])
     }
 
+    /// A chat that refuses every message for good (the chat with Plain Team): a failed message
+    /// says "Not sent" with no Retry, even one whose Retry was tapped, and its menu offers Delete
+    /// alone; every other chat keeps Retry (r38, design lead 2026-12-15).
+    @Test func aChatThatNeverTakesItOffersDeleteAlone() {
+        let messages = [Self.message(1, own: true, at: 0, delivery: .failed), Self.message(2, own: true, at: 10, delivery: .failed)]
+        let refused = Self.bubbles(ChatTimeline(
+            messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, retrying: [messages[1].id], takesRetries: false
+        ))
+        #expect(refused.map(\.status) == [.refused, .refused])
+        let ordinary = Self.bubbles(ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar))
+        #expect(ordinary.map(\.status) == [.failed, .failed])
+        #expect(ChatTimeline.failedActions(takesRetries: false) == [.delete])
+        #expect(ChatTimeline.failedActions(takesRetries: true) == [.retry, .delete])
+        #if canImport(UIKit)
+        let measured = ChatMeasurer.measure(
+            ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, takesRetries: false).rows,
+            width: 390, isGroup: false, fonts: ChatFonts(category: .large)
+        )
+        #expect(measured.compactMap(\.footerText) == [MessagesWording.notSent, MessagesWording.notSent])
+        #expect(measured.allSatisfy { !$0.footerRetries })
+        #endif
+    }
+
     /// Retry answers at once: "Sending…" on a failed message whose Retry was tapped, wherever it
     /// is, while it is not sent; "Couldn't send · Try Again" after it failed again (owner
     /// 2026-12-07: Retry "feels stuck").

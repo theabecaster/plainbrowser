@@ -96,6 +96,10 @@ extension BrowserViewController {
 
     // MARK: Open and close
 
+    /// The field has ended but the sheet is still shrinking into the pill (the close's last
+    /// frames): the bar's gestures wait for it (`acceptsBarGestures`), and so does the taught swipe up.
+    var closingSearchSheet: Bool { sheetUI.isLaidOutOpen && !isEditingAddress }
+
     /// Lays the sheet out open and grows it from the pill. Called with the mode already switched.
     func openSearchSheet(animated: Bool) {
         let ui = sheetUI
@@ -150,6 +154,7 @@ extension BrowserViewController {
             ui.dragInterval = nil
         }
         guard ui.isLaidOutOpen else {
+            sheet.endFades()
             sheet.isHidden = true
             return
         }
@@ -230,6 +235,7 @@ extension BrowserViewController {
         ui.showsMessages = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
+        sheet.endFades()
         sheet.isHidden = true
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
@@ -363,6 +369,8 @@ extension BrowserViewController {
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
+            // The pill's grabber goes with the capsules: the field it becomes has none.
+            pill.grabber.setFade(barAlpha)
         case .sheet:
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
@@ -370,6 +378,7 @@ extension BrowserViewController {
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
+            pill.grabber.setFade(barAlpha)
         }
     }
 

@@ -20,6 +20,9 @@
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
+#   --record     record each row's screen while its tests run (`simctl io recordVideo`):
+#                <out>/<row>/run.mp4 (the Duo: run-<n>.mp4, one per screen), and run-t0.txt, the
+#                recording's start in epoch seconds, to find a test's printed moments in it.
 #   --app-arg <arg>  pass <arg>, one word, to the app on every launch, the window warm-up's
 #                too (repeatable; Debug switches such as -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
 #                <out>/<row>/plain-idle-probe.log (docs/development.md).
@@ -98,7 +101,7 @@ ROWS=(
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
-mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=()
+mode=quick out=build/matrix build=1 resizable=0 record=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=()
 while (( $# )); do
   case $1 in
     --quick|--full) mode=${1#--}; forward+=$1 ;;
@@ -109,6 +112,7 @@ while (( $# )); do
     --sheets-only) sheets_only=1 ;;
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
+    --record) record=1; forward+=$1 ;;
     --app-arg)
       # One word each: the test runner splits PLAIN_MATRIX_ARGS on spaces (IsolatedApplication).
       [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
@@ -316,10 +320,24 @@ summary=$out/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 
 background=()
+recorders=()
+# Ends the row's recordings: `simctl io recordVideo` writes its file on SIGINT; one that is still
+# going 30 s later is killed.
+stop_recorders() {
+  local pid i
+  for pid in $recorders; do kill -INT $pid 2>/dev/null || true; done
+  for pid in $recorders; do
+    for i in {1..30}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
+    kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null
+    wait $pid 2>/dev/null || true
+  done
+  recorders=()
+}
 duo_open=""
 duo_open_udid=""
 cleanup() {
   local pid u state=""
+  stop_recorders
   for pid in $background; do kill $pid 2>/dev/null || true; done
   for u in $SIM_SET_USED; do
     pkill -f "appResize start --device $u" 2>/dev/null || true
@@ -518,6 +536,40 @@ for row in $rows; do
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || warmup_rc=$?
   fi
   xcb_rc=0
+  recorders=()
+  if (( record )) && (( warmup_rc != 124 )); then
+    # A device records one screen at a time. The Duo: the screen the row is on, from its ports
+    # in `simctl io enumerate` (a "Display class: 0" port each; the inner one the wider), else
+    # the default screen.
+    displays=("")
+    if [[ $type == iPhone-Duo ]]; then
+      with_timeout 60 xcrun simctl io $udid enumerate >$dir/displays.txt 2>&1 || true
+      pick=$(awk -v open=$([[ $screen == Open* ]] && print 1 || print 0) 'BEGIN { RS = ""; best = ""; }
+        /Display class: 0/ {
+          if (!match($0, /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/)) next
+          id = substr($0, RSTART, RLENGTH); w = 0
+          if (match(tolower($0), /width[^0-9]*[0-9]+/)) { s = substr(tolower($0), RSTART, RLENGTH); gsub(/[^0-9]/, "", s); w = s + 0 }
+          if (best == "" || (open && w > bw) || (!open && w < bw)) { best = id; bw = w }
+        }
+        END { print best }' $dir/displays.txt 2>/dev/null || true)
+      [[ -n $pick ]] && displays=($pick)
+    fi
+    n=0
+    for display in "${displays[@]}"; do
+      n=$(( n + 1 ))
+      file=$dir/run.mp4 log=$dir/rec.log
+      [[ -n $display ]] && file=$dir/run-$n.mp4 log=$dir/rec-$n.log
+      xcrun simctl io $udid recordVideo --codec=h264 --force ${display:+--display=$display} $file >$log 2>&1 &
+      recorders+=($!)
+    done
+    started=0
+    for i in {1..40}; do
+      cat $dir/rec*.log(N) /dev/null | grep -q "Recording started" && { started=1; break; }
+      sleep 0.25
+    done
+    (( started )) || note "$id: the recording did not start (see $id/rec*.log)"
+    /usr/bin/python3 -c 'import time; print("%.3f" % time.time())' >$dir/run-t0.txt
+  fi
   if (( warmup_rc == 124 )); then
     verdict=failed
     failed=1
@@ -535,6 +587,15 @@ for row in $rows; do
       verdict=passed
     else
       verdict=failed
+      failed=1
+    fi
+  fi
+  stop_recorders
+  # A display that recorded nothing (an id that was no screen) leaves an empty file.
+  if (( record )); then
+    for file in $dir/run*.mp4(N); do [[ -s $file ]] || rm -f $file; done
+    if [[ -z $(print -l $dir/run*.mp4(N)) ]]; then
+      note "$id: no recording was saved"
       failed=1
     fi
   fi

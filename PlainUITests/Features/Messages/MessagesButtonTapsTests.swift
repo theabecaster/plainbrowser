@@ -90,7 +90,7 @@ final class MessagesButtonTapsTests: XCTestCase {
                 // No side pane slides on a phone or the Duo closed; the other tests cover those forms.
                 guard text.contains("form=pane") else { return }
 
-                let tabs = app.buttons["tabs"].firstMatch
+                let tabs = app.tabsButton
                 let messages = app.buttons["bar.messages"].firstMatch
                 XCTAssertFalse(self.messagesOnScreen(app), "Messages is closed at the script's end")
                 XCTAssertTrue(tabs.isHittable, "the Tabs button is in reach after the return")

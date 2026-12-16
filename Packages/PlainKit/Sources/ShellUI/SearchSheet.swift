@@ -562,6 +562,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         flush()
     }
 
+    /// Ends every fade still running in the sheet, before it is hidden: a list's crossfade
+    /// (0.2 s under Reduce Motion) or a row's fade cut off by `isHidden` never reports its stop
+    /// to UIKit, and XCUITest then waits 60 s before every step (docs/decisions.md, "UI test
+    /// idle stalls"). Once per close, never per frame. The glass's own matching animations
+    /// (endless, Core Animation's) stay.
+    func endFades() {
+        var layers = [layer]
+        while let next = layers.popLast() {
+            for key in next.animationKeys() ?? [] where next.animation(forKey: key)?.duration.isFinite == true {
+                next.removeAnimation(forKey: key)
+            }
+            layers.append(contentsOf: next.sublayers ?? [])
+        }
+    }
+
     /// Applies a header change now, without waiting for a new list: for changes no list follows
     /// (the on-device model coming or going).
     func applyHeaderNow() {
@@ -689,12 +704,16 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
         current = items
 
-        if Motion.prefersCrossfade, window != nil {
+        // Only a sheet on screen fades: a list that lands after the close (the sheet hidden in
+        // its window) has nothing to show, and UIKit's animation on a hidden layer never
+        // reports its stop (docs/decisions.md, "UI test idle stalls").
+        let shown = isShownOnScreen
+        if Motion.prefersCrossfade, shown {
             Motion.crossfade(content) {
                 self.update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: false)
             }
         } else {
-            update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: window != nil)
+            update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: shown)
         }
         topUpSpareRows()
     }
@@ -1060,6 +1079,20 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let size = view.bounds.size
         let center = (view.superview ?? rowsStack).convert(view.center, to: content)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    }
+}
+
+/// A view that says when it has laid out its subviews.
+extension UIView {
+    /// In a window, with nothing above it hidden or clear: a fade here has something to show.
+    fileprivate var isShownOnScreen: Bool {
+        guard window != nil else { return false }
+        var view: UIView? = self
+        while let current = view {
+            if current.isHidden || current.alpha == 0 { return false }
+            view = current.superview
+        }
+        return true
     }
 }
 
@@ -1668,7 +1701,7 @@ final class FavoriteTile: UIControl {
         let url = self.url
         Task { [weak self] in
             guard let found = await icons.load(url, pixelSize), let self else { return }
-            self.set(found, animated: self.window != nil)
+            self.set(found, animated: self.isShownOnScreen)
         }
     }
 

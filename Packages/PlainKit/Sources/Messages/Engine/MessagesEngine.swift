@@ -10,6 +10,12 @@ import os
 /// What the live engine is built from. Every outside thing is a seam, so tests script them.
 struct MessagesEngineConfiguration: Sendable {
     var server: FixedChoices.MessagesServer
+    /// Plain Team's account on this server (`FixedChoices.plainTeam`): its `team` marks are kept
+    /// and its `team_a` answers handed to the service. Nil: no account is Plain Team.
+    var plainTeam: ID16?
+    /// Plain Team's account key as the app ships it (the trust anchor, design §6.2): its marks and
+    /// answers are kept, and anything is sealed to it, only while its pinned key is this one.
+    var plainTeamKey: Data?
     /// Tests point the engine at a local server; nil is the server's own host.
     var baseURL: URL?
     /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything
@@ -146,6 +152,9 @@ enum ProfilePending: String, Codable, Sendable {
 /// (plan §8, "The app"). One actor: every change to the engine's state is serialized here, the
 /// database work runs on the SQLite layer's queues and the network on URLSession's.
 actor MessagesEngine: MessagesBackend {
+    /// Who may open the help log: closed before a signed-out account's files go, open while an
+    /// account is ready (Codex r29).
+    nonisolated let teamLogGate: TeamLogGate? = TeamLogGate(open: false)
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
     private final class DroppedHistoryRowLogBox: Sendable {
@@ -2046,6 +2055,8 @@ actor MessagesEngine: MessagesBackend {
             // account-bearing event (round 16, item 5).
             guard let s = scope, s.live, !refusesAuthenticatedRequest() else { return false }
             if let deleting { continuation.yield(.commentsDeleting(deleting)) }
+            // A restored account is ready before its first event: the help log opens (Codex r30).
+            if accountState.isReady { teamLogGate?.admit() }
             continuation.yield(.account(accountState))
             continuation.yield(.sessionAccountID(session?.accountID))
             continuation.yield(.connection(connection))
@@ -2157,6 +2168,7 @@ actor MessagesEngine: MessagesBackend {
             emit(.sessionAccountID(nil))
             return
         }
+        if accountState.isReady { teamLogGate?.admit() }
         emit(.sessionEnd(endNotice))
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
@@ -2239,7 +2251,8 @@ actor MessagesEngine: MessagesBackend {
         return true
     }
 
-    static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"]
+    /// `PlainTeam`: the help chat's log on this phone (design §10.1) goes with the account.
+    static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "PlainTeam"]
 
     /// Result of reading `session.json`, distinguishing verified absence from read/decode failure
     /// so unreadable ownership evidence is never treated as ownerless local files (R4-C1/A1).
@@ -2999,6 +3012,8 @@ actor MessagesEngine: MessagesBackend {
     @discardableResult
     func removeStoreFiles(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
+        // The help log's gate closes first: an open under way never makes the folder again.
+        teamLogGate?.leave(close: true)
         #if DEBUG
         beforeRemoveStoreFiles?()
         #endif

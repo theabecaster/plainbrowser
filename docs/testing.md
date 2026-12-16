@@ -100,7 +100,7 @@ Macs".
 
 The Check plan names one test per flow, the fastest that proves it: launch, the intro, relaunch,
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
-switcher, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
+switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
 blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
 
@@ -152,6 +152,16 @@ runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to 
 stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
 guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
 forwards `PLAIN_XCODEBUILD_IDLE`.
+
+## The switcher and the tabs menu in UI tests
+
+Every UI test reaches the switcher and the tabs menu through `UITestSupport.swift`: `openSwitcher`,
+`openTabsMenu`, `pickInTabsMenu`, `barTabCount`, and `tabsButton` for tests about the button
+itself. The phone bar has no Tabs button (the grabber in the pill stands for it), so the helpers
+take the bar's own way in: the page sheet's Show All Tabs and More's hold there, Tabs elsewhere.
+A change to the bar's way in changes these helpers, not the tests (lane phone-bar-plain,
+2026-12-11). The perf runs open the switcher with `openSwitcherDirectly`, which keeps a sheet out
+of the measured transition.
 
 ## Writing tests that survive load
 
@@ -206,12 +216,43 @@ and what replaced them (lane flaky-load):
 - **A cost compared across sizes counts instructions, not CPU time.** CPU time of the same work
   moves 2-3x on a loaded Mac (clock speed, efficiency cores, caches); the instructions a thread
   retired (`thread_selfcounts`) stay within about 2% (`ConversationStateCostTests.work()`).
+  An absolute frame budget is read in instructions at a fixed rate (`GalleryWorkClock`, 4.5 a
+  nanosecond: the 8.3 ms frame is 37 million instructions).
 - **Give site-setting stores and `LiveBrowsingDataClearer` a private `NotificationCenter()`** (`scripts/lib/test_notices.py` enforces this): sharing `NotificationCenter.default` lets a clear in one test empty stores in a parallel test.
 
 `scripts/check.sh --lint` counts the sleeps in each test file against
 `scripts/lib/test-sleeps.txt` and fails when a file has more: wait for the event instead. A sleep
 that must stay (a poll's interval, a "nothing happens" pause) goes into that file on purpose, with
 a comment at the sleep (`python3 scripts/lib/test_sleeps.py --update` after removing some).
+
+## No AI provider's name
+
+`scripts/check.sh --lint` (every tier) runs `scripts/provider-name-lint.py`, with its `--self-test`
+first (owner, 2026-12-10; docs/ui-reference.md, "Wording"). It fails when a provider's name is in
+a string literal of `Packages/PlainKit/Sources`, the app's text resources (the shipped `help.json`
+among them; not ContentBlocking's filter lists), `docs/help` (release notes and pending articles
+included) or the bot's `help-dev.json`. Server code, `docs/privacy.md`, the server's privacy
+template and research docs are out of its scope: the policy names the provider. The same lint
+fails on the list's `[words]`, "AI provider" and its Spanish ("proveedor de IA"): the app says
+Plain's AI (owner, 2026-12-10). It skips what a person may type and the app never shows: the
+help's `keys:` and `asks:` and the compiled `keys`, `asks` and `phrases`. Plain Team's answer check
+refuses a reply with those words too.
+- The names are one list, `tools/plain-friends/assist/provider_names.txt`: OpenAI, ChatGPT, GPT
+  followed by a digit or a dash, Anthropic, Claude, Gemini, Mistral, Llama (with its version, or
+  "Meta Llama", or "LLaMA": "llama" alone is everyday Spanish), Grok, xAI, DeepSeek, Cohere,
+  Perplexity. Whole words, case ignored; a name inside a host name (chatgpt.com) passes.
+- The file's `[allow]` lines are the exceptions, each with its reason: the search engines ChatGPT
+  and Perplexity where the search engine list is.
+- Plain Team's answer check reads the same list (`assist/provider_names.go`): a reply that names a
+  provider its articles don't hold is refused.
+- The one exception is the consent card's line "Processed by <company>." (owner, 2026-12-10). The
+  company is the server's (`team_ai_processor`); the app holds only `TeamWording`'s two templates,
+  "Processed by %@." and "Procesado por %@.", once each in `TeamChat.swift`. The lint fails on any
+  other "Processed by" or "Procesado por" in what the app shows, so a typed company name cannot
+  hide in it. The made-up data takes the company from the launch arguments, as the app takes it
+  from the server: `-PlainTeamProcessor "Example Co."` (PlainTeamTests and PlainTeamCaptureTests
+  pass it). Without it the `team-ai` and `team-device` scenarios offer no cloud answers, as the
+  real server does with no name.
 
 ## Slow tests
 
@@ -348,3 +389,74 @@ build, test and matrix job runs on the test Macs through the job queue ("Waiting
 - `scripts/matrix.sh`: screenshots per screen class for UI changes. Narrow it to the screens the
   change touches with `--rows` and `-only-testing:` (`docs/device-matrix.md`).
 - `scripts/perf-ab.sh`, `scripts/perf-gate.sh`: perf (`docs/development.md`).
+
+## Plain Team's eval
+
+Plain Team's AI answers are tested through the dev bot, never with a key on a Mac
+(`docs/research/team-friend-design.md` §12.4). From `tools/plain-friends`:
+
+- **Smoke** (`go run ./cmd/plain-team-eval -suite smoke`): the rows marked smoke, a few cents.
+  Run it after any change to the prompt, the model or the help; `-record-smoke` then writes
+  `tools/plain-friends/eval/last-smoke.json`.
+- **Full** (`-suite full -tier release`): every row, graded by the release grader, after a
+  change to the prompt, the model or the help. It exits 3 (STALE) until a passing full release run
+  records the hashes with `-record`.
+- `-dry` runs the runner against an in-process fake bot, offline, at no cost; `go test` covers it.
+- **Faithfulness** (gate `faithfulness`, 0.95): every reply in the model's own words (the trace's
+  `ai`) gets a second grade, rubric or not: is every fact in it in the help it was made from? The
+  dev bot rebuilds that help from the article ids the trace named, the row's build (fixture builds
+  included), the release notes and the owner's replies (`assist/faith.go`). An honest "not sure" or
+  handoff is faithful. Fixed lines, local answers, canned replies (fault `reply`) and device rows
+  are not graded and not counted. A grade that does not come back counts as not faithful. The
+  verdict is `faithful` and `faith` in `results.jsonl`. The dry grader's verdict is a word check
+  (every word of 4 letters or more is in the sources): it tests the runner, not a model.
+- Release rows (`eval/cases/releases.jsonl`, gate `release_pass`) carry a `build`: one of the
+  fixture builds in `tools/plain-friends/assist/evalfixtures.json` (month 00, which no real
+  build has; the dev bot makes them from `help-dev.json` only for an eval question). They check
+  "update to get it" for a newer feature, the replacement for a removed one, and an old build's
+  names. The release notes themselves are linted by `scripts/help-lint.py` (rule 7, with
+  `--self-test`).
+
+The dev bot serves only what is deployed on dev, so the live eval runs after the merge:
+- `check.sh --lint` (every tier) runs the offline gates on every change: the retrieval gate and
+  help-eval.
+- `check.sh --merge` says when the change touches `tools/plain-friends/assist/`,
+  `tools/plain-friends/help/` or `docs/help/`.
+- Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.
+
+**No eval number blocks a TestFlight build** (the lead, 2026-12-10). `scripts/testflight.sh` checks
+only Plain Team's release notes (`docs/help/releases/next.md` not empty), builds the help and the
+notes, and holds the help to the lead's `--diff`/`--approve`. The risk is the assistant's AI
+answering in production, so the bars sit on the production bot instead:
+- The image carries `eval/gates.json`, `eval/last-smoke.json` and `eval/last-retrieval.json`
+  (`deploy/Dockerfile`, in `/usr/local/share/plain-team/eval`).
+- When the AI would be on in production (`PLAIN_TEAM_ENV` not `dev`; the key is then
+  required), the bot needs both records: `last-retrieval.json` for its own
+  `PLAIN_TEAM_RETRIEVAL` mode, at or above the bar (`thresholds.retrieval`, 98 %), at the image's
+  `help-dev.json` hash; and `last-smoke.json` at the bot's prompt hash, model and help hash.
+- A record missing, stale or under the bar keeps the AI off: the app answers from its own help,
+  and reports and replies work as before. The bot never exits over it. It logs the reason once at
+  start, `plain-team status` shows it (`ai_gate`), and `plain-team check-config [--json]` exits 1.
+- The dev bot (`PLAIN_TEAM_ENV=dev`) is never gated, so the evals run there.
+- Tests: `go test -run 'TestAIGate|TestTeamCheckConfig|TestTeamStatusShowsTheGate' .` in
+  `tools/plain-friends`.
+
+**Retrieval** (`PLAIN_TEAM_RETRIEVAL`: `bm25` in production, `hybrid` or `embed` on dev):
+- **Offline gate** (`check.sh --lint`, `go test ./eval/`): the bot's BM25 over the tuning cases
+  (`eval/cases`) must not fall below `eval/retrieval-baseline.json`. After a deliberate change to
+  the cases or the help, re-record it: `go test ./eval/ -run TestRetrievalGate -args -record-baseline`.
+  `go test -v ./eval/` also prints the rate per language at 3, 4 and 5 articles, for the bot's
+  BM25 and for BM25 with each article's context and asks.
+- **Deployed rate** (`-retrieval`): the dev bot retrieves through its production code and traces
+  the article ids; no model call, the cost is embeddings only (eval ledger). It prints the rate per
+  language and the misses. `-mode bm25|embed|hybrid` and `-k 3|4|5` override the bot's mode and
+  article count for the eval account only. `-cases PATH` takes a file or a folder outside the
+  repository. `-lock SHA256` refuses a set whose hash differs. `-once MARKER` refuses a set the
+  marker names already (unless `-force`), and names it before the first question, so a locked set
+  is measured once. `-dry` runs it in process.
+- **The 98 % bar** is on the deployed retrieval. `-retrieval -mode bm25 -record` on dev (the
+  repository's whole set, 3 articles, no question falling back) writes that mode's rate and help
+  hash to `eval/last-retrieval.json`. The production bot holds its own `PLAIN_TEAM_RETRIEVAL` mode
+  to it (above): no record, a stale help hash or a rate under 98 % keeps production's AI off,
+  never a TestFlight build. `plain-team-eval retrieval-gate` previews that check from a checkout,
+  for production's mode as `production_retrieval` in `eval/gates.json` names it.

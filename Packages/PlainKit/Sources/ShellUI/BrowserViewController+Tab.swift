@@ -340,6 +340,7 @@ extension BrowserViewController {
             self.startDesignIfRequested()
             self.startPassportIfRequested()
             self.startSiteCommentsFixtureIfRequested()
+            self.startHelpPlaceIfRequested()
             #endif
         }
     }
@@ -910,6 +911,9 @@ extension BrowserViewController {
 
     /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.
     private func tabChanged(from old: TabSnapshot?, to new: TabSnapshot) {
+        // Plain Team's place cards beside the page say again whether they open (a page came, a
+        // translation was offered): Messages checks once, after this change has landed.
+        shownMessages?.helpPlacesMayHaveChanged()
         // Try Again that failed again: the warning, as the error page shows again, unless the
         // gallery or a sheet covers it.
         if engineUI.retry.update(
@@ -959,6 +963,8 @@ extension BrowserViewController {
         }
         // A new tab on screen, a new address or a finished load: the side pane follows the page.
         if old == nil || old?.url != new.url || old?.isLoading != new.isLoading { sidePanePageDidChange() }
+        // A tab the person just made, in front: its first load ends the act (`SwitcherHint`).
+        switcherHint.pageStateChanged(isLoading: new.isLoading, isFailed: new.isFailed)
     }
 
     // MARK: Page state (crash, error, form waiting)
@@ -1470,9 +1476,14 @@ struct TabSnapshot: Equatable {
     var statusGround: UIColor?
     /// The tab's page is its post frame (`Tab.showsPostFrame`).
     var showsPostFrame: Bool
+    /// The page's zoom and desktop site: Plain Team's cards show both beside the page.
+    var zoomPercent: Int
+    var contentMode: ContentMode
 
     init(_ tab: Tab) {
         showsPostFrame = tab.showsPostFrame
+        zoomPercent = tab.zoomPercent
+        contentMode = tab.contentMode
         url = tab.url
         title = tab.title
         isLoading = tab.isLoading

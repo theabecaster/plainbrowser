@@ -594,6 +594,18 @@ extension MessagesEngine {
         guard let s = scope, let token = s.token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
+        // Plain Team takes no messages, on any try (Codex r37, r38): a message (text, photo, video
+        // or file), an edit or a reaction queued in its DM before this app knew the DM as Plain
+        // Team's, sealed or not, or sent again with Retry, never goes to it. Only its control
+        // bodies go (design §2.1, §18); an unsend carries ids alone. A store that cannot be read
+        // is tried again later, as when offline.
+        if [.message, .edit, .reaction].contains(item.kind), let team = config.plainTeam {
+            let row = item.conversationRow
+            guard let isTeam = try? await store?.read({ db in try Self.isTeamChat(row, team: team, in: db) }) else {
+                return .retry(after: nil)
+            }
+            if isTeam { return .failed("plain_team") }
+        }
         if let actionLc = item.countdownActionLc {
             // Sampled-clock gate (G2): never dispatch a countdown action without a server time sample.
             guard sampledServerNowMs != nil else { return .hold() }
@@ -757,6 +769,9 @@ extension MessagesEngine {
     func settle(_ item: OutboxItem, _ outcome: SendOutcome) async -> Bool {
         guard let store else { return true }
         let now = nowMs
+        // A body to Plain Team (design §18): how it ended, for the help chat's "Sent".
+        let toPlainTeam = item.kind == .control && item.content.audience == .account
+            && config.plainTeam.map { item.content.toAccount == $0.uuidString } == true
         var changed = true
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
@@ -908,6 +923,9 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if toPlainTeam {
+                    try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                }
                 return removedLinkClient
             }) else { return false }
             if let removed = removedEdit {
@@ -1006,6 +1024,9 @@ extension MessagesEngine {
             if item.kind == .receipt || item.kind == .control {
                 guard await store.attempt("messages.dropRefusedControl", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                    if toPlainTeam {
+                        try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 2, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                    }
                 }) != nil else { return false }
                 // A refused change to a group's photo or name: whoever waits hears, and
                 // nothing of the photo stays.
@@ -1159,6 +1180,11 @@ extension MessagesEngine {
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
             }
+        }
+        // Plain Team only under the key the app ships (design §6.2): a body queued before its key
+        // changed never goes to the new one, on any try.
+        if let team = config.plainTeam, members.contains(team) {
+            guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
         var plan = AudiencePlanner.plan(
             members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },

@@ -50,6 +50,26 @@ type Config struct {
 	MailDailyBudget int
 	// Review is App Review's fixed-code sign-ins (review.go). Empty: none.
 	Review []ReviewSignIn
+	// TeamAccount is Plain Team's account id (team.go). Nil: no Plain Team.
+	TeamAccount ids.ID
+	// TeamSecretHash is the SHA-256 of the bot's 32-byte secret, the only
+	// form the server keeps. Nil: POST /v1/auth/team answers 404.
+	TeamSecretHash []byte
+	// TeamProvider is Plain Team's cloud provider and TeamProcessors the
+	// processor's name per provider (config Team). Load requires both with
+	// a Plain Team account.
+	TeamProvider   string
+	TeamProcessors map[string]string
+}
+
+// TeamSecretHash is the form of PLAIN_TEAM_SECRET the server keeps. Nil
+// for no secret.
+func TeamSecretHash(secret []byte) []byte {
+	if secret == nil {
+		return nil
+	}
+	h := sha256.Sum256(append([]byte("plain.team.secret\x00"), secret...))
+	return h[:]
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The

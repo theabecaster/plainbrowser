@@ -368,7 +368,9 @@ final class ButtonBar: UIView {
         if window == nil || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
             button.alpha = alpha
         } else {
-            Motion.animate(Motion.quick) { button.alpha = alpha }
+            // A Core Animation spring, cut cleanly by the next change: as a SwiftUI animation UIKit
+            // stepped it and kept its state open when a tab change cut it (ci-green-2 idle probe).
+            Motion.animate(spring: Motion.quickSpring) { button.alpha = alpha }
         }
     }
 

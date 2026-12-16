@@ -119,6 +119,41 @@ Auth §4A owns the rules. The wire:
 
 `GET /v1/auth/methods` adds `"email": true|false`.
 
+## 3B. Plain Team
+
+Plain Team is everyone's first friend, an account a bot runs (`docs/research/team-friend-design.md`
+§7, §8, §18). The server knows it as `PLAIN_TEAM_ACCOUNT`; with that unset none of this applies.
+
+| Method and path | Session | Body | Answer |
+|---|---|---|---|
+| `POST /v1/auth/team` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn, as the review-code sign-in answers, never a new account. `device_id` a live device of Plain Team: the session is bound to it at once and that device's earlier session ends (the device keeps its queue). `device_id` no device ever: an unbound session, to enroll it. 401 `team_secret_wrong` (another account, a wrong or short secret), 401 `session_invalid` (a device that is gone or another account's), 429 `rate_limited` (the shared finish limits per source address, auth §11; failures never lock the account), 404 when `PLAIN_TEAM_SECRET` is unset. The server keeps only the secret's hash and compares in constant time; every try is logged with the kind `team_sign_in`, never the secret |
+| `GET /v1/account/status` | any (ban OK) | | The active answer adds `"team_assist": "on"\|"articles"` (`on` wherever the server has a Plain Team: no switch, lead ruling 2026-12-15) and, only while it is `on`, `"team_ai_provider": "openai"\|"anthropic"\|"gemini"` (the id the person's yes is tied to; never shown). No company's name goes to the app (owner, 2026-12-10: "No name, link to privacy"; the policy page names the processor, filled from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`). It is `articles` only on a server with no Plain Team (`PLAIN_TEAM_ACCOUNT` unset); a server with one and no `PLAIN_TEAM_AI_PROVIDER`, processor name or `PLAIN_TEAM_AI_RETENTION_DAYS` does not start. A missing `team_assist` means `articles` |
+
+The rules around it, all server-side:
+
+- **Sign-up:** while Plain Team is an active account, every account-creating transaction makes the
+  two `accepted` both ways (§8; no switch, lead ruling 2026-12-15). Only then: Plain Team is never added again
+  after a block or a deleted chat.
+- **The greeting:** the first `POST /v1/account/identity` of an account that is friends with
+  Plain Team, has no block either way and has never had a greeting stores one (pending) and
+  queues one `team_greet` row (§6) to Plain Team's devices only, in the same transaction. Start
+  Fresh (identity replace), a new device and `plain-server team backfill` never make a second
+  one. A ban, a block either way or Delete Account cancels a pending greeting in its own
+  transaction and turns its queued `team_greet` rows `void`; a block before any greeting leaves a
+  cancelled one, so an unblock or a backfill never greets. The first identity takes the account
+  row and its guard first, the order a ban takes them, so the two never cross. The greeting is
+  done when the server stores a message bundle in that DM from Plain Team, or from the person
+  (they wrote first: the bot answers instead, and the queued row is voided). One still pending an
+  hour after its row gets another row, at most 3 times; an hour after the third it expires. An
+  account whose devices are all signed out has it cancelled. Delete Account removes the row.
+- **No push for the welcome:** Plain Team's first message bundle in a DM makes no push job (it
+  still counts as unread). Later ones push as any message.
+- **Refusals:** a group create or add naming Plain Team, and Plain Team's DM create toward a
+  banned account or one whose greeting was cancelled, answer 403 `not_allowed` ("Couldn't add").
+  The person may still open the chat themselves. Plain Team's first message bundle in a DM whose
+  greeting was cancelled (a welcome the bot already held) answers 403 `not_allowed` too, unless
+  the person has written in that DM: then it is an answer and goes.
+
 ## 4. Accounts, devices and prekeys
 
 | Method and path | Body | Answer |
@@ -519,6 +554,7 @@ clients never assume it is contiguous. Row kinds:
 | `commit` | `q`, `seq`, `at`, `conversation_id`, `commit`, `sig` |
 | `device_list` | `q`, `at`, `account_id`, `list` {`dl`, `sig`} |
 | `account_deleted` | `q`, `at`, `account_id` |
+| `team_greet` | `q`, `at`, `account_id`: Plain Team's devices only (§3B): greet this account. Every other app files it as processed and ignores it |
 | `conversation_state` | `q`, `at`, `conversation_id`, `state` (`accepted`, `request`, `deleted`), `generation` (DM requests, else null), `muted_until` (or null). This account's state changed on another device or by the server |
 | `request_accepted` | `q`, `at`, `conversation_id`, `account_id`, optional `proof` `{"ap", "sig"}` (§8): the recipient of the sender's request accepted it; the sender's outbox may release held items |
 | `block` | `q`, `at`, `account_id`, `blocked` (bool): this account blocked or unblocked someone on another device |

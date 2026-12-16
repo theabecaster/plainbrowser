@@ -342,6 +342,12 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 #    after the first promotion that brings it, inside the production service where the database is reachable)
 ```
 
+**Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
+they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
+unchanged), and the build's `chatReadPolicy` is `2026-12-15`. Reading has no switch (lead ruling
+2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
+this server, whose policy pages carry those sentences, is promoted.
+
 The tests pin production's schema (`prodVersion` and `productionSums` in
 `server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
 migration and add its checksums.
@@ -505,3 +511,112 @@ list at `DEPLOYED`'s newest entry (the last good one), then the same encode, set
 
 A redeploy after a promotion that has migrated is still the same build, so it is safe; never
 redeploy an older build (section 9, "Fix forward").
+
+## 11. Plain Team (`plain-team`, 2026-12-09, team-friend-bot)
+
+The help assistant account's bot (`docs/research/team-friend-design.md` §8) as its own Railway
+service. Do these by hand, in this order; nothing here is created by the branch. Values never go
+in a file, a commit, a log or a chat: generate them locally and pipe them into
+`railway variables set … --skip-deploys` from stdin.
+
+**Before:** the server side of the design is deployed (`POST /v1/auth/team`, `team_greet` rows,
+migration 0046 `plain_team`), and the Plain Team account exists in production with its handle. The
+bot's binary is built with `-tags plainteam` (the Dockerfile's default) and always links the AI
+layer. There is no off switch (lead ruling 2026-12-15): production refuses to start without
+`PLAIN_TEAM_AI_PROVIDER` and `PLAIN_TEAM_AI_KEY`, and while its production AI gate is shut (step 9)
+it never calls a provider. A provider outage needs no switch: an answer that does not come in 6 s
+falls back to the phone's own help, with no error line.
+
+1. **Bucket** for the replica: a new private Railway bucket in `plainbrowser-prod`, separate
+   from the server's. Its credentials fill `PLAIN_TEAM_BUCKET_*` below.
+2. **Service** `plain-team` in `plainbrowser-prod`: GitHub repo, root directory
+   `/tools/plain-friends`, config file `/tools/plain-friends/deploy/railway.json` (Dockerfile
+   build, one replica, restart on failure), branch `server-prod` (it moves only with the
+   server's promotion, section 9). Settings, Resources: **0.25 vCPU, 256 MB**. Settings: no
+   public domain, no healthcheck path (the bot serves no HTTP).
+3. **Volume**: attach one to `plain-team`, mount path `/data`, 1 GB. A volume makes Railway stop
+   the old deployment before starting the new one, so there are never two bots.
+4. **Keys and the secret** (32 random bytes each, base64url: `openssl rand -base64 32 | tr '+/'
+   '-_' | tr -d '='`): `PLAIN_TEAM_SECRET` (the same value, set on `plain-server` too, which
+   stores only its hash), `PLAIN_TEAM_ACCOUNT_KEY_SEED`, `PLAIN_TEAM_DEVICE_KEY_SEED`,
+   `PLAIN_TEAM_PREKEY_SEED`. The three seeds are Plain Team's identity: keep a copy in the
+   private runbook's sealed store. Changing a seed is a key change every person sees (the
+   rotation plan, §7.3), so they are set once.
+5. **The age key** for the replica: `age-keygen` locally; `PLAIN_TEAM_AGE_IDENTITY` is the
+   `AGE-SECRET-KEY-…` line, `PLAIN_TEAM_AGE_RECIPIENT` the `age1…` public key. Keep the
+   identity in the sealed store too: without it the replica cannot be restored.
+6. **Variables** on `plain-team`, by name:
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_ACCOUNT_ID` | The Plain Team account's id (`plain-server`'s `PLAIN_TEAM_ACCOUNT`) |
+| `PLAIN_TEAM_SECRET`, `PLAIN_TEAM_ACCOUNT_KEY_SEED`, `PLAIN_TEAM_DEVICE_KEY_SEED`, `PLAIN_TEAM_PREKEY_SEED` | Step 4 |
+| `PLAIN_TEAM_MAIL_KEY` | A reference to `plain-server`'s Resend key, `${{plain-server.PLAIN_RESEND_API_KEY}}` (owner, 2026-12-15: no new key) |
+| `PLAIN_TEAM_MAIL_TO` | The owner's inbox for bug reports (the lead's private notes hold it; never in the repo) |
+| `PLAIN_TEAM_MAIL_DAILY` | Unset (2) on Resend's free plan; raise it after Resend Pro |
+| `PLAIN_TEAM_AI_PROVIDER`, `PLAIN_TEAM_AI_KEY` | **Required in production** (the bot does not start without them); the key is the one the owner made. `PLAIN_TEAM_AI_MODEL`: unset for the provider's default |
+| `PLAIN_TEAM_AI_CONCURRENCY`, `PLAIN_TEAM_AI_TOTAL_DAY` | Unset: 4 calls at once and 1,000 answers a day; for a launch at ten times today's caps, 12 and 5,000 (design §8.5) |
+| `PLAIN_TEAM_BUCKET_NAME`, `PLAIN_TEAM_BUCKET_ENDPOINT`, `PLAIN_TEAM_BUCKET_REGION`, `PLAIN_TEAM_BUCKET_ACCESS_KEY_ID`, `PLAIN_TEAM_BUCKET_SECRET_ACCESS_KEY` | Step 1, as references |
+| `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
+| `PLAIN_TEAM_ENV` | Production: unset. The dev service only: `dev`, exactly. With it, a Plain Dev build (whose build number has no bundle of its own) is answered from `help-dev.json`; anything else is production |
+| `PLAIN_TEAM_AI_MODERATION` | Unset (`on`): questions and replies go through OpenAI's free moderation first, when the provider is OpenAI; `off` skips it |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: unset (0.50 and 10). The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
+| `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
+| `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `5` and `1.50`, the defaults; a value can only lower them, and `0` turns the eval off |
+| `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
+| `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
+| `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
+
+   On **`plain-server`**, for Plain Team's cloud answers (`GET /v1/account/status`, `team_assist`). With `PLAIN_TEAM_ACCOUNT` set, `PLAIN_TEAM_AI_PROVIDER` (the bot's value) and its processor name are **required**: the server refuses to start without them (no switch, lead ruling 2026-12-15):
+
+| Variable | Value |
+|---|---|
+| `PLAIN_TEAM_AI_PROCESSOR_OPENAI`, `PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC`, `PLAIN_TEAM_AI_PROCESSOR_GEMINI` | The company that processes the questions for that provider, as the Privacy Policy page names it (its `{PROVIDER}`; the app never shows it, owner 2026-12-10). One line, at most 64 characters. Not a secret. The one `PLAIN_TEAM_AI_PROVIDER` names is required; the others may stay unset. Dev: _(lead)_. Production: _(lead)_ |
+| `PLAIN_TEAM_AI_RETENTION_DAYS` | Required with `PLAIN_TEAM_ACCOUNT`: within how many days the provider deletes what it gets, as its terms say: the policy page's `{N}`. 1 to 365. Dev and production: `30` (owner, 2026-12-15: the provider keeps what it gets 30 days). Not a secret. Set it again if the provider or its terms change; nothing in the code holds the number |
+
+   `plain-server check-config` prints `plain team: provider <id>, processor name set` when
+   `PLAIN_TEAM_ACCOUNT` is set, and exits 2 naming the variable when either is missing.
+
+   Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
+   (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,
+   `/usr/local/share/plain-team/help`: every `tools/plain-friends/help/help-<build>.json` committed
+   after a TestFlight build, and `help-dev.json`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
+   local metrics address when the bucket is set), `PLAIN_TEAM_EVAL_DIR` (the image's eval
+   records, `/usr/local/share/plain-team/eval`: `gates.json`, `last-smoke.json`,
+   `last-retrieval.json`).
+
+7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
+   "bound to device …" or "published identity …", then "event stream connected". If the bucket
+   is unset it says the state lives on the volume only: set it before people rely on the bot.
+8. **Check**: `railway ssh --service plain-team -- plain-team status --json` shows `"healthy":
+   true` within a minute. Send a test report from a TestFlight build on a staff account: it is
+   mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
+   comes back in the chat as Abe.
+9. **Before the first production deploy** (the gate keeps the AI from calling out until the
+   records pass), and after any change to the prompt, the model, the help or
+   `PLAIN_TEAM_RETRIEVAL`: run the smoke eval and the retrieval eval on dev with `-record`
+   (`go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke`, then
+   `-retrieval -mode <production's mode> -record`), commit `last-smoke.json` and
+   `last-retrieval.json`, deploy, then `railway ssh --service plain-team -- plain-team
+   check-config` must exit 0. Exit 1 means the bot's production AI gate keeps the AI off; the
+   output names the missing or failing record. The bot keeps running either way: until the gate
+   passes, the app answers from its own help, and reports and replies work as before. The start
+   log and `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
+
+**What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
+start script restores the file from the bucket. The bot acknowledges a queue row, sends a
+welcome, reply or "fixed" line, hands a mail to Resend, and answers an operator's reply
+"accepted" only once Litestream's replica holds the commit (it commits a marker after the work,
+finds it in the shadow WAL on the volume, and waits until the replica's position in Litestream's
+local metrics passes it), so whatever the restore lacks is still on the server and comes
+again, and nothing that went is sent a second time. Answers to questions are the exception: they
+live 5 s, and the app drops a second answer. If Litestream's metrics cannot be read, nothing is
+acknowledged and `status` says the replica is not in step: rows wait on the server (30 days),
+and the server's watchdog names the oldest. Both lost: the bot signs in as the same device (its keys
+come from the seeds), reads what the server still queues, and keeps no reports or replies that
+were already acknowledged; tell the owner. A server database restore: the bot halts (exit 2,
+`state` "halted"); after the restore is settled, `plain-team new-device`, then redeploy.
+
+**Rollback.** Remove the service's active deployment (Railway, `plain-team`, Deployments). The
+app keeps answering from its own help; reports wait on the server (queue rows live 30 days), and
+the volume keeps the bot's state for the next deploy.

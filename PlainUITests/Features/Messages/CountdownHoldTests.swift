@@ -37,6 +37,7 @@ final class CountdownHoldTests: XCTestCase {
         // The menu's items show before the system's lift has ended, and nothing reports its end:
         // the place is read once the lifted message stands still.
         pause(0.8)
+        try app.skipForTheSimulatorsKeyboard()
         // Up: the lift's own motion has ended (the probe reads the drawn opacity, not the model's).
         let first = try XCTUnwrap(
             probe(in: app, until: { $0.menu && $0.mirror && $0.seconds != nil }),

@@ -27,12 +27,24 @@ public enum SharedFileLock {
         case failed(Int32)
     }
 
-    /// One held lock. `release()` lets go of the lock, then ends the assertion. It never closes the
-    /// descriptor: the caller does that after `release()`.
+    public enum Try: Equatable {
+        case locked
+        /// Another holder has it; try again later under the same assertion.
+        case busy
+        /// The assertion ran out (or was ended): no lock may be taken under it.
+        case expired
+        case failed(Int32)
+    }
+
+    /// One background assertion over `fd`, and the lock once taken. One assertion covers every try
+    /// of a wait (`tryLock()` again while `.busy`), so a wait costs one parked thread, not one per
+    /// poll. `release()` lets go of the lock if it is held, then ends the assertion; it never
+    /// closes the descriptor: the caller does that after `release()`.
     public final class Hold: @unchecked Sendable {
         public let fd: Int32
         private let mutex = NSLock()
-        private var released = false
+        private var locked = false
+        private var ended = false
         private var expired = false
         private var forced = false
         private var assertion: (any SharedLockAssertion)?
@@ -40,15 +52,33 @@ public enum SharedFileLock {
 
         fileprivate init(fd: Int32) { self.fd = fd }
 
-        /// True when the assertion ran out during the hold and the lock was dropped for the holder.
+        /// True when the assertion ran out during the hold and the lock was dropped for the holder:
+        /// what the lock protects must not be changed any more; leave it owed.
         public var lostLock: Bool { mutex.withLock { forced } }
 
-        /// Lets go of the lock (once; later calls do nothing), then ends the assertion.
+        /// One nonblocking `flock(LOCK_EX | LOCK_NB)`, unless the assertion has run out.
+        public func tryLock() -> Try {
+            mutex.withLock { () -> Try in
+                if locked { return .locked }
+                if expired || ended { return .expired }
+                while true {
+                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                        locked = true
+                        return .locked
+                    }
+                    let code = errno
+                    if code == EINTR { continue }
+                    return code == EWOULDBLOCK || code == EAGAIN ? .busy : .failed(code)
+                }
+            }
+        }
+
+        /// Lets go of the lock if held (once; later calls do nothing), then ends the assertion.
         public func release() {
             let assertion: (any SharedLockAssertion)? = mutex.withLock {
-                guard !released else { return nil }
-                released = true
-                if !forced { _ = flock(fd, LOCK_UN) }
+                guard !ended else { return nil }
+                ended = true
+                if locked && !forced { _ = flock(fd, LOCK_UN) }
                 let a = self.assertion
                 self.assertion = nil
                 return a
@@ -61,29 +91,19 @@ public enum SharedFileLock {
             mutex.withLock { self.assertion = assertion }
         }
 
-        /// Takes the lock once, unless the assertion has already expired.
-        fileprivate func tryFlock() -> Int32 {
-            mutex.withLock { () -> Int32 in
-                if expired { return ETIMEDOUT }
-                while true {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 { return 0 }
-                    let code = errno
-                    if code != EINTR { return code }
-                }
-            }
-        }
-
-        /// The assertion's time is out (any thread): give the holder its grace, then drop the lock.
+        /// The assertion's time is out (any thread): no new lock; a held one gets its grace, then
+        /// is dropped. A hold that never locked, or has let go, is left alone (its fd may be closed
+        /// and reused by then).
         fileprivate func expire() {
             let holding = mutex.withLock { () -> Bool in
                 expired = true
-                return !released
+                return locked && !ended
             }
             guard holding else { return }
             let grace = DispatchTime.now() + .milliseconds(Int(CountdownChoices.sharedLockExpiryGraceMs))
             if letGo.wait(timeout: grace) == .timedOut {
                 mutex.withLock {
-                    if !released && !forced {
+                    if locked && !ended && !forced {
                         forced = true
                         _ = flock(fd, LOCK_UN)
                     }
@@ -92,36 +112,50 @@ public enum SharedFileLock {
         }
     }
 
-    /// One nonblocking try (`LOCK_EX | LOCK_NB`) on `fd`, under a background assertion begun first.
-    /// Never waits for the lock; call it off the main thread (starting the assertion waits briefly).
-    public static func tryLock(fd: Int32, reason: String) -> Attempt {
+    /// Starts the background assertion for locking `fd` (nothing is locked yet). Nil when the
+    /// system gives no time: take no lock. Off the main thread: starting waits for the system.
+    public static func begin(fd: Int32, reason: String) -> Hold? {
         let hold = Hold(fd: fd)
         guard let assertion = assertionPort.begin(name: reason, fd: fd, onExpire: { hold.expire() }) else {
-            return .refused
+            return nil
         }
         hold.attach(assertion)
-        let code = hold.tryFlock()
-        if code == 0 { return .locked(hold) }
-        assertion.end()
-        if code == ETIMEDOUT { return .refused }
-        if code == EWOULDBLOCK || code == EAGAIN { return .busy }
-        return .failed(code)
+        return hold
     }
 
-    /// Takes the lock on `fd` within `wait` (polling, never blocking in the kernel), runs `body`,
-    /// lets go. Nil when the lock was not had in time, the system gave no time, or `flock` failed.
-    /// Synchronous: never call it on the main thread.
+    /// One try under its own assertion, begun first and ended at once unless the lock was taken.
+    public static func tryLock(fd: Int32, reason: String) -> Attempt {
+        guard let hold = begin(fd: fd, reason: reason) else { return .refused }
+        switch hold.tryLock() {
+        case .locked:
+            return .locked(hold)
+        case .busy:
+            hold.release()
+            return .busy
+        case .expired:
+            hold.release()
+            return .refused
+        case .failed(let code):
+            hold.release()
+            return .failed(code)
+        }
+    }
+
+    /// Takes the lock on `fd` within `wait` (polling under one assertion, never blocking in the
+    /// kernel), runs `body`, lets go. Nil when the lock was not had in time, the system gave no
+    /// time, or `flock` failed. Synchronous: never call it on the main thread.
     public static func withLock<T>(fd: Int32, reason: String, wait: Duration, _ body: () throws -> T) rethrows -> T? {
+        guard let hold = begin(fd: fd, reason: reason) else { return nil }
+        defer { hold.release() }
         let deadline = ContinuousClock.now + wait
         while true {
-            switch tryLock(fd: fd, reason: reason) {
-            case .locked(let hold):
-                defer { hold.release() }
+            switch hold.tryLock() {
+            case .locked:
                 return try body()
             case .busy:
                 guard ContinuousClock.now < deadline else { return nil }
                 usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
-            case .refused, .failed:
+            case .expired, .failed:
                 return nil
             }
         }
@@ -184,9 +218,14 @@ protocol SharedLockAssertion: AnyObject, Sendable {
 struct ProcessInfoAssertionPort: SharedLockAssertionPort {
     func begin(name: String, fd: Int32, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)? {
         let assertion = ExpiringActivityAssertion(onExpire: onExpire)
+        #if os(macOS)
+        // macOS (the package's `swift test`) never suspends a process: the activity just runs.
+        DispatchQueue.global(qos: .utility).async { assertion.run() }
+        #else
         ProcessInfo.processInfo.performExpiringActivity(withReason: name) { expired in
             if expired { assertion.expire() } else { assertion.run() }
         }
+        #endif
         let start = DispatchTime.now() + .milliseconds(Int(CountdownChoices.sharedLockAssertionStartMs))
         if assertion.started.wait(timeout: start) == .timedOut { assertion.abandon() }
         return assertion.isRunning ? assertion : nil

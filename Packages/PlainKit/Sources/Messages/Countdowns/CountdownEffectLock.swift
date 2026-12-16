@@ -15,6 +15,14 @@ public final class CountdownEffectLock: @unchecked Sendable {
 
     public static func lockKey(accountTag: String, key: String) -> String { "\(accountTag):\(key)" }
 
+    /// The file lock the current op runs under (nil outside `withLock`, or with no lock directory).
+    @TaskLocal static var currentHold: SharedFileLock.Hold?
+
+    /// False once the current op's file lock was dropped for it (its background time ran out
+    /// mid-op, `SharedFileLock`): the op must start no new outside effect (a reminder, a card) that
+    /// another process could then start too; it leaves the rest owed for the next pass.
+    public static var holdIntact: Bool { !(currentHold?.lostLock ?? false) }
+
     /// Lock key scoping account-wide delivered countdown notification cleanup on sign-out or
     /// account switch so it participates in `CountdownEffectLock` and `CountdownLockOrder`.
     public static func deliveredCleanupLockKey(accountTag: String) -> String {
@@ -140,12 +148,14 @@ public final class CountdownEffectLock: @unchecked Sendable {
         let result: Result<T, any Error>
         do {
             #if DEBUG
-            let value = try await CountdownLockOrder.$heldLevels.withValue(nextLockLevels) {
-                try await operation()
+            let value = try await Self.$currentHold.withValue(hold) {
+                try await CountdownLockOrder.$heldLevels.withValue(nextLockLevels) {
+                    try await operation()
+                }
             }
             result = .success(value)
             #else
-            result = .success(try await operation())
+            result = .success(try await Self.$currentHold.withValue(hold) { try await operation() })
             #endif
         } catch {
             result = .failure(error)
@@ -308,42 +318,50 @@ public final class CountdownEffectLock: @unchecked Sendable {
         }
         guard fd >= 0 else { throw Failure.lockUnavailable }
 
+        // One background assertion over the whole wait and the op (SharedFileLock, 0xdead10cc),
+        // begun before the first try. No background time counts as a timeout: the op is deferred and
+        // retried, as for a busy lock. If the time runs out during the op, the file lock is dropped
+        // for it after a short grace (the in-process gate stays held until the op ends) and
+        // `holdIntact` turns false, so the op starts no new outside effect.
+        let begun: SharedFileLock.Hold? = await withCheckedContinuation { continuation in
+            Self.lockQueue.async {
+                continuation.resume(returning: SharedFileLock.begin(fd: fd, reason: "Plain countdown effect"))
+            }
+        }
+        guard let hold = begun else {
+            await Self.closeFD(fd)
+            throw Failure.timedOut
+        }
         let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
-                await Self.closeFD(fd)
+                await Self.release(hold)
                 throw CancellationError()
             }
-            // Under a background assertion begun first (SharedFileLock, 0xdead10cc). No background
-            // time counts as a timeout: the op is deferred and retried, as for a busy lock. If the
-            // time runs out during the op, the file lock is dropped for it after a short grace
-            // (the in-process gate stays held until the op ends).
-            let attempt: SharedFileLock.Attempt = await withCheckedContinuation { continuation in
-                Self.lockQueue.async {
-                    continuation.resume(returning: SharedFileLock.tryLock(fd: fd, reason: "Plain countdown effect"))
-                }
+            let attempt: SharedFileLock.Try = await withCheckedContinuation { continuation in
+                Self.lockQueue.async { continuation.resume(returning: hold.tryLock()) }
             }
             switch attempt {
-            case .locked(let hold):
+            case .locked:
                 return hold
             case .busy:
                 break
-            case .refused:
-                await Self.closeFD(fd)
+            case .expired:
+                await Self.release(hold)
                 throw Failure.timedOut
             case .failed:
-                await Self.closeFD(fd)
+                await Self.release(hold)
                 throw Failure.lockUnavailable
             }
             let remaining = deadline.map { ContinuousClock.now.duration(to: $0) }
             if let remaining, remaining <= .zero {
-                await Self.closeFD(fd)
+                await Self.release(hold)
                 throw Failure.timedOut
             }
             do {
                 try await Task.sleep(for: remaining.map { min($0, poll) } ?? poll)
             } catch {
-                await Self.closeFD(fd)
+                await Self.release(hold)
                 throw error
             }
         }

@@ -3519,6 +3519,8 @@ public actor CountdownEffectsRunner {
             emit(Signposts.messagesCountdownAtOnce, rule: CountdownEffectsRule.nseMarkRemoves)
             return
         }
+        // The effect lock was dropped mid-op (background time out): no reminder now; it stays owed.
+        guard CountdownEffectLock.holdIntact else { return }
         removedPendingIDsThisPass.remove(payload.id)
         adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: 1)
         let failed: Bool
@@ -3714,6 +3716,9 @@ public actor CountdownEffectsRunner {
         // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
         let preStartFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preStartFacts) else { return }
+        // The effect lock was dropped mid-op (background time out): no card now; the saved start
+        // intent leaves it owed for the next pass.
+        guard CountdownEffectLock.holdIntact else { return }
 
         guard let started = try? await activityKit.start(req) else {
             guard !isStopped else { return }

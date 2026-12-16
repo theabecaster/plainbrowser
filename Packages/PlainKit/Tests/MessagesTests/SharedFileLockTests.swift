@@ -194,11 +194,11 @@ import Testing
             // Cancellation inside the hold.
             let task = Task {
                 try await lock.withLock(key: "a:k", deadlineMs: 2_000) { () async throws -> Int in
-                    try await Task.sleep(for: .seconds(5))
-                    return 1
+                    while !Task.isCancelled { await Task.yield() }
+                    throw CancellationError()
                 }
             }
-            try await Task.sleep(for: .milliseconds(100))
+            await lock.waitUntilHeld(key: "a:k")
             task.cancel()
             _ = await task.result
         }
@@ -258,12 +258,62 @@ import Testing
                 return
             }
             let expire = try #require(port.expiries.last)
+            // Either order (expiry first or the release first) must end with the lock let go by its
+            // holder, not dropped.
             let expiring = Task.detached { expire() }
-            try await Task.sleep(for: .milliseconds(50))
             hold.release()
             await expiring.value
             #expect(!hold.lostLock)
         }
+        expectBalanced(port.events)
+    }
+
+    /// Expiry during a wait that never got the lock (another holder has it) drops nothing: the
+    /// other holder keeps its lock, and no lock is taken under the ran-out assertion.
+    @Test func expiryDuringAWaitTouchesNoLock() async throws {
+        let dir = try tempDir("expiry-wait")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appending(path: "x.lock").path
+        let other = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(other >= 0)
+        defer { close(other) }
+        try #require(flock(other, LOCK_EX | LOCK_NB) == 0)
+        let fd = open(path, O_RDWR | O_CLOEXEC)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        let port = RecordingPort(root: dir)
+        try await SharedFileLock.withAssertionPort(port) {
+            let hold = try #require(SharedFileLock.begin(fd: fd, reason: "test"))
+            #expect(hold.tryLock() == .busy)
+            let expire = try #require(port.expiries.last)
+            await Task.detached { expire() }.value
+            #expect(!hold.lostLock)
+            #expect(!RecordingPort.isFree(path))
+            _ = flock(other, LOCK_UN)
+            #expect(hold.tryLock() == .expired)
+            #expect(RecordingPort.isFree(path))
+            hold.release()
+        }
+    }
+
+    /// An effect op whose time runs out mid-op sees `holdIntact` turn false (it then starts no
+    /// new reminder or card), and the file lock is free for the other process.
+    @Test func effectOpSeesALostLock() async throws {
+        let dir = try tempDir("effect-lost")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        let lock = CountdownEffectLock(lockDirectory: dir)
+        let seen = try await SharedFileLock.withAssertionPort(port) {
+            try await lock.withLock(key: "a:k", deadlineMs: 2_000) { () async throws -> (Bool, Bool) in
+                let before = CountdownEffectLock.holdIntact
+                guard let expire = port.expiries.last else { return (before, true) }
+                await Task.detached { expire() }.value
+                return (before, CountdownEffectLock.holdIntact)
+            }
+        }
+        #expect(seen.0 == true)
+        #expect(seen.1 == false)
+        #expect(CountdownEffectLock.holdIntact)
         expectBalanced(port.events)
     }
 

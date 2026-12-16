@@ -30,9 +30,11 @@ extension FixedChoices {
     }
 
     /// How long a cloud answer may take before the answer from the help on the phone shows
-    /// instead (§1: first words within 3 s is the bar; past 6 s the person is waiting on a spinner
-    /// for something the phone already knows). The bot's own deadline is 4.5 s.
-    public static let teamCloudAnswerWait: Duration = .seconds(6)
+    /// instead (§1: first words within 3 s is the bar). 9 s since b91 (lead, 2026-12-16): the
+    /// moderation of a slow question and of its reply, each with a second try, fit beside a slow
+    /// model; the typing dots show all along. The bot's own deadline is 7.5 s after it starts on
+    /// the question, and never past the question's expiry below.
+    public static let teamCloudAnswerWait: Duration = .seconds(9)
 
     /// What a question to the cloud may hold (§4.5): a help question is a sentence or two, and a
     /// cap keeps one person's paste from costing more than an answer.
@@ -43,7 +45,9 @@ extension FixedChoices {
     public static let teamReportWordsMaxScalars = 2000
     /// A question to the cloud expires this long after it was sent (§4.5): the app has shown
     /// the phone's answer by then, so a later answer would be a second one.
-    public static let teamQuestionLifetime: TimeInterval = 5
+    /// 8 s since b91 (5 s before): one second inside the wait, so an answer that comes in time is
+    /// shown, and a later one is dropped by the bot itself. Older apps keep their own 5 s.
+    public static let teamQuestionLifetime: TimeInterval = 8
     /// An answer as the chat showed it, sent for Abe to read (`team_log`): the phone's answers are a
     /// few sentences, and Plain Team refuses longer (team_chats.go, chatAnswerMax).
     public static let teamLogAnswerMaxScalars = 2000

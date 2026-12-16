@@ -289,6 +289,53 @@ Open misses, for the perf pass:
 | 2026-12-15 14:58 | d0e54400 | sim-ab | — | — | n/a | 300 | 304.3 | — | — | — | — | 304.5 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for fda6b658 (scripts/perf-ab.sh, 6 rounds on one test Mac, load 1.11-8.64) |
 | 2026-12-15 14:58 | fda6b658 | sim-ab | — | — | n/a | 300 | 304 | — | — | — | — | 303.8 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 1.11-8.64) |
 
+## Passport card, 2026-12-15 (lane `passport-flip-mesh`; docs/decisions.md, "Passport: the card turns as paper")
+
+The card drawn by the splash's renderer from cached pictures, against today's live card. Measured
+by the lane's probe (`-PlainFlipProbe`, Debug: main-thread busy time and retired instructions per
+display frame, missed frames, body evaluations of the card's faces, frames the card's renderer
+drew), `PlainUITests/PassportFlipTests`, Debug builds on the iPhone 17 simulator, test Macs 1 and 2.
+Debug numbers on a simulator compare old with new only; they are not a phone's. The opening is
+measured on a settled app (`-PlainPassportOpenAfter 4`), from the present. Motion is a replay
+(`-PlainTiltReplay`): a hand's sway at 30 Hz with sensor noise, then lying still with noise.
+
+| Metric | today's card (4a5e01759, 9e54709b1) | drawn card (ccaff5efe, test Mac 1) | Goal |
+|---|---|---|---|
+| Tilting: main thread, ms/s | 45 | 3.2 | next to nothing |
+| Tilting: body evaluations in 2.5 s | 72 | 0 | 0 |
+| Lying still: main thread, ms/s | 27 | 3.9 | next to nothing |
+| Lying still: body evaluations / frames drawn in 3 s | 86 / (live, 30 Hz) | 0 / 0 | 0 / 0 |
+| Opening: longest main-thread frame, ms (no card in its place), same host | 448-1012 (446-483) | 451-1130 (418-1042) | not worse than today |
+| Tap turn: longest main-thread frame, ms | 8-19 | 3-12 | under 16 |
+| First turn of a launch (Duo inner, real fold), ms | (one 1 s stall before the warm-up) | 5.9, 7.1, 11.0 (load 59-113), no hold | under 16 |
+| First turn of a launch (iPhone 17, test Mac 1 at load 58-125), main-thread frame | | 12-48 ms wall, 38-76 M instructions | at most ~75 M instructions |
+| Drag turn: longest main-thread frame, ms | 8-82 | 5-10 | under 16 |
+| Touch to the first moved frame, ms | 32 | 45-48 (the display link draws it: the main thread no longer waits for a drawable) | today's |
+| Body evaluations while a turn moves | 0-6 | 0 | 0 |
+| A drag's change on the main thread, instructions | (a body evaluation) | 2,400 | |
+| Memory (footprint), MB | 53-66 | 60-62 (pictures 9.4 MB at 3x) | bounded |
+
+Duo closed (outer) screen, drawn card: tap 12-15 ms longest, first frame 32 ms, lying still 0 frames,
+tilting 3.9 ms/s with 0 bodies. The Duo's inner screen: see the lane's report (Device Hub).
+
+Large main-thread stretches seen in a UI test's turn are often XCTest's own element queries, which
+run on the app's main thread (`XCTElementQuery`, `XCElementSnapshot`): a Time Profiler trace of the
+first turn of a launch on the Duo's inner screen (2026-12-16) shows them as every heavy stretch, and
+the app's own turn at 11 ms. The probe's tests wait 1.2 s before asking anything for that reason.
+
+What it took on the way, found by the probe: a dead band that judged stillness from the last frame
+(noise kept a still phone drawing, 115 frames in 3 s: now from an anchor); a display link attached
+again in a paused state (turns that waited for a fresh code stalled); and, older than this lane, the
+Passport's whole list evaluated again for every new code (one 100 ms frame at the first view of the
+back and at each renewal: the card now reads the code itself); and Metal finishing a pipeline's
+compile on its first use, which landed in the first turn's main-thread frame (a second on the Duo's
+inner screen): the kit now draws one off-screen frame with every pipeline as it is built.
+The main thread never waits for the renderer in a turn (2026-12-16). Timed on iPhone 17, the old
+first frame drawn on the main thread waited 0 ms for the display link to go, 0 ms for the drawing
+lock and 1.2 ms for the GPU's schedule, but 32.9 ms for `nextDrawable` and the encode. A turn's
+first frame is now the display link's, and `setCode` re-encodes a frame instead of waiting for it.
+The cost: touch to first frame 45-48 ms instead of 32.
+
 ## Shared file lock cost, 2026-12-15 (lane `fix-suspend-lock`)
 
 Uncontended lock and unlock through `SharedFileLock` (the 0xdead10cc fix, docs/decisions.md, "No file

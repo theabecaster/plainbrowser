@@ -133,6 +133,9 @@ func (s *Service) Grade(ctx context.Context, g GradeRequest) (GradeResult, bool)
 			return GradeResult{Error: GradeErrMalformed}, true
 		}
 		instructions, prompt = FaithInstructions, FaithPrompt(g, sources)
+		if len(g.Abe) > 0 {
+			instructions += "\n" + FaithAbeNote // a reply about Abe's own notes (owner rows)
+		}
 	} else {
 		prompt = GradePrompt(g)
 	}

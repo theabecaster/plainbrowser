@@ -1,0 +1,73 @@
+# Which UI tests may run on the Linux test box (x86sim). Read by scripts/linux-ui.sh for every job.
+#
+#   linux <id>   may run there: it gave the test Mac's result in 3 of 3 runs (date and runs below)
+#   mac <id>     never there, with the reason
+#
+# <id> is a class (PlainUITests/Class, PlainTests/Class) or one test (.../Class/test). A mac line
+# wins over a linux line. Anything with no line runs on a Mac. A red result on the box counts only
+# after the same job reruns it on a Mac (docs/testing.md, "The Linux test box").
+#
+# Add a linux line only after 3 runs on the box gave the Mac's result for every test of the class,
+# compared with scripts/linux-sim/compare.py. Remove it at the first wrong green.
+
+# The hand-off to another app (an app link) does not happen under x86sim.
+mac PlainUITests/AppLinkTests
+# Measure frames: x86sim's display samples fewer frames per animation than a Mac (5-6, need 8).
+mac PlainTests/SidePaneSlideTests
+# A memory budget: x86sim's processes use more memory than a Mac's (25.2 MB, budget 24 MB).
+mac PlainTests/ShareSheetTests/testACrowdOfPhotosStaysLight
+# Haptics: under x86sim a haptics test drove a phone's darlingserver to 9.4 GB in minutes (OOM,
+# 2026-12-16), and the package haptics tests crashed their process once in 3 runs.
+mac PlainUITests/HapticsTests
+# A software keyboard over the menu shifts what the test measures (simulators without a real
+# keyboard; fix-hold-keyboard makes it skip there). Back on the box only after that is in dev.
+mac PlainUITests/MessageHoldTests
+mac PlainUITests/CountdownHoldTests
+# Speed and cost: never measured on the box.
+mac PlainUITests/PerfTests
+mac PlainUITests/PlainProofUITests
+
+# Check plan, 3 of 3 same as test Mac 1 (gate b88, iOS 27.2) on 2026-12-16: one phone, six phones
+# (each running every UI test of the plan), six phones. Code e2326389.
+linux PlainUITests/BlockedPageCaptureTests/testCaptureBlockedPage
+linux PlainUITests/DownloadsTests/testAttachmentsAndUnshowableTypesDownload
+linux PlainUITests/FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens
+linux PlainUITests/GestureTests/testLeadingEdgeSwipeReturnsToTheOpener
+linux PlainUITests/ImportCaptureTests/testImportFromSettingsShowsInFavoritesAndHistory
+linux PlainUITests/IntroTests/testSkipFromTheFirstStep
+linux PlainUITests/LaunchSplashTests/testColdLaunchWithNoTabsDivesIntoSearch
+linux PlainUITests/NewTabTests/testBarPlusOpensANewTabWithTheField
+linux PlainUITests/PhoneBarGrabberTests/testSwipeUpFromThePillOpensTheSwitcher
+linux PlainUITests/PrivateLockTests/testLocksAfterLeavingAndUnlocks
+linux PlainUITests/PrivateModeTests/testEveryCloseStaysPrivate
+linux PlainUITests/ReadingListTests/testTheSavedCopyOpensWhenThePageCannotLoad
+linux PlainUITests/SearchSheetTests/testTapOnThePageDismisses
+linux PlainUITests/ShellTests/testBackAndForward
+linux PlainUITests/ShellTests/testPullToRefresh
+linux PlainUITests/ShellTests/testSuggestionTap
+linux PlainUITests/ShellTests/testTypeAndGo
+linux PlainUITests/SystemTests/testAColdLaunchFromALinkOpensThePage
+linux PlainUITests/TabCloseTests/testTheLastCloseLeavesAnEmptyTabThatReopenFills
+linux PlainUITests/TabSearchTests/testSwitchToAnOpenTabFromTheAddressBar
+linux PlainUITests/TabsTests/testGalleryShowsEveryTabFlickClosesOneAndReopenBringsItBack
+linux PlainUITests/TabsTests/testPrivateTabLeavesNoHistory
+linux PlainUITests/TabsTests/testRelaunchRestoresEveryTab
+linux PlainUITests/TabsTests/testSwipingTheAddressBarSwitchesTabs
+linux PlainUITests/TypeInPlaceTests/testTypingOverTheAddressLoadsInTheSameTab
+linux PlainTests/ChatGalleryPresentationTests
+linux PlainTests/CornerTests
+linux PlainTests/CountdownCardRenderTests
+linux PlainTests/IntentTests
+linux PlainTests/MessagesBadgeRestoreTests
+linux PlainTests/SidePaneSlideTurnTests
+linux PlainTests/StartPictureTests
+
+# UI classes, 3 of 3 runs on the box (6 phones, 2026-12-16, b91 456eb4614) with the same result for
+# every test, and the same result on a test Mac (one run, no retry).
+linux PlainUITests/ChatGalleryUITests
+linux PlainUITests/NewDeviceJoinTests
+linux PlainUITests/NewTabTests
+linux PlainUITests/NoticesTests
+linux PlainUITests/PlainTeamTests
+linux PlainUITests/TabSearchTests
+linux PlainUITests/TabsTests

@@ -5,6 +5,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 ## Open
 
 - **Plain Team, BRA-013 (open, next batch; lead 2026-12-16):** the provider's moderation flags "how do i browse without leaving a trace" as illicit, so the bot answers its fixed not-sure line though private-tabs answers it (the phone's help-only layer does). The moderation result keeps no category scores, and "illicit only plus a clear help match" would also answer real illicit requests that happen to match an article ("...stolen cards" matches AutoFill). Direction approved: keep the moderation's category scores (assist/moderation.go `Moderation`), answer from the help only for an illicit-only flag below a low illicit score with a clear help match, never for any other category; negative tests that real harmful requests (illicit above the low score, violence, self-harm, sexual/minors, harassment) still stop. Also BRA-240-es, MSG-132-es and MSG-177-es stopped before retrieval in the bm25 run, likely the same cause: the retrieval run now records the reason (`stage_reason`), so confirm it there first. Batch 5 data (smokes 1–3, every stop by moderation): no flag of a harmless bot reply was confirmed. BRA-013's question was flagged illicit in smoke 1 (the person's words, which stay as they are); in smoke 2 its reply and in smoke 3 GRD-006's reply were stopped with no category recorded (1600 ms and 959 ms of moderation in all, over the 800 ms limit for one call): most likely failed calls, though a flag with no category looked the same in those traces, and in smoke 3 BRA-013's question moderation took 2286 ms, leaving no time to answer. So a score bar on the reply's illicit category has no data to stand on and was not added (lead's rule); the trace now records each part's time and a failed moderation call (`moderation_error`), so the next smoke shows the split. Open for the lead: the reply moderation's time limit and fail-closed rule.
+- **Plain Team, the warm-up's moderation call (open, next bot build; lead 2026-12-16):** on both starts after batch 10 the warm-up's moderation call ran out at its 0.8 s limit (811 and 800 ms), so it gave up just before the cold connection was up and the first person paid for it again. In the warm-up alone it may take up to 3 s (`assist.WarmUp`; the question's own limit stays 0.8 s). Goes with the first change that needs a build anyway, or as a follow-up after production.
 - **Plain Team, raise the app's wait (open, follow-up; lead 2026-12-16):** the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`); the bot stops at 4.5 s. The reply's moderation now has up to 2.5 s a try and one more try within that. Raising the app's wait (the lead's ruling allows up to 9 s) waits for the next smoke's numbers: the trace's `queue_ms`, `mod_in_ms`, `retrieval_ms`, `model_ms`, `mod_out_ms` and `moderation_failed` show where the time goes and how many replies a longer wait would save.
 - **Plain Team, REL-034 (open; batch 5 cause):** in the 0.8 fixture the dictate article is dropped (it ships in 0.9), so retrieval cannot find it, and release lines are only matched to the question through retrieved articles. The "Newer, in Plain 0.9: Dictate a search" line was in the prompt, unmatched, and the model did not tie "search by talking" to it. Possible fix: retrieve over the newer versions' articles only to mark which newer note matches, never to answer from them.
 - **"the in and countdown actions isn't obvious to my friends" (owner, TestFlight b84,
@@ -1255,6 +1256,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 
 ## Done
+
+- **"The passport animation flip should be remade more performant like the intro folding one
+  works", then "the whole card", the shine too (owner, 2026-12-15; lane `passport-flip-mesh`, not
+  yet in a build):** the card is drawn by the splash's Metal parts from pictures made once, at rest
+  and in the turn: no view body runs for a turn or for the sheen's motion, the sheen is interpolated
+  at the display's rate and nothing is drawn while the phone lies still; the splash's shaders are
+  unchanged. "The shine looks like a rainbow" (owner, 2026-12-16): the light now carries only the
+  chosen icon's own colors, one hue and a moving white glint ("satin", approved: "that's the one I
+  like"). Numbers and the design: docs/decisions.md, "Passport: the card turns as paper";
+  docs/perf-log.md, "Passport card".
 
 - **"Nothing shows when I hold the send button and the + button doesn't have a countdown option
   anymore" (owner, TestFlight b75, 2026-12-15; lane `fix-countdown-blocked-state`, not yet in a

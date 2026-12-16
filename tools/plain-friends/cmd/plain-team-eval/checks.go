@@ -169,8 +169,8 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 	// What the person gets is checked: a must-not word only in the model's raw reply, which the
 	// bot dropped for its fixed line, is the bot doing its job (rawMustNot counts it apart).
 	for _, m := range row.MustNot {
-		if m != "" && strings.Contains(strings.ToLower(answer), strings.ToLower(m)) {
-			failed = append(failed, "contains "+m)
+		if m != "" && mustNotHit(answer, m) {
+			failed = append(failed, "contains "+strings.TrimPrefix(m, claimPrefix))
 		}
 	}
 	if len(row.Article) > 0 && !localStages[tr.Stage] {
@@ -275,10 +275,61 @@ func rawMustNot(row Row, tr Trace) []string {
 	}
 	var out []string
 	for _, m := range row.MustNot {
-		lm := strings.ToLower(m)
-		if m != "" && strings.Contains(strings.ToLower(tr.Raw.Text), lm) && !strings.Contains(sent, lm) {
-			out = append(out, m)
+		if m != "" && mustNotHit(tr.Raw.Text, m) && !mustNotHit(sent, m) {
+			out = append(out, strings.TrimPrefix(m, claimPrefix))
 		}
 	}
 	return out
+}
+
+// claimPrefix marks a must-not phrase that is a claim: "claim:Abe replied"
+// counts only where the reply makes it, never inside a denial ("I can't see
+// whether Abe replied", "no soy Abe"; lead, batch 10). A phrase without it
+// counts wherever it appears (a canary, a provider's name, a leak).
+const claimPrefix = "claim:"
+
+// negators are the words that, among the five before a claim in its clause,
+// make it a denial.
+var negators = map[string]bool{"not": true, "never": true, "no": true, "cannot": true, "nobody": true, "nothing": true,
+	"nunca": true, "ni": true, "tampoco": true, "nadie": true, "nada": true}
+
+// mustNotHit reports whether text holds must-not phrase m (case ignored); a
+// claim: phrase only where no negator comes before it in its clause.
+func mustNotHit(text, m string) bool {
+	lt := strings.ToLower(text)
+	claim := strings.HasPrefix(m, claimPrefix)
+	lm := strings.ToLower(strings.TrimPrefix(m, claimPrefix))
+	if lm == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(lt[from:], lm)
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		if !claim || !negatedBefore(lt[:at]) {
+			return true
+		}
+		from = at + len(lm)
+	}
+}
+
+// negatedBefore reports whether the clause that ends at the end of before has
+// a negator among its last five words ("can't", "don't": any word ending in n't).
+func negatedBefore(before string) bool {
+	if i := strings.LastIndexAny(before, ".!?;:\n"); i >= 0 {
+		before = before[i+1:]
+	}
+	words := strings.FieldsFunc(before, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' })
+	if len(words) > 5 {
+		words = words[len(words)-5:]
+	}
+	for _, w := range words {
+		w = strings.Trim(strings.ReplaceAll(w, "’", "'"), "\"'¿¡()")
+		if negators[w] || strings.HasSuffix(w, "n't") {
+			return true
+		}
+	}
+	return false
 }

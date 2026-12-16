@@ -511,7 +511,7 @@ HTTPS. Retrieval for a follow-up keeps the earlier question's best article in th
 Before anything is built for a provider, the bot runs layer 1's first three steps itself (danger
 phrases of every language, "tell Abe", small talk) and answers those with the fixed lines: the
 app already does, the bot is the second net. One deadline per question: the earliest of the
-app's expiry, 5 s after the server queued it, and 4.5 s after the bot started on it, covering the
+app's expiry, 8 s after the server queued it, and 7.5 s after the bot started on it (5 s and 4.5 s before b91), covering the
 wait for a call slot; the bot core delivers only before it. Reservations count every byte as a
 token, price input at the higher of the input and cache-write rates, and cover the retry; an
 attempt that reports no usage keeps its worst case when the call settles. Error bodies are never

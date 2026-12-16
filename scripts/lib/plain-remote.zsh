@@ -15,6 +15,11 @@
 #                its own lock (/tmp/plain-duo.lock), PLAIN_PHONE=duo. Only when the owner says
 #                it is free; Plain Dev only on it.
 #         fold -> Device Hub fold/rotate jobs: this Mac's slots or mac1, whichever frees first
+#         linux -> the Linux test box (x86sim; tests only, owner 2026-12-16): one job at a time, its
+#                  own lock (/tmp/plain-linux.lock), run in the worktree here with PLAIN_ON_LINUX=1
+#                  and PLAIN_LINUX_HOST (scripts/local.env); the command drives the box over ssh
+#                  (scripts/linux-ui.sh). Opt-in by name: auto: never picks it. A box that does not
+#                  answer (in Windows, off) sends the job to PLAIN_LINUX_FALLBACK (auto:mac1) at once.
 #   The test Macs are PLAIN_BUILD_HOSTS in scripts/local.env: "mac1=<ssh host> mac2=<ssh host>",
 #   in the order jobs prefer them. A test Mac's ssh host name works as <host> too.
 #   lane: a short name, letters, digits, . _ - only. Use ONE stable name per worktree (its folder
@@ -117,7 +122,7 @@ load_build_hosts() {
     [[ -f $f ]] && v=$(source $f >/dev/null 2>&1; print -r -- ${PLAIN_BUILD_HOSTS:-})
   done
   for pair in ${=v}; do
-    if [[ ! $pair =~ '^[A-Za-z0-9._-]+=[A-Za-z0-9._@-]+$' || ${pair%%=*} == (local|device|duo|fold|auto*) ]]; then
+    if [[ ! $pair =~ '^[A-Za-z0-9._-]+=[A-Za-z0-9._@-]+$' || ${pair%%=*} == (local|device|duo|fold|linux|auto*) ]]; then
       echo "plain-remote: PLAIN_BUILD_HOSTS takes alias=ssh-host pairs (letters, digits, . _ - @), separated by spaces" >&2; exit 2
     fi
     build_alias+=(${pair%%=*}) build_ssh+=(${pair#*=})
@@ -202,10 +207,10 @@ if [[ $host == auto:* ]]; then
     hosts=(${build_ssh[i]})
     [[ $pref == fold ]] || for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
   fi
-elif [[ $host != (local|device|duo) ]]; then
+elif [[ $host != (local|device|duo|linux) ]]; then
   i=$(build_index "$host")
   if (( i )); then hosts=(${build_ssh[i]})
-  elif (( ${#build_alias} )); then echo "plain-remote: that host is not a test Mac (${build_alias[*]}), local, device, duo, fold or auto:<test Mac>" >&2; exit 2
+  elif (( ${#build_alias} )); then echo "plain-remote: that host is not a test Mac (${build_alias[*]}), local, device, duo, fold, linux or auto:<test Mac>" >&2; exit 2
   else hosts=($host)  # no PLAIN_BUILD_HOSTS yet: an ssh host name, as before
   fi
 fi
@@ -213,12 +218,12 @@ fi
 typeset -A cap
 for h in $hosts; do i=$(build_index "$h"); label[$h]=${${build_alias[i]:-}:-remote}; cap[$h]=$(sim_cap ${label[$h]}); done
 case $host in
-  local|device|duo) shown=$host ;;
+  local|device|duo|linux) shown=$host ;;
   auto:fold) shown=fold ;;
   auto:*) shown=auto:${label[${hosts[1]}]} ;;
   *) shown=${label[${hosts[1]}]} ;;
 esac
-if (( slots == 2 )) && [[ $host == (local|device|duo|auto:*) ]]; then
+if (( slots == 2 )) && [[ $host == (local|device|duo|linux|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
@@ -483,7 +488,7 @@ rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
-if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
+if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ] || [ "$slot" = linux ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
 # A lease while the job runs (.leases/<lane>.<pid>): the lane reaper never removes a lane with a
 # live one. Taking and dropping it, and refreshing the lane mark, happen under the reaper lock, so
@@ -508,7 +513,7 @@ stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM 
 trap "stop_job; done_job 129; exit 129" HUP
 trap "stop_job; done_job 130; exit 130" INT
 trap "stop_job; done_job 143; exit 143" TERM
-if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ]; then
+if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ] && [ "$slot" != linux ]; then
   mkdir -p "$HOME/plain-lanes/.leases"
   lease=$HOME/plain-lanes/.leases/$lane.$$
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
@@ -723,6 +728,33 @@ run_local() {
   done
   return 75
 }
+# The Linux test box: one job at a time, in the worktree itself (the command drives the box over
+# ssh). The box's ssh host comes from the environment or the main checkout's local.env, never a
+# lane copy. A box that does not answer within seconds (in Windows, off, not set up) sends the job
+# to a test Mac: the same command, without PLAIN_ON_LINUX. 75 = taken.
+if [[ $host == linux ]]; then
+  [[ -n $src ]] || { echo "plain-remote: linux needs a git worktree" >&2; exit 2; }
+  linux_env=${PLAIN_REPO:-$HOME/plainbrowser}/scripts/local.env
+  linux_ssh=${PLAIN_LINUX_HOST:-$(sed -n 's/^PLAIN_LINUX_HOST=\([A-Za-z0-9._@-]*\).*/\1/p' $linux_env 2>/dev/null | head -1)}
+  [[ -n $linux_ssh ]] || { echo "plain-remote: $linux_env needs PLAIN_LINUX_HOST for the linux host" >&2; exit 2; }
+  linux_fallback=${PLAIN_LINUX_FALLBACK:-auto:mac1}
+  if ! perl -e 'alarm shift; exec @ARGV' 20 ssh -o ConnectTimeout=8 -o BatchMode=yes $linux_ssh 'test -x "$HOME/plain-linux-sim/bin/x86sim"' </dev/null >/dev/null 2>&1; then
+    echo "plain-remote: the Linux box is away (off, in Windows, or not set up): the job goes to $linux_fallback" >&2
+    unset PLAIN_ON_LINUX
+    exec zsh ${0:A} $linux_fallback "$lane" "$cmd"
+  fi
+  export PLAIN_LINUX_HOST=$linux_ssh
+  while true; do
+    ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
+    rm -f $ran
+    ( cd "$src" && PLAIN_ON_LINUX=1 PLAIN_LANE=$lane /usr/bin/lockf -s -t 0 -k $qtmp/plain-linux.lock /bin/sh -c "$inner" inner linux "$src" "$lane" $queued "$cmd" $ran linux ); r=$?
+    if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; exit 75; fi
+    rm -f $ran.rc
+    [[ $r -ne 75 ]] && exit $r
+    give_up
+    sleep $poll
+  done
+fi
 # The test iPhone: one job at a time, in the worktree itself. 75 = taken.
 if [[ $host == device || $host == duo ]]; then
   phonelock=$qtmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=$qtmp/plain-duo.lock; phone=duo; }

@@ -178,3 +178,35 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 		t.Fatalf("a version named alone got the update line: %+v", c)
 	}
 }
+
+// A feature newer than the person's build, matched with the question itself:
+// the fixed newer-version line goes first, and the reply's sentences that say
+// the same fall away (lead, batch 9: REL-035-es).
+func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	check := func(lang, asked, text string) Checked {
+		rel := SelectReleasesAsked(h.Releases, 2600000100, nil, asked, true)
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	if c := check("es", "app-icon", "Sí, puedes cambiar el icono en Plain 1.0: actualiza desde el App Store."); !c.Send || c.Text != h.Line("newer", "es") {
+		t.Fatalf("REL-035-es: want the newer line alone: %+v", c)
+	}
+	c := check("en", "translate", "Plain can translate pages in a newer version; update in the App Store. Change your search engine in Settings › Search Engine.")
+	if !c.Send || c.Text != h.Line("newer", "en")+" Change your search engine in Settings › Search Engine." {
+		t.Fatalf("REL-036: want the newer line, then the other answer: %+v", c)
+	}
+	// The question's match is in the person's build: nothing changes.
+	text := "Change your search engine in Settings › Search Engine."
+	if c := check("en", "search-engine", text); !c.Send || c.Text != text {
+		t.Fatalf("an article the build has got the newer line: %+v", c)
+	}
+	// A reply that is not an answer is left as it is.
+	if c := Check(Reply{Kind: KindUnknown, Text: "Not sure on that one. Want me to pass it to Abe?"},
+		Request{Lang: "en", Releases: SelectReleasesAsked(h.Releases, 2600000100, nil, "translate", true)}, h); !c.Send || strings.HasPrefix(c.Text, h.Line("newer", "en")) {
+		t.Fatalf("a not-sure reply got the newer line: %+v", c)
+	}
+}

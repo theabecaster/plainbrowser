@@ -7,10 +7,12 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end. For a closed account, tap Think it's a mistake? Ask for a Review: it opens Plain's support page.
+For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end.
 
-If Plain closed your account, that screen says Your account was closed, with the Reason: the rule it broke. A person reads every appeal. The answer shows on the same entry, one appeal for each decision.
+If Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.
 
 I can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.
 <!-- es -->
-Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha. Con una cuenta cerrada, toca Think it's a mistake? Ask for a Review. Una persona lee cada apelación y la respuesta aparece en la misma entrada.
+Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha.
+
+Si Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio.

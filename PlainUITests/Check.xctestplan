@@ -39,6 +39,8 @@
         "TabCloseTests/testTheLastCloseLeavesAnEmptyTabThatReopenFills()",
         "TabSearchTests/testSwitchToAnOpenTabFromTheAddressBar()",
         "PrivateModeTests/testEveryCloseStaysPrivate()",
+        "BarWhilePageSettlesTests/testTheTabsMenuOpensWhileThePageSettles()",
+        "BarWhilePageSettlesTests/testTheSwitcherOpensWhileThePageSettles()",
         "TabsTests/testPrivateTabLeavesNoHistory()",
         "PrivateLockTests/testLocksAfterLeavingAndUnlocks()",
         "HiddenMessagesTests/testShowOneAsksOnceThenShowsTheNextAtOnce()",

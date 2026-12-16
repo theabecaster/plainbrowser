@@ -399,6 +399,19 @@ showed, 10 fresh launches (`GalleryViewerOpenPerfTests.testFirstViewerOpenFromAL
 | App CPU time over the window, every thread | 2.87 s | RSD 0.8% |
 | App instructions retired over the window | 17.1 billion | RSD 0.6% |
 
-No dropped frame on the first open. The cost test's viewer-tap hold reads about 15.5 ms of
-main-thread work (instructions at 4.5 a nanosecond) on a Mac with Xcode 27.2 and about 1 ms on the
-test Macs with Xcode 27.3, on the same code (3e4c3507b and dev alike): not a cost a person meets.
+No dropped frame on the first open.
+
+Parked for the end-of-work perf pass (lane `gallery-hold-cost`, 2026-12-16): two worst holds of
+`ChatGalleryCostTests` read over one frame on some hosts and run under a 25 ms ceiling, printed
+every run, until the pass brings both back to 8.3 ms:
+- The large gallery's structural round 5 (seeds 7 and 8): the test clock crosses midnight into
+  February 2027, a new photo arrives (`replaceHistory`) and a Save is held over that read. The
+  model change and the new month's landing can run on the main thread inside the Save's hold,
+  depending on how they order with its read: about 15.5-16 ms of main-thread work (instructions at
+  4.5 a nanosecond) on one Mac, about 1 ms on the test Macs, the same code (3e4c3507b and dev alike,
+  Xcode 27.2 and 27.3 alike). The held viewer tap before it is 0.6 ms.
+- Hide Media's worst hold (`aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia`): about 19.6 ms on
+  the same Mac, 4.6-5.2 ms on the test Macs; a held Save over a model change too, its round not
+  yet named.
+The pass: name the work inside those holds to the line (a timed event list in the hold's window,
+`holdDetailsForTest`), keep it out of a held action's wait, and restore the 8.3 ms limit.

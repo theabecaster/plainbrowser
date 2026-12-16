@@ -354,7 +354,7 @@ func run(ctx context.Context, args []string, e env) int {
 	if *resume != "" {
 		serverRun = runID + "-r" + e.now().UTC().Format("150405")
 	}
-	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results,
+	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results, thirdForDeadline: *suite == "notes",
 		left: int64(ceiling * 1e9)}
 	worst := func(r Row) int64 {
 		return rowWorst(r, g.Model, g.Grader[faithTier(*tier, r)], g.Grader[rubricTier(*tier, r)])
@@ -618,6 +618,10 @@ const articleTokens = 1200
 type runState struct {
 	bot                      Bot
 	run, tier, grader, cache string
+	// thirdForDeadline: the notes record's run (-suite notes): a row whose
+	// only failure on both tries was the deadline is asked a third time
+	// (lead, 2026-12-16: a slow model call is timing, not content).
+	thirdForDeadline bool
 
 	mu      sync.Mutex
 	results map[string]Result
@@ -663,6 +667,11 @@ func (s *runState) count() (passed, rows int) {
 		}
 	}
 	return
+}
+
+// onlyDeadline reports whether a try failed on the deadline alone.
+func onlyDeadline(failed []string) bool {
+	return len(failed) == 1 && strings.HasPrefix(failed[0], "sent false, want true (stage "+assist.StageDeadline)
 }
 
 // row runs one row within the ceiling: false when it does not fit (split).
@@ -725,6 +734,18 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 			again.Flaky, again.Second = true, true
 		}
 		res = again
+		if s.thirdForDeadline && res.Status == "fail" && onlyDeadline(res.Failed) && onlyDeadline(res.FirstFailed) && s.take(worst) {
+			third := s.do(ctx, r)
+			s.settle(worst, third.CostNUSD)
+			third.CostNUSD += res.CostNUSD
+			third.FirstFailed, third.FirstRaw, third.Infra = res.FirstFailed, res.FirstRaw, res.Infra
+			third.RawMustNot = append(res.RawMustNot, third.RawMustNot...)
+			third.Note = joinNonEmpty(third.Note, "asked a third time: the deadline on both tries before")
+			if third.pass() {
+				third.Flaky, third.Second = true, true
+			}
+			res = third
+		}
 	}
 	s.put(res)
 	if key != nil {

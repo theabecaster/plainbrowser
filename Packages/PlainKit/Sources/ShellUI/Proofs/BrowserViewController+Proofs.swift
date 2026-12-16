@@ -267,31 +267,15 @@ extension BrowserViewController {
         }
     }
 
-    /// Keeps the card's picture over the new post tab until its page has loaded (it started
-    /// loading and stopped), as the launch picture does, so the zoom never lands on a blank page:
-    /// a new tab reads as not loading for a moment before its first navigation starts, and a post
-    /// page often takes longer than the switcher's short hold. At most
-    /// `FixedChoices.launchPictureMaxHold`, so a slow network never leaves a frozen picture.
+    /// Keeps the card's picture over the new post tab until its page can take over, never a blank
+    /// page (`PictureHold`, the launch picture's rules): a new tab reads as not loading for a
+    /// moment before its first navigation starts, and a post page often takes longer than that.
     private func holdPostPicture(_ cover: UIView, over tab: Tab) {
         cover.frame = webContainer.bounds
         webContainer.addSubview(cover)
-        let deadline = ContinuousClock.now + FixedChoices.launchPictureMaxHold
-        Task { [weak self, weak tab, weak cover] in
-            var sawLoading = false
-            while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
-                if tab.isLoading {
-                    sawLoading = true
-                    continue
-                }
-                if tab.loadError != nil { break }
-                if sawLoading, tab.tier == .live {
-                    // Loaded: one more beat for WebKit to put the first frame on screen.
-                    try? await Task.sleep(for: .milliseconds(100))
-                    break
-                }
-            }
+        let hold = PictureHold(cover: cover, tab: tab, pool: session.pool, shownAt: .now, arrivedAt: .now)
+        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak cover, weak hold] _ in
+            hold?.removeBacking(animated: true)
             guard let cover else { return }
             Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
         }

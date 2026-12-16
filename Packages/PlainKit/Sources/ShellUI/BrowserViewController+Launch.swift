@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
+import os
 import UIKit
 import WebEngine
 
@@ -33,8 +34,12 @@ final class LaunchUIState {
     var placeholder: LaunchHint?
     /// The last tab's picture over the page container, until the live page takes over.
     var cover: LaunchCoverView?
-    /// When the picture went up: it stays at most `FixedChoices.launchPictureMaxHold` from here.
+    /// When the picture went up.
     var coverShownAt = ContinuousClock.now
+    /// What keeps the picture until the live page can take over (`PictureHold`, `LaunchHoldRules`).
+    var hold: PictureHold?
+    /// The handoff's signpost interval, from the session's return to the picture's going.
+    var handoffInterval: OSSignpostIntervalState?
     /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
     /// submitted search opens a new tab. Only this field does; the pill's loads in its tab.
     var isFreshSearch = false
@@ -173,12 +178,13 @@ extension BrowserViewController {
         // Background work that holds the main thread waits until the picture has faded to its
         // page (`MainThreadQuiet`; released in `dropLaunchCover`).
         MainThreadQuiet.hold()
-        // The hold holds even if the saved session is slow to come back: past it, the frozen
-        // picture goes whatever the restore is doing.
-        Task { [weak self, weak cover] in
-            try? await Task.sleep(for: FixedChoices.launchPictureMaxHold)
-            guard let self, let cover, cover === self.launchUI.cover else { return }
-            self.dropLaunchCover(animated: true, reason: "timedOut")
+        // It holds until the live page can take over, never to a blank page (`PictureHold`): a
+        // slow restore eases it back, a session that never comes back lets it go.
+        let hold = PictureHold(cover: cover, tab: nil, pool: session.pool, shownAt: launchUI.coverShownAt, arrivedAt: nil)
+        launchUI.hold = hold
+        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak hold] reason in
+            guard let self, let hold, hold === self.launchUI.hold else { return }
+            self.dropLaunchCover(animated: true, reason: reason?.rawValue ?? "dropped")
         }
         launchUI.isFreshSearch = plan.opening == .searchOverLastTab
         if launchUI.isFreshSearch { Signposts.signposter.emitEvent(Signposts.freshSearch, "launch") }
@@ -236,49 +242,12 @@ extension BrowserViewController {
         updateButtons()
     }
 
-    /// Fades the picture once `tab`'s restored page has loaded (and had a moment to paint and
-    /// scroll to where it was), or after `FixedChoices.launchPictureMaxHold`.
+    /// The restored tab is under the picture: the hold now waits for its page (`PictureHold`).
     private func handOffLaunchCover(to tab: Tab) {
-        guard launchUI.cover != nil else { return }
+        guard launchUI.cover != nil, let hold = launchUI.hold else { return }
         let signposter = Signposts.signposter
-        let interval = signposter.beginInterval(Signposts.launchPictureHandoff, id: signposter.makeSignpostID())
-        // The hold counts from the picture going up, not from the restore: a slow database never
-        // keeps a frozen picture longer.
-        let deadline = launchUI.coverShownAt + FixedChoices.launchPictureMaxHold
-        Task { [weak self, weak tab] in
-            var sawLoading = false
-            var reason = "timedOut"
-            while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, let tab, self.launchUI.cover != nil, self.currentTab === tab else {
-                    reason = "dropped"
-                    break
-                }
-                if tab.showsPostFrame, let phase = tab.postFrame?.phase {
-                    // The frame is the page: it has settled once the embed shows or stands aside.
-                    guard phase != .idle, phase != .loading else { continue }
-                    reason = "postFrame"
-                    break
-                }
-                if tab.isLoading {
-                    sawLoading = true
-                    continue
-                }
-                if tab.loadError != nil || tab.isAwaitingResubmit {
-                    reason = "failed"
-                    break
-                }
-                if tab.tier == .live, sawLoading || tab.progress >= 1 {
-                    // Painted and scrolled back to where it was: WebKit restores the scroll
-                    // position just after the load ends.
-                    try? await Task.sleep(for: .milliseconds(100))
-                    reason = "loaded"
-                    break
-                }
-            }
-            self?.dropLaunchCover(animated: true, reason: reason)
-            signposter.endInterval(Signposts.launchPictureHandoff, interval, "\(reason)")
-        }
+        launchUI.handoffInterval = signposter.beginInterval(Signposts.launchPictureHandoff, id: signposter.makeSignpostID())
+        hold.arrive(tab)
     }
 
     /// Takes the picture away: a crossfade to the live page, or at once when the page under it is
@@ -286,6 +255,15 @@ extension BrowserViewController {
     func dropLaunchCover(animated: Bool, reason: String = "dropped") {
         guard let cover = launchUI.cover else { return }
         launchUI.cover = nil
+        if let interval = launchUI.handoffInterval {
+            Signposts.signposter.endInterval(Signposts.launchPictureHandoff, interval, "\(reason)")
+            launchUI.handoffInterval = nil
+        }
+        let hold = launchUI.hold
+        launchUI.hold = nil
+        hold?.cancel()
+        cover.isUserInteractionEnabled = false
+        cover.isAccessibilityElement = false
         // The decoded picture (about 5 MB) goes with it.
         let plan = launchUI.plan
         launchUI.plan = LaunchPlan(opening: plan.opening, hint: plan.hint)

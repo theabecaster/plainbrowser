@@ -33,15 +33,19 @@ import Testing
         #expect(LaunchHoldRules.step(S(held: limit, restoredFor: nil, isLive: false, isLoading: false, hasPainted: false)) == .drop(.neverStarted))
     }
 
-    @Test func itLeavesOnPaintFailureOrStop() {
+    @Test func itLeavesOnPaintOrFailure() {
         #expect(LaunchHoldRules.step(S(held: 0.4, restoredFor: 0.1, isLive: true, isLoading: true, hasPainted: true)) == .drop(.painted))
         #expect(LaunchHoldRules.step(S(held: 70, restoredFor: 69, isLive: true, isLoading: false, hasPainted: false, failed: true)) == .drop(.failed))
-        #expect(LaunchHoldRules.step(S(held: 2, restoredFor: 1, isLive: true, isLoading: true, hasPainted: false, stopped: true)) == .drop(.stopped))
+        // Stopped before it painted: the picture stays (eased) with Reload in the bar.
+        let stopped = S(held: 2, restoredFor: 1, isLive: true, isLoading: false, hasPainted: false, stopped: true)
+        #expect(LaunchHoldRules.step(stopped) == .hold)
+        #expect(LaunchHoldRules.isEased(stopped))
     }
 
     @Test func itEasesBackAfterTheFirstMoments() {
-        #expect(!LaunchHoldRules.isEased(held: 2.9))
-        #expect(LaunchHoldRules.isEased(held: 3))
-        #expect(LaunchHoldRules.isEased(held: 40))
+        func at(_ held: TimeInterval) -> S { S(held: held, restoredFor: 0, isLive: true, isLoading: true, hasPainted: false) }
+        #expect(!LaunchHoldRules.isEased(at(2.9)))
+        #expect(LaunchHoldRules.isEased(at(3)))
+        #expect(LaunchHoldRules.isEased(at(40)))
     }
 }

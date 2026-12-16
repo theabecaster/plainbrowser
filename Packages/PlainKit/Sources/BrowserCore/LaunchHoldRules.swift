@@ -3,7 +3,8 @@ import Foundation
 /// When a remembered page's picture gives way to the live page (the last tab after a launch, a
 /// post opened from Messages or from a proof): never to a blank page (fix-relaunch-white, design
 /// lead 2026-12-16). It leaves once the page has painted, when the load failed (its error page
-/// shows), when the person stopped it or went somewhere else. A load that never begins is started
+/// shows), or when the person went somewhere else; a load stopped before it painted keeps the
+/// picture, eased, with Reload in the bar. A load that never begins is started
 /// once; if that brings nothing either, the tab's error state shows. Past
 /// `FixedChoices.launchPictureMaxHold` the picture eases back so it reads as the remembered page
 /// while the bar shows the load. Pure: the browser asks it every beat.
@@ -23,7 +24,8 @@ public enum LaunchHoldRules {
         public var hasPainted: Bool
         /// The load failed or waits for a resubmit: the error page is what shows.
         public var failed: Bool
-        /// The person stopped the load.
+        /// The person stopped the load before the page painted: the picture stays, eased, with
+        /// Reload in the bar (a stopped page that never painted is white).
         public var stopped: Bool
         /// Seconds since the hold asked the tab to load; nil while it has not.
         public var askedFor: TimeInterval?
@@ -60,8 +62,6 @@ public enum LaunchHoldRules {
         case painted
         /// The load failed: its error page shows.
         case failed
-        /// The person stopped it: the tab's stopped state shows.
-        case stopped
         /// Nothing began even when asked (or the session never came back): the tab's error state
         /// with Reload shows.
         case neverStarted
@@ -69,8 +69,8 @@ public enum LaunchHoldRules {
 
     public static func step(_ s: State) -> Step {
         if s.failed { return .drop(.failed) }
-        if s.stopped { return .drop(.stopped) }
         if s.hasPainted { return .drop(.painted) }
+        if s.stopped { return .hold }
         guard let restored = s.restoredFor else {
             // The session (or the tab) never arrived: nothing will start under the picture.
             return s.held >= FixedChoices.launchHoldNeverStarted ? .drop(.neverStarted) : .hold
@@ -82,10 +82,10 @@ public enum LaunchHoldRules {
         return restored >= FixedChoices.launchHoldStartAfter ? .startLoad : .hold
     }
 
-    /// Past the first moments the picture eases back (about half strength over the page's
-    /// paper), so it reads as the remembered page, not the live one.
-    public static func isEased(held: TimeInterval) -> Bool {
-        held >= Double(FixedChoices.launchPictureMaxHold.components.seconds)
-            + Double(FixedChoices.launchPictureMaxHold.components.attoseconds) / 1e18
+    /// Past the first moments, or once the person stopped the load, the picture eases back (about
+    /// half strength over the page's paper), so it reads as the remembered page, not the live one.
+    public static func isEased(_ s: State) -> Bool {
+        let first = FixedChoices.launchPictureMaxHold.components
+        return s.stopped || s.held >= Double(first.seconds) + Double(first.attoseconds) / 1e18
     }
 }

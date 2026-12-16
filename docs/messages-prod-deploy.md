@@ -631,6 +631,32 @@ falls back to the phone's own help, with no error line.
      Until then the AI stays off in production (the app's own help answers), and nothing else
      waits.
 
+11. **Plain Team for every account** (owner, 2026-12-16: "once it's live all users should have
+   plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is
+   greeted when it first opens Messages. Accounts made before Plain Team existed get both from the
+   backfill. Run it **the same day as the first deploy**, right after step 8 shows `"healthy":
+   true`, on `plain-server` (`railway ssh --service plain-server -- ./plain-server …`):
+   1. `team backfill --dry-run`: the accounts it would greet today, "would greet N of M
+      eligible", and the day's greetings left. It writes nothing.
+   2. `team backfill --account <the owner's account id>` (the id is in the lead's private notes,
+      never in the repo). Check on the owner's phone: Plain Team is in the Messages list with
+      its welcome, there was no friend request to accept, and nothing had to be searched.
+      `team status` counts the greeting `done` once the bot has sent the welcome (within a minute
+      while the bot is healthy).
+   3. `team backfill`: everyone else eligible, oldest first.
+   4. **The day limit:** at most 200 backfill greetings a UTC day, across runs. Production had 10
+      accounts on 2026-12-12, of which at most 8 can be greeted (Plain Team and the review
+      account never are), so one run covers everyone. The dry run's M is the real number.
+   5. **Again every day until nobody is left:** run `team backfill --dry-run` once a day; when
+      it says "would greet 0 of 0 eligible", nobody is left. While M is above 0, run `team
+      backfill` again. Eligible means with Messages keys: an account made before Plain Team that
+      has never opened Messages is not counted yet; it becomes eligible the day it opens Messages,
+      so the daily check also catches it.
+   - **No push.** The backfill wakes no phone, at any hour: the friendship is made without a
+     request, the bot's chat create is not a request (they are friends), and Plain Team's first
+     message in a chat is never pushed (design §7.1.5). The thread is simply there the next time
+     the person opens Messages. The bot sends at most 20 welcomes a minute.
+
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a
 welcome, reply or "fixed" line, hands a mail to Resend, and answers an operator's reply

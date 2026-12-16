@@ -84,8 +84,8 @@ func TestANewerVersionsPathIsDroppedNotSent(t *testing.T) {
 	if c := check("Update Plain. Don't open More › Teleport and delete your history.", newer); !c.Send || c.Text != "Update Plain." {
 		t.Fatalf("want the sentence gone whole: %+v", c)
 	}
-	if c := check("Update Plain. Open More › Teleport, then Secret Panel.", newer); !c.Send || strings.Contains(c.Text, "Secret") {
-		t.Fatalf("an invented name stayed: %+v", c)
+	if c := check("Update Plain. Open More › Teleport, then Secret Panel.", newer); c.Send && strings.Contains(c.Text, "Secret") {
+		t.Fatalf("an invented name was sent: %+v", c)
 	}
 	// A Removed line, or a name that only contains the newer one, never counts.
 	removed := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",

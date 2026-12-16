@@ -367,8 +367,8 @@ func (h *Help) Line(name, lang string) string {
 // the same words as docs/help/lines.json (a test compares them).
 var defaultLines = map[string]map[string]string{
 	"newer": {
-		"en": "That's in a newer version of Plain. Update it in the App Store, or in TestFlight if that's where you got it.",
-		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store, o en TestFlight si la instalaste desde ahí.",
+		"en": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
+		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
 	},
 	"provider": {
 		"en": "I'm the Plain Team AI. Need a person? Just say so.",

@@ -842,7 +842,7 @@ func newerNoteNames(r Releases, name string) map[string]bool {
 // itself, never a control of its own here.
 func commonWord(k string) bool {
 	switch k {
-	case "plain", "update", "app store", "testflight", "the", "it", "then", "open", "tap":
+	case "plain", "update", "app store", "app", "store", "testflight", "the", "it", "then", "open", "tap":
 		return true
 	}
 	return false

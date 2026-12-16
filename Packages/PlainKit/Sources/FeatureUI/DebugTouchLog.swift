@@ -1,6 +1,8 @@
-#if DEBUG && os(iOS)
+#if DEBUG
 import OSLog
+#if os(iOS)
 import UIKit
+#endif
 
 /// Debug's touch log for a UI test (`-PlainTouchLog`, the Plain Team end-to-end run): where each
 /// touch lands, what the list and the report card do with it, and each time they redraw, so a tap
@@ -9,20 +11,25 @@ import UIKit
 public enum DebugTouchLog {
     public static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainTouchLog")
     private static let log = Logger(subsystem: "plain.touchlog", category: "touch")
-    @MainActor private static var observer: (any NSObjectProtocol)?
 
     public static func note(_ line: @autoclosure () -> String) {
         guard isOn else { return }
         let text = line()
         log.notice("\(text, privacy: .public)")
     }
+}
+
+#if os(iOS)
+extension DebugTouchLog {
+    @MainActor private static var observer: (any NSObjectProtocol)?
 
     /// Watches every window that becomes key: a recognizer that only looks, never takes a touch.
     @MainActor public static func attach() {
         guard isOn, observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+            nonisolated(unsafe) let object = note.object
             MainActor.assumeIsolated {
-                guard let window = note.object as? UIWindow,
+                guard let window = object as? UIWindow,
                       !(window.gestureRecognizers ?? []).contains(where: { $0 is Watcher }) else { return }
                 window.addGestureRecognizer(Watcher())
             }
@@ -66,4 +73,5 @@ public enum DebugTouchLog {
         }
     }
 }
+#endif
 #endif

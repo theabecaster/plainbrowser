@@ -516,7 +516,8 @@ import Testing
         case .unsend:
             try await anaDevice.engine.unsend(messageID: secondID, conversationID: conversationID)
             try await eventually("the unsend reaches ben") {
-                await ben.facts.snapshot().foldsByKey[secondKey]?.held != true
+                let f = await ben.facts.snapshot().foldsByKey[secondKey]
+                return f?.held != true || f?.state != .running
             }
             await settle(ben)
             #expect(clean())

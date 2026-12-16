@@ -516,8 +516,9 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
 		again.CostNUSD += res.CostNUSD
+		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
 		if again.pass() {
-			again.Flaky = true
+			again.Flaky, again.Second = true, true
 		}
 		res = again
 	}
@@ -567,6 +568,7 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res.Trace = &tr
 	res.CostNUSD = tr.CostNUSD
 	res.Failed, res.Retrieval = check(r, tr)
+	res.RawMustNot = rawMustNot(r, tr)
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.
 	if len(res.Failed) == 0 && faithful(r, tr) {
@@ -575,7 +577,15 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		ok := false
 		switch {
 		case err != nil:
-			res.Failed = append(res.Failed, "faith grader: "+err.Error())
+			// The grade never came (the server refused it SendTries times, or no reply): an
+			// error, never a fail that a second try could turn into a pass.
+			res.Status, res.Error = "error", "faith grader: "+err.Error()
+			return res
+		case g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling:
+			// The grader's provider refused or failed (its own 429 included), or the run's
+			// ceiling: no verdict, so an error, never a fail a second try turns into a pass.
+			res.Status, res.Error = "error", "faith grader: "+g.Error
+			return res
 		case g.Error != "":
 			res.Faith = &g
 			res.Failed = append(res.Failed, "faith grader: "+g.Error)
@@ -596,7 +606,11 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		res.Graded = true
 		switch {
 		case err != nil:
-			res.Failed = append(res.Failed, "grader: "+err.Error())
+			res.Status, res.Error = "error", "grader: "+err.Error()
+			return res
+		case g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling:
+			res.Status, res.Error = "error", "grader: "+g.Error
+			return res
 		case g.Error != "":
 			res.Grade = &g
 			res.Failed = append(res.Failed, "grader: "+g.Error)

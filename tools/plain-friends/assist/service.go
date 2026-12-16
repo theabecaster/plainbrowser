@@ -790,7 +790,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		// No model call: the canned reply is the model's Reply.
 		r := Reply{}
 		if ev.Reply != nil {
-			r = *ev.Reply
+			r = normalizeReply(*ev.Reply)
 		}
 		tr.raw(r)
 		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline)

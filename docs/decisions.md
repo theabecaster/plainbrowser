@@ -15773,7 +15773,7 @@ is closed".
   thumbnails' folder, are excluded from iCloud and computer backups after each write (an atomic
   write makes a new file, so the attribute is set again each time). Every card file is written
   through a temp file of our own name (`.<name>.plain-tmp-<UUID>`, then `rename`); Plain removes
-  such leftovers older than an hour at launch and at each countdown pass, by that exact pattern,
+  such leftovers older than 2 minutes (a write takes milliseconds) at launch and at each countdown pass, by that exact pattern,
   in the App Group's records and thumbnails folders only (`CountdownCardFiles`).
 - **When a newer countdown takes the card over** (same sender, same chat: replaced, cancelled or
   past zero; fix-countdown-after-zero): the extension writes the old key's record as the new

@@ -7,7 +7,7 @@ import Foundation
 /// - never in a backup: each file is excluded after its write (the attribute goes with the file,
 ///   and an atomic write makes a new one), and the thumbnails' folder too;
 /// - no copy left behind by a write cut short: the write goes through a temp file of our own,
-///   exactly named, and Plain removes such leftovers older than an hour.
+///   exactly named, and Plain removes such leftovers older than 2 minutes at its next run.
 public enum CountdownCardFiles {
     /// `.<name>.plain-tmp-<UUID>` in the destination's folder.
     static let tempMarker = ".plain-tmp-"

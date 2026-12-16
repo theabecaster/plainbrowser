@@ -30,7 +30,7 @@ public enum CountdownCardLeftovers {
 
     /// The App Group's countdown files: the records' folder (the container) and the thumbnails'.
     /// Plain sweeps both at launch and at each countdown pass.
-    public static func remove(olderThan age: TimeInterval = 3_600, now: Date = Date()) {
+    public static func remove(olderThan age: TimeInterval = 120, now: Date = Date()) {
         guard let records = CountdownActivityRecords.fileURL else { return }
         remove(in: records.deletingLastPathComponent(), olderThan: age, now: now)
         if let photos = CountdownCardPhotos.directory(forRecordsFile: records) {

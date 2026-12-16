@@ -109,7 +109,7 @@ enum CountdownActivities {
             _ = await runner.waitUntilSettled(within: CountdownChoices.backgroundPassSeconds)
             // iOS is asked to wake Plain when a record left is over (deleted at that pass).
             MessagesBackgroundRefresh.schedule(forCards: true)
-            // A card file's temp copy left by a write cut short goes after an hour.
+            // A card file's temp copy left by a write cut short goes after 2 minutes (a write takes milliseconds).
             await Task.detached(priority: .utility) { CountdownCardLeftovers.remove() }.value
             await MainActor.run { bg.end() }
         }

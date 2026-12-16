@@ -407,7 +407,7 @@ func TestTeamPublicKey(t *testing.T) {
 	if code := teamMain([]string{"public-key", "--json"}, &out, &errb, g.getenv); code != 0 {
 		t.Fatalf("exit %d %s", code, errb.String())
 	}
-	var m map[string]string
+	var m map[string]any
 	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
 		t.Fatal(err)
 	}

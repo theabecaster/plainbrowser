@@ -4404,9 +4404,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
             }
-            let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: quick)
-            palette.preferredElementSize = .small
-            sections.append(palette)
+            for row in Self.reactionRows(quick, width: collectionView.bounds.width) {
+                let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: row)
+                palette.preferredElementSize = .small
+                sections.append(palette)
+            }
         }
         var actions: [UIMenuElement] = []
         if failed {
@@ -4489,6 +4491,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         action.accessibilityIdentifier = "chat.menu.removeMyName"
         return action
+    }
+
+    /// The quick reactions as palette rows: one row of six, or two rows of three, in the same
+    /// order, where the conversation is too narrow for the menu to hold six
+    /// (`FixedChoices.messagesReactionsOneRowMinWidth`; from the bounds the menu gets, never the
+    /// device).
+    static func reactionRows<Element>(_ quick: [Element], width: CGFloat) -> [[Element]] {
+        guard width < CGFloat(FixedChoices.messagesReactionsOneRowMinWidth), quick.count > 3 else { return [quick] }
+        let half = (quick.count + 1) / 2
+        return [Array(quick.prefix(half)), Array(quick.dropFirst(half))]
     }
 
     /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):

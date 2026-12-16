@@ -300,10 +300,13 @@ on a small table (lock wait capped at 3 seconds). Each accepted countdown with c
 `redraw` job, 30 s after its push-to-start: one channel push, priority 5 (outside Apple's hourly
 budget), the published content again with a new stamp, sent once (a restart never sends it
 again) and only while the countdown runs with no +5, zero, end or move sent since; it is counted
-in `countdown_usage.channel_pushes`. Cost: at most one more channel push per countdown with cards.
-The old build never inserts the kind; if it runs jobs during the overlap it fails a redraw it finds
-(unknown kind) until the job's expiry and sends nothing. Order: either first; the redraw only
-helps a phone that wrote the card's record late (countdown-card-closed).
+in `countdown_usage.channel_pushes`. Cost: at most one more push per channel of a countdown with
+cards (a channel per APNs environment, so at most two). The old build never inserts the kind; if it
+runs jobs during the overlap it claims a redraw, fails it (unknown kind, a worker error in its
+log) and sends nothing, and the new build then ends that redraw unsent ("once"): during the
+overlap some cards miss their redraw. Order: either first; the redraw only helps a phone that
+wrote the card's record late (countdown-card-closed). A redraw that loses its claim to a slow batch
+(60 s lease) or a database error before its call is not tried again: at most once, by design.
 
 ### Fix forward
 

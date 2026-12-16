@@ -8,6 +8,9 @@
 -- until its expiry, sending nothing.
 
 SET LOCAL lock_timeout = '3s';
+-- The table is small (a job row per countdown event, swept with its countdown): the check and the
+-- index build take well under a second; the statement bound keeps a surprise from holding writes.
+SET LOCAL statement_timeout = '30s';
 
 ALTER TABLE countdown_jobs DROP CONSTRAINT countdown_jobs_kind_check;
 ALTER TABLE countdown_jobs ADD CONSTRAINT countdown_jobs_kind_check

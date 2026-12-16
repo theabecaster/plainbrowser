@@ -2224,6 +2224,20 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
 		}
+		// Checked again here, under the publish lock and the row lock: any change waiting to go
+		// (whatever its due time) or sent since the start redraws the card itself, and the
+		// redraw only ever repeats the published (e, z), never content a change has not sent.
+		var changed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = $1
+			AND j.kind IN ('update', 'zero', 'end')
+			AND (j.done_at IS NULL OR (j.outcome = 'sent' AND j.done_at >= coalesce(
+				(SELECT max(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind = 'start'), j.done_at))))`,
+			row.Key).Scan(&changed); err != nil {
+			return nil, "", time.Time{}, err
+		}
+		if changed || row.PublishedE == nil || *row.PublishedE != row.EndsAt.Unix() || (row.PublishedZ != nil && *row.PublishedZ != 0) {
+			return nil, "superseded", time.Time{}, nil
+		}
 		w := now.Unix()
 		if row.PublishedW != nil && *row.PublishedW >= w {
 			w = *row.PublishedW + 1
@@ -2384,8 +2398,15 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	if err := s.countPushes(ctx, j.Key, "channel_pushes", pushes); err != nil {
 		return err
 	}
-	// A redraw is one try: never a second send, not even after a failed call.
-	return s.finishCountdownJob(ctx, j, "sent", retry && j.Kind != "redraw", s.now().Add(countdownBackoff(j.Attempts)))
+	// A redraw is one try: never a second send, not even after a failed call (then said so).
+	if j.Kind == "redraw" {
+		outcome := "sent"
+		if retry {
+			outcome = "failed"
+		}
+		return s.finishCountdownJob(ctx, j, outcome, false, s.now())
+	}
+	return s.finishCountdownJob(ctx, j, "sent", retry, s.now().Add(countdownBackoff(j.Attempts)))
 }
 
 // channelPriority is 10 for a change the person waits for (+5, zero, end,

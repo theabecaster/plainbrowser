@@ -554,8 +554,16 @@ import Testing
         #expect(hitUnmatchedEnd)
         await env.runner.stop()
     }
+}
 
-    // MARK: - Seeded Random Walks Over All 8 Plan §4.3 Seeds
+// MARK: - Seeded Random Walks Over All 8 Plan §4.3 Seeds
+
+/// The 8 plan §4.3 seeds' random walks, each its own test case with its own time limit of two
+/// minutes (a suite of its own: a suite's limit would cap them at its one). Alone a seed takes a
+/// few seconds; in full runs on loaded Macs (nice 10, every suite in parallel) three seeds went
+/// past one minute (stress run 6 of 6, 2026-12-16), and a cut-off walk proves nothing.
+@Suite struct CountdownEffectsPropertyWalkTests {
+    private static let slowTestsEnabled = ProcessInfo.processInfo.environment["PLAIN_SLOW_TESTS"] == "1"
 
     struct WalkSeed: Sendable, CustomTestStringConvertible {
         let name: String
@@ -585,7 +593,7 @@ import Testing
 
     @Test(
         "seeded random walks over CountdownEffectsRunner preserve all L2 always, quiescent, eventual, and multi-countdown properties",
-        .timeLimit(.minutes(1)),
+        .timeLimit(.minutes(2)),
         arguments: walkSeeds
     )
     func seededPropertyWalks(_ spec: WalkSeed) async {

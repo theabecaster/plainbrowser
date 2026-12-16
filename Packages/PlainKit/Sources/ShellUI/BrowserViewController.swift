@@ -1034,6 +1034,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     override public func viewDidAppear(_ animated: Bool) {
+        #if DEBUG
+        installObscuredTopProbe()
+        #endif
         // The window is there now: the bars' touches can be watched (`installBarWatchers`).
         installBarWatchers()
         super.viewDidAppear(animated)

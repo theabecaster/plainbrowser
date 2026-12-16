@@ -475,8 +475,12 @@ struct TestAccount {
         #expect(select([first], at: now - 5 * minute, allowance: 0) == .failure(.noCurrentPrekey), "no allowance (server time known): none")
         // The sender 5 minutes fast: the current window, as always.
         #expect(select([second, first], at: now + 5 * minute) == .success(first))
-        // Beyond the allowance: none.
-        #expect(select([first], at: now - allowance - minute) == .failure(.noCurrentPrekey), "further ahead than the allowance")
+        // Exactly at the allowance: used; beyond it: none.
+        #expect(select([first], at: now - allowance) == .success(first), "exactly the allowance ahead")
+        #expect(select([first], at: now - allowance - 1) == .failure(.noCurrentPrekey), "further ahead than the allowance")
+        // Of two windows ahead within reach, the earliest.
+        let early = prekey(now + 2 * minute), late = prekey(now + 4 * minute)
+        #expect(select([late, early], at: now) == .success(early))
         // Never an expired window, even inside the allowance's reach.
         let old = prekey(now - week)
         #expect(select([old], at: now + minute) == .failure(.noCurrentPrekey), "expired")

@@ -1257,6 +1257,10 @@ actor MessagesEngine: MessagesBackend {
     }
     /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
     var lastGalleryPinMs: UInt64 = 0
+    /// Outbox items waiting for a member's usable prekey (`SealRefusal.waitForPrekey`): a try that
+    /// fails for want of a network while one waits keeps the wait's explicit backoff, so the item
+    /// never reaches the age-based give-up for it.
+    var prekeyWaitingItems: Set<ID16> = []
     #if DEBUG
     /// Test seam: runs in `setGalleryPinned` right after the unpin's local-only lookup. // test seam
     var galleryPinAfterLookupForTest: (@Sendable () async -> Void)? // test seam

@@ -1189,7 +1189,9 @@ extension MessagesEngine {
                     await applyDevicesResponse(answer, of: account, source: nil)
                 case .failure(let error):
                     if case .noLocalToken = error { throw SealRefusal.stopped }
-                    if error.isUnknownOutcome { throw SealRefusal.offline }
+                    if error.isUnknownOutcome {
+                        throw prekeyWaitingItems.contains(item.clientID) ? SealRefusal.waitForPrekey : SealRefusal.offline
+                    }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
             }
@@ -1226,10 +1228,12 @@ extension MessagesEngine {
         // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
         // still none, the send waits and tries later rather than leave that member out.
         if !planned.waiting.isEmpty {
+            prekeyWaitingItems.insert(item.clientID)
             for account in planned.waiting {
                 do { try await refreshDevices(account) } catch {
                     if case .noLocalToken = error { throw SealRefusal.stopped }
-                    if error.isUnknownOutcome { throw SealRefusal.offline }
+                    // Offline while waiting: the wait's own backoff, never the give-up.
+                    if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
                 }
             }
             guard scope != nil else { throw SealRefusal.stopped }
@@ -1240,6 +1244,7 @@ extension MessagesEngine {
             ) else { throw SealRefusal.cannotSend("no_keys") }
             planned = again
             if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
+            prekeyWaitingItems.remove(item.clientID)
         }
         let leftOut = leaving.intersection(members).subtracting([own.account])
         let audience = Audience(

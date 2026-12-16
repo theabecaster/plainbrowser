@@ -396,7 +396,7 @@ import Testing
     /// device's model once, off the main thread; meanwhile the card has the words cut at a word,
     /// then the model's text, kept with the countdown. A message that fits is never sent to the
     /// model, and an answer too long for the card is not used.
-    /// The phone's wall clock steps 5 minutes back between two of a sender's countdowns in one
+    /// The phone's wall clock steps 30 minutes back between two of a sender's countdowns in one
     /// chat (the second replaces the first) and a plain message: each still leaves and is acked
     /// with a seq, none ends failed (ui-followups, from fix-countdown-activity's open question).
     @Test func sendsAfterTheWallClockStepsBackAreAcked() async throws {
@@ -419,7 +419,9 @@ import Testing
         let first = try #require(ID16(uuidString: firstID))
         try await eventually("the first countdown is acked") { await storedMessageAck(ana, clientID: first).isAcked }
 
-        clock.jumpWall(byMs: -300_000)
+        // Past the 10-minute allowance: only the server's time can pick the window here.
+        clock.jumpWall(byMs: -1_800_000)
+        #expect(await ana.engine.sampledServerNowMs != nil, "the server's time is measured")
 
         let secondID = await sendCountdown(ana, "Second, after the clock stepped back", seconds: 600, in: conversationID)
         let second = try #require(ID16(uuidString: secondID))

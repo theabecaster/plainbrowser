@@ -109,8 +109,8 @@ type and go, back and forward, suggestions, the bars, pull to refresh, the addre
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
 blocked page, import, History, Appearance, the edge swipe back, a link from another app, and a
-held message under its menu (nothing moves; on the test Macs it skips, see "A keyboard with no
-first responder").
+held message and a held countdown under their menu (nothing moves; on the test Macs they skip, see
+"A keyboard with no first responder").
 
 Wide runs on an iPad Pro 13-inch simulator (1032 pt wide upright), because `simctl` cannot unfold
 the Duo. A phone never launches the Wide tests just to skip them. `PLAIN_WIDE=1`

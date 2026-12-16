@@ -52,7 +52,8 @@
         "AppearanceTests/testAppearanceIsSystemByDefaultAndSurvivesRelaunch()",
         "GestureTests/testLeadingEdgeSwipeReturnsToTheOpener()",
         "SystemTests/testAColdLaunchFromALinkOpensThePage()",
-        "MessageHoldTests/testAHeldGroupMessageKeepsItsSendersFace()"
+        "MessageHoldTests/testAHeldGroupMessageKeepsItsSendersFace()",
+        "CountdownHoldTests/testAHeldCountdownKeepsCounting()"
       ],
       "target": {
         "containerPath": "container:Plain.xcodeproj",

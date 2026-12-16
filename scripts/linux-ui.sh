@@ -126,7 +126,7 @@ fi
 wait $boxpid || rc=$?
 grep '^NOTE ' $out | sed 's/^NOTE /linux: /' || true
 typeset -A res rank=(pass 0 skip 1 notrun 2 fail 3)
-mac_ids=() complete=0
+mac_ids=() box_lost=() complete=0
 while read -r w a b c; do
   case $w in
     # A test reported twice keeps its worst result (fail, notrun, skip, pass): a fail is never
@@ -140,8 +140,8 @@ all_on_mac=0
 if (( rc != 0 || ! complete )); then
   # The box's run is incomplete: nothing of it counts, all of it runs on a Mac.
   print -r -- "linux: the box's run did not finish (exit $rc, build/test/linux-$plan.err): all of it on a Mac"
-  res=() mac_ids=()
-  if (( ${#only} )); then mac_ids=($only); else all_on_mac=1; fi
+  res=() mac_ids=() box_lost=()
+  if (( ${#only} )); then box_lost=($only); else all_on_mac=1; fi
 fi
 red=() notrun=() passed=0 skipped=0
 for i in ${(ko)res}; do
@@ -162,7 +162,9 @@ if [[ -n $apid ]]; then
   mac_rc=$(cat $mac_a.rc 2>/dev/null || print 1)
   rm -f $mac_a.rc
 fi
-again=($red $notrun)
+# A box run that did not finish sends all it was asked for (box_lost) to the Mac, even what the
+# first Mac part already took.
+again=($red $notrun $box_lost)
 # Mac-only ids the first Mac part did not take (it never started) go now.
 [[ -n $apid ]] || again+=(${(o)mac_ids})
 if (( all_on_mac || ${#again} )); then
@@ -215,8 +217,8 @@ mac_lines=(${${(f)"$(awk '/^(PASS|FAIL|FLAKY|SKIPPED) /{k=1; print; next} k && /
 for l in $mac_lines; do
   if [[ $l == "  "* ]]; then lines+=("$l"); else lines+=("${l%% *} (Mac) ${l#* }"); fi
 done
-if (( all_on_mac || ${#again} )) && (( mac_rc != 0 && ! ${#mac_lines} )); then
-  note "FAIL $label: the Mac rerun did not report ($mac_out)"
+if (( mac_rc != 0 && ! ${#mac_lines} )); then
+  note "FAIL $label: a Mac part failed and did not report ($mac_out)"
 fi
 print -l -- $lines >$summary
 cat $summary

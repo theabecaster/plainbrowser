@@ -21,7 +21,7 @@ import UIKit
             conversation.view.layoutIfNeeded()
             let id = try #require(model.messages(in: chat).first { $0.text == "Okay even if it is" }?.id)
 
-            func cell() async throws -> ChatMessageCell {
+            @MainActor func cell() async throws -> ChatMessageCell {
                 var found: ChatMessageCell?
                 try await untilEachTurn("the row of Noor's message on screen") {
                     conversation.view.layoutIfNeeded()
@@ -39,7 +39,7 @@ import UIKit
 
             /// What a tap on the pill's middle does: the row says it is the reactions, and the
             /// conversation opens the card from that pill.
-            func tapPill() async throws -> ChatReactionsCard {
+            @MainActor func tapPill() async throws -> ChatReactionsCard {
                 let row = try await cell()
                 let pill = try #require(row.reactionsView)
                 let point = pill.convert(CGPoint(x: pill.bounds.midX, y: pill.bounds.midY), to: row)

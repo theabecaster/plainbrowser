@@ -349,7 +349,7 @@ struct CountdownTime: View {
                     }
             } else {
                 if style == .compact {
-                    CountdownGradientTime(end: end, now: now, showsHours: true, stops: islandStops)
+                    CountdownGradientTime(end: end, now: now, showsHours: true, centered: false, stops: islandStops)
                 } else {
                     Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
                 }
@@ -376,7 +376,7 @@ struct CountdownTime: View {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else {
-                CountdownGradientTime(end: end, now: now, showsHours: false, stops: islandStops)
+                CountdownGradientTime(end: end, now: now, showsHours: false, centered: true, stops: islandStops)
             }
         }
         .font(.system(size: 17, weight: .semibold).monospacedDigit())
@@ -416,6 +416,10 @@ struct CountdownGradientTime: View {
     let end: Date
     let now: Date
     let showsHours: Bool
+    /// The narrow island centres on the ring's axis (its column's anchor); the compact island
+    /// keeps the time at its trailing edge. A card drawn at 10:0x that ticks to 9:5x keeps its
+    /// digits there, never half a digit off the axis.
+    let centered: Bool
     let stops: [Color]
 
     var body: some View {
@@ -423,10 +427,9 @@ struct CountdownGradientTime: View {
             .hidden()
             .overlay {
                 LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
-                    .mask(alignment: .trailing) {
-                        // Its digits at the trailing edge, whatever the parent aligns (narrow centres).
+                    .mask(alignment: centered ? .center : .trailing) {
                         Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
-                            .multilineTextAlignment(.trailing)
+                            .multilineTextAlignment(centered ? .center : .trailing)
                     }
             }
             .accessibilityRepresentation {

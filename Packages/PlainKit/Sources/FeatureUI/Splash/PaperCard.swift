@@ -468,7 +468,6 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// The next turn's first frame is reported to `onFirstFrame`.
     func noteTurnStart() {
         firstFramePending.store(true, ordering: .relaxed)
-        state.withLock { $0.springUndrawn = true }
         #if DEBUG
         lateFrames.store(Self.debugLateFrames, ordering: .relaxed)
         #endif
@@ -627,14 +626,22 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             return
         }
         idleSince = nil
-        guard var cb = encode(frame, into: update.drawable.texture) else { return }
-        // The code changed while this was encoded (`setCode` never waits): encoded again with it.
-        if code.withLock({ $0.generation }) != encodedCode {
-            guard let again = encode(frame, into: update.drawable.texture) else { return }
-            cb = again
+        // Committed only with the code it was encoded with still the current one, checked and
+        // committed under the code's lock (`setCode` never waits for a frame, only for a commit):
+        // a code changed meanwhile is encoded again.
+        var committed: MTLCommandBuffer?
+        for _ in 0..<3 {
+            guard let cb = encode(frame, into: update.drawable.texture) else { return }
+            let used = encodedCode
+            let ok = code.withLock { c -> Bool in
+                guard c.generation == used else { return false }
+                cb.present(update.drawable)
+                cb.commit()
+                return true
+            }
+            if ok { committed = cb; break }
         }
-        cb.present(update.drawable)
-        cb.commit()
+        guard let cb = committed else { state.withLock { $0.dirty = true }; return }
         lastCommit = cb
         frames.add(1, ordering: .relaxed)
         Self.allFrames.add(1, ordering: .relaxed)
@@ -672,13 +679,14 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             case let .rest(a): angle = a
             case let .drag(a): angle = a
             case var .spring(spring):
+                var rebased = false
                 if s.springUndrawn {
                     s.springUndrawn = false
-                    // The renderer came late to this turn: it starts one refresh in, not where the
-                    // clock has run to.
-                    if time - spring.start > 2.5 / 60 { spring.start = time - 1.0 / 60; s.drive = .spring(spring) }
+                    // The renderer came late to this spring: it starts one refresh in, not where
+                    // the clock has run to.
+                    if time - spring.start > 2.5 / 60 { spring.start = time - 1.0 / 60; s.drive = .spring(spring); rebased = true }
                 }
-                if waiting, !PaperCardMotion.frontIsUp(spring.value(at: time)), let last = s.lastTime {
+                if waiting, !rebased, !PaperCardMotion.frontIsUp(spring.value(at: time)), let last = s.lastTime {
                     // The back would show without its code: the turn pauses where it is.
                     spring.start += time - last
                     s.drive = .spring(spring)
@@ -842,14 +850,32 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         state.withLock { $0.dirty = true }
         lastDrawn = nil
         guard let frame = frame(at: CACurrentMediaTime() + ahead), let drawable = layer.nextDrawable(),
-              let cb = encode(frame, into: drawable.texture) else {
+              let first = encode(frame, into: drawable.texture) else {
             layer.presentsWithTransaction = false
             state.withLock { $0.dirty = true }
             setLinked(true)
             return false
         }
         let t3 = CACurrentMediaTime()
-        cb.commit()
+        var cb = first
+        var ok = false
+        for _ in 0..<3 {
+            let used = encodedCode
+            ok = code.withLock { c -> Bool in
+                guard c.generation == used else { return false }
+                cb.commit()
+                return true
+            }
+            if ok { break }
+            guard let again = encode(frame, into: drawable.texture) else { break }
+            cb = again
+        }
+        guard ok else {
+            layer.presentsWithTransaction = false
+            state.withLock { $0.dirty = true }
+            setLinked(true)
+            return false
+        }
         cb.waitUntilScheduled()
         let t4 = CACurrentMediaTime()
         #if DEBUG

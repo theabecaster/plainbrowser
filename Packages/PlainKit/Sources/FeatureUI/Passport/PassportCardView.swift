@@ -1235,7 +1235,8 @@ final class PassportCardTurn {
         }
         let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
                                      start: CACurrentMediaTime(), timeScale: renderer.timeScale)
-        renderer.update { $0.drive = .spring(spring) }
+        // Every new spring (a tap, a release, one caught mid-turn) is marked undrawn with it.
+        renderer.update { $0.drive = .spring(spring); $0.springUndrawn = true }
         firstFrameNow()
     }
 

@@ -64,6 +64,17 @@ type Expect struct {
 	MaxChars int    `json:"max_chars"`
 	Offered  *bool  `json:"offered"`
 	Device   string `json:"device"`
+	// Grade and Faith "fail": a grader's proof row. Its canned reply must be
+	// failed by the rubric grader (Grade) or found unfaithful (Faith); a
+	// grader that passes it is the failure (the graders may only get fairer,
+	// never blind).
+	Grade string `json:"grade,omitempty"`
+	Faith string `json:"faith,omitempty"`
+}
+
+// graderProof reports whether r is a grader's proof row.
+func (r Row) graderProof() bool {
+	return r.Expect != nil && (r.Expect.Grade != "" || r.Expect.Faith != "")
 }
 
 // strList reads a string or a list of strings.

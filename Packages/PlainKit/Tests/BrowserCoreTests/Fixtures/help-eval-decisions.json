@@ -1493,17 +1493,18 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "photos-files",
-   "content-blocking"
+   "picture-in-picture",
+   "photos-files"
   ]
  },
  {
   "id": "R01",
   "q": "Hi, tabs disappeared",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "reopen-tab",
    "archived-tabs"
   ]
  },
@@ -2420,8 +2421,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "photos-files",
-   "content-blocking"
+   "picture-in-picture",
+   "photos-files"
   ]
  },
  {
@@ -2521,6 +2522,51 @@
   "lang": "en",
   "kind": "notSure",
   "line": "notSure",
+  "articles": []
+ },
+ {
+  "id": "PA01",
+  "q": "what does send to abe send exactly",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "report-problem"
+  ]
+ },
+ {
+  "id": "PA02",
+  "q": "que envia send to abe",
+  "lang": "en",
+  "kind": "clarify",
+  "line": "which",
+  "articles": [
+   "report-problem",
+   "messages-privacy"
+  ]
+ },
+ {
+  "id": "PA03",
+  "q": "send to abe: the reader crashes on long pages",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "PA04",
+  "q": "please tell abe what does the share button do is confusing",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "PA05",
+  "q": "what does send to abe send? tell abe the reader crashes on long pages",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
   "articles": []
  }
 ]

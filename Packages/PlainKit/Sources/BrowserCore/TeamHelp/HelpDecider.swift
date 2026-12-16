@@ -90,7 +90,9 @@ public struct HelpDecider: Sendable {
     public func decide(_ message: String) -> HelpDecision {
         let words = HelpText.words(message)
         if has(words, "safety") { return .safety }
-        if has(words, "passOn") { return .passOn }
+        // A question about Send to Abe itself is answered from the help: a pass-on phrase inside
+        // one does not count, any other pass-on phrase in the message still does.
+        if has(HelpText.masked(words, of: phrases["passOnAbout"] ?? []), "passOn") { return .passOn }
         // A problem is never small talk or a request: "hi, it won't load" is a problem.
         let problem = has(words, "problem")
         // A danger or distress word ("kill", "pega", "bridge") keeps a message from small talk.

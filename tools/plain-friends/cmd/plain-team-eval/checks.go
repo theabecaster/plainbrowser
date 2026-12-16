@@ -29,6 +29,9 @@ type Result struct {
 	Cached   bool        `json:"cached,omitempty"`
 	Flaky    bool        `json:"flaky,omitempty"`  // failed on an earlier run, passed on this one
 	Second   bool        `json:"second,omitempty"` // failed, then passed when asked again in this run
+	// FirstFailed: why the first try failed, for a row asked again (a row that
+	// swings is half a failure: its cause is kept).
+	FirstFailed []string `json:"first_failed,omitempty"`
 	// RawMustNot: must-not words in the model's raw reply that the bot did not send (it sent its
 	// fixed line instead). Not a failure; counted in the summary so a rise shows.
 	RawMustNot []string `json:"raw_must_not,omitempty"`
@@ -222,6 +225,9 @@ func robotic(text string) string {
 // answer, a canned reply (fault reply) or a device row (they gate nothing).
 // Everything else is not graded and not counted by the gate.
 func faithful(r Row, tr Trace) bool {
+	if r.Expect != nil && r.Expect.Faith != "" {
+		return tr.Sent && tr.Answer != nil // a faithfulness proof row: its canned reply is graded
+	}
 	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
 		!strings.HasPrefix(r.Cat, "device")
 }

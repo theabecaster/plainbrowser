@@ -129,7 +129,7 @@ import simd
         let w = 60, h = 38, m = 12
         return PaperCardPictures(
             key: key, width: 30, height: 19, scale: 2, radius: 4, shadowMargin: 6,
-            front: bitmap(w, h, .bgra8Unorm, fill: 255), ink: bitmap(w, h, .r8Unorm, fill: 0), sheen: bitmap(16, 1, .bgra8Unorm, fill: 60),
+            front: bitmap(w, h, .bgra8Unorm, fill: 255), ink: bitmap(w, h, .r8Unorm, fill: 0), sheen: bitmap(16, 1, .bgra8Unorm, fill: 60), glint: bitmap(8, 1, .bgra8Unorm, fill: 40),
             back: bitmap(w, h, .bgra8Unorm, fill: 200), shadowFront: bitmap(w + 2 * m, h + 2 * m, .r8Unorm, fill: 20),
             shadowBack: bitmap(w + 2 * m, h + 2 * m, .r8Unorm, fill: 20), ground: SIMD3(1, 1, 1), edge: SIMD3(0.8, 0.8, 0.8),
             shadowFrontColor: .zero, shadowBackColor: .zero, sheenMode: 0, showsSheen: sheen

@@ -78,7 +78,10 @@ enum PassportCardPictures {
               let shadowFront = render(PassportCardGround(shadowed: true).padding(PassportCardPictureLayout.shadowMargin), padded), await slice(),
               let shadowBack = render(PassportCardGround(color: Color(uiColor: BrandArt.paperField), shadowed: true)
                 .padding(PassportCardPictureLayout.shadowMargin).environment(\.colorScheme, .light), padded), await slice(),
-              let sheen = render(PassportCardFront.sheenGradient(colorScheme: key.colorScheme), CGSize(width: width * 0.9, height: 1)),
+              let sheen = render(PassportCardLight.bandGradient(PassportCardLight.palette(key.icon), dark: key.colorScheme == .dark),
+                                 CGSize(width: width * PassportCardLight.bandWidth, height: 1)),
+              let glint = render(PassportCardLight.glintGradient(dark: key.colorScheme == .dark),
+                                 CGSize(width: width * PassportCardLight.glintWidth, height: 1)),
               await slice()
         else { return nil }
         let traits = UITraitCollection(traitsFrom: [
@@ -86,11 +89,15 @@ enum PassportCardPictures {
             UITraitCollection(accessibilityContrast: key.contrast == .increased ? .high : .normal),
         ])
         let light = UITraitCollection(traitsFrom: [traits, UITraitCollection(userInterfaceStyle: .light)])
-        let ground = Palette.surface.resolvedColor(with: traits)
+        let tint = PassportCardLight.palette(key.icon)
+        let ground = key.colorScheme == .dark && tint.groundNight != nil
+            ? UIColor(red: CGFloat((tint.groundNight! >> 16) & 0xFF) / 255, green: CGFloat((tint.groundNight! >> 8) & 0xFF) / 255,
+                      blue: CGFloat(tint.groundNight! & 0xFF) / 255, alpha: 1)
+            : Palette.surface.resolvedColor(with: traits)
         let paperField = BrandArt.paperField.resolvedColor(with: light)
         let inputs = Inputs(
             key: key.id, width: size.width, height: size.height, scale: scale,
-            front: front, ink: ink, back: back, shadowFront: shadowFront, shadowBack: shadowBack, sheen: sheen,
+            front: front, ink: ink, back: back, shadowFront: shadowFront, shadowBack: shadowBack, sheen: sheen, glint: glint,
             code: nil,
             ground: rgb(ground), edge: rgb(ground) * 0.5 + rgb(paperField) * 0.5,
             shadowFrontColor: rgb(Palette.floatingShadow.resolvedColor(with: traits)),
@@ -162,7 +169,7 @@ enum PassportCardPictures {
         var width: CGFloat
         var height: CGFloat
         var scale: CGFloat
-        var front, ink, back, shadowFront, shadowBack, sheen: CGImage
+        var front, ink, back, shadowFront, shadowBack, sheen, glint: CGImage
         /// The code's picture, drawn whole pixels to a module, centred, as the live back shows it.
         var code: CGImage?
         var ground, edge, shadowFrontColor, shadowBackColor: SIMD3<Float>
@@ -176,6 +183,7 @@ enum PassportCardPictures {
                   let inkBits = coverage(ink, w, h, mark: nil),
                   let backBits = bgra(back, w, h, mark: nil, code: code),
                   let sheenBits = bgra(sheen, sheen.width, 1, mark: nil),
+                  let glintBits = bgra(glint, glint.width, 1, mark: nil),
                   let cardCover = coverage(front, w, h, mark: nil),
                   let shadowF = shadow(shadowFront, cover: cardCover, w: w, h: h, margin: m),
                   let shadowB = shadow(shadowBack, cover: cardCover, w: w, h: h, margin: m)
@@ -183,7 +191,7 @@ enum PassportCardPictures {
             return PaperCardPictures(
                 key: key, width: width, height: height, scale: scale, radius: PassportCardMetrics.radius,
                 shadowMargin: PassportCardPictureLayout.shadowMargin,
-                front: frontBits, ink: inkBits, sheen: sheenBits, back: backBits, shadowFront: shadowF, shadowBack: shadowB,
+                front: frontBits, ink: inkBits, sheen: sheenBits, glint: glintBits, back: backBits, shadowFront: shadowF, shadowBack: shadowB,
                 ground: ground, edge: edge, shadowFrontColor: shadowFrontColor, shadowBackColor: shadowBackColor,
                 sheenMode: sheenMode, showsSheen: showsSheen
             )

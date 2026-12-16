@@ -14,6 +14,8 @@ nonisolated struct PaperCardUniforms {
     var sheen0: SIMD4<Float>
     /// The band's width and half height, its strength (0 is none), its blend (0 multiply, 1 plus lighter).
     var sheen1: SIMD4<Float>
+    /// The glint's width (it lies where the band does), unused.
+    var glint: SIMD4<Float>
     /// The front's paper color (premultiplied, opaque), and how grey the card is (the quiet state).
     var ground: SIMD4<Float>
     /// The card's edge color.
@@ -58,6 +60,7 @@ struct Uniforms {
     float4 turn;
     float4 sheen0;
     float4 sheen1;
+    float4 glint;
     float4 ground;
     float4 edge;
     float4 shadowFront;
@@ -125,7 +128,7 @@ vertex FaceOut face_vertex(uint vid [[vertex_id]], uint side [[instance_id]], co
 fragment float4 face_fragment(FaceOut in [[stage_in]],
                               texture2d<float> front [[texture(0)]], texture2d<float> ink [[texture(1)]],
                               texture2d<float> sheen [[texture(2)]], texture2d<float> back [[texture(3)]],
-                              texture2d<float> code [[texture(4)]],
+                              texture2d<float> code [[texture(4)]], texture2d<float> glintRow [[texture(5)]],
                               sampler smooth [[sampler(0)]], constant Uniforms &u [[buffer(0)]]) {
     float3 n = normalize(in.n);
 \(PaperMetal.lightSource)
@@ -136,11 +139,20 @@ fragment float4 face_fragment(FaceOut in [[stage_in]],
             // The sheen, on the paper under the ink: as the live card's overlay places and blends it.
             float2 d = in.uv * u.card.xy - u.sheen0.xy;
             float2 q = float2(d.x * u.sheen0.z - d.y * u.sheen0.w, d.x * u.sheen0.w + d.y * u.sheen0.z);
-            float su = q.x / u.sheen1.x + 0.5;
-            if (su > 0.0 && su < 1.0 && abs(q.y) <= u.sheen1.y) {
-                float4 s = sheen.sample(smooth, float2(su, 0.5), level(0.0)) * u.sheen1.z;
-                float3 g = u.ground.rgb;
-                float3 lifted = u.sheen1.w < 0.5 ? g * (s.rgb + 1.0 - s.a) : min(g + s.rgb, 1.0);
+            if (abs(q.y) <= u.sheen1.y) {
+                // The hue band, then the white glint in front of it, on the paper under the ink:
+                // as the live card's light composes them.
+                float3 g = u.ground.rgb, lifted = g;
+                float su = q.x / u.sheen1.x + 0.5;
+                if (su > 0.0 && su < 1.0) {
+                    float4 s = sheen.sample(smooth, float2(su, 0.5), level(0.0)) * u.sheen1.z;
+                    lifted = u.sheen1.w < 0.5 ? g * (s.rgb + 1.0 - s.a) : min(g + s.rgb, 1.0);
+                }
+                float gu = q.x / u.glint.x + 0.5;
+                if (gu > 0.0 && gu < 1.0) {
+                    float4 k = glintRow.sample(smooth, float2(gu, 0.5), level(0.0)) * u.sheen1.z;
+                    lifted = u.sheen1.w < 0.5 ? k.rgb + lifted * (1.0 - k.a) : min(lifted + k.rgb, 1.0);
+                }
                 float under = max(c.a - ink.sample(smooth, in.uv, level(0.0)).r, 0.0);
                 c.rgb += (lifted - g) * under;
             }

@@ -122,7 +122,9 @@ nonisolated struct PaperCardPictures: Sendable {
     var shadowMargin: CGFloat
     var front: PaperBitmap
     var ink: PaperBitmap
+    /// The light's hue band and its white glint, one row each (`PassportCardLight`).
     var sheen: PaperBitmap
+    var glint: PaperBitmap
     var back: PaperBitmap
     var shadowFront: PaperBitmap
     var shadowBack: PaperBitmap
@@ -135,7 +137,7 @@ nonisolated struct PaperCardPictures: Sendable {
     var showsSheen: Bool
 
     var byteCount: Int {
-        [front, ink, sheen, back, shadowFront, shadowBack].reduce(0) { $0 + $1.byteCount }
+        [front, ink, sheen, glint, back, shadowFront, shadowBack].reduce(0) { $0 + $1.byteCount }
     }
 }
 
@@ -147,6 +149,7 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
     let front: MTLTexture
     let ink: MTLTexture
     let sheen: MTLTexture
+    let glint: MTLTexture
     let back: MTLTexture
     let shadowFront: MTLTexture
     let shadowBack: MTLTexture
@@ -199,6 +202,7 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
         front = try texture(p.front)
         ink = try texture(p.ink)
         sheen = try texture(p.sheen)
+        glint = try texture(p.glint)
         back = try texture(p.back)
         shadowFront = try Self.mipmapped(p.shadowFront, kit: kit)
         shadowBack = try Self.mipmapped(p.shadowBack, kit: kit)
@@ -209,7 +213,7 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
         }
         outline = buffer
         outlineCount = points.count
-        byteCount = p.front.byteCount + p.ink.byteCount + p.sheen.byteCount + p.back.byteCount
+        byteCount = p.front.byteCount + p.ink.byteCount + p.sheen.byteCount + p.glint.byteCount + p.back.byteCount
             + (p.shadowFront.byteCount + p.shadowBack.byteCount) * 4 / 3
     }
 }
@@ -659,7 +663,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             // sheet's header above it would cut it), and the face up at rest lies on the screen.
             turn: SIMD4(c, s, 0.5 * thickness * abs(c) + Float(PaperCardLook.recede) * w / 2 * abs(s), 0),
             sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
-            sheen1: SIMD4(0.9 * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
+            sheen1: SIMD4(Float(PaperCardLook.bandWidth) * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
+            glint: SIMD4(Float(PaperCardLook.glintWidth) * w, 0, 0, 0),
             ground: SIMD4(p.ground, grey ?? (quiet ? 1 : 0)),
             edge: SIMD4(p.edge, 0),
             shadowFront: SIMD4(p.shadowFrontColor, 0),
@@ -718,6 +723,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         enc.setFragmentTexture(art.sheen, index: 2)
         enc.setFragmentTexture(art.back, index: 3)
         enc.setFragmentTexture(codeTexture ?? kit.noCode, index: 4)
+        enc.setFragmentTexture(art.glint, index: 5)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.faceIndexCount, indexType: .uint16,
                                   indexBuffer: kit.faceIndices, indexBufferOffset: 0, instanceCount: 2)
         enc.endEncoding()
@@ -786,6 +792,10 @@ nonisolated enum PaperCardLook {
     /// How far the card moves back as it turns, as a share of the near edge's rise: 0.6 leaves a
     /// tenth of the perspective's growth (about 10 pt on a 354 pt card), the turn still reads in depth.
     static let recede = 0.6
+    /// The light's band and glint widths, as shares of the card's width (the live card's,
+    /// `PassportCardLight`).
+    static let bandWidth = 1.1
+    static let glintWidth = 0.16
     /// The sheen band's slant, as the live card's.
     static let sheenAngle = 24.0
 }

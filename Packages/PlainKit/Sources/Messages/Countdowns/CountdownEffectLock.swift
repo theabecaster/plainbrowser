@@ -127,9 +127,9 @@ public final class CountdownEffectLock: @unchecked Sendable {
     ) async throws -> T {
         let deadline = deadlineMs.map { ContinuousClock.now + .milliseconds(Int64(clamping: $0)) }
         try await acquireInProcess(key: key, deadline: deadline)
-        let fd: Int32?
+        let hold: SharedFileLock.Hold?
         do {
-            fd = try await acquireFileLock(key: key, deadline: deadline)
+            hold = try await acquireFileLock(key: key, deadline: deadline)
         } catch {
             releaseInProcess(key: key)
             throw error
@@ -153,7 +153,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
         #if DEBUG
         CountdownLockOrder.recordRelease(.effect)
         #endif
-        if let fd { await Self.releaseFD(fd, unlock: true) }
+        if let hold { await Self.release(hold) }
         releaseInProcess(key: key)
         return try result.get()
     }
@@ -288,7 +288,7 @@ public final class CountdownEffectLock: @unchecked Sendable {
 
     // MARK: Cross-Process Timed `flock` (Off Cooperative Pool & Main Thread)
 
-    private func acquireFileLock(key: String, deadline: ContinuousClock.Instant?) async throws -> Int32? {
+    private func acquireFileLock(key: String, deadline: ContinuousClock.Instant?) async throws -> SharedFileLock.Hold? {
         guard let lockDirectory else { return nil }
         try Task.checkCancellation()
         let fileURL = lockDirectory.appending(path: Base64URL.encode(Crypto.sha256(Data(key.utf8)).raw.prefix(16)) + ".lock")
@@ -311,43 +311,58 @@ public final class CountdownEffectLock: @unchecked Sendable {
         let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
-                await Self.releaseFD(fd, unlock: false)
+                await Self.closeFD(fd)
                 throw CancellationError()
             }
-            let code: Int32 = await withCheckedContinuation { continuation in
+            // Under a background assertion begun first (SharedFileLock, 0xdead10cc). No background
+            // time counts as a timeout: the op is deferred and retried, as for a busy lock. If the
+            // time runs out during the op, the file lock is dropped for it after a short grace
+            // (the in-process gate stays held until the op ends).
+            let attempt: SharedFileLock.Attempt = await withCheckedContinuation { continuation in
                 Self.lockQueue.async {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                        continuation.resume(returning: 0)
-                    } else {
-                        continuation.resume(returning: errno)
-                    }
+                    continuation.resume(returning: SharedFileLock.tryLock(fd: fd, reason: "Plain countdown effect"))
                 }
             }
-            if code == 0 { return fd }
-            if code == EINTR { continue }
-            guard code == EWOULDBLOCK || code == EAGAIN else {
-                await Self.releaseFD(fd, unlock: false)
+            switch attempt {
+            case .locked(let hold):
+                return hold
+            case .busy:
+                break
+            case .refused:
+                await Self.closeFD(fd)
+                throw Failure.timedOut
+            case .failed:
+                await Self.closeFD(fd)
                 throw Failure.lockUnavailable
             }
             let remaining = deadline.map { ContinuousClock.now.duration(to: $0) }
             if let remaining, remaining <= .zero {
-                await Self.releaseFD(fd, unlock: false)
+                await Self.closeFD(fd)
                 throw Failure.timedOut
             }
             do {
                 try await Task.sleep(for: remaining.map { min($0, poll) } ?? poll)
             } catch {
-                await Self.releaseFD(fd, unlock: false)
+                await Self.closeFD(fd)
                 throw error
             }
         }
     }
 
-    private static func releaseFD(_ fd: Int32, unlock: Bool) async {
+    private static func closeFD(_ fd: Int32) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Self.lockQueue.async {
-                if unlock { _ = flock(fd, LOCK_UN) }
                 _ = close(fd)
+                continuation.resume()
+            }
+        }
+    }
+
+    private static func release(_ hold: SharedFileLock.Hold) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                hold.release()
+                _ = close(hold.fd)
                 continuation.resume()
             }
         }

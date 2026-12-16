@@ -46,6 +46,17 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         var records: [String: CountdownRecordContent]
     }
 
+    private nonisolated let owedThumbnails = OwedThumbnails()
+
+    /// Thumbnails found missing under the record lock, made after it is let go.
+    private final class OwedThumbnails: @unchecked Sendable {
+        struct Item { let source: String; let photoID: String; let file: URL }
+        private let mutex = NSLock()
+        private var items: [Item] = []
+        func add(_ item: Item) { mutex.withLock { items.append(item) } }
+        func drain() -> [Item] { mutex.withLock { defer { items = [] }; return items } }
+    }
+
     private static let lockQueue = DispatchQueue(
         label: "plain.countdown.record-lock",
         qos: .utility,
@@ -231,7 +242,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     private func acquireRecordLockFD(
         at targetLockURL: URL,
         deadline: ContinuousClock.Instant
-    ) async throws -> Int32 {
+    ) async throws -> SharedFileLock.Hold {
         try Task.checkCancellation()
         let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
             Self.lockQueue.async {
@@ -262,45 +273,56 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.closeRecordLockFDAsync(fd)
                 throw CancellationError()
             }
-            let code: Int32 = await withCheckedContinuation { continuation in
+            // Under a background assertion begun first (SharedFileLock, 0xdead10cc). No background
+            // time counts as a timeout: the write stays owed for the next wake.
+            let attempt: SharedFileLock.Attempt = await withCheckedContinuation { continuation in
                 Self.lockQueue.async {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                        continuation.resume(returning: 0)
-                    } else {
-                        continuation.resume(returning: errno)
-                    }
+                    continuation.resume(returning: SharedFileLock.tryLock(fd: fd, reason: "Plain countdown records"))
                 }
             }
-            if code == 0 {
-                return fd
-            }
-            if code == EINTR { continue }
-            guard code == EWOULDBLOCK || code == EAGAIN else {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+            switch attempt {
+            case .locked(let hold):
+                return hold
+            case .busy:
+                break
+            case .refused:
+                await Self.closeRecordLockFDAsync(fd)
+                throw LockError(posixCode: ETIMEDOUT)
+            case .failed(let code):
+                await Self.closeRecordLockFDAsync(fd)
                 throw LockError(posixCode: code)
             }
             let remaining = ContinuousClock.now.duration(to: deadline)
             if remaining <= .zero {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.closeRecordLockFDAsync(fd)
                 throw LockError(posixCode: ETIMEDOUT)
             }
             do {
                 try await Task.sleep(for: min(remaining, pollInterval))
             } catch {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.closeRecordLockFDAsync(fd)
                 throw error
             }
         }
     }
 
-    private nonisolated static func releaseRecordLockFDAsync(_ fd: Int32, unlock: Bool) async {
+    private nonisolated static func closeRecordLockFDAsync(_ fd: Int32) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Self.lockQueue.async {
-                if unlock { _ = flock(fd, LOCK_UN) }
                 _ = close(fd)
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated static func releaseRecordLockAsync(_ hold: SharedFileLock.Hold) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                hold.release()
+                _ = close(hold.fd)
                 continuation.resume()
             }
         }
@@ -340,9 +362,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         try await acquireLockGate(deadline: deadline)
         defer { releaseLockGate() }
         guard let targetLockURL = lockURL else {
+            defer { makeOwedThumbnails() }
             return try await body()
         }
-        let fd = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
+        let hold = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
         #endif
@@ -362,7 +385,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #if DEBUG
         CountdownLockOrder.recordRelease(.record)
         #endif
-        await Self.releaseRecordLockFDAsync(fd, unlock: true)
+        await Self.releaseRecordLockAsync(hold)
+        // Card thumbnails are decoded and encoded after the lock is let go (a hold stays short).
+        _ = try? await Self.runOnLockQueue { self.makeOwedThumbnails() }
         return try result.get()
     }
 
@@ -662,7 +687,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// The card photos become exactly the ones `records` name: a missing thumbnail is made from
     /// its source photo, and every other one leaves (a person's new photo has a new id, so the
     /// old thumbnail goes with the record that named it). Under the record lock, off the main
-    /// thread. A thumbnail that cannot be made is left out: the card then shows the initial.
+    /// thread; the thumbnails themselves are made after it is let go (`makeOwedThumbnails`). A thumbnail that cannot be made is left out: the card then shows the initial.
     private nonisolated func syncPhotos(_ records: [String: CountdownRecordContent]) {
         guard let photosURL else { return }
         var keep = Set<CountdownCardPhotoName>()
@@ -673,12 +698,24 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
             // Only the photo the record names: the bytes read now must still be that photo (a
             // person's or one's own photo file can change after the id was taken).
-            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source,
-               let bytes = try? Data(contentsOf: URL(fileURLWithPath: source)), Crypto.sha256(bytes).hex == photo.id {
-                CountdownCardThumbnail.write(bytes, to: file)
+            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source {
+                owedThumbnails.add(OwedThumbnails.Item(source: source, photoID: photo.id, file: file))
             }
         }
         CountdownCardPhotos.prune(in: photosURL, keeping: keep)
+    }
+
+    /// Makes the thumbnails `syncPhotos` found missing, outside the record lock. A thumbnail is
+    /// named by its photo's id, so writing it late is safe; one a later write pruned meanwhile is
+    /// orphaned at most until the next write's prune.
+    private nonisolated func makeOwedThumbnails() {
+        for item in owedThumbnails.drain() where !FileManager.default.fileExists(atPath: item.file.path) {
+            // Only the photo the record names: the bytes read now must still be that photo (a
+            // person's or one's own photo file can change after the id was taken).
+            if let bytes = try? Data(contentsOf: URL(fileURLWithPath: item.source)), Crypto.sha256(bytes).hex == item.photoID {
+                CountdownCardThumbnail.write(bytes, to: item.file)
+            }
+        }
     }
 
     /// The card photos of the accounts a sign-out targets leave with their records; throws when

@@ -196,7 +196,7 @@ struct PassportCardFront: View {
         .accessibilityHidden(true)
     }
 
-    private var palette: PassportCardLight.Tint { PassportCardLight.palette(icon ?? AppIcons.current) }
+    private var palette: PassportCardLight.Tint { PassportCardLight.palette(icon ?? PassportCardLight.currentIcon) }
 
     /// The stamp's ink: the icon's own color, at AA on the card's ground.
     private var stampStyle: Color {
@@ -237,6 +237,17 @@ struct PassportCardFront: View {
 /// from the countdown card's icons (`CountdownCardTheme`), so the card and the countdown match. On
 /// the dark card the ground follows the icon too.
 enum PassportCardLight {
+    /// The app icon in use (Debug proof captures may name another: `-PlainCardIcon night`).
+    @MainActor static var currentIcon: AppIconChoice {
+        #if DEBUG
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainCardIcon"), i + 1 < ProcessInfo.processInfo.arguments.count,
+           let icon = AppIconChoice.allCases.first(where: { $0.rawValue.lowercased() == ProcessInfo.processInfo.arguments[i + 1] }) {
+            return icon
+        }
+        #endif
+        return AppIcons.current
+    }
+
     /// The hue band's and the glint's widths, as shares of the card's width.
     static let bandWidth = 1.1
     static let glintWidth = 0.16
@@ -633,7 +644,7 @@ struct PassportCard: View {
 
     private var key: PassportCardArtKey {
         PassportCardArtKey(
-            face: face, icon: AppIcons.current, colorScheme: colorScheme,
+            face: face, icon: PassportCardLight.currentIcon, colorScheme: colorScheme,
             contrast: contrast, typeSize: typeSize, width: width, scale: displayScale, showsSheen: true
         )
     }

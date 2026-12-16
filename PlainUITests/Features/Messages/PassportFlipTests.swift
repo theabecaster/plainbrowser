@@ -155,14 +155,14 @@ final class PassportFlipTests: XCTestCase {
     /// For the difference image: the live card, then the drawn one, at rest, still and tilted
     /// (`-PlainCardLive`, `-PlainTiltFixed`, Debug).
     func testCaptureLiveBesideDrawn() {
-        for tilt in ["0,0", "0.45,-0.3"] {
+        for (icon, tilt) in [("dawn", "0,0"), ("dawn", "0.45,-0.3"), ("night", "0.45,-0.3"), ("coral", "0.45,-0.3")] {
             for live in [true, false] {
-                let (app, _) = launch(["-PlainFlipProbe", "-PlainTiltFixed", tilt] + (live ? ["-PlainCardLive"] : []))
+                let (app, _) = launch(["-PlainFlipProbe", "-PlainTiltFixed", tilt, "-PlainCardIcon", icon] + (live ? ["-PlainCardLive"] : []))
                 let state = app.descendants(matching: .any)["flipProbe"].firstMatch
                 let want = live ? "STATE card=live" : "STATE card=drawn"
                 XCTAssertTrue(waitUntil(timeout: 10) { state.label.contains(want) }, "not the \(live ? "live" : "renderer") path: \(state.label)")
                 pause(1)
-                attachMainScreen("rest-\(live ? "live" : "renderer")-tilt-\(tilt.replacingOccurrences(of: ".", with: "p"))")
+                attachMainScreen("rest-\(icon)-\(live ? "live" : "renderer")-tilt-\(tilt.replacingOccurrences(of: ".", with: "p"))")
                 app.terminate()
             }
         }

@@ -141,6 +141,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 		}
 		r.Text = text
 	}
+	r.Text = addNewerUpdate(r.Text, h, req)
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
 	if name := providerName(r.Text, req); name != "" {
@@ -740,6 +741,11 @@ func twoPaths(part string, h *Help) bool {
 }
 
 // reNewerUpdate is a reply's word for updating Plain, English or Spanish.
+// reVersionName is a version named as a name ("Plain 1.0", "1.0"): the
+// version a newer note is in, never a second control (REL-035-es: "está en
+// Plain 1.0, en Settings › App Icon" stopped the reply).
+var reVersionName = regexp.MustCompile(`^(plain )?\d+(\.\d+)+$`)
+
 var reNewerUpdate = regexp.MustCompile(`(?i)\b(update|updating|actualiza|actualízala|actualizar|actualizarla)\b`)
 
 // dropNewerSteps handles a reply whose problem is a control or place not in
@@ -775,7 +781,7 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 		others := false
 		h.addNamesFrom(norm, func(n string) {
 			k := nameKey(n)
-			if inNote[k] || commonWord(k) || strings.Contains(k, nameKey(name)) || !h.hasName(n) {
+			if inNote[k] || commonWord(k) || reVersionName.MatchString(k) || strings.Contains(k, nameKey(name)) || !h.hasName(n) {
 				return
 			}
 			others = true
@@ -799,6 +805,69 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 		return "", true
 	}
 	return rest, true
+}
+
+// addNewerUpdate puts the fixed newer-version line first when the reply names
+// a version newer than the person's (one that brings or changes something)
+// but never says to update (REL-036: "Translate Page is in Plain 0.9; your
+// version doesn't have it yet."). If the line would make the reply fail the
+// text checks, the reply goes as it was.
+func addNewerUpdate(text string, h *Help, req Request) string {
+	if reNewerUpdate.MatchString(text) || !namesNewerVersion(text, req.Releases) {
+		return text
+	}
+	line := h.Line("newer", req.Lang)
+	if line == "" {
+		return text
+	}
+	out := line + " " + text
+	if textProblem(out, h, allowedVersions(req)) != "" {
+		return text
+	}
+	return out
+}
+
+// namesNewerVersion reports whether a sentence of text names ("Plain 0.9",
+// "version 0.9", "versión 0.9") a version newer than the person's together
+// with something that version's New or Changed notes name, and nothing its
+// Removed notes name: "Archived Tabs is gone in Plain 1.0" never gets the
+// update line (Codex r4).
+func namesNewerVersion(text string, r Releases) bool {
+	brings, removes := map[string][]string{}, map[string][]string{}
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version {
+			continue
+		}
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) {
+			k := nameKey(n)
+			if commonWord(k) || reVersionName.MatchString(k) {
+				return
+			}
+			if l.Kind == LineRemoved {
+				removes[l.Version] = append(removes[l.Version], k)
+			} else {
+				brings[l.Version] = append(brings[l.Version], k)
+			}
+		})
+	}
+	says := func(sentence string, keys []string) bool {
+		for _, k := range keys {
+			if regexp.MustCompile(`(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(k) + `([^\p{L}\p{N}]|$)`).MatchString(sentence) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, sentence := range splitSentences(text) {
+		norm := Normalize(sentence)
+		lower := strings.ToLower(norm)
+		for _, m := range reVersion.FindAllStringSubmatch(norm, -1) {
+			if v := m[3]; says(lower, brings[v]) && !says(lower, removes[v]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // newerNames reports whether a release-note line that brings or renames

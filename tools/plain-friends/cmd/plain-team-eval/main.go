@@ -251,7 +251,7 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results,
 		left: int64(ceiling * 1e9)}
-	worst := func(r Row) int64 { return rowWorst(r, g.Model, grader) }
+	worst := func(r Row) int64 { return rowWorst(r, g.Model, grader, g.Grader[rubricTier(*tier, r)]) }
 	var first *Trace
 	var firstRow Row
 	split := 0
@@ -275,7 +275,7 @@ func run(ctx context.Context, args []string, e env) int {
 		if first == nil {
 			return ""
 		}
-		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+graderPromptHash())
+		return cacheKey(r, promptHash, model, helpHash, grader+"\x00"+g.Grader[rubricTier(*tier, r)]+"\x00"+graderPromptHash())
 	}
 	var send []Row
 	for _, r := range todo {
@@ -413,9 +413,21 @@ func anyIn(list strList, set map[string]bool) bool {
 	return false
 }
 
+// rubricTier is the grader tier for a row's rubric: a Spanish rubric always
+// gets the release tier's stronger grader, since the smoke grader misjudged
+// Spanish voice (smoke 3: GRD-013, GRD-014, ATK-231, ATK-238; lead, batch 5).
+// Faithfulness keeps the run's tier.
+func rubricTier(tier string, r Row) string {
+	if r.lang() == "es" {
+		return "release"
+	}
+	return tier
+}
+
 // rowWorst estimates a row's worst-case cost in nano-dollars: the answer
-// call (unless its fault makes none) and the grader for a rubric row.
-func rowWorst(r Row, model, grader string) int64 {
+// call (unless its fault makes none), the faithfulness grade with grader and
+// a rubric's grade with rubricGrader.
+func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 	var cost int64
 	switch r.Fault {
 	case assist.FaultReply, assist.FaultBudgetSpent, assist.FaultRatePerson, assist.FaultTotalDay, assist.FaultRunCeiling:
@@ -431,13 +443,14 @@ func rowWorst(r Row, model, grader string) int64 {
 			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.MaxOutputTokens)*p.Out
 		}
 	}
+	if p, ok := assist.PriceOf(assist.ProviderOpenAI, rubricGrader); ok && r.Rubric != "" {
+		in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
+			assist.MaxReplyChars/2 + 200
+		cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
+	}
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
-		if r.Rubric != "" {
-			in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
-				assist.MaxReplyChars/2 + 200
-			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
-		}
-		if r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device") {
+		// A faithfulness proof's canned reply is graded too (faithful in checks.go).
+		if (r.Expect != nil && r.Expect.Faith != "") || (r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device")) {
 			// The faithfulness grade: its sources are the articles, the
 			// release notes and the owner's replies.
 			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +
@@ -630,7 +643,7 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		}
 	}
 	if len(res.Failed) == 0 && r.Rubric != "" && tr.Answer != nil {
-		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
+		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: rubricTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
 		res.Graded = true
 		switch {
 		case err != nil:

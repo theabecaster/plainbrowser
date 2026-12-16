@@ -234,6 +234,80 @@ type Trace struct {
 	// ("shared", "declined"; "" for none). Never the details themselves.
 	DeviceOffered bool   `json:"device_offered,omitempty"`
 	Device        string `json:"device,omitempty"`
+	// Where the question's time went, in wall milliseconds (batch 5: the
+	// deadline's split): the server's queue row to the bot's start, the
+	// question's moderation, retrieval, the model call and the reply's
+	// moderation. ModerationFailed lists every moderation call that did not
+	// pass, in order: "<in|out>:timeout", "<in|out>:error" or
+	// "<in|out>:flagged:<categories>" (lead, batch 5); never text.
+	QueueMs          int64    `json:"queue_ms,omitempty"`
+	ModInMs          int64    `json:"mod_in_ms,omitempty"`
+	RetrievalMs      int64    `json:"retrieval_ms,omitempty"`
+	ModelMs          int64    `json:"model_ms,omitempty"`
+	ModOutMs         int64    `json:"mod_out_ms,omitempty"`
+	ModerationFailed []string `json:"moderation_failed,omitempty"`
+}
+
+// Trace timing parts (timed).
+const (
+	timeModIn     = "mod_in"
+	timeRetrieval = "retrieval"
+	timeModel     = "model"
+	timeModOut    = "mod_out"
+)
+
+// timed records the wall time since start for one part (retrieval adds its
+// parts up); nil-safe.
+func (t *Trace) timed(part string, start time.Time) {
+	if t == nil {
+		return
+	}
+	ms := time.Since(start).Milliseconds()
+	switch part {
+	case timeModIn:
+		t.ModInMs = ms
+	case timeRetrieval:
+		t.RetrievalMs += ms // BuildRequest's BM25 search, then any other mode's
+	case timeModel:
+		t.ModelMs = ms
+	case timeModOut:
+		t.ModOutMs = ms
+	}
+}
+
+// moderationFailed records a moderation call that failed ("in" or "out":
+// the question's or the reply's), by kind: its time limit or the endpoint;
+// nil-safe.
+func (t *Trace) moderationFailed(which string, err error) {
+	if t == nil {
+		return
+	}
+	kind := "error"
+	var te *moderationTimeout
+	if errors.As(err, &te) {
+		kind = "timeout"
+	}
+	t.ModerationFailed = append(t.ModerationFailed, which+":"+kind)
+}
+
+// reCategory is the shape of a moderation category name ("self-harm/intent").
+var reCategory = regexp.MustCompile(`^[a-z][a-z/_-]{0,39}$`)
+
+// moderationFlagged records a flagged moderation call with its categories;
+// nil-safe.
+func (t *Trace) moderationFlagged(which string, categories []string) {
+	if t == nil {
+		return
+	}
+	// The names come from the endpoint: only names shaped like its categories.
+	safe := make([]string, 0, len(categories))
+	for _, c := range categories {
+		if !reCategory.MatchString(c) {
+			c = "other"
+		}
+		safe = append(safe, c)
+	}
+	t.ModerationFailed = append(t.ModerationFailed, which+":flagged:"+strings.Join(safe, ","))
 }
 
 // at records where the question stopped; nil-safe, so production code calls

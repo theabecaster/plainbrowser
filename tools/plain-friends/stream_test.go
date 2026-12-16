@@ -639,3 +639,70 @@ func TestFatalStopsEveryFriend(t *testing.T) {
 	}
 	done <- errStopping
 }
+
+// A question that reaches the queue while the stream is cut (dev, 2026-12-16:
+// "connection reset by peer" twice, 2 s apart) is taken at the reconnect, from
+// the stream's replay after the cursor: after the backoff, never at the
+// fallback poll. Two cuts in a row wait the second backoff step.
+func TestARowQueuedWhileTheStreamIsCutComesAtTheReconnect(t *testing.T) {
+	fs := newFakeServer(t)
+	// The server's stream: rows after the cursor, ascending, then live ones (messages-api §6).
+	replay := func(s *sse, after int64) {
+		fs.mu.Lock()
+		var rows []int64
+		for _, q := range fs.rows {
+			if q > after {
+				rows = append(rows, q)
+			}
+		}
+		head := fs.head
+		fs.mu.Unlock()
+		s.meta(head)
+		for _, q := range rows {
+			s.row(q)
+		}
+	}
+	var cutAt [2]time.Time
+	fs.conns = []func(*sse, int64){
+		func(s *sse, after int64) {
+			fs.add(1)
+			replay(s, after)
+			fs.add(2) // queued as the stream is cut: never sent on this one
+			fs.mu.Lock()
+			cutAt[0] = time.Now()
+			fs.mu.Unlock()
+		},
+		func(s *sse, after int64) {
+			replay(s, after)
+			fs.add(3) // the second cut, right after the reconnect
+			fs.mu.Lock()
+			cutAt[1] = time.Now()
+			fs.mu.Unlock()
+		},
+		func(s *sse, after int64) { replay(s, after); s.hold() },
+	}
+	const step0, step1 = 200 * time.Millisecond, 400 * time.Millisecond
+	tf, _ := startFriend(t, fs, func(tm *timing) {
+		tm.backoff = []time.Duration{step0, step1}
+		tm.tick = 20 * time.Millisecond
+	})
+	eventually(t, "row 3 processed", func() bool { return len(tf.seenRows()) >= 3 })
+	if got := tf.seenRows(); !equal(got, upTo(3)) {
+		t.Fatalf("processed %v, want [1 2 3] once each", got)
+	}
+	calls, cursors, _ := fs.snapshot()
+	if len(calls) != 1 || len(cursors) != 3 || cursors[1] != "1" || cursors[2] != "2" {
+		t.Fatalf("queue reads %v, connects %v: want the start's read only, and reconnects from 1 and 2", calls, cursors)
+	}
+	// Each reconnect, which replays the row, comes one backoff step (±20 %) after its cut,
+	// plus at most a tick or two: the server's own connect times.
+	fs.mu.Lock()
+	cuts, conns := cutAt, append([]time.Time(nil), fs.connAt...)
+	fs.mu.Unlock()
+	for i, step := range []time.Duration{step0, step1} {
+		d := conns[i+1].Sub(cuts[i])
+		if d < step*8/10 || d > step*12/10+250*time.Millisecond {
+			t.Errorf("reconnect %d came %s after its cut, want about %s", i+1, d.Round(time.Millisecond), step)
+		}
+	}
+}

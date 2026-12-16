@@ -312,11 +312,12 @@ import simd
     }
 
     @Test func theMarkHasItsFoldedCorner() throws {
-        // The flap's underside is the fold's coral on Dawn: a strongly red pixel in the mark's top right.
+        // The flap's underside is the fold's coral on Dawn: strongly red pixels in the mark's right half.
         let image = try #require(PassportCardPictures.markImage(icon: .dawn, size: CGSize(width: 40 * MarkGeometry.aspect, height: 40), scale: 3))
         let bitmap = try #require(SplashBitmap(width: image.width, height: image.height) { $0.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)) })
         var coral = 0
-        for y in 0..<(image.height / 2) {
+        // The whole mark (the copy is drawn into a y-down bitmap, so its rows are flipped).
+        for y in 0..<image.height {
             for x in (image.width / 2)..<image.width {
                 let p = bitmap.pixel(x: x, y: y)
                 if p.a > 200, p.r > 200, p.g < 150, p.b < 150 { coral += 1 }

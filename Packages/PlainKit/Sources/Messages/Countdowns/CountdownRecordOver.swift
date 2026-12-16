@@ -30,14 +30,14 @@ public enum CountdownRecordCleaning {
     /// What the push says about the account's countdowns.
     public struct Push: Sendable, Equatable {
         /// A new countdown: `key`, from `senderID`, started at `startServerMs`, in `conversationID`.
-        public var newCountdown: (key: String, senderID: String, startServerMs: UInt64, conversationID: String)?
+        public var newCountdown: (key: String, senderID: String, startServerMs: UInt64, endServerMs: UInt64, conversationID: String)?
         /// A cancel of `key` in `conversationID`.
         public var cancel: (key: String, conversationID: String)?
         /// A +5 of `key`, at row `seq`.
         public var extend: (key: String, seq: UInt64)?
 
         public init(
-            newCountdown: (key: String, senderID: String, startServerMs: UInt64, conversationID: String)? = nil,
+            newCountdown: (key: String, senderID: String, startServerMs: UInt64, endServerMs: UInt64, conversationID: String)? = nil,
             cancel: (key: String, conversationID: String)? = nil,
             extend: (key: String, seq: UInt64)? = nil
         ) {
@@ -49,6 +49,7 @@ public enum CountdownRecordCleaning {
         public static func == (a: Push, b: Push) -> Bool {
             a.newCountdown?.key == b.newCountdown?.key && a.newCountdown?.senderID == b.newCountdown?.senderID
                 && a.newCountdown?.startServerMs == b.newCountdown?.startServerMs
+                && a.newCountdown?.endServerMs == b.newCountdown?.endServerMs
                 && a.newCountdown?.conversationID == b.newCountdown?.conversationID
                 && a.cancel?.key == b.cancel?.key && a.cancel?.conversationID == b.cancel?.conversationID
                 && a.extend?.key == b.extend?.key && a.extend?.seq == b.extend?.seq
@@ -63,7 +64,25 @@ public enum CountdownRecordCleaning {
         accountTag: String, push: Push, marked: Set<String>, wallNowMs: UInt64
     ) -> Bool {
         var changed = false
+        // The new countdown's record (added just before, or Plain's): a replaced countdown's
+        // record becomes its stand-in, as Plain's own for a pushed card that waits for its server
+        // to move it (`recordFold`; fix-countdown-after-zero): the card keeps words through the
+        // move, whichever of the move and this push lands first.
+        let standIn: CountdownRecordContent? = push.newCountdown.flatMap { new in
+            records[new.key].flatMap { $0.accountTag == accountTag && $0.key == new.key ? $0 : nil }
+        }
         for (key, record) in records where record.accountTag == accountTag {
+            if let new = push.newCountdown, let standIn, key != new.key, replaced(record, by: new),
+               !record.isOver(wallNowMs: wallNowMs) {
+                var moved = standIn
+                moved.shownEndServerMs = new.endServerMs
+                guard moved != record else { continue }
+                rev += 1
+                moved.rev = rev
+                records[key] = moved
+                changed = true
+                continue
+            }
             if removes(record, push: push, marked: marked, wallNowMs: wallNowMs) {
                 records[key] = nil
                 changed = true
@@ -89,11 +108,18 @@ public enum CountdownRecordCleaning {
     ) -> Bool {
         if record.isOver(wallNowMs: wallNowMs) || marked.contains(record.key) { return true }
         if let cancel = push.cancel, cancel.key == record.key, cancel.conversationID == record.conversationID { return true }
-        if let new = push.newCountdown, new.key != record.key, new.conversationID == record.conversationID,
-           let sender = record.senderID, sender.lowercased() == new.senderID.lowercased(),
-           record.startServerMs < new.startServerMs {
-            return true
-        }
+        if let new = push.newCountdown, replaced(record, by: new) { return true }
         return false
+    }
+
+    /// A newer countdown of the record's own sender in its chat (started at or after it) takes
+    /// it over: replaced, cancelled or past zero alike (fix-countdown-after-zero).
+    static func replaced(
+        _ record: CountdownRecordContent,
+        by new: (key: String, senderID: String, startServerMs: UInt64, endServerMs: UInt64, conversationID: String)
+    ) -> Bool {
+        new.key != record.key && new.conversationID == record.conversationID
+            && record.senderID.map { $0.lowercased() == new.senderID.lowercased() } == true
+            && record.startServerMs <= new.startServerMs
     }
 }

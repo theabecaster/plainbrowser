@@ -15766,6 +15766,19 @@ is closed".
   it asks iOS for at the next `over` (a help, not a promise). The card draws no words, name or
   picture from a record past its end. Limit: with Plain never opened and no push after the end, no
   process runs, so the record stays (never drawn) until the next run; the policy says so.
+- **Only on the phone** (lead, 2026-12-16): `countdowns.json` and every card thumbnail, with the
+  thumbnails' folder, are excluded from iCloud and computer backups after each write (an atomic
+  write makes a new file, so the attribute is set again each time). Every card file is written
+  through a temp file of our own name (`.<name>.plain-tmp-<UUID>`, then `rename`); Plain removes
+  such leftovers older than an hour at launch and at each countdown pass, by that exact pattern,
+  in the App Group's records and thumbnails folders only (`CountdownCardFiles`).
+- **When a newer countdown takes the card over** (same sender, same chat: replaced, cancelled or
+  past zero; fix-countdown-after-zero): the extension writes the old key's record as the new
+  countdown's stand-in (its key, words, face and end, as Plain's own `recordFold` stand-in), so a
+  card waiting for the server's move keeps words whichever lands first. Without a new record
+  (hidden, Hide Media, Never) the old one is deleted; a cancel of the new one deletes its stand-in.
+- **Not ours, noted:** iOS keeps the delivered notification (with the message's words) until it
+  is cleared, and keeps its own rendered snapshots of Live Activities; Plain controls neither.
 - **Reminders under Never** carry only "Countdown" (no name, group or words); a scheduled one is
   replaced at Plain's next pass. Delivered rows stay: iOS already shows them without content
   under Never, and removing them would take the person's reminder away.

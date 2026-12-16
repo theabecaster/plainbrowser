@@ -372,9 +372,11 @@ import Testing
         #expect(store.record(for: "k2")?.label == "Game at 9")
     }
 
-    /// A newer countdown of the same sender in the chat replaces theirs at once (before its end);
-    /// another sender's stays.
-    @Test func aReplaceDeletesTheReplacedRecord() async {
+    /// A newer countdown of the same sender in the chat takes the old one's card over (replaced,
+    /// cancelled or past zero; fix-countdown-after-zero): the old key's record becomes the new
+    /// one's stand-in at once, so the card keeps words whichever of the server's move and this
+    /// push lands first; never a moment with no record. Another sender's stays as it is.
+    @Test func aTakeoverLeavesTheNewCountdownsStandInOnTheOldCard() async {
         let store = FakeRecordStore()
         #expect(await Self.apply(Self.plan(), store: store) == .wrote)
         let other = ID16(uuidString: "7f1c2a90-1d2e-4c3b-8a9f-0123456789ab")!
@@ -382,12 +384,32 @@ import Testing
         theirs.sender = .init(accountID: other, handle: "bo", name: "Bo", avatar: nil)
         theirs.countdown = .countdown(key: "k2", durationS: 600, senderTs: Self.nowMs, sender: other, seq: 4)
         #expect(await Self.push(theirs, store: store, atMs: Self.nowMs) == .wrote)
-        #expect(store.record(for: "k1") != nil)
-        var replacing = Self.plan()
-        replacing.countdown = .countdown(key: "k3", durationS: 600, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
-        #expect(await Self.push(replacing, store: store, atMs: Self.nowMs + 5_000) == .wrote)
-        #expect(store.record(for: "k1") == nil)
-        #expect(store.record(for: "k2") != nil && store.record(for: "k3") != nil)
+        #expect(store.record(for: "k1")?.key == "k1")
+        // Past zero, still in its "Now": taken over all the same.
+        let pastZero = Self.nowMs + 700_000
+        var next = Self.plan(words: "Round two")
+        next.countdown = .countdown(key: "k3", durationS: 300, senderTs: pastZero, sender: Self.sender, seq: 5)
+        #expect(await Self.push(next, store: store, atMs: pastZero) == .wrote)
+        let standIn = store.record(for: "k1")
+        #expect(standIn?.key == "k3" && standIn?.label == "Round two")
+        #expect(standIn?.shownEndServerMs == pastZero + 300_000)
+        #expect(standIn?.overServerMs == store.record(for: "k3")?.overServerMs)
+        #expect(store.record(for: "k2")?.key == "k2")
+        // The new one cancelled before any card shows it: its words leave the old card too.
+        let cancel = Self.chatPush(.change(targetKey: "k3", sender: Self.sender, seq: 6, isCancel: true))
+        #expect(await Self.push(cancel, store: store, atMs: pastZero + 1_000) == .cleaned)
+        #expect(store.record(for: "k1") == nil && store.record(for: "k3") == nil)
+        #expect(store.record(for: "k2") != nil)
+    }
+
+    /// A takeover whose new countdown may not be written (hidden: no words): the old record goes.
+    @Test func aTakeoverWithNoNewRecordDeletesTheOld() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        var hidden = Self.plan(words: nil)
+        hidden.countdown = .countdown(key: "k3", durationS: 600, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
+        #expect(await Self.push(hidden, store: store, atMs: Self.nowMs + 5_000) == .cleaned)
+        #expect(store.record(for: "k1") == nil && store.record(for: "k3") == nil)
     }
 
     /// A cancel deletes its countdown's record; so does the extension's cancel or replace mark.
@@ -500,6 +522,57 @@ import Testing
         #expect(await Self.push(Self.chatPush(), store: store, atMs: 5_000) == .cleaned)
         #expect(store.peekRecords()?.isEmpty ?? true)
         #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    // MARK: Only on the phone
+
+    static func excluded(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
+    }
+
+    /// The records file and a thumbnail with its folder are never in a backup, after every write
+    /// (each write makes a new file), and no temp copy stays.
+    @Test func theCardFilesAreNeverInABackup() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-bak-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "countdowns.json")
+        let store = SystemCountdownRecordStore(url: url)
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        #expect(Self.excluded(url))
+        var second = Self.plan()
+        second.countdown = .countdown(key: "k2", durationS: 600, senderTs: Self.nowMs, sender: Self.sender, seq: 4)
+        #expect(await Self.push(second, store: store, atMs: Self.nowMs) == .wrote)
+        #expect(Self.excluded(url))
+        let photos = try #require(store.photosURL)
+        let thumb = try #require(CountdownCardPhotos.url(in: photos, accountTag: Self.tag, photo: String(repeating: "b", count: 64)))
+        try CountdownCardThumbnail.publish(Data([1, 2, 3]), to: thumb)
+        #expect(Self.excluded(thumb) && Self.excluded(photos))
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        #expect(!names.contains(where: CountdownCardFiles.isTempName))
+    }
+
+    /// A temp copy left by a write cut short goes after an hour; a young one, or any other name,
+    /// stays.
+    @Test func leftoverTempCopiesGoAfterAnHour() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-tmp-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let sub = dir.appending(path: "acctA", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let uuid = UUID().uuidString
+        let old = sub.appending(path: ".x.jpg.plain-tmp-\(uuid)")
+        let young = dir.appending(path: ".countdowns.json.plain-tmp-\(UUID().uuidString)")
+        let other = dir.appending(path: ".countdowns.json.tmp-\(uuid)")
+        for f in [old, young, other] { try Data([0]).write(to: f) }
+        let now = Date()
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3_700)], ofItemAtPath: old.path)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-3_700)], ofItemAtPath: other.path)
+        CountdownCardFiles.removeLeftovers(in: dir, depth: 1, olderThan: 3_600, now: now)
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(FileManager.default.fileExists(atPath: young.path))
+        #expect(FileManager.default.fileExists(atPath: other.path))
+        #expect(!CountdownCardFiles.isTempName("countdowns.json"))
+        #expect(!CountdownCardFiles.isTempName(".plain-tmp-\(uuid)"))
     }
 
     @Test func anAccountSwitchBeforeTheWriteLandsNothing() async {

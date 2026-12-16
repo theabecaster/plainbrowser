@@ -164,8 +164,8 @@ public enum CountdownNSERecord {
     static func cleaningPush(_ plan: NotificationPlan?) -> CountdownRecordCleaning.Push {
         guard let plan, let conversation = plan.conversation?.uuidString else { return .init() }
         switch plan.countdown {
-        case .countdown(let key, _, let senderTs, let sender, _)?:
-            return .init(newCountdown: (key, sender.uuidString.lowercased(), senderTs, conversation))
+        case .countdown(let key, let durationS, let senderTs, let sender, _)?:
+            return .init(newCountdown: (key, sender.uuidString.lowercased(), senderTs, senderTs &+ durationS &* 1_000, conversation))
         case .change(let target, _, _, true)?:
             return .init(cancel: (target, conversation))
         case .change(let target, _, let seq, false)?:

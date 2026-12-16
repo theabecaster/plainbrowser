@@ -120,14 +120,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         try Data(contentsOf: url)
     }
 
+    /// Atomic through a temp file of our own, never in a backup (`CountdownCardFiles`).
     private nonisolated static func defaultWriteFile(_ data: Data, to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        #if os(iOS)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-        #else
-        let options: Data.WritingOptions = [.atomic]
-        #endif
-        try data.write(to: url, options: options)
+        try CountdownCardFiles.writeAtomically(data, to: url)
     }
 
     private nonisolated static func defaultRemoveFile(_ url: URL) throws {
@@ -907,12 +902,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     }
                     guard named, !FileManager.default.fileExists(atPath: item.file.path),
                           self.currentHold.intact else { continue }
-                    try? FileManager.default.createDirectory(at: item.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    #if os(iOS)
-                    try? data.write(to: item.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    #else
-                    try? data.write(to: item.file, options: [.atomic])
-                    #endif
+                    try? CountdownCardThumbnail.publish(data, to: item.file)
                 }
             }
         }

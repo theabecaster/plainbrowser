@@ -462,7 +462,7 @@ public enum CountdownActivityRecords {
             return
         }
         guard let data = try? JSONEncoder().encode(records) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? CountdownCardFiles.writeAtomically(data, to: url)
     }
 }
 

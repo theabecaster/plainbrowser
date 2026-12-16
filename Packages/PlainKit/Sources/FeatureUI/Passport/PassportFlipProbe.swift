@@ -107,7 +107,8 @@ final class PassportFlipProbe {
 
     /// The renderer drew the turn's first frame, due on screen at `time`.
     func rendererFirstFrame(at time: CFTimeInterval) {
-        guard kind != nil, firstFrame == nil else { return }
+        // A first frame shown with the main transaction is timed as the live card's is (`moved`).
+        guard kind != nil, firstFrame == nil, movedAt == nil else { return }
         firstFrame = time
     }
 

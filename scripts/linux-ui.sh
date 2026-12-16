@@ -88,7 +88,9 @@ tarball=build/linux-products-$token.tar
 case $built_on in
   local) fetch=(cat $tarball) cleanup=(rm -f $tarball) ;;   # this Mac's slot ran in this worktree
   '') to_mac "the build's host is unknown" ;;
-  *) read -r _ bssh <<<"$(zsh $queue --resolve $built_on)" || to_mac "the build's host $built_on is no test Mac"
+  *) resolved=$(zsh $queue --resolve $built_on) || to_mac "the build's host $built_on is no test Mac"
+     read -r _ bssh <<<"$resolved"
+     [[ -n $bssh ]] || to_mac "the build's host $built_on has no ssh name"
      fetch=(ssh $bssh "cat plain-lanes/$lane/$tarball") cleanup=(ssh $bssh "rm -f plain-lanes/$lane/$tarball") ;;
 esac
 
@@ -97,8 +99,14 @@ d=plain-linux-sim/products/$lane
 { $fetch; local_rc=$?; $cleanup >/dev/null 2>&1; exit $local_rc; } \
   | $ssh_l "rm -rf $d.new && mkdir -p $d.new && tar -xf - -C $d.new && test -n \"\$(ls $d.new/*.xctestrun 2>/dev/null)\" && rm -rf $d && mv $d.new $d" \
   || to_mac "the products could not be copied to the box"
-$ssh_l "rm -rf plain-lanes/$lane && mkdir -p plain-lanes/$lane plain-linux-sim/jobs/$lane" || to_mac "the box stopped answering"
-git ls-files -z | rsync -a --from0 --files-from=- ./ $L:plain-lanes/$lane/ || to_mac "the sources could not be copied to the box"
+# Tests read fixtures by #filePath, the build's own folder: on a test Mac ~/plain-lanes/<lane>, on
+# this Mac this worktree. On the box /Users/<user> leads to ~/plain-linux-sim/home-view
+# (scripts/linux-sim/setup.sh), never to the box's real home: plain-lanes there is the box's
+# ~/plain-lanes, anything else is a copy under home-view.
+if [[ $built_on == local ]]; then srcdir=plain-linux-sim/home-view/${ROOT#$HOME/}; else srcdir=plain-lanes/$lane; fi
+[[ $srcdir != plain-linux-sim/home-view//* && $srcdir != plain-linux-sim/home-view/$ROOT ]] || to_mac "this worktree is not under the home folder"
+$ssh_l "rm -rf ${(q)srcdir} && mkdir -p ${(q)srcdir} plain-linux-sim/jobs/$lane" || to_mac "the box stopped answering"
+git ls-files -z | rsync -a --from0 --files-from=- ./ $L:${(q)srcdir}/ || to_mac "the sources could not be copied to the box"
 
 # 3. The run on the box. Its stream must end with END, or none of it counts.
 job=build/test/linux-job-$token.txt
@@ -109,6 +117,7 @@ scp -q -o ConnectTimeout=10 -o BatchMode=yes scripts/linux-sim/remote-run.sh $jo
 rm -f $job
 out=build/test/linux-$plan.txt
 rc=0
+: >$out
 $ssh_l "bash plain-linux-sim/jobs/$lane/remote-run.sh $lane $plan plain-linux-sim/jobs/$lane/${job:t}" >$out 2>build/test/linux-$plan.err &
 boxpid=$!
 # The Mac's part (what tests.txt keeps on the Macs) starts as soon as the box has split the work,
@@ -118,10 +127,10 @@ mac_cmd() { print -r -- "scripts/test.sh $1; rc=\$?; python3 scripts/linux-sim/m
 first_ids=(${${(f)"$(awk '$1 == "MAC" {print $2}' $out)"}:#})
 mac_a=build/test/linux-$plan-mac-a.txt mac_b=build/test/linux-$plan-mac-b.txt
 : >$mac_a; : >$mac_b
-apid=""
+apid="" sent_a=()
 if grep -q -x PLANNED $out && (( ${#first_ids} )); then
-  { env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$(mac_args $first_ids)")" >$mac_a 2>&1; print $? >$mac_a.rc; } &
-  apid=$!
+  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$(mac_args $first_ids)")" >$mac_a 2>&1 &
+  apid=$! sent_a=($first_ids)
 fi
 wait $boxpid || rc=$?
 grep '^NOTE ' $out | sed 's/^NOTE /linux: /' || true
@@ -156,21 +165,17 @@ done
 # 4. A Mac runs the reds and the tests the box did not reach, after the Mac-only part (both are
 #    the lane's jobs, so they never share a Mac's lane folder at once); each reports every test's
 #    own outcome (scripts/linux-sim/mac-results.py).
-mac_rc=0
-if [[ -n $apid ]]; then
-  wait $apid || true
-  mac_rc=$(cat $mac_a.rc 2>/dev/null || print 1)
-  rm -f $mac_a.rc
-fi
+mac_rc=0 rc_a=0 rc_b=0
+[[ -z $apid ]] || { wait $apid || rc_a=$?; }
 # A box run that did not finish sends all it was asked for (box_lost) to the Mac, even what the
-# first Mac part already took.
+# first Mac part already took; Mac-only ids the first part did not take go now.
 again=($red $notrun $box_lost)
-# Mac-only ids the first Mac part did not take (it never started) go now.
-[[ -n $apid ]] || again+=(${(o)mac_ids})
+for i in $mac_ids; do (( ${sent_a[(Ie)$i]} )) || again+=($i); done
 if (( all_on_mac || ${#again} )); then
   if (( all_on_mac )); then margs=$(mac_args); else margs=$(mac_args $again); fi
-  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$margs")" >$mac_b 2>&1 || mac_rc=$(( mac_rc ? mac_rc : $? ))
+  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$margs")" >$mac_b 2>&1 || rc_b=$?
 fi
+mac_rc=$(( rc_a ? rc_a : rc_b ))
 mac_out=build/test/linux-$plan-mac.txt
 cat $mac_a $mac_b >$mac_out
 typeset -A macres
@@ -217,9 +222,12 @@ mac_lines=(${${(f)"$(awk '/^(PASS|FAIL|FLAKY|SKIPPED) /{k=1; print; next} k && /
 for l in $mac_lines; do
   if [[ $l == "  "* ]]; then lines+=("$l"); else lines+=("${l%% *} (Mac) ${l#* }"); fi
 done
-if (( mac_rc != 0 && ! ${#mac_lines} )); then
-  note "FAIL $label: a Mac part failed and did not report ($mac_out)"
-fi
+for part in a b; do
+  f=build/test/linux-$plan-mac-$part.txt r=rc_$part
+  if (( ${(P)r} != 0 )) && ! grep -q -E '^(PASS|FAIL|FLAKY|SKIPPED) ' $f; then
+    note "FAIL $label: a Mac part failed (exit ${(P)r}) and did not report ($f)"
+  fi
+done
 print -l -- $lines >$summary
 cat $summary
 (( mac_rc == 0 && ${#confirmed} == 0 && ${#unresolved} == 0 )) || exit 1

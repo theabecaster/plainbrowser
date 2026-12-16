@@ -83,9 +83,11 @@ for r in $RUNTIMES; do
 done
 ssh $L 'nice -n 15 timeout 7200 plain-linux-sim/bin/x86sim aot update >/dev/null'
 
-# Tests read their fixtures by #filePath: /Users/<the test Mac's user>/plain-lanes/<lane>/... The
-# lane's sources are mirrored to ~/plain-lanes/<lane> on the box, and inside every phone that path
-# leads there through this link in Darling's base image (the lower layer of every phone).
+# Tests read their fixtures by #filePath: the build's folder, /Users/<user>/plain-lanes/<lane> on a
+# test Mac, /Users/<user>/<this worktree> on this Mac. Inside every phone /Users/<user> leads to
+# ~/plain-linux-sim/home-view through a link in Darling's base image (the lower layer of every
+# phone): its plain-lanes is the box's ~/plain-lanes, where jobs mirror a lane's sources; a local
+# build's sources are copied under home-view itself. The box's real home is never in the view.
 # Every test Mac may build a job's products, so each one's user gets the link.
 mac_users=()
 for pair in ${=PLAIN_BUILD_HOSTS}; do mac_users+=($(ssh ${pair#*=} 'id -un')); done
@@ -96,8 +98,10 @@ v=$1; shift
 B=$HOME/plain-linux-sim/data/app/$v/darling/libexec/darling
 [ -d "$B" ] || $HOME/plain-linux-sim/bin/x86sim aot setup check >/dev/null 2>&1 || true
 [ -d "$B" ] || { echo "no Darling base image at $B"; exit 1; }
-mkdir -p "$B/Users"
-for u in "$@"; do [ -L "$B/Users/$u" ] || ln -s "/Volumes/SystemRoot$HOME" "$B/Users/$u"; done
+V=$HOME/plain-linux-sim/home-view
+mkdir -p "$B/Users" "$V" "$HOME/plain-lanes"
+ln -sfn "/Volumes/SystemRoot$HOME/plain-lanes" "$V/plain-lanes"
+for u in "$@"; do ln -sfn "/Volumes/SystemRoot$V" "$B/Users/$u"; done
 EOF
 
 say "check"

@@ -9983,6 +9983,23 @@
      "text": "On iPhone Duo's outer screen, holding Tabs right after entering an address always opens its menu."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "passport",
+     "text": "Opening your Passport card no longer closes Plain."
+    },
+    {
+     "kind": "Fixed",
+     "article": "reactions",
+     "text": "A message you hold lifts as one clean shape."
+    }
+   ]
   }
  ]
 }

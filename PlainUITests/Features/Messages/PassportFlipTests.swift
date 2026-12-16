@@ -62,9 +62,10 @@ final class PassportFlipTests: XCTestCase {
     /// sheen moving.
     func testTheCardWhileTiltingAndLyingStill() {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainPassport", "home", "-PlainFlipProbe", "-PlainTiltReplay"]
+        // Opened 4 s after launch, on a settled app, as a person opens it.
+        app.launchArguments += ["-PlainPassport", "home", "-PlainFlipProbe", "-PlainTiltReplay", "-PlainPassportOpenAfter", "4"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 15), "no card")
+        XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 20), "no card")
         pause(1.5)
         for i in 0..<8 {
             attachMainScreen("tilt-\(i)")

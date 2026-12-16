@@ -202,7 +202,8 @@ extension PassportFlipProbe {
 /// device motion's 30 Hz, as the motion manager delivers them, made from a seeded hand's sway with
 /// the sensor's noise. From the Passport's opening: 2 s lying still, 3.5 s turning in the hand, then
 /// lying still (noise only). With `-PlainFlipProbe` the probe measures the opening (0 to 1.5 s),
-/// the tilting (2.5 to 5 s) and lying still (6.5 to 9.5 s).
+/// the tilting (2.5 to 5 s) and lying still (6.5 to 9.5 s). The opening is measured from the
+/// present (`-PlainPassportOpenAfter`).
 enum PassportTiltReplay {
     static let isEnabled = ProcessInfo.processInfo.arguments.contains("-PlainTiltReplay")
     static let rate = 30.0
@@ -224,7 +225,6 @@ enum PassportTiltReplay {
 
     @MainActor
     static func start(_ deliver: @escaping @MainActor (CGSize) -> Void) -> Task<Void, Never> {
-        PassportFlipProbe.shared.window(.open, seconds: 1.5)
         return Task { @MainActor in
             var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
             func next() -> Double {

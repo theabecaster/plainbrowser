@@ -439,7 +439,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	locked := audience
 	greet, greetTo := false, []ids.ID(nil)
 	if p.kind == publishIdentity {
-		if greet, greetTo, err = s.greetPlan(ctx, tx, account); err != nil {
+		if greet, greetTo, err = s.greetPlan(ctx, tx, account, now); err != nil {
 			return 0, err
 		}
 		locked = append(append([]ids.ID(nil), audience...), greetTo...)

@@ -17,24 +17,38 @@ import (
 // Plain Team (docs/research/team-friend-design.md §7, §8.4, §11, §18): the
 // devices layer's parts.
 //
-//   - The first identity publish of an account that is friends with Plain
-//     Team and has no greeting row makes one (pending) and queues a
-//     team_greet row {q, at, account_id} to Plain Team's devices only, in
-//     the same transaction. Only the first identity: Start Fresh (identity
-//     replace) and a new device never greet again.
+//   - The first identity publish of an account that has no greeting row
+//     makes one (pending) and queues a team_greet row {q, at, account_id} to
+//     Plain Team's devices only, in the same transaction. An account made
+//     before Plain Team, not yet its friend, becomes one there first
+//     (owner, 2026-12-16: every account has the chat), unless a block is
+//     between them or it is a review account. Only the first identity: Start
+//     Fresh (identity replace) and a new device never greet again.
 //   - The greeting is done once the server stores a message bundle from
 //     Plain Team in that DM; that first bundle is not pushed (§7.1.5).
 //   - A block either way or Delete Account cancels a pending greeting in its
 //     own transaction (a ban does in auth's). Plain Team's DM create toward a
 //     banned account is refused, and no group may hold Plain Team.
 //   - The team_greetings job queues a greeting again after an hour, at most
-//     three times; the watchdog reads TeamProblems; `plain-server team
-//     backfill` greets existing accounts.
+//     three times. A greeting that could not be done (its tries spent, or
+//     nobody signed in to welcome) is expired, never cancelled, and is tried
+//     again once a day while its account is live and has no message from
+//     Plain Team. Only a ban, a block or Delete Account end a greeting for
+//     good. The watchdog reads TeamProblems. `plain-server team backfill`,
+//     and the team_backfill job each hour, greet existing accounts.
 
 // Greeting limits.
 const (
 	greetRetryAfter = time.Hour
 	greetRetries    = 3
+	// greetRearmAfter: an expired greeting is tried again this long after
+	// its last team_greet row, while its account can be welcomed.
+	greetRearmAfter = 24 * time.Hour
+	// backfillSeen: the backfill greets an account only when one of its
+	// sessions was seen this recently, so the welcome reaches a phone well
+	// inside the queue's 30 days (rows older are gone for good, wire §6);
+	// an account away longer is greeted the hour it comes back.
+	backfillSeen = 14 * 24 * time.Hour
 	// BackfillPerDay: existing accounts greeted a UTC day (§7.4).
 	BackfillPerDay = 200
 	// The watchdog's lines (§8.4).
@@ -77,10 +91,36 @@ func greetable(ctx context.Context, q db.Querier, team, account ids.ID) (bool, e
 	return ok, err
 }
 
+// befriendAtIdentity makes an account that is not Plain Team's friend yet
+// (made before Plain Team existed, or while it was not active) its friend,
+// accepted both ways, at its first identity: Plain Team active, the account
+// active and not banned, not a review account, no block either way, and no
+// greeting row of any state (a cancelled one is a block, a ban or an
+// account that ended; nothing else makes one). The caller holds the
+// account's identity (lock 3), which a block also takes, so a block either
+// commits first and is seen here, or comes after and cancels the greeting.
+func befriendAtIdentity(ctx context.Context, tx pgx.Tx, team, account ids.ID, now time.Time) error {
+	if team == ids.Nil || team == account {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO accepted (a, b, at)
+		SELECT x.a, x.b, $3 FROM (VALUES ($1::uuid, $2::uuid), ($2::uuid, $1::uuid)) AS x (a, b)
+		WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND state = 'active' AND banned_at IS NULL)
+		AND EXISTS (SELECT 1 FROM accounts WHERE id = $2 AND state = 'active' AND banned_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $2 AND review)
+		AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = $1 AND blocked = $2) OR (blocker = $2 AND blocked = $1))
+		AND NOT EXISTS (SELECT 1 FROM team_greetings WHERE account_id = $2)
+		ON CONFLICT DO NOTHING`, team, account, now)
+	return err
+}
+
 // greetPlan is the first identity's part: whether to greet, and Plain
 // Team's devices, which the publish locks with the rest of its queues.
-func (s *Service) greetPlan(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, []ids.ID, error) {
+func (s *Service) greetPlan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (bool, []ids.ID, error) {
 	team := s.team()
+	if err := befriendAtIdentity(ctx, tx, team, account, now); err != nil {
+		return false, nil, err
+	}
 	ok, err := greetable(ctx, tx, team, account)
 	if err != nil || !ok {
 		return false, nil, err
@@ -152,7 +192,7 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 		if m == team {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state = 'pending'`,
+		if _, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`,
 			m, now); err != nil {
 			return false, err
 		}
@@ -164,7 +204,7 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 // with Plain Team: their greeting is done (the bot answers instead of
 // welcoming, §7.1.3), and its queued team_greet rows are voided.
 func (s *Service) teamPersonWrote(ctx context.Context, tx pgx.Tx, sender ids.ID, now time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state = 'pending'`, sender, now)
+	tag, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`, sender, now)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -240,9 +280,12 @@ func (s *Service) teamBlock(ctx context.Context, tx pgx.Tx, blocker, blocked ids
 // RequeueGreetings is the team_greetings job: a greeting still pending an
 // hour after its last team_greet row gets another, at most greetRetries
 // times. So a lost row, a bot that acknowledged one without acting, or a
-// replaced bot device never loses a welcome silently (§7.1.4). An account
-// that cannot be greeted any more (gone, banned, every device signed out)
-// has its greeting cancelled instead, and one whose tries are spent expires.
+// replaced bot device never loses a welcome silently (§7.1.4). A banned
+// account has its greeting cancelled (the ban did that already). One that
+// cannot be welcomed now (every device signed out), or whose tries are
+// spent, expires instead: once a day it is tried again (rearmGreetings), so
+// only a ban, a block or Delete Account end a greeting for good (owner,
+// 2026-12-16: every account has the chat).
 func (s *Service) RequeueGreetings(ctx context.Context) error {
 	team := s.team()
 	if team == ids.Nil {
@@ -251,8 +294,7 @@ func (s *Service) RequeueGreetings(ctx context.Context) error {
 	now := s.now()
 	// A greeting whose tries are spent and whose last row went unanswered
 	// for an hour is expired: it stops holding the watchdog's
-	// greeting_late (which mailed about it already), and it is never tried
-	// again.
+	// greeting_late (which mailed about it already) until it is armed again.
 	if _, err := s.Pool.Exec(ctx, `UPDATE team_greetings SET state = 'expired' WHERE state = 'pending' AND tries >= $1 AND enqueued_at <= $2`,
 		greetRetries, now.Add(-greetRetryAfter)); err != nil {
 		return err
@@ -267,51 +309,117 @@ func (s *Service) RequeueGreetings(ctx context.Context) error {
 		return err
 	}
 	for _, account := range due {
-		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-			now := s.now()
-			// Lock 5 on Plain Team's queues first, then the greeting row: the
-			// order a bundle from Plain Team takes them in.
-			devs, err := teamDevices(ctx, tx, team)
-			if err != nil || len(devs) == 0 {
-				return err // no device yet: no try is spent; the watchdog says no_device
-			}
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
-				return err
-			}
-			var state string
-			var tries int
-			var at time.Time
-			err = tx.QueryRow(ctx, `SELECT state, tries, enqueued_at FROM team_greetings WHERE account_id = $1 FOR UPDATE`, account).Scan(&state, &tries, &at)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if state != "pending" || tries >= greetRetries || at.After(now.Add(-greetRetryAfter)) {
-				return nil // done, cancelled or queued again meanwhile
-			}
-			// Gone, banned, or every device signed out: nobody to welcome.
-			var live bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts a JOIN account_identity i ON i.account_id = a.id
-				WHERE a.id = $1 AND a.banned_at IS NULL AND i.deleted_at IS NULL)
-				AND EXISTS (SELECT 1 FROM devices WHERE account_id = $1 AND in_list AND signed_out_at IS NULL)`, account).Scan(&live); err != nil {
-				return err
-			}
-			if !live {
-				return auth.CancelTeamGreeting(ctx, tx, team, account, now)
-			}
-			if err := s.Enqueue(ctx, tx, devs, Row{Kind: "team_greet", At: now, Body: map[string]any{"account_id": account}}); err != nil {
-				return err
-			}
-			_, err = tx.Exec(ctx, `UPDATE team_greetings SET tries = tries + 1, enqueued_at = $2 WHERE account_id = $1`, account, now)
+		if err := s.greetAgain(ctx, team, account, false); err != nil {
 			return err
-		})
-		if err != nil {
+		}
+	}
+	return s.rearmGreetings(ctx, team)
+}
+
+// rearmGreetings arms again, once a day, each expired greeting whose
+// account can be welcomed now and holds no message from Plain Team: tries
+// from 0, a new team_greet row, and the watchdog's two hours from now. A
+// chat the person deleted keeps its messages on the server's side (the
+// delete is the phone's), so it is never armed again; nor is one where the
+// person wrote first (that greeting is done).
+func (s *Service) rearmGreetings(ctx context.Context, team ids.ID) error {
+	rows, err := s.Pool.Query(ctx, `SELECT g.account_id FROM team_greetings g WHERE g.state = 'expired' AND g.enqueued_at <= $2
+		AND `+greetLiveSQL("g.account_id", "$1")+`
+		ORDER BY g.enqueued_at LIMIT 100`, team, s.now().Add(-greetRearmAfter))
+	if err != nil {
+		return err
+	}
+	due, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, account := range due {
+		if err := s.greetAgain(ctx, team, account, true); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// greetLiveSQL is the condition that the account (a column or parameter)
+// can be welcomed now by Plain Team (team, a parameter): it exists with a
+// live identity, is not banned, has a device signed in, no block is
+// between them, Plain Team is active, and no message of Plain Team's is in
+// a chat with it (team_dms holds every DM Plain Team wrote in).
+func greetLiveSQL(account, team string) string {
+	return `EXISTS (SELECT 1 FROM accounts a JOIN account_identity i ON i.account_id = a.id
+			WHERE a.id = ` + account + ` AND a.state = 'active' AND a.banned_at IS NULL AND i.deleted_at IS NULL)
+		AND EXISTS (SELECT 1 FROM devices WHERE account_id = ` + account + ` AND in_list AND signed_out_at IS NULL)
+		AND EXISTS (SELECT 1 FROM accounts t WHERE t.id = ` + team + ` AND t.state = 'active' AND t.banned_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = ` + account + ` AND blocked = ` + team + `) OR (blocker = ` + team + ` AND blocked = ` + account + `))
+		AND NOT EXISTS (SELECT 1 FROM team_dms d JOIN conversation_members m ON m.conversation_id = d.conversation_id
+			WHERE m.account_id = ` + account + `)`
+}
+
+// greetAgain queues one more team_greet row for the account's greeting:
+// a pending one whose hour passed (rearm false), or an expired one whose day
+// passed (rearm true), each checked again under the row's lock, so two
+// replicas running the job at once queue it once.
+func (s *Service) greetAgain(ctx context.Context, team, account ids.ID, rearm bool) error {
+	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		now := s.now()
+		// Lock 5 on Plain Team's queues first, then the greeting row: the
+		// order a bundle from Plain Team takes them in.
+		devs, err := teamDevices(ctx, tx, team)
+		if err != nil || len(devs) == 0 {
+			return err // no device yet: no try is spent; the watchdog says no_device
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, devs); err != nil {
+			return err
+		}
+		var state string
+		var tries int
+		var at time.Time
+		err = tx.QueryRow(ctx, `SELECT state, tries, enqueued_at FROM team_greetings WHERE account_id = $1 FOR UPDATE`, account).Scan(&state, &tries, &at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if rearm {
+			if state != "expired" || at.After(now.Add(-greetRearmAfter)) {
+				return nil // done, cancelled or armed again meanwhile
+			}
+		} else if state != "pending" || tries >= greetRetries || at.After(now.Add(-greetRetryAfter)) {
+			return nil // done, cancelled or queued again meanwhile
+		}
+		var banned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND banned_at IS NOT NULL)`, account).Scan(&banned); err != nil {
+			return err
+		}
+		if banned {
+			return auth.CancelTeamGreeting(ctx, tx, team, account, now)
+		}
+		var live bool
+		if err := tx.QueryRow(ctx, `SELECT `+greetLiveSQL("$1", "$2"), account, team).Scan(&live); err != nil {
+			return err
+		}
+		if !live {
+			if rearm {
+				// Still not welcomable: tomorrow again.
+				_, err := tx.Exec(ctx, `UPDATE team_greetings SET enqueued_at = $2 WHERE account_id = $1`, account, now)
+				return err
+			}
+			// Nobody signed in to welcome now: expired, armed again once they are.
+			_, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'expired' WHERE account_id = $1`, account)
+			return err
+		}
+		if err := s.Enqueue(ctx, tx, devs, Row{Kind: "team_greet", At: now, Body: map[string]any{"account_id": account}}); err != nil {
+			return err
+		}
+		if rearm {
+			_, err = tx.Exec(ctx, `UPDATE team_greetings SET state = 'pending', tries = 0, enqueued_at = $2, armed_at = $2 WHERE account_id = $1`, account, now)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE team_greetings SET tries = tries + 1, enqueued_at = $2 WHERE account_id = $1`, account, now)
+		}
+		return err
+	})
 }
 
 // The watchdog's problem codes (§8.4).
@@ -353,7 +461,7 @@ func (s *Service) TeamProblems(ctx context.Context) ([]string, error) {
 	if err := s.Pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM device_queues q JOIN queue_rows r ON r.device_id = q.device_id AND r.q > q.acked_through
 				WHERE q.account_id = $1 AND r.at < $2),
-			EXISTS (SELECT 1 FROM team_greetings WHERE state = 'pending' AND created_at < $3)`,
+			EXISTS (SELECT 1 FROM team_greetings WHERE state = 'pending' AND coalesce(armed_at, created_at) < $3)`,
 		team, now.Add(-teamQueueLate), now.Add(-teamGreetingLate)).Scan(&queueLate, &greetingLate); err != nil {
 		return nil, err
 	}
@@ -375,12 +483,14 @@ func (h *Hub) HasStream(device ids.ID) bool {
 }
 
 // backfillWhere is §7.4's eligible account, as a SQL condition over
-// accounts a ($1 is Plain Team): active, with a live identity, not Plain
-// Team, not a review account, not banned, no block either way, no DM with
-// Plain Team, no greeting row of any state.
+// accounts a ($1 is Plain Team, $2 the oldest session sighting that
+// counts): active, with a live identity, a session seen since $2
+// (backfillSeen), not Plain Team, not a review account, not banned, no block
+// either way, no DM with Plain Team, no greeting row of any state.
 const backfillWhere = `a.state = 'active' AND a.banned_at IS NULL AND a.id <> $1
 	AND EXISTS (SELECT 1 FROM accounts t WHERE t.id = $1 AND t.state = 'active' AND t.banned_at IS NULL)
 	AND EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = a.id AND i.deleted_at IS NULL)
+	AND EXISTS (SELECT 1 FROM sessions s WHERE s.account_id = a.id AND s.last_seen_at >= $2)
 	AND NOT EXISTS (SELECT 1 FROM email_identities e WHERE e.account_id = a.id AND e.review)
 	AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker = a.id AND blocked = $1) OR (blocker = $1 AND blocked = a.id))
 	AND NOT EXISTS (SELECT 1 FROM team_greetings g WHERE g.account_id = a.id)
@@ -392,6 +502,22 @@ type BackfillResult struct {
 	Greeted   []ids.ID // made friends and greeted (or, in a dry run, would be)
 	Eligible  int      // eligible accounts before the run, the day's cap aside
 	LeftToday int      // the day's backfill greetings left after the run
+}
+
+// BackfillJob is the team_backfill job, each hour (owner, 2026-12-16: every
+// account has the chat): the backfill itself, within the same 200 a UTC day
+// as the command, so an account seen again after weeks away, or one the
+// day's cap left for tomorrow, is greeted without anyone running it. No
+// Plain Team: nothing to do.
+func (s *Service) BackfillJob(ctx context.Context) error {
+	res, err := s.Backfill(ctx, nil, false)
+	if errors.Is(err, ErrNoTeam) {
+		return nil
+	}
+	if err == nil && len(res.Greeted) > 0 && s.Log != nil {
+		s.Log.Info("team backfill", "greeted", len(res.Greeted), "eligible", res.Eligible, "left_today", res.LeftToday)
+	}
+	return err
 }
 
 // backfillLock is the advisory lock of the backfill's day cap ("plaintbf").
@@ -429,9 +555,9 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 		return res, err
 	}
 	left := max(BackfillPerDay-used, 0)
-	where, args := backfillWhere, []any{team}
+	where, args := backfillWhere, []any{team, now.Add(-backfillSeen)}
 	if only != nil {
-		where += ` AND a.id = $2`
+		where += ` AND a.id = $3`
 		args = append(args, *only)
 	}
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM accounts a WHERE `+where, args...).Scan(&res.Eligible); err != nil {
@@ -486,7 +612,8 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 				}
 			}
 			var still bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = $2 AND `+backfillWhere+`)`, team, account).Scan(&still); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts a WHERE a.id = $3 AND `+backfillWhere+`)`,
+				team, now.Add(-backfillSeen), account).Scan(&still); err != nil {
 				return err
 			}
 			if !still {

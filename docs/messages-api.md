@@ -132,10 +132,12 @@ Plain Team is everyone's first friend, an account a bot runs (`docs/research/tea
 The rules around it, all server-side:
 
 - **Sign-up:** while Plain Team is an active account, every account-creating transaction makes the
-  two `accepted` both ways (§8; no switch, lead ruling 2026-12-15). Only then: Plain Team is never added again
-  after a block or a deleted chat.
-- **The greeting:** the first `POST /v1/account/identity` of an account that is friends with
-  Plain Team, has no block either way and has never had a greeting stores one (pending) and
+  two `accepted` both ways (§8; no switch, lead ruling 2026-12-15). An account made before Plain
+  Team gets them at its first identity, or from the backfill (owner, 2026-12-16: every account
+  has the chat). Plain Team is never added again after a block, a ban or a deleted chat.
+- **The greeting:** the first `POST /v1/account/identity` of an account that has no block either
+  way with Plain Team and has never had a greeting (an account from before Plain Team, not a
+  review account, is made its friend there first) stores one (pending) and
   queues one `team_greet` row (§6) to Plain Team's devices only, in the same transaction. Start
   Fresh (identity replace), a new device and `plain-server team backfill` never make a second
   one. A ban, a block either way or Delete Account cancels a pending greeting in its own
@@ -145,7 +147,15 @@ The rules around it, all server-side:
   done when the server stores a message bundle in that DM from Plain Team, or from the person
   (they wrote first: the bot answers instead, and the queued row is voided). One still pending an
   hour after its row gets another row, at most 3 times; an hour after the third it expires. An
-  account whose devices are all signed out has it cancelled. Delete Account removes the row.
+  account whose devices are all signed out has it expired. An expired greeting is armed again
+  (tries from 0, a new row) once a day while the account has a live identity and a device signed
+  in, no block or ban, and no message from Plain Team in any chat (team_dms): so only a ban, a block
+  or Delete Account end it, and a chat the person deleted is never written into again. A message
+  in the DM from either side marks an expired greeting done too. Delete Account removes the row.
+- **Backfill:** `plain-server team backfill` and the `team_backfill` job each hour make the
+  friendship and a greeting for accounts from before Plain Team that have a live identity and a
+  session seen in the last 14 days (so the welcome lands well inside the queue's 30 days), 200 a
+  UTC day across both.
 - **No push for the welcome:** Plain Team's first message bundle in a DM makes no push job (it
   still counts as unread). Later ones push as any message.
 - **Refusals:** a group create or add naming Plain Team, and Plain Team's DM create toward a

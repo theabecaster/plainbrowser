@@ -142,16 +142,19 @@ func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
 	if e.greets(td, ana) != 1 || e.greets(td, eva) != 1 || e.count(`SELECT count(*) FROM team_greetings`) != 2 {
 		t.Fatal("a second greeting")
 	}
-	// Not friends (an account from before Plain Team): no greeting at its first identity.
+	// An account from before Plain Team (owner, 2026-12-16: every account has
+	// the chat): its first identity makes it a friend and greets it.
 	var ben *person
 	var btok string
 	e.beforeTeam(team, func() { ben, _, btok = e.signUp("ben") })
-	ben.first(btok)
-	if st, _ := e.greeting(ben); st != "" {
-		t.Fatalf("greeting %q without the friendship", st)
+	if e.friendsWithTeam(team, ben) {
+		t.Fatal("a friend before its first identity")
 	}
-	// A team without a device yet: the greeting waits, pending, for the job.
-	if n := e.count(`SELECT count(*) FROM queue_rows WHERE kind = 'team_greet'`); n != 2 {
+	ben.first(btok)
+	if st, _ := e.greeting(ben); st != "pending" || !e.friendsWithTeam(team, ben) || e.greets(td, ben) != 1 {
+		t.Fatalf("an old account at its first identity: greeting %q, friends %v", st, e.friendsWithTeam(team, ben))
+	}
+	if n := e.count(`SELECT count(*) FROM queue_rows WHERE kind = 'team_greet'`); n != 3 {
 		t.Fatalf("%d team_greet rows", n)
 	}
 }
@@ -281,14 +284,42 @@ func TestTeamGreetingRequeue(t *testing.T) {
 	if p, err := e.app.Devs.TeamProblems(context.Background()); err != nil || strings.Contains(strings.Join(p, ","), "greeting_late") {
 		t.Fatalf("%v %v", p, err)
 	}
-	// An account whose devices all signed out has its greeting cancelled.
-	ben, _, btok := e.signUp("ben")
+	// An account whose devices all signed out has its greeting expired, not
+	// cancelled: nothing refuses Plain Team's chat later.
+	ben, bpk, btok := e.signUp("ben")
 	bd := ben.first(btok)
 	e.exec(`UPDATE devices SET signed_out_at = $2 WHERE device_id = $1`, bd.id, e.clock.Now())
 	e.clock.Advance(61 * time.Minute)
 	e.run("team_greetings")
-	if st, _ := e.greeting(ben); st != "cancelled" || e.greets(td, ben) != 0 {
+	if st, _ := e.greeting(ben); st != "expired" || e.greets(td, ben) != 1 {
 		t.Fatalf("signed out: %q rows %d", st, e.greets(td, ben))
+	}
+	// A day later: ben, still signed out, is not armed again; ana's spent
+	// greeting is (she never got a welcome, and she can be welcomed), tries
+	// from 0, and the watchdog's two hours count from now, not from her sign-up.
+	e.clock.Advance(25 * time.Hour)
+	e.run("team_greetings")
+	if st, _ := e.greeting(ben); st != "expired" || e.greets(td, ben) != 1 {
+		t.Fatalf("still signed out: %q rows %d", st, e.greets(td, ben))
+	}
+	if st, tries := e.greeting(ana); st != "pending" || tries != 0 || e.greets(td, ana) != 5 {
+		t.Fatalf("ana armed again: %q tries %d rows %d", st, tries, e.greets(td, ana))
+	}
+	if p, err := e.app.Devs.TeamProblems(context.Background()); err != nil || strings.Contains(strings.Join(p, ","), "greeting_late") {
+		t.Fatalf("late at once after the re-arm: %v %v", p, err)
+	}
+	e.clock.Advance(121 * time.Minute)
+	if p, err := e.app.Devs.TeamProblems(context.Background()); err != nil || !strings.Contains(strings.Join(p, ","), "greeting_late") {
+		t.Fatalf("not late 2 hours after the re-arm: %v %v", p, err)
+	}
+	// Ben back on a new device: within a day he is armed again, tries from 0.
+	if _, r := ben.enroll(bpk); r.Status != 200 {
+		t.Fatal(r.Body)
+	}
+	e.clock.Advance(25 * time.Hour)
+	e.run("team_greetings")
+	if st, tries := e.greeting(ben); st != "pending" || tries != 0 || e.greets(td, ben) != 2 {
+		t.Fatalf("back: %q tries %d rows %d", st, tries, e.greets(td, ben))
 	}
 }
 

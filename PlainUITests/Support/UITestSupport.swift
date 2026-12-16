@@ -348,6 +348,21 @@ extension XCUIApplication {
         XCTAssertTrue(webViews.staticTexts[heading].firstMatch.waitFor(timeout: timeout),
                       "page \"\(heading)\" did not show", file: file, line: line)
     }
+
+    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
+    /// its keyboard over the pane, and the first tap anywhere else only ends it: Cancel first.
+    /// By frames, not `isHittable`: on the Duo's inner screen and the iPad mini `isHittable` said
+    /// no with Cancel in sight, the search stayed up, a tap on the list only ended it and the
+    /// captures showed the keyboard over the Messages list (2026-12-10). Nothing to do where
+    /// launch opens no search.
+    func endLaunchSearch(file: StaticString = #filePath, line: UInt = #line) {
+        let cancel = buttons["search.cancel"].firstMatch
+        let window = windows.firstMatch
+        func inSight() -> Bool { cancel.exists && window.frame.contains(cancel.frame) }
+        guard cancel.waitFor(timeout: 5), inSight() else { return }
+        cancel.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { !inSight() }, "the launch search did not end", file: file, line: line)
+    }
 }
 
 // MARK: - The switcher and the tabs menu

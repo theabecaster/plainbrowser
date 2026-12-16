@@ -17,7 +17,7 @@ final class NewPhoneStartFreshTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "no Messages list")
-        endLaunchSearch(app)
+        app.endLaunchSearch()
         // Not shown at launch: the list opens it.
         XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.exists, "the Passport was up before the tap")
 
@@ -55,17 +55,4 @@ final class NewPhoneStartFreshTests: XCTestCase {
         (element ?? query.firstMatch).tap()
     }
 
-    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
-    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
-    /// By frames, not `isHittable`: on the Duo's inner screen `isHittable` said no with Cancel in
-    /// sight, the search stayed up and the list's Start Fresh tap only ended it (matrix-t3; the
-    /// same fix as ship-gaps 0a03814c3, which moves it to `XCUIApplication.endLaunchSearch()`).
-    private func endLaunchSearch(_ app: XCUIApplication) {
-        let cancel = app.buttons["search.cancel"].firstMatch
-        let window = app.windows.firstMatch
-        func inSight() -> Bool { cancel.exists && window.frame.contains(cancel.frame) }
-        guard cancel.waitFor(timeout: 5), inSight() else { return }
-        cancel.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !inSight() }, "the launch search did not end")
-    }
 }

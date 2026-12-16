@@ -14889,7 +14889,9 @@ removed with Clear History and Data." and "Known trackers Plain stopped from loa
 page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
 or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
 Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
-dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
+dimmed and must say why; superseded 2026-12-16 by the lead's design read: on a screen too narrow
+for a tab list the row is left out and the line goes, since a control that cannot act there does
+not earn its place, docs/state-rules.md); the custom engine's "%s" line (needed to fill the field); Import's
 "Save it in Files, then choose it below." (a step); Import's destination line when the pages go
 somewhere other than this window's list ("Into Work."); About's license line.
 

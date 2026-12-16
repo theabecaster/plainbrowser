@@ -1202,10 +1202,11 @@ extension MessagesEngine {
             guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
         // A prekey window is judged on the own clock first, as it always was. Only where that finds
-        // none for someone does the server's time, when the engine has measured it, get a say (a
-        // clock off either way then picks the window the recipient means); with no measure yet,
-        // the own clock with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`). So
-        // the server's time only ever adds a window, never takes one away.
+        // none for someone does the server's time, when the engine has measured it (else the own
+        // clock), get a say, with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`,
+        // the 10 minutes the server's own bundle check allows, protocol §7 rule 4): a recipient's
+        // first window starts at its own clock, which can be ahead of the server's too. So the
+        // server's time and the allowance only ever add a window, never take one away.
         let serverNow = sampledServerNowMs
         func planAudience() -> Result<Audience, AudienceFailure> {
             let byOwnClock = AudiencePlanner.plan(
@@ -1216,7 +1217,7 @@ extension MessagesEngine {
             let second = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
                 offered: { [offered] account, device in offered[account]?.devices[device] },
-                nowMs: serverNow ?? now, aheadAllowanceMs: serverNow == nil ? MessagesRules.prekeyClockAllowanceMs : 0
+                nowMs: serverNow ?? now, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
             )
             if case .success(let better) = second, better.waiting.count < first.waiting.count { return second }
             return byOwnClock

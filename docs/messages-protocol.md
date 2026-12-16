@@ -573,11 +573,12 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    prekey whose window contains server time and the next one. **[server]**
 3. A sender seals to the prekey whose window contains **server time**, as the app measures it
    (its own clock corrected by the offset of the server's `Date`), so a clock off either way picks
-   the window the recipient means. Before any server time is measured, it uses its own clock, and
-   with no window containing it, the earliest window that starts at most 10 minutes ahead
+   the window the recipient means; before any server time is measured, its own clock. With no
+   window containing it, the earliest window that starts at most 10 minutes ahead
    (`MessagesRules.prekeyClockAllowanceMs`; the same 10 minutes rule 4 lets a bundle use a window
-   early): a phone a few minutes slow still reaches a device that just enrolled, whose first
-   window starts at its own now. Never an expired window, never one further ahead; the recipient
+   early): a phone a few minutes slow, or a recipient whose clock runs ahead of the server's,
+   still reaches a device that just enrolled, whose first window starts at its own now. The own
+   clock is asked first, as before; server time and the allowance only add a window. Never an expired window, never one further ahead; the recipient
    already holds the private keys of its windows ahead. A sender MUST refuse a prekey
    whose signature does not verify with the device key from the accepted list, whose
    `account_id` or `device_id` disagree, or whose `list_version` exceeds the accepted list version

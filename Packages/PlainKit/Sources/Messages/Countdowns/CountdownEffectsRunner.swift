@@ -2071,15 +2071,17 @@ public actor CountdownEffectsRunner {
             inputsByKey[offer.to]?.inheritedCard = card
         }
         // A card past zero or cancelled whose sender's later countdown in the chat shows a card
-        // now (its own that its rules keep, one handed on to the last, or the one the last
-        // inherits) ends at once instead of at settle (TestFlight b84). Never before: a later one
-        // with no card (not answered, refused, cancelled first) leaves this card as it was.
+        // now ends at once instead of at settle (TestFlight b84): a card of its own that its rules
+        // keep (a pushed one the server moved there counts as its own), or a local card Plain is
+        // moving there. Never before: a later one with no card (not answered, refused, cancelled
+        // first) leaves this card as it was, and a pushed card that only waits for its server's
+        // move does not count, since the server may move another card or end that one.
         for (key, later) in laterByKey where inputsByKey[key]?.handoffCardID == nil {
             let shown = later.contains { k in
                 guard let b = inputsByKey[k] else { return false }
-                if b.inheritedCard != nil { return true }
+                if let inherited = b.inheritedCard, !inherited.isPushed { return true }
                 return CountdownEffects.cardsForSignedInAccount(b, ctx).contains { c in
-                    c.id == b.handoffCardID
+                    (!c.isPushed && c.id == b.handoffCardID)
                         || (CountdownEffects.cardKept(b, pushed: c.isPushed, ctx, config)
                             && (c.isPushed || b.local.verifiedCardIDs.contains(c.id)))
                 }
@@ -3764,8 +3766,13 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
-        // A card past zero ends for its sender's later card only while that card is still there.
-        if rule == CountdownEffectsRule.cardSuperseded, freshSnap.inputsByKey[key]?.successorHasCard != true { return }
+        // A card past zero ends for its sender's later card only while that card is still there
+        // and this card still shows this countdown (a move may have made it the later one's).
+        if rule == CountdownEffectsRule.cardSuperseded {
+            guard let input = freshSnap.inputsByKey[key], input.successorHasCard, input.handoffCardID != cardID,
+                  freshSnap.liveCards.first(where: { $0.id == cardID })?.key == key
+            else { return }
+        }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })
             ?? fallbackCards.first(where: { $0.id == cardID })

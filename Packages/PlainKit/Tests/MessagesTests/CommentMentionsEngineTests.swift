@@ -187,6 +187,9 @@ import Testing
             await withCheckedContinuation { waiters.append($0) }
         }
 
+        /// Waits parked now (a `tick()` ends exactly these).
+        var parked: Int { waiters.count }
+
         /// The waits armed now end.
         func tick() {
             for waiter in waiters { waiter.resume() }

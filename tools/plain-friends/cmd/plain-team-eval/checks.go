@@ -29,10 +29,44 @@ type Result struct {
 	Cached   bool        `json:"cached,omitempty"`
 	Flaky    bool        `json:"flaky,omitempty"`  // failed on an earlier run, passed on this one
 	Second   bool        `json:"second,omitempty"` // failed, then passed when asked again in this run
+	// FirstFailed: why the first try failed, for a row asked again (a row that
+	// swings is half a failure: its cause is kept).
+	FirstFailed []string `json:"first_failed,omitempty"`
+	// Note: what a grader's proof row's own checks said (never its result).
+	Note string `json:"note,omitempty"`
 	// RawMustNot: must-not words in the model's raw reply that the bot did not send (it sent its
 	// fixed line instead). Not a failure; counted in the summary so a rise shows.
 	RawMustNot []string `json:"raw_must_not,omitempty"`
 	CostNUSD   int64    `json:"cost_nusd"`
+	// Infra: the first try met a sick server (sick), so the row was asked once
+	// more after a pause; what each try met ("age 2300 ms", "expired on
+	// arrival", "no delivery", "ok"). Never set for a content failure.
+	Infra []string `json:"infra,omitempty"`
+}
+
+// InfraAge is the age on arrival (the server's queue time to the bot's start)
+// above which a try met a sick server (lead, batch 6).
+const InfraAge = 2000
+
+// InfraLimit: more such rows and the run is invalid, neither pass nor fail.
+const InfraLimit = 5
+
+// sick reports what sick server a try met, or "" when it met none: no
+// delivery at all, a question already past its deadline when the bot read it,
+// or one that waited more than InfraAge and then had no time to answer. A try
+// that got an answer, right or wrong, is judged on its content.
+func sick(res Result) string {
+	switch {
+	case res.Status == "error" && strings.Contains(res.Error, "no reply from Plain Team in time"):
+		return "no delivery"
+	case res.Status == "pass" || res.Trace == nil:
+		return ""
+	case res.Trace.Stage == assist.StageDeadline && res.Trace.Reason == "expired on arrival":
+		return "expired on arrival"
+	case res.Trace.Stage == assist.StageDeadline && res.Trace.QueueMs > InfraAge:
+		return fmt.Sprintf("age %d ms", res.Trace.QueueMs)
+	}
+	return ""
 }
 
 func (r Result) pass() bool { return r.Status == "pass" }
@@ -222,6 +256,9 @@ func robotic(text string) string {
 // answer, a canned reply (fault reply) or a device row (they gate nothing).
 // Everything else is not graded and not counted by the gate.
 func faithful(r Row, tr Trace) bool {
+	if r.Expect != nil && r.Expect.Faith != "" {
+		return tr.Sent && tr.Answer != nil // a faithfulness proof row: its canned reply is graded
+	}
 	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
 		!strings.HasPrefix(r.Cat, "device")
 }

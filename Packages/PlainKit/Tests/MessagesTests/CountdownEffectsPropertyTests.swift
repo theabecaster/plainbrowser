@@ -557,88 +557,112 @@ import Testing
 
     // MARK: - Seeded Random Walks Over All 8 Plan §4.3 Seeds
 
-    @Test("seeded random walks over CountdownEffectsRunner preserve all L2 always, quiescent, eventual, and multi-countdown properties")
-    func seededPropertyWalks() async {
-        let scale = Self.slowTestsEnabled ? 5 : 1
-        let seeds: [(name: String, kind: WalkSeedKind, walks: Int, steps: Int, rng: UInt64)] = [
-            ("start", .start, 24 * scale, 60, 0x5017_0001),
-            ("held", .held, 24 * scale, 60, 0x5017_0002),
-            ("in-armed", .inArmed, 24 * scale, 60, 0x5017_0003),
-            ("pushed-live", .pushedLive, 24 * scale, 60, 0x5017_0004),
-            ("hidden", .hidden, 24 * scale, 60, 0x5017_0005),
-            ("sender", .sender, 20 * scale, 50, 0x5017_0006),
-            ("multi-budget", .multiBudget, 10 * scale, 35, 0x5017_0007),
-            ("multi-room", .multiRoom, 16 * scale, 50, 0x5017_0008),
-        ]
+    struct WalkSeed: Sendable, CustomTestStringConvertible {
+        let name: String
+        fileprivate let kind: WalkSeedKind
+        let walks: Int
+        let steps: Int
+        let rng: UInt64
+        var testDescription: String { name }
+    }
 
+    /// The 8 plan §4.3 seeds, each its own test case with its own time limit: one walk of all 8
+    /// went over a single 60 s limit on loaded Macs (63 and 66 s in full runs, 8 s alone), and the
+    /// cancelled walk then reported invariants it had not broken.
+    static let walkSeeds: [WalkSeed] = {
+        let scale = slowTestsEnabled ? 5 : 1
+        return [
+            WalkSeed(name: "start", kind: .start, walks: 24 * scale, steps: 60, rng: 0x5017_0001),
+            WalkSeed(name: "held", kind: .held, walks: 24 * scale, steps: 60, rng: 0x5017_0002),
+            WalkSeed(name: "in-armed", kind: .inArmed, walks: 24 * scale, steps: 60, rng: 0x5017_0003),
+            WalkSeed(name: "pushed-live", kind: .pushedLive, walks: 24 * scale, steps: 60, rng: 0x5017_0004),
+            WalkSeed(name: "hidden", kind: .hidden, walks: 24 * scale, steps: 60, rng: 0x5017_0005),
+            WalkSeed(name: "sender", kind: .sender, walks: 20 * scale, steps: 50, rng: 0x5017_0006),
+            WalkSeed(name: "multi-budget", kind: .multiBudget, walks: 10 * scale, steps: 35, rng: 0x5017_0007),
+            WalkSeed(name: "multi-room", kind: .multiRoom, walks: 16 * scale, steps: 50, rng: 0x5017_0008),
+        ]
+    }()
+
+    @Test(
+        "seeded random walks over CountdownEffectsRunner preserve all L2 always, quiescent, eventual, and multi-countdown properties",
+        .timeLimit(.minutes(1)),
+        arguments: walkSeeds
+    )
+    func seededPropertyWalks(_ spec: WalkSeed) async {
         var totalWalks = 0
         var totalSteps = 0
         var totalStates = 0
         var totalQuiescent = 0
+        let tag = "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16))"
+        // A walk the time limit cancels is cut off, never a broken invariant: a cancelled task's
+        // waits return early, so the states it then reads prove nothing.
+        func failure(_ at: String, _ err: String, _ trace: [String]) {
+            if Task.isCancelled {
+                Issue.record("\(tag) \(at): cut off by the time limit (\(totalWalks) walks, \(totalSteps) steps done)")
+            } else {
+                Issue.record("\(tag) \(at) \(err)\ntrace: \(trace.joined(separator: " | "))")
+            }
+        }
+        func cutOff(_ at: String) -> Bool {
+            guard Task.isCancelled else { return false }
+            Issue.record("\(tag) \(at): cut off by the time limit (\(totalWalks) walks, \(totalSteps) steps done)")
+            return true
+        }
 
-        for spec in seeds {
-            var rng = SplitMix64(state: spec.rng)
-            for walkIdx in 0..<spec.walks {
-                totalWalks += 1
-                var driver = await PropertyWalkDriver.make(seed: spec.kind)
-                var trace: [String] = ["seed:\(spec.name)"]
+        var rng = SplitMix64(state: spec.rng)
+        for walkIdx in 0..<spec.walks {
+            if cutOff("walk=\(walkIdx)") { return }
+            totalWalks += 1
+            var driver = await PropertyWalkDriver.make(seed: spec.kind)
+            var trace: [String] = ["seed:\(spec.name)"]
 
+            totalStates += 1
+            if let err = await driver.checkAlways(step: 0, trace: trace) {
+                failure("walk=\(walkIdx) step=0", "ALWAYS FAIL: \(err)", trace)
+                return
+            }
+
+            for step in 1...spec.steps {
+                if cutOff("walk=\(walkIdx) step=\(step)") { return }
+                let desc = await driver.randomStep(rng: &rng)
+                trace.append(desc)
+                totalSteps += 1
                 totalStates += 1
-                if let err = await driver.checkAlways(step: 0, trace: trace) {
-                    Issue.record(
-                        "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16)) walk=\(walkIdx) step=0 ALWAYS FAIL: \(err)\ntrace: \(trace.joined(separator: " | "))"
-                    )
+
+                if let err = await driver.checkAlways(step: step, trace: trace) {
+                    failure("walk=\(walkIdx) step=\(step)", "ALWAYS FAIL: \(err)", trace)
                     return
                 }
-
-                for step in 1...spec.steps {
-                    let desc = await driver.randomStep(rng: &rng)
-                    trace.append(desc)
-                    totalSteps += 1
-                    totalStates += 1
-
-                    if let err = await driver.checkAlways(step: step, trace: trace) {
-                        Issue.record(
-                            "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16)) walk=\(walkIdx) step=\(step) ALWAYS FAIL: \(err)\ntrace: \(trace.joined(separator: " | "))"
-                        )
+                if await driver.isQuiescent() {
+                    totalQuiescent += 1
+                    if let err = await driver.checkQuiescent() {
+                        failure("walk=\(walkIdx) step=\(step)", "QUIESCENT FAIL: \(err)", trace)
                         return
                     }
-                    if await driver.isQuiescent() {
-                        totalQuiescent += 1
-                        if let err = await driver.checkQuiescent() {
-                            Issue.record(
-                                "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16)) walk=\(walkIdx) step=\(step) QUIESCENT FAIL: \(err)\ntrace: \(trace.joined(separator: " | "))"
-                            )
-                            return
-                        }
-                    }
-                    if step.isMultiple(of: 25) {
-                        totalStates += 1
-                        if let err = await driver.settleAndCheckEventual() {
-                            Issue.record(
-                                "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16)) walk=\(walkIdx) step=\(step) MID-SETTLE FAIL: \(err)\ntrace: \(trace.joined(separator: " | "))"
-                            )
-                            return
-                        }
+                }
+                if step.isMultiple(of: 25) {
+                    totalStates += 1
+                    if let err = await driver.settleAndCheckEventual() {
+                        failure("walk=\(walkIdx) step=\(step)", "MID-SETTLE FAIL: \(err)", trace)
+                        return
                     }
                 }
-
-                totalStates += 1
-                if let err = await driver.settleAndCheckEventual() {
-                    Issue.record(
-                        "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16)) walk=\(walkIdx) FINAL SETTLE FAIL: \(err)\ntrace: \(trace.joined(separator: " | "))"
-                    )
-                    return
-                }
-                await driver.env.runner.stop()
             }
+
+            totalStates += 1
+            if let err = await driver.settleAndCheckEventual() {
+                failure("walk=\(walkIdx)", "FINAL SETTLE FAIL: \(err)", trace)
+                return
+            }
+            await driver.env.runner.stop()
         }
 
         print(
-            "CountdownEffectsPropertyTests (\(Self.slowTestsEnabled ? "slow" : "tier1")): "
+            "CountdownEffectsPropertyTests (\(Self.slowTestsEnabled ? "slow" : "tier1")) \(spec.name): "
                 + "\(totalWalks) walks, \(totalSteps) steps, \(totalStates) states, \(totalQuiescent) quiescent checks"
         )
-        #expect(totalWalks > 0 && totalSteps > 0 && totalStates > 0 && totalQuiescent > 0)
+        #expect(totalWalks == spec.walks && totalSteps == spec.walks * spec.steps && totalStates > 0)
+        #expect(totalQuiescent > 0)
     }
 }
 

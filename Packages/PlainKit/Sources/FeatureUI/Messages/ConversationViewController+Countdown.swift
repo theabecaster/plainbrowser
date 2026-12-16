@@ -14,7 +14,114 @@ extension ConversationViewController {
     func answerCountdown(_ answer: CountdownAnswer?, on message: ChatMessage) {
         guard let c = message.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
         animateNextLayout = true
+        // The first answer ends the one-time line; it fades with the buttons in the answer's own
+        // layout (the store's change measures the row again).
+        if answer != nil { endCountdownIntro(remeasure: false) }
         model.answerCountdown(answer, on: message.id, in: conversationID)
+    }
+
+    // MARK: The one-time moment (owner, 2026-12-16, countdown-answers-clear)
+
+    /// Asks once as the chat loads whether this account has had the moment; when it is due, the
+    /// rows are measured again with it. An answer or a close meanwhile wins over the read.
+    func loadCountdownIntro() {
+        countdownIntroCheckedAt = Date()
+        Task { [weak self] in
+            guard let self else { return }
+            let due = await self.model.countdownIntroDue()
+            guard due, !self.countdownIntroDue, !self.countdownIntroEnded else { return }
+            self.countdownIntroDue = true
+            self.remeasureForIntro()
+        }
+    }
+
+    /// While the line may show, "due" is read again now and then (at most every
+    /// `messagesCountdownIntroRecheck`): another phone of the account may have had it meanwhile;
+    /// then it goes from here too, without counting as seen here.
+    func recheckCountdownIntro() {
+        guard countdownIntroDue, !countdownIntroEnded else { return }
+        let now = Date()
+        if let last = countdownIntroCheckedAt, now.timeIntervalSince(last) < FixedChoices.messagesCountdownIntroRecheck { return }
+        countdownIntroCheckedAt = now
+        Task { [weak self] in
+            guard let self else { return }
+            let due = await self.model.countdownIntroDue()
+            guard !due, self.countdownIntroDue, !self.countdownIntroEnded else { return }
+            self.countdownIntroEnded = true
+            self.countdownIntroDue = false
+            self.countdownIntroMessage = nil
+            self.remeasureForIntro()
+        }
+    }
+
+    private func remeasureForIntro() {
+        guard !measuredMessages.isEmpty, measuredWidth > 0 else { return }
+        measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
+    }
+
+    /// Which message carries the line in this visit: the first one this account can answer (a
+    /// chat runs one countdown at a time; among the newest window, the newest). Kept while it can
+    /// still be answered, dropped when it cannot (ended, cancelled), never moved to a later one.
+    func pickCountdownIntro(in messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:]) {
+        guard countdownIntroDue, !countdownIntroEnded else {
+            countdownIntroMessage = nil
+            return
+        }
+        recheckCountdownIntro()
+        let now = Date()
+        // As shown: a covered countdown never takes the line (the bounded window only).
+        let window = HiddenPatch.apply(patches, to: messages.suffix(FixedChoices.messagesMeasureWindow))
+        if let id = countdownIntroMessage {
+            if let shown = window.last(where: { $0.id == id }), Self.introEligible(shown, now: now) { return }
+            countdownIntroMessage = nil
+            return
+        }
+        guard !countdownIntroPicked else { return }
+        countdownIntroMessage = window.last(where: { Self.introEligible($0, now: now) })?.id
+        if countdownIntroMessage != nil { countdownIntroPicked = true }
+    }
+
+    nonisolated static func introEligible(_ message: ChatMessage, now: Date) -> Bool {
+        guard let c = message.countdown, !message.isCovered else { return false }
+        return !c.isMine && c.myAnswer == nil && c.isRunning(at: now)
+    }
+
+    /// The messages as measured, with the line on `id`'s countdown.
+    nonisolated static func withCountdownIntro(_ messages: [ChatMessage], on id: UUID?) -> [ChatMessage] {
+        guard let id, let i = messages.lastIndex(where: { $0.id == id }), messages[i].countdown != nil else { return messages }
+        var out = messages
+        out[i].countdown?.intro = true
+        return out
+    }
+
+    /// A row with the line comes on screen: the moment counts as seen, and its sweep plays once.
+    func countdownIntroWillDisplay(_ cell: ChatMessageCell) {
+        // Seen only while the conversation itself is on screen (not under a post or a page).
+        guard cell.showsCountdownIntro, isSurfaceShown, viewIfLoaded?.window != nil else { return }
+        countdownIntroShown = true
+        guard !countdownIntroSwept else { return }
+        countdownIntroSwept = true
+        cell.playIntroSweep()
+    }
+
+    /// The conversation is on screen again (it appeared, or Messages came back): rows that got the
+    /// line while it was not are seen now; and another phone may have had it meanwhile.
+    func countdownIntroOnScreen() {
+        guard countdownIntroDue, isViewLoaded else { return }
+        recheckCountdownIntro()
+        for case let cell as ChatMessageCell in collectionView.visibleCells { countdownIntroWillDisplay(cell) }
+    }
+
+    /// The first answer, or the chat closing after the line showed: the account has had it.
+    func endCountdownIntro(remeasure: Bool = true) {
+        // An answer ends it even while "due" is still being read (the read then changes nothing).
+        if !remeasure { countdownIntroEnded = true }
+        guard countdownIntroDue, countdownIntroShown || !remeasure else { return }
+        countdownIntroEnded = true
+        countdownIntroDue = false
+        countdownIntroMessage = nil
+        model.countdownIntroSeen()
+        if remeasure { remeasureForIntro() }
     }
 
     func changeCountdown(_ change: ChatCountdownChange, of message: ChatMessage) {
@@ -101,8 +208,10 @@ extension ConversationViewController {
                 return true
             })
         }
-        if !c.isMine, c.isRunning(at: now) {
-            // The chosen one takes the answer back, as its reaction does in the menu.
+        // Unanswered, the three buttons are VoiceOver's own elements; once answered (the buttons
+        // gone), the actions change the answer, and the chosen one takes it back, as its reaction
+        // does in the menu.
+        if !c.isMine, c.isRunning(at: now), c.myAnswer != nil {
             for answer in CountdownAnswer.allCases {
                 let chosen = c.myAnswer == answer
                 add(chosen ? MessagesWording.removeReaction(CountdownWording.answer(answer)) : CountdownWording.answer(answer)) { [weak self] in
@@ -200,6 +309,8 @@ extension ConversationViewController {
             stopCountdownTicker()
             return
         }
+        // A chat left open with nothing new: the line still goes when another phone has had it.
+        recheckCountdownIntro()
         let now = Date()
         var remeasure = false
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)

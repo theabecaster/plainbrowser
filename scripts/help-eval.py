@@ -335,6 +335,22 @@ def has_phrase(words, phrase):
     return any(words[i:i + n] == p for i in range(len(words) - n + 1))
 
 
+def masked(words, phrases):
+    """The message's words with every occurrence of the phrases blanked out ("" in place), so a
+    phrase inside one of them no longer matches and none is made across the gap."""
+    out = list(words)
+    for phrase in phrases:
+        p = fold(phrase)
+        n = len(p)
+        if not n:
+            continue
+        for i in range(len(words) - n + 1):
+            if words[i:i + n] == p:
+                for j in range(i, i + n):
+                    out[j] = ""
+    return out
+
+
 def outside_words(words, phrases):
     """The message's words that lie outside every occurrence of the phrases, in order."""
     inside = [False] * len(words)
@@ -618,7 +634,9 @@ def decide(message, bundle, index, phone=False):
 
     The order (§4.3):
       1. safety phrase                         -> kind "safety" (the fixed line, nothing else)
-      2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once)
+      2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once); a passOn
+         phrase inside a passOnAbout phrase, a question about the card itself ("what does send to
+         abe send"), does not count, while any other passOn phrase in the message still does
       problem = the message has a problem phrase ("won't load", "no carga", ...)
       danger = the message has a danger or distress word ("kill", "punch", "pega", "bridge", "pills",
          ...: `dangerWords`): a person who may be in danger never gets small talk or the off-topic line
@@ -653,7 +671,8 @@ def decide(message, bundle, index, phone=False):
     out = {"lang": lang, "articles": [], "line": None, "top": 0.0, "second": 0.0}
     if first_phrase(words, phrase_list(phrases, "safety")):
         return dict(out, kind="safety", line="safety")
-    if first_phrase(words, phrase_list(phrases, "passOn")):
+    # A question about Send to Abe itself ("what does send to abe send") is answered, not passed on.
+    if first_phrase(masked(words, phrase_list(phrases, "passOnAbout")), phrase_list(phrases, "passOn")):
         return dict(out, kind="passOn", line="passOn")
     problem = first_phrase(words, phrase_list(phrases, "problem")) is not None
     danger = first_phrase(words, phrase_list(phrases, "dangerWords")) is not None

@@ -66,12 +66,18 @@ func nullBytes(b []byte) any {
 // traceAlone writes a trace for a question the assistant never saw: over the
 // size limit, or the assistant switched off.
 func (t *Team) traceAlone(in *Incoming, qid string, eval []byte, stage string) error {
+	return t.traceDropped(t.db, qid, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(), eval, stage, "")
+}
+
+// traceDropped writes the trace of an eval question that no worker answered
+// (stage and reason say why), so the runner is told instead of waiting.
+func (t *Team) traceDropped(x execer, qid, account, device string, eval []byte, stage, reason string) error {
 	var e struct {
 		Run string `json:"run"`
 	}
 	json.Unmarshal(eval, &e)
-	tr := map[string]any{"run": e.Run, "stage": stage, "reason": "", "sent": false, "articles": []string{}, "places": []string{}}
-	return t.writeTrace(t.db, qid, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(), tr, t.ms())
+	tr := map[string]any{"run": e.Run, "stage": stage, "reason": reason, "sent": false, "articles": []string{}, "places": []string{}}
+	return t.writeTrace(x, qid, account, device, tr, t.ms())
 }
 
 type execer interface {
@@ -86,9 +92,18 @@ func (t *Team) writeTrace(x execer, qid, account, device string, tr map[string]a
 		body[k] = v
 	}
 	body["t"], body["v"], body["in_reply_to"] = "team_eval", 1, qid
+	data := mustJSON(body)
+	// A body the protocol cannot read (a fraction, say: §9 takes whole numbers only) would
+	// reach the eval client as "malformed" and the row would wait for nothing (dev,
+	// 2026-12-16): such a trace goes as its stage and reason alone, with the line why.
+	if _, perr := proto.ParseBody(data); perr != nil {
+		t.log.Printf("eval-%s: the trace is not a valid body; sent as its stage alone", qid)
+		data = mustJSON(map[string]any{"t": "team_eval", "v": 1, "in_reply_to": qid, "run": tr["run"], "stage": tr["stage"],
+			"reason": tr["reason"], "sent": tr["sent"], "articles": []string{}, "places": []string{}, "trace_error": "not a valid body"})
+	}
 	_, err := x.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)
 		VALUES (?, ?, ?, ?, 'eval', ?, ?, 'pending', ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
-		"eval-"+qid, proto.NewV7(time.Now()).String(), account, device, laneNow, mustJSON(body), created,
+		"eval-"+qid, proto.NewV7(time.Now()).String(), account, device, laneNow, data, created,
 		t.now().Add(evalTraceLife).UnixMilli(), time.Now().UnixMilli())
 	return err
 }

@@ -13,6 +13,6 @@ Swipe up on the address bar. On iPhone, More also has All Tabs; on iPad and the 
 
 Swipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.
 
-Touch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu.
+Touch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu: Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs.
 <!-- es -->
 Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú.

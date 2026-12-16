@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -906,6 +907,9 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownSchedulePass()
         wakeOutbox()
+        // An answer from anywhere (the bubble, the card, the notification) means the person knows
+        // the buttons: the one-time moment is had (owner, 2026-12-16).
+        if answer != nil { await markTaught(FixedChoices.messagesCountdownIntroTopic) }
     }
 
     private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) async -> Bool {
@@ -1459,6 +1463,8 @@ extension MessagesEngine {
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
+        // The session this drain belongs to: a settings write it starts goes under it alone.
+        let sessionKey = scope?.key
         countdownWorkLive = true
         let isSignedIn = !signOutOpen
         let now = nowMs
@@ -1470,6 +1476,11 @@ extension MessagesEngine {
         struct TxOutcome: Sendable {
             var drainOutcome: CountdownJournalDrainOutcome
             var conversationServerID: String?
+            /// An answer (not a take-back) from the card or the notification was taken: the person
+            /// knows the buttons, so the account has had the one-time moment (countdown-answers-clear).
+            var teaches = false
+            /// Written in this transaction (else `markTaught` writes it after the commit).
+            var taughtHere = false
         }
 
         let txResult: TxOutcome? = try? await store.write { db -> TxOutcome in
@@ -1641,6 +1652,13 @@ extension MessagesEngine {
                         in: db
                     )
                     var enqueued = insertResult.enqueuedOutbox
+                    // The answer and the account's having had the one-time moment commit together:
+                    // a crash between them can never leave one without the other.
+                    let answers = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
+                    // Never at the answer's cost: a taught write that fails leaves the answer as it
+                    // is and is made again after the commit (`markTaught`, Codex r3).
+                    let teaches = answers && !((try? Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)) ?? false)
+                    let taughtHere = teaches && (try? Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db)) != nil
                     if let ordinaryReactionPayload, insertResult.inserted {
                         try Self.enqueue(
                             ordinaryReactionPayload.content,
@@ -1660,7 +1678,9 @@ extension MessagesEngine {
                             markRowAnsweredNothing: markRowAnsweredNothing,
                             enqueuedOutbox: enqueued
                         ),
-                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID
+                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID,
+                        teaches: teaches,
+                        taughtHere: taughtHere
                     )
                 }
             }
@@ -1673,6 +1693,16 @@ extension MessagesEngine {
             }
             if enqueuedOutbox {
                 wakeOutbox()
+            }
+            // Written with the answer, for the account that owns the entry: the record follows (its
+            // pending operation, under that session) and the cards drop the first-time headline.
+            if txResult.teaches, let sessionKey, scope?.key == sessionKey {
+                if txResult.taughtHere {
+                    _ = Self.$bound.withValue(sessionKey) { Task { await self.syncSettings() } }
+                    await noteTaughtCards()
+                } else {
+                    await markTaught(FixedChoices.messagesCountdownIntroTopic)
+                }
             }
         }
         return txResult.drainOutcome

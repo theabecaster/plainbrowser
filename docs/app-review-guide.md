@@ -15,8 +15,8 @@ Lead or Gap. They fall into four groups:
 2. **Operations.** Production must run the server with the review variables. Before submitting,
    the lead checks that production has a moderator (else a report pushes nobody); reports need
    an answer within 24 hours, during review and after.
-3. **Owner items.** Web-UI items only. The notification filtering entitlement no longer gates
-   1.0 (owner, 2026-12-09): 1.0 ships without it and the first update after the grant adds it.
+3. **Owner items.** Web-UI items only. Apple refused the notification filtering entitlement
+   (owner, 2026-12-16). It did not gate 1.0 (owner, 2026-12-09): Plain ships without it.
 4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
 
 ## Top risks, in order
@@ -41,8 +41,8 @@ Lead or Gap. They fall into four groups:
 3. **The backend is off or closed during review.** 2.1(a) says "turn on your back-end service!"
    Production needs this branch deployed, sign-ups open and under `max_accounts`, the away switch
    off, and the review variables set.
-4. **Notifications look stale.** The notification filtering entitlement (N86APMPNY9) is not
-   granted yet, so an unsent or edited message's notification stays in Notification Center. 1.0
+4. **Notifications look stale.** Apple refused the notification filtering entitlement
+   (N86APMPNY9, 2026-12-16), so an unsent or edited message's notification stays in Notification Center. 1.0
    ships this way (owner, 2026-12-09), and the review notes say so ("Notifications", below). No
    guideline asks for more; a reviewer sees it only with two devices.
 5. **The privacy label doesn't match the app** (5.1.1, 5.1.2). The table in the submission doc
@@ -161,15 +161,15 @@ NOTIFICATIONS block says the same):
 - Plain Team never unsends or edits, so a reviewer only sees this if they test unsend or edit
   across two devices.
 
-**With the entitlement** (`com.apple.developer.usernotifications.filtering`, request N86APMPNY9):
+**What the entitlement would have added** (`com.apple.developer.usernotifications.filtering`,
+request N86APMPNY9, refused by Apple, 2026-12-16):
 - The extension can return empty content.
 - An unsend removes the earlier notification, and an edit or reaction to a shown message adds
   none.
 - A blocked sender's or a muted chat's pushes are dropped.
 - Reading on one device clears the notifications on the others.
-- Not in 1.0. It was the owner's blocker for 1.0 until 2026-12-09; now it goes into the first
-  update after Apple grants it, with the checklist in `docs/research/messages-notifications.md`
-  §13.
+- Not in Plain. If a new request is ever granted, the checklist is in
+  `docs/research/messages-notifications.md` §13.
 
 ## Countdowns on the Lock Screen (tier B): why it is not spam (4.5.3)
 
@@ -409,10 +409,9 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
 
 ## Gaps (still missing for approval)
 
-1. **The notification filtering entitlement** (N86APMPNY9): not a gap for 1.0 any more (owner,
-   2026-12-09). 1.0 ships without it; the notes describe what a reviewer sees. Recommendation:
-   apply it the day it's granted (`docs/research/messages-notifications.md` §13) and ship it as
-   the first update.
+1. **The notification filtering entitlement** (N86APMPNY9): refused by Apple (2026-12-16), and not
+   a gap for 1.0 (owner, 2026-12-09). 1.0 ships without it; the notes describe what a reviewer
+   sees. What can be done without it: `docs/messages-followups.md` §1.
 2. **Production must run the server**: the review sign-in, the word filter and `/terms` live.
    The lead's remaining steps: the reset and `review setup` (step 5) right before submitting,
    and step 6.

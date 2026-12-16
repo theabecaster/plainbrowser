@@ -426,6 +426,18 @@ import Testing
         return await deleteThrough(d, chat) >= theirs
     }
 
+    /// The seq the server gave `d`'s message `id` in `chat`, nil before it took it.
+    private func seqOf(_ d: TestDevice, _ id: String, in chat: String) async -> Int64? {
+        guard let store = await d.engine.store, let client = ID16(uuidString: id) else { return nil }
+        let seq = try? await store.read { db -> Int64? in
+            try db.int(
+                "SELECT seq FROM message WHERE client_id = ? AND conversation_id = (SELECT id FROM conversation WHERE server_id = ?)",
+                [client.bytes, chat]
+            )
+        }
+        return seq ?? nil
+    }
+
     /// `d`'s messages in `chat` the server has not taken yet (no seq).
     private func unsent(_ d: TestDevice, _ chat: String) async -> Int64 {
         guard let store = await d.engine.store else { return -1 }
@@ -448,12 +460,14 @@ import Testing
         var service: MessagesService? = MessagesService(backend: p.ana.engine)
         service?.teamHelpDirectory = folder
         _ = await p.ana.send("hello", in: p.teamChat)
-        _ = await p.ana.send("hi", in: p.benChat)
+        let hi = await p.ana.send("hi", in: p.benChat)
         // Not only listed: a delete covers what the deleting phone knows of the chat, and one made
-        // before it knew of "hi" would rightly leave the newer message, and the chat, here.
-        try await eventually("the second phone knows both chats' messages") {
+        // before it knew of "hi" would rightly leave the newer message, and the chat, here. So the
+        // second phone must hold "hi"'s own seq (in full runs a delete made through seq 1 left it).
+        try await eventually("the second phone knows both chats' messages, \"hi\" included") {
             let team = await covers(ana2, p.teamChat, p.ana), ben = await covers(ana2, p.benChat, p.ana)
-            return team && ben
+            guard team, ben, let seq = await seqOf(p.ana, hi, in: p.benChat) else { return false }
+            return await deleteThrough(ana2, p.benChat) >= seq
         }
         try await ana2.engine.deleteConversation(conversationID: p.benChat)
         do {

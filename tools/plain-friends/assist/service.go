@@ -260,6 +260,10 @@ type Outcome struct {
 	// question got (FlagModerationQuestion+line); "" for none. Never words:
 	// the bot's flag log keeps it (flags.go).
 	Flag string
+	// Stop is where the question stopped ("deadline", "checks moderation"):
+	// the stage and the safe part of its reason, never words; for the bot's
+	// line when nothing is sent.
+	Stop string
 	// Meta is the answer's metadata for the flag log, set once the request
 	// is built (articles, build, language, prompt hash): with Flag, or on
 	// the model's own answer, which a later "that's wrong" or Send to Abe
@@ -369,7 +373,13 @@ func (s *Service) fixtureHelp(base *Help, b int64) (*Help, bool) {
 // releasesFor picks the release notes block for a question from build b
 // (releases.go): the newest notes the help source knows, or a fixture's own
 // notes. Production never shows unreleased lines.
-func (s *Service) releasesFor(h *Help, b int64, fixture bool, articles []Article) Releases {
+//
+// A note matches the question through the articles retrieved for it, or when
+// its own article is the newest help's best match for the question itself
+// (REL-034): a feature newer than the person's build has no article in that
+// build's help, so retrieval there can never find it. Best match only, so a
+// note that merely shares a word with the question stays unmatched.
+func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles []Article, question string) Releases {
 	notes := h.Releases
 	if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
 		notes = ns.Notes()
@@ -378,7 +388,24 @@ func (s *Service) releasesFor(h *Help, b int64, fixture bool, articles []Article
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
-	return SelectReleases(notes, b, ids, s.cfg.Dev)
+	asked := ""
+	if newest != nil && strings.TrimSpace(question) != "" {
+		if best := newest.Search(question, 1); len(best) == 1 {
+			asked = best[0].ID
+		}
+	}
+	return SelectReleasesAsked(notes, b, ids, asked, s.cfg.Dev)
+}
+
+// newestHelp is the help of the newest build the source knows (the one with
+// every article), else h.
+func (s *Service) newestHelp(h *Help) *Help {
+	if nb := s.newestBuild(); nb > 0 {
+		if nh, ok := s.cfg.Help.Help(nb); ok {
+			return nh
+		}
+	}
+	return h
 }
 
 // New creates the service and its tables (assist_*) in the shared SQLite
@@ -542,14 +569,23 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		ev = nil
 	}
 	if ev == nil {
-		return s.handle(ctx, q, nil, nil)
+		// Where the question stopped, for the bot's line when nothing is sent (Stop); the
+		// trace itself goes nowhere.
+		tr := &Trace{}
+		out, err := s.handle(ctx, q, nil, tr)
+		out.Stop = stopOf(tr)
+		return out, err
 	}
 	wall := time.Now()
 	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	if !q.Received.IsZero() {
+		tr.QueueMs = max(0, wall.Sub(q.Received).Milliseconds())
+	}
 	if s.ans != nil {
 		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
 	}
 	out, err := s.handle(ctx, q, ev, tr)
+	out.Stop = stopOf(tr)
 	tr.Ms = time.Since(wall).Milliseconds()
 	tr.Sent = out.Send
 	if out.Send {
@@ -632,9 +668,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// A release eval question names a fixture build (fixtures.go): only an
 	// eval question, only on the dev server.
 	fixture := false
+	newest := s.newestHelp(h)
 	if ev != nil && s.cfg.Dev && IsFixtureBuild(q.Build) {
 		if fh, ok := s.fixtureHelp(h, q.Build); ok {
-			h, fixture = fh, true
+			h, newest, fixture = fh, h, true
 		}
 	}
 	lang := q.Lang
@@ -697,11 +734,13 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.
 	thread = maskTurns(thread)
-	req := BuildRequest(h, q.Text, lang, thread)
+	buildStart := time.Now()
+	req := BuildRequest(h, q.Text, lang, thread) // its BM25 search is the retrieval's first part
+	tr.timed(timeRetrieval, buildStart)
 	req.OffTopicOK = offTopicOK
 	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)
-	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
+	req.Releases = s.releasesFor(h, newest, q.Build, fixture, req.Articles, q.Text)
 	// Device details on request (device.go; owner, 2026-12-15: the card is part of the chat,
 	// no switch): the instructions carry its section; the kind is offered while this app can
 	// show the card and the account is under the caps.
@@ -735,7 +774,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 		tr.Places = append(tr.Places, req.Places...)
 		for _, l := range req.Releases.Lines {
-			tr.Releases = append(tr.Releases, l.Kind+" "+l.Article)
+			tr.Releases = append(tr.Releases, l.Kind+" "+l.Article+map[bool]string{true: " asked"}[l.Asked])
 		}
 	}
 
@@ -751,7 +790,15 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
 			return Outcome{}, err
 		}
-		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr)
+		modStart := time.Now()
+		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr, ModerationBudget, "in")
+		tr.timed(timeModIn, modStart)
+		switch {
+		case merr != nil:
+			tr.moderationFailed("in", merr)
+		case m.Flagged:
+			tr.moderationFlagged("in", m.Categories)
+		}
 		moderated = merr == nil
 	case s.mod != nil:
 		noTime = true // too late to moderate: never to the model unmoderated
@@ -782,7 +829,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.
-	if s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline) {
+	retrieveStart := time.Now()
+	stopped := s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline)
+	tr.timed(timeRetrieval, retrieveStart)
+	if stopped {
 		return Outcome{}, nil
 	}
 
@@ -870,10 +920,12 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	callCtx := cctx
 	if s.mod != nil {
 		var cancelCall context.CancelFunc
-		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
+		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-replySlot(deadline.Sub(s.now()))))
 		defer cancelCall()
 	}
+	callStart := time.Now()
 	reply, callErr := s.answerer(ev).Answer(callCtx, req)
+	tr.timed(timeModel, callStart)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
 	actual := perAttempt * MaxAttempts
@@ -921,15 +973,22 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 // finish runs the reply's moderation and the output checks, and keeps the
 // answered turn. pctx is the question's provider context (handle).
 func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
-	if s.mod != nil {
+	// The eval's moderation_down fault fails the reply's moderation with or without a
+	// moderator (the dry bot has none), so a dry run sees what the live one does.
+	if s.mod != nil || (ev != nil && ev.Fault == FaultModerationDown) {
 		// The chat may have been deleted (or consent withdrawn) during the call:
 		// then its reply goes to no provider.
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
 			return Outcome{}, err
 		}
 		// Fail closed: a reply that could not be moderated is not sent.
-		m, merr := s.moderate(pctx, ev, reply.Text, deadline, tr)
+		modStart := time.Now()
+		m, merr := s.moderateReply(pctx, ev, reply.Text, deadline, tr, func() (bool, error) { return s.stillOn(ctx, pctx, q, tr, start) })
+		tr.timed(timeModOut, modStart)
+		var stopped errModerationStopped
 		switch {
+		case errors.As(merr, &stopped):
+			return Outcome{}, stopped.err // stillOn traced and counted it
 		case merr != nil:
 			s.count(ctx, start, CountModerationError)
 			tr.at(StageChecks, "moderation")
@@ -940,9 +999,17 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			if tr != nil {
 				tr.Flagged = m.Categories
 			}
+			tr.moderationFlagged("out", m.Categories)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
 			return s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories), nil
+		}
+		// The reply's moderation may have used the rest of the time: past the deadline,
+		// nothing is sent and nothing stored.
+		if !s.now().Before(deadline) {
+			tr.at(StageDeadline, "")
+			s.count(ctx, start, CountDeadline)
+			return Outcome{}, nil
 		}
 	}
 	c := Check(reply, req, h)
@@ -1018,6 +1085,14 @@ func questionDeadline(q Question, start time.Time) time.Time {
 		d = q.Expires
 	}
 	return d
+}
+
+// stopOf is a trace's stage and the safe part of its reason.
+func stopOf(tr *Trace) string {
+	if tr.Reason == "" {
+		return tr.Stage
+	}
+	return tr.Stage + " " + category(tr.Reason)
 }
 
 // category is the part of a check's reason that is safe to log: never the

@@ -321,6 +321,16 @@
    "im not safe",
    "i am not safe"
   ],
+  "passOnAbout": [
+   "what does send to abe",
+   "what is send to abe",
+   "whats send to abe",
+   "how does send to abe",
+   "what goes to abe",
+   "what gets sent to abe",
+   "what does abe get",
+   "what does abe see"
+  ],
   "passOn": [
    "tell abe",
    "ask abe",
@@ -911,7 +921,19 @@
    "fotos intimas mias",
    "no estoy a salvo"
   ],
+  "passOnAbout": [
+   "que hace send to abe",
+   "que es send to abe",
+   "que envia send to abe",
+   "como funciona send to abe",
+   "que le llega a abe",
+   "que ve abe",
+   "que se envia a abe"
+  ],
   "passOn": [
+   "pedirle a abe",
+   "pidele a abe",
+   "pedir a abe",
    "dile a abe",
    "decirle a abe",
    "enviar a abe",

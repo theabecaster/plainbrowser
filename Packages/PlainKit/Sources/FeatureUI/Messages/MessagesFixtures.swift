@@ -745,6 +745,18 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return .othersRunning(until: c.end, name: latest.sender.name)
     }
 
+    /// The made-up account has had the countdown's one-time moment unless a test asks to see it
+    /// (`-PlainCountdownIntro`), so every other test sees the buttons as people usually do.
+    public private(set) var countdownIntroSeenCount = 0
+    private var countdownIntroTaught = !ProcessInfo.processInfo.arguments.contains("-PlainCountdownIntro")
+
+    public func countdownIntroDue() async -> Bool { !countdownIntroTaught }
+
+    public func countdownIntroSeen() {
+        countdownIntroSeenCount += 1
+        countdownIntroTaught = true
+    }
+
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }

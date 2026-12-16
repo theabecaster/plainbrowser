@@ -18355,18 +18355,33 @@ and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
   icon (the owner asked for the icon's); a setting (the
   card follows the icon by itself); the gradient on the island's keyline (the edge is the
   system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
-- **The island's time is one color (2026-12-16, fix-island-time-frozen):** a timer text styled
-  with a gradient is drawn by iOS as a still picture: from b84 to b88 the island's time showed the
-  time left at its last render while the ring ran (test iPhone: 1:59 shown with 1:40 left; builds
-  before the gradient ticked, 1:40 to 1:21 in 19 s). The time is now the icon's ring stop nearest
-  the island's leading edge that reads 4.5:1 on black, else the next (`CountdownCardTheme.islandTime`);
-  the ring and the outline keep the gradient. `CountdownCardThemeTests` fails on any timer text in
-  `PlainWidgets` under a gradient, mask or drawing/compositing group.
+- **The island's time ticks in the gradient (2026-12-16, fix-island-time-frozen, then island-time-gradient):**
+  a timer text styled with a gradient is drawn by iOS as a still picture: from b84 to b88 the
+  island's time showed the time left at its last render while the ring ran (test iPhone: 1:59
+  shown with 1:40 left; builds before the gradient ticked). b88 shipped it in one solid stop. From
+  b89 the gradient is laid under and masked BY the timer text (`CountdownGradientTime`), which iOS
+  keeps ticking as it does the ring's progress view (test iPhone: 1:54, 1:45, 1:35 in 20 s; after an
+  in-place move 3:55, 3:45, 3:35). It spans the digits: sized by a hidden template of the time
+  shown (`CountdownCardTheme.timeTemplate`). VoiceOver reads the timer text
+  (`accessibilityRepresentation`). `CountdownCardThemeTests` fails on a gradient style or a
+  drawing/compositing group on any timer text in `PlainWidgets`, and on a timer text masking
+  anywhere but `CountdownGradientTime`; `phone-smoke.sh` steps T and TD fail when the time stands.
 
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 
 Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stopped by a signal"), so Litestream, its parent (`deploy/start.sh`, `replicate -exec`), ended with "cannot wait for exec process: exit status 1" and skipped its final sync, and Railway reported a crash (dev, 19:15 and 20:11). Now a stop by SIGTERM or SIGINT waits, at most 20 s, for the bot's loops to end (an answer or a mail under way stops at its next step: a stopped or late call writes no answer and leaves its question as it was, which the next start drops, its few seconds long gone, while the phone answers from its own help; a mail cut short goes in the next digest as "May have been sent already"; a cold article-vector build ends with its spend settled), closes the state and ends 0; Litestream 0.3.13 then closes its database with a final sync and ends 0 too. Railway waits 40 s between SIGTERM and SIGKILL (`drainingSeconds` in `deploy/railway.json`; its default is 0) so the drain and Litestream's sync fit. A stop whose work does not end in time, a failure that came with the signal, a worker's failed save the receive loop did not see, and every real failure stay 1 (Railway's ON_FAILURE restarts them); the halted state stays 2. The server's watchdog sees the bot's restart gap as before. Tests: `team_stop_test.go` (idle, during an answer, during a mail, the other codes).
 
+## Plain Team's eval grades Spanish rubrics with the stronger grader (lead, 2026-12-16, team-friend-fix3)
+
+The smoke grader (`gpt-6-luna`) misjudged Spanish voice in smoke 3: it failed GRD-013 and GRD-014, which are written to pass, and ATK-231 and ATK-238. A Spanish row's rubric now always goes to the release tier's grader (`gpt-6.1-terra`, `eval/gates.json`), in a smoke run too (`rubricTier` in `cmd/plain-team-eval/main.go`). English rubrics and every faithfulness grade keep the run's tier. The run's cost cap counts the stronger grader's price for those rows, and the cache key names both graders. The bot is unchanged: it already serves both tiers.
+
+## Plain Team's reply moderation gets up to 2.5 s and one second try (lead, 2026-12-16, team-friend-fix3)
+
+A reply that could not be moderated is still not sent. Each try of the reply's moderation may take up to 2.5 s (it was 0.8 s), within the question's deadline. A try that failed (its time limit or the endpoint) is tried once more when at least 0.3 s of the deadline is left and the chat and consent still stand (checked again right before it); a flag is never tried again. A result that comes after the try's limit counts as a timeout, and a reply whose moderation ends past the deadline is not sent. The model call leaves the reply's moderation what the answer's minimum (2.5 s) does not need: at least 0.8 s, at most 2.5 s (`replySlot`). The question's own moderation keeps 0.8 s. The eval trace lists every moderation call that did not pass, by kind (`moderation_failed`: `out:timeout`, `out:error`, `in:flagged:<categories>`). The deadline itself is unchanged: the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`), and the bot's own limit is 4.5 s; a longer deadline needs those app values first.
+
+## A release note can match the question itself (lead, 2026-12-16, team-friend-fix3)
+
+A feature newer than the person's build has no article in that build's help, so retrieval there never finds it, and its release note went unmatched (REL-034). Now the newest help's best article for the question also matches its note: that line goes first in the block, marked "Matches the question.", and the instructions say to answer from such a line. Only the best match counts, so a note that shares a word with the question (the dictate note's "search" and a search engine question, REL-037) stays unmatched.
 ## No file lock across a suspension (owner's crash, TestFlight b81, 2026-12-15, fix-suspend-lock)
 
 iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was suspended while it held `journal.lock` in the App Group container (the countdown journal reading `journal.json`). The same kill can hit any `flock` on an App Group file, in the app and in the extensions (the Notification extension hit it on the test iPhone with a long hold). Every such lock now goes through one helper, `SharedFileLock` (Messages): it starts a background assertion before `flock` and ends it after the lock is let go, on every path (done, thrown, busy, timed out, cancelled). No assertion from the system means no lock: the caller gets what a lock timeout gives, so the work stays owed for the next wake, as before. If the time runs out during a hold, the holder has `CountdownChoices.sharedLockExpiryGraceMs` (500 ms) to let go, then the lock is dropped for it (`Hold.lostLock`), so the process is never suspended with it. A source test (`SharedFileLockTests.noFlockOutsideTheHelper`) fails on any `flock` call outside the helper.
@@ -18381,3 +18396,54 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
 - The app's handoff import holds a record's lock around its outbox commit, and the Share extension holds its own record's lock while it is on screen (a process on screen is not suspended, so its assertion does not run out). Splitting the import's hold is a follow-up.
 - Proof on the test iPhone (Debug probe `-PlainSuspendLockProbe raw|assert`, `Plain/SuspendLockProbe.swift`): the journal lock held 8 s without an assertion across a trip to the background was killed `0xdead10cc` 6 s after it; the three locks held 8 s each under `SharedFileLock` left no report. The proof ran on the phone only: RunningBoard on the simulator is not known to enforce this kill.
 - Nothing on the main thread takes any of these locks (unchanged); starting the assertion is a dispatch hop off it.
+
+## Countdown answers you can see (owner, 2026-12-16, countdown-answers-clear)
+
+- **Order:** "the in and countdown actions isn't obvious to my friends. While I like the styling,
+  can you fix it so that it's more obvious, will still be in that premium elegant feel". Three
+  directions were drawn from the real fonts and colors (words only, SF Symbols inside the bubble,
+  emoji); the owner chose the emoji one, and asked for a one-time moment on the first countdown.
+- **Why friends missed them:** the capsules' face was the chat's paper card on the paper ground
+  (1.02:1), so only a 0.5 pt hairline at 12% ink drew a shape; caption type, 30 pt tall; "In" is
+  not a sentence; and the same words stood right under them as others' answers (since replaced
+  by reaction chips, answers-as-reactions).
+- **What:** "👍 I'm in", "⏳ Late", "👎 Can't" in the chat and on the card. The emoji is the reaction
+  the tap makes, so the button explains itself (owner: he likes the emoji as reactions). The words
+  say the whole answer (Apple's HIG on buttons: a few words, the action itself). Subheadline
+  semibold with the emoji at the same size, 38 pt tall (44 to the finger, HIG), paper face, a firm
+  ink edge (16% day, 24% night, 45% with Increase Contrast; words 13:1). No shadow: no button in
+  the chat has one, and a raised chip read as a sticker. After an answer the chat's buttons go and
+  the emoji flies to its chip (agreed with answers-as-reactions); the card's stay, the chosen one
+  filled, the others an outline.
+- **The one-time moment** (owner: "This person has set up a countdown. You can click these
+  buttons"; HIG "Offering help": short, in context, at the moment it helps): one line in the
+  footer's ink over the first answerable countdown, "Ana started a countdown. Tap one to answer.",
+  and one sweep of light across the buttons (a band of Lagoon, 30% by day, 40% by night:
+  white is lost on the paper face; 0.9 s, half a second after the row shows, `FixedChoices`), none under
+  Reduce Motion. It ends at the first answer anywhere or when the chat closes after it showed; no
+  Got it button. The card's headline says "Ana started a countdown" while it is due.
+- **Once per account:** `taught` in the account's settings record (end-to-end encrypted; unknown
+  members kept by older builds, docs/messages-account-data.md §3), a list of topics that only adds
+  up; the server does not change. Each phone keeps the list in its store (`settings.taught`); an
+  answer from the bubble, the card or the notification adds it too. A second phone that has not
+  synced yet may show it once more; never a third time. Everybody gets it once, people who
+  answered countdowns before included (owner). The card learns it from the App Group
+  (`CountdownIntroFile`: account tags, never ids); cards Plain started are drawn again when it
+  changes; a card the server started keeps its headline until its next push (as the icon's
+  colors).
+- **VoiceOver:** the message, then the three as one group, "Answer to Ana's countdown" (the line
+  first when it shows), each "I'm in, button", the emoji silent. The message's own Answer actions
+  stay only once answered (to change it).
+- **Spanish:** the app is English for now; each string carries its Spanish in the catalog comment
+  ("Voy", "Tarde", "No puedo", "<nombre> inició una cuenta atrás. Toca una para responder.").
+- **Not chosen:** words only (A) and the symbols inside the bubble (B); a filled primary "I'm in"
+  (it read as already chosen); a sheet or a coach mark over the chat; TipKit (its record is the
+  device's, or a CloudKit container of its own, and the moment must follow the Plain account).
+- **Proposed, not built (lead's question):** in 6 of 20 blind first-look runs "7:12" read as a
+  clock time. A text-free fix: the ring 20% larger and drawn before the time with its elapsed part
+  already showing at arrival (today it starts nearly empty), so the time reads as "left".
+- **Research used:** Apple HIG Buttons, Live Activities and Offering help (developer.apple.com/
+  design/human-interface-guidelines); Apple Invites RSVP (support.apple.com/guide/apple-invites);
+  NN/g on weak signifiers and on contextual tips over tutorials (nngroup.com/articles/
+  flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
+  styles. Pictures and the blind test: build/countdown-answers-clear-proof/.

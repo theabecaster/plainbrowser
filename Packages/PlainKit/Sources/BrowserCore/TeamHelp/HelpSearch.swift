@@ -81,6 +81,17 @@ public enum HelpText {
         return false
     }
 
+    /// `words` with every occurrence of the phrases blanked out ("" in place). Mirrors `masked`.
+    public static func masked(_ words: [String], of phrases: [[String]]) -> [String] {
+        var out = words
+        for phrase in phrases where !phrase.isEmpty && phrase.count <= words.count {
+            for start in 0...(words.count - phrase.count) where Array(words[start..<(start + phrase.count)]) == phrase {
+                for j in start..<(start + phrase.count) { out[j] = "" }
+            }
+        }
+        return out
+    }
+
     /// The words of `words` outside every occurrence of the phrases, in order. Mirrors
     /// `outside_words`.
     public static func outside(_ words: [String], of phrases: [[String]]) -> [String] {

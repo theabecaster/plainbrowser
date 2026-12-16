@@ -313,6 +313,8 @@ extension BrowserViewController {
     /// Keeps the picture over a page the pool attached under it.
     func keepLaunchCoverOnTop() {
         guard let cover = launchUI.cover, cover.superview === webContainer else { return }
+        // The paper under it first (no picture yet, or eased), then the picture.
+        launchUI.hold?.raiseBacking()
         webContainer.bringSubviewToFront(cover)
     }
 
@@ -363,7 +365,16 @@ extension BrowserViewController {
         Task { [weak self] in
             // A picture only of a page that has painted (its first contentful paint, asked of the
             // page as it is now; a paint before the ask counts).
-            let painted = holdUp ? false : await self?.session.pool.firstPaint(in: tab, contentfulOnly: true, limitMs: LaunchChoices.paintAskMs) ?? false
+            // A post frame is the page: it has drawn once its embed is in or stood aside.
+            let frameReady = tab.showsPostFrame && tab.postFrame.map { $0.phase != .idle && $0.phase != .loading } == true
+            let painted: Bool
+            if holdUp {
+                painted = false
+            } else if tab.showsPostFrame {
+                painted = frameReady
+            } else {
+                painted = await self?.session.pool.firstPaint(in: tab, contentfulOnly: true, limitMs: LaunchChoices.paintAskMs) ?? false
+            }
             let choice = LaunchSaveRules.choose(shows: true, painted: painted, holdUp: holdUp, sameAsRemembered: same)
             #if DEBUG
             LaunchDiagnostics.noteSave("painted=\(painted) choice=\(choice)")
@@ -372,7 +383,7 @@ extension BrowserViewController {
             case .snapshot:
                 self?.saveLaunchPicture(of: tab, hint: hint, generation: generation, in: memory, work: work)
             case .keep:
-                memory.keep(leftAt: hint.leftAt)
+                memory.keep(leftAt: hint.leftAt, generation: generation)
                 work?.end()
             case .hintOnly:
                 memory.saveHintOnly(hint, generation: generation)

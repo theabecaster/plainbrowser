@@ -104,8 +104,8 @@ public final class LaunchMemory {
     /// window remembered stays, its picture and its hint, and only the time it left moves on. A
     /// snapshot now would be of the unpainted page (fix-relaunch-white: a second leave during a
     /// slow load lost the picture for the next launch). A pending older save still lands.
-    func keep(leftAt: Date) {
-        guard var hint else { return }
+    func keep(leftAt: Date, generation: Int) {
+        guard generation == self.generation, var hint else { return }
         hint.leftAt = leftAt
         publish(hint)
     }

@@ -36,11 +36,15 @@ final class RelaunchPictureRepeatTests: XCTestCase {
             pause(3)
             app.terminate()
             app = try launch(["-PlainTestStore"])
-            let first = XCUIScreen.main.screenshot()
-            // The page answers 5 s late after the first time: what the first frame shows is the
-            // picture or nothing (paper or white).
-            let blue = isColoured(first)
+            // The page answers 5 s late after the first time: in the first second the screen
+            // shows the picture (it may come a little late, over the paper) or nothing.
             let picture = app.otherElements["launchPicture"]
+            var blue = false
+            let start = Date()
+            while Date().timeIntervalSince(start) < 1, !blue {
+                blue = isColoured(XCUIScreen.main.screenshot()) && picture.exists
+                if !blue { pause(0.15) }
+            }
             let value = picture.waitFor(timeout: 2) ? ((picture.value as? String) ?? "") : "no cover element"
             pause(1)
             let later = picture.exists ? ((picture.value as? String) ?? "") : "gone"

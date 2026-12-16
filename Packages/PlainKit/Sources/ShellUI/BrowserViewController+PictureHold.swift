@@ -165,6 +165,12 @@ final class PictureHold {
         _ = makeBacking(alpha: 1)
     }
 
+    /// The paper back just under the picture (a web view attached later went on top of it).
+    func raiseBacking() {
+        guard let backing, let superview = backing.superview, cover.superview === superview else { return }
+        superview.bringSubviewToFront(backing)
+    }
+
     /// The picture's strength now: half once eased.
     var pictureAlpha: CGFloat { isEased ? 0.5 : 1 }
 

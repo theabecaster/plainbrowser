@@ -4,6 +4,11 @@ import Foundation
 import UIKit
 import WebKit
 
+/// The one answer a paint ask gives (its result or its deadline, whichever comes first).
+@MainActor private final class PaintAnswer {
+    var done = false
+}
+
 // Whether a tab's page has painted something (fix-relaunch-white): what lets a remembered page's
 // picture give way to the live page without a blank screen between them. Asked only for the one
 // web view a picture is held over, for its current document, in a world of its own: no script is
@@ -77,19 +82,26 @@ extension WebViewPool {
         let started = tab.navigationCount
         var expected = URLComponents(url: committed, resolvingAgainstBaseURL: false)
         expected?.fragment = nil
-        do {
-            let value = try await webView.callAsyncJavaScript(
-                Self.firstPaintSource,
-                arguments: [
-                    "expected": expected?.url?.absoluteString ?? committed.absoluteString, "limit": limitMs,
-                    "contentfulOnly": contentfulOnly,
-                ],
-                in: nil, contentWorld: Self.paintWorld
-            )
-            return value is String && tab.navigationCount == started
-        } catch {
-            return false
+        let arguments: [String: Any] = [
+            "expected": expected?.url?.absoluteString ?? committed.absoluteString, "limit": limitMs, "contentfulOnly": contentfulOnly,
+        ]
+        // Bounded here too, not only in the page: a web content process the system has suspended
+        // (the app leaving) answers nothing, and the caller must not wait on it (exactly one answer).
+        let answered = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = PaintAnswer()
+            let finish: @MainActor (Bool) -> Void = { value in
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(returning: value)
+            }
+            webView.callAsyncJavaScript(Self.firstPaintSource, arguments: arguments, in: nil, in: Self.paintWorld) { result in
+                if case .success(let value) = result { finish(value is String) } else { finish(false) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(limitMs + 200)) {
+                MainActor.assumeIsolated { finish(false) }
+            }
         }
+        return answered && tab.navigationCount == started
     }
 
     /// Whether `tab` has a web view at all (live, or on its way to it).

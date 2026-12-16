@@ -26,7 +26,9 @@ import UIKit
         #expect(!saved.picture.isEmpty)
 
         let later = Date(timeIntervalSince1970: 2_000)
-        memory.keep(leftAt: later)
+        memory.keep(leftAt: Date(timeIntervalSince1970: 1_500), generation: memory.beginSave() - 1)
+        #expect(memory.hint?.leftAt == saved.leftAt, "a keep from before a newer save does nothing")
+        memory.keep(leftAt: later, generation: memory.beginSave())
         let kept = try #require(memory.hint)
         #expect(kept.picture == saved.picture, "the same picture")
         #expect(kept.url == saved.url && kept.tabID == saved.tabID)

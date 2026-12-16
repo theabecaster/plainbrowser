@@ -157,6 +157,36 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
 
     var key: Int { pictures.key }
 
+    /// A one-byte picture with its smaller levels made here, each the mean of four (no GPU work: a
+    /// picture may be uploaded as the app leaves the foreground).
+    static func mipmapped(_ b: PaperBitmap, kit: PaperCardKit) throws -> MTLTexture {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: b.width, height: b.height, mipmapped: true)
+        d.usage = .shaderRead
+        d.storageMode = .shared
+        guard let texture = kit.device.makeTexture(descriptor: d) else { throw SplashError(description: "no texture") }
+        var level = [UInt8](b.bytes)
+        var w = b.width, h = b.height
+        for mip in 0..<texture.mipmapLevelCount {
+            level.withUnsafeBytes { raw in
+                texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: mip, withBytes: raw.baseAddress!, bytesPerRow: w)
+            }
+            guard w > 1 || h > 1 else { break }
+            let nw = max(1, w / 2), nh = max(1, h / 2)
+            var next = [UInt8](repeating: 0, count: nw * nh)
+            for y in 0..<nh {
+                for x in 0..<nw {
+                    let x0 = min(2 * x, w - 1), x1 = min(2 * x + 1, w - 1), y0 = min(2 * y, h - 1), y1 = min(2 * y + 1, h - 1)
+                    let sum = Int(level[y0 * w + x0]) + Int(level[y0 * w + x1]) + Int(level[y1 * w + x0]) + Int(level[y1 * w + x1])
+                    next[y * nw + x] = UInt8((sum + 2) / 4)
+                }
+            }
+            level = next
+            w = nw
+            h = nh
+        }
+        return texture
+    }
+
     init(_ p: PaperCardPictures, kit: PaperCardKit) throws {
         pictures = p
         func texture(_ b: PaperBitmap, mipmapped: Bool = false) throws -> MTLTexture {
@@ -170,8 +200,8 @@ nonisolated final class PaperCardArt: @unchecked Sendable {
         ink = try texture(p.ink)
         sheen = try texture(p.sheen)
         back = try texture(p.back)
-        shadowFront = try texture(p.shadowFront, mipmapped: true)
-        shadowBack = try texture(p.shadowBack, mipmapped: true)
+        shadowFront = try Self.mipmapped(p.shadowFront, kit: kit)
+        shadowBack = try Self.mipmapped(p.shadowBack, kit: kit)
         let points = PaperCardMesh.outline(width: Float(p.width), height: Float(p.height), radius: Float(p.radius))
         guard let buffer = kit.device.makeBuffer(bytes: points, length: points.count * MemoryLayout<SIMD4<Float>>.stride,
                                                  options: .storageModeShared) else {
@@ -207,6 +237,8 @@ nonisolated struct PaperCardState: Sendable {
     /// A code is on its way for the back (it is issued as the back comes up): until this time the
     /// turn waits just short of edge-on rather than show a back without it.
     var codeAwaited: Double?
+    /// The tilt the link was last woken for.
+    var wokenTilt: SIMD2<Float> = .zero
     /// The last frame's time, to hold a spring while the code is awaited.
     var lastTime: Double?
 }
@@ -247,8 +279,14 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     static let codeFade = 0.2
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
-    /// The app is not in the foreground: nothing is drawn or committed.
+    /// The app is not in the foreground: nothing is drawn or committed. A renderer made while the
+    /// app is not active starts suspended.
     private let suspended = Atomic(false)
+    /// The link the main thread asked for, and whether one drives the layer now.
+    private let linkWanted = Atomic(false)
+    private let linkActive = Atomic(false)
+    /// The last command buffer handed to the GPU, so suspension can wait until it is scheduled.
+    private var lastCommit: MTLCommandBuffer?
     private var link: CAMetalDisplayLink?
     private var msaa: MTLTexture?
     private var depth: MTLTexture?
@@ -315,7 +353,11 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// The back's code: a picture and its place on the back (points), fading in from `fadeFrom`
     /// (nil: at once). Nil clears it. Any thread.
     func setCode(_ texture: MTLTexture?, rect: CGRect = .zero, fadeFrom: Double? = nil) {
+        // Under `drawing`: a frame being encoded with the old code is committed first, and no
+        // frame after this returns has it.
+        drawing.lock()
         code.withLock { $0 = Code(texture: texture, rect: rect, fadeFrom: fadeFrom) }
+        drawing.unlock()
         update {
             $0.dirty = true
             if texture != nil { $0.codeAwaited = nil }
@@ -345,11 +387,19 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
 
     /// A new tilt sample (motion queue). Wakes the thread only when it moves the sheen.
     func tilt(_ value: SIMD2<Float>, at time: Double) {
-        state.withLock {
-            $0.tilt = ($0.tilt.latest, (time, value))
+        let moved = state.withLock { s -> Bool in
+            s.tilt = (s.tilt.latest, (time, value))
+            // Only a hand's movement wakes the link: a phone lying still sends noise.
+            guard simd_length(value - s.wokenTilt) > Self.wakeTilt else { return false }
+            s.wokenTilt = value
+            return true
         }
-        wake()
+        if moved { wake() }
     }
+
+    /// How far the tilt must move (of its -1...1 range) to wake the link: about 4 pixels of sheen
+    /// on a phone's card.
+    static let wakeTilt: Float = 0.006
 
     /// The next turn's first frame is reported to `onFirstFrame`.
     func noteTurnStart() { firstFramePending.store(true, ordering: .relaxed) }
@@ -386,12 +436,15 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         // A port keeps the run loop waiting while no display link is attached.
         RunLoop.current.add(NSMachPort(), forMode: .default)
         loop.withLock { $0 = CFRunLoopGetCurrent() }
+        // A link asked for before the thread was there.
+        applyLink()
         while wanted.load(ordering: .relaxed) {
             _ = RunLoop.current.run(mode: .default, before: .distantFuture)
         }
         loop.withLock { $0 = nil }
         link?.invalidate()
         link = nil
+        linkActive.store(false, ordering: .relaxed)
         msaa = nil
         depth = nil
     }
@@ -403,6 +456,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         suspended.store(true, ordering: .relaxed)
         setLinked(false, wait: true)
         drawing.lock()
+        // What is already committed is handed to the GPU before the app leaves the foreground.
+        lastCommit?.waitUntilScheduled()
+        lastCommit = nil
         drawing.unlock()
     }
 
@@ -418,30 +474,44 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// Attaches or removes the display link, on the render thread. A layer a display link drives
     /// gives no drawable to anyone else, so the main thread's first frame needs it gone (the
     /// splash's order: first frame, then the link). `wait`: returns once done (at most 0.1 s).
-    func setLinked(_ on: Bool, wait: Bool = false) {
+    /// Returns whether no display link drives the layer now (true once a removal is confirmed; a
+    /// removal that did not confirm in 0.1 s returns false, and nothing may take a drawable then).
+    @discardableResult
+    func setLinked(_ on: Bool, wait: Bool = false) -> Bool {
+        // Kept until the render thread is there to act on it.
+        linkWanted.store(on, ordering: .relaxed)
         let done = DispatchSemaphore(value: 0)
         let queued = loop.withLock { loop -> Bool in
             guard let loop else { return false }
             CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [self] in
-                if on, self.link == nil, self.wanted.load(ordering: .relaxed), !self.suspended.load(ordering: .relaxed) {
-                    let link = CAMetalDisplayLink(metalLayer: self.layer)
-                    link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                    // A finger's turn shows on the next refresh, not the one after.
-                    link.preferredFrameLatency = 1
-                    link.delegate = self
-                    link.isPaused = !self.read(\.dirty)
-                    link.add(to: .current, forMode: .default)
-                    self.link = link
-                } else if !on, let link = self.link {
-                    link.invalidate()
-                    self.link = nil
-                }
+                self.applyLink()
                 done.signal()
             }
             CFRunLoopWakeUp(loop)
             return true
         }
         if queued, wait { _ = done.wait(timeout: .now() + 0.1) }
+        return !linkActive.load(ordering: .relaxed)
+    }
+
+    /// The render thread makes the link what `linkWanted` says.
+    private func applyLink() {
+        let on = linkWanted.load(ordering: .relaxed)
+        if on, link == nil, wanted.load(ordering: .relaxed), !suspended.load(ordering: .relaxed) {
+            let link = CAMetalDisplayLink(metalLayer: layer)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            // A finger's turn shows on the next refresh, not the one after.
+            link.preferredFrameLatency = 1
+            link.delegate = self
+            link.isPaused = !read(\.dirty)
+            link.add(to: .current, forMode: .default)
+            self.link = link
+            linkActive.store(true, ordering: .relaxed)
+        } else if !on || suspended.load(ordering: .relaxed), let link {
+            link.invalidate()
+            self.link = nil
+            linkActive.store(false, ordering: .relaxed)
+        }
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
@@ -461,6 +531,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         guard let cb = encode(frame, into: update.drawable.texture) else { return }
         cb.present(update.drawable)
         cb.commit()
+        lastCommit = cb
         frames.add(1, ordering: .relaxed)
         Self.allFrames.add(1, ordering: .relaxed)
         if firstFramePending.exchange(false, ordering: .relaxed), let report = onFirstFrame {
@@ -488,6 +559,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         return state.withLock { s -> Frame? in
             var landed: Double?
             var angle: Double
+            let previous = s.shown.angle
             let waiting = s.codeAwaited.map { time < $0 } ?? false
             if !waiting { s.codeAwaited = nil }
             switch s.drive {
@@ -512,7 +584,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             var resting = false
             if case .rest = s.drive { resting = true }
             if waiting, !resting, !PaperCardMotion.frontIsUp(angle) {
-                angle = Self.held(angle, from: s.shown.angle)
+                angle = Self.held(angle, from: previous)
             }
             if case .drag = s.drive { s.shown.angle = angle }
             s.lastTime = time
@@ -635,7 +707,11 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     @MainActor
     func presentFirstFrame() -> Bool {
         guard art != nil, !suspended.load(ordering: .relaxed) else { return false }
-        setLinked(false, wait: true)
+        // A layer a display link still drives gives no drawable: take none unless it is gone.
+        guard setLinked(false, wait: true) else {
+            setLinked(true)
+            return false
+        }
         drawing.lock()
         defer { drawing.unlock() }
         layer.presentsWithTransaction = true
@@ -648,6 +724,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         }
         cb.commit()
         cb.waitUntilScheduled()
+        lastCommit = cb
         drawable.present()
         frames.add(1, ordering: .relaxed)
         Self.allFrames.add(1, ordering: .relaxed)

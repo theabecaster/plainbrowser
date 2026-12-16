@@ -315,7 +315,8 @@ final class PassportTilt {
     @ObservationIgnored private var users = 0
     @ObservationIgnored private var running = false
     @ObservationIgnored let feed = PassportTiltFeed()
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    /// Set once in `init`, removed in `deinit` (which runs off the main actor).
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     #if DEBUG
     @ObservationIgnored private var replay: Task<Void, Never>?
     #endif
@@ -333,6 +334,10 @@ final class PassportTilt {
                 MainActor.assumeIsolated { self?.reconsider() }
             }
         }
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
     }
 
     /// The live card wants the samples as a value (it is the card shown).
@@ -578,7 +583,7 @@ struct PassportCard: View {
         .animation(Motion.crossfadeAnimation, value: quiet)
         .overlay {
             if let renderer = turn.renderer {
-                PaperCardSurface(renderer: renderer, visible: drawn, quiet: quiet)
+                PaperCardSurface(renderer: renderer, visible: drawn, quiet: quiet) { [turn] in turn.presentFailed() }
                     .frame(width: size.width + 2 * margins.width, height: size.height + 2 * margins.height)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -593,7 +598,16 @@ struct PassportCard: View {
             if turn.landing { return }
             if drawn { turn.turn(toBack: back) } else { settle(to: back, flicked: false) }
         }
-        .onChange(of: drawn) { _, drawn in tilt?.publishes = !drawn }
+        .onChange(of: drawn) { _, drawn in
+            tilt?.publishes = !drawn
+            if !drawn {
+                // The live card shows the face the binding says, at once.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { angle = showsBack ? 180 : 0 }
+                turn.liveTookOver()
+            }
+        }
         // The code is the renderer's own picture, apart from the card's (`showCode`).
         .onChange(of: code?.webString(environment), initial: true) { _, string in
             turn.showCode(string, width: width, scale: displayScale)
@@ -765,7 +779,12 @@ final class PassportCardTurn {
                     MainActor.assumeIsolated { self?.renderer?.suspend() }
                 },
                 center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.renderer?.resume() }
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        // Back after its life ran out (a phone left on the back): never shown again.
+                        if self.codeRenews() { self.renderer?.setCode(nil) }
+                        self.renderer?.resume()
+                    }
                 },
             ]
         }
@@ -776,6 +795,7 @@ final class PassportCardTurn {
     /// cache for the next opening (`PassportCardArtCache`).
     func detach() {
         attached = false
+        liveTookOver()
         if tiltHeld {
             tilt?.stop()
             tiltHeld = false
@@ -789,6 +809,12 @@ final class PassportCardTurn {
         lifecycle.forEach(NotificationCenter.default.removeObserver)
         lifecycle = []
         opened = nil
+    }
+
+    /// The renderer could not show its first frame: the live card, and the pictures again later.
+    func presentFailed() {
+        Self.live("no first frame")
+        release()
     }
 
     /// Gives the pictures back (a memory warning, the Passport closing): the live card shows.
@@ -846,8 +872,11 @@ final class PassportCardTurn {
             r.start()
             renderer = r
             connectTilt()
-            // The code on hand now, shown at once (the live back already shows it).
-            showCode(code, width: width, scale: scale, force: true)
+            // The code on hand now (the latest the card was told, not the one when this began),
+            // shown at once: the live back already shows it.
+            showCode(codeString, width: width, scale: scale, force: true)
+            // Made while the app is not in the foreground: no GPU work until it is.
+            if UIApplication.shared.applicationState != .active { r.suspend() }
         }
         // Kept from an earlier opening, if they show exactly this card.
         let kept = PassportCardArtCache.shared.art.flatMap { $0.key == key.id ? $0 : nil }
@@ -887,6 +916,29 @@ final class PassportCardTurn {
         #if DEBUG
         PassportCardDebug.holdAngles(renderer)
         #endif
+    }
+
+    /// The live card took over (new pictures needed, a memory warning, Reduce Motion): a turn the
+    /// renderer was making ends where the binding says, and nothing waits on its landing.
+    func liveTookOver() {
+        guard turning else { return }
+        turning = false
+        heading = nil
+        dragStart = nil
+        if let interval { Signposts.signposter.endInterval(Signposts.passportFlip, interval) }
+        interval = nil
+        latch.reset()
+        PassportFlipProbe.shared.end()
+        rest = (showsBack?.wrappedValue ?? false) ? 180 : 0
+        renderer?.update { $0.drive = .rest(self.rest); $0.shown = (self.rest, 0); $0.codeAwaited = nil }
+        if tiltHeld {
+            tilt?.stop()
+            tiltHeld = false
+        }
+        if let pending, let renderer {
+            self.pending = nil
+            install(pending, renderer: renderer)
+        }
     }
 
     /// A live turn landed: pictures made meanwhile come in now.
@@ -1132,8 +1184,14 @@ struct PaperCardSurface: UIViewRepresentable {
     let renderer: PaperCardRenderer
     var visible: Bool
     var quiet: Bool
+    /// The first frame could not be shown: the live card must come back.
+    var onFailed: () -> Void = {}
 
-    func makeUIView(context: Context) -> PaperCardSurfaceView { PaperCardSurfaceView(renderer: renderer) }
+    func makeUIView(context: Context) -> PaperCardSurfaceView {
+        let view = PaperCardSurfaceView(renderer: renderer)
+        view.onFailed = onFailed
+        return view
+    }
 
     func updateUIView(_ view: PaperCardSurfaceView, context: Context) {
         if renderer.read(\.quiet) != quiet { renderer.update { $0.quiet = quiet; $0.dirty = true } }
@@ -1143,6 +1201,7 @@ struct PaperCardSurface: UIViewRepresentable {
 
 final class PaperCardSurfaceView: UIView {
     let renderer: PaperCardRenderer
+    var onFailed: () -> Void = {}
     var wantsVisible = false {
         didSet { if wantsVisible != oldValue { apply() } }
     }
@@ -1180,8 +1239,15 @@ final class PaperCardSurfaceView: UIView {
             // Sized first (`layoutSubviews`, which tries again): a layer with no drawable size has
             // no drawable to give.
             let size = renderer.layer.drawableSize
-            if renderer.layer.isHidden, size.width >= 1, size.height >= 1, renderer.presentFirstFrame() {
-                renderer.layer.isHidden = false
+            if renderer.layer.isHidden, size.width >= 1, size.height >= 1 {
+                if renderer.presentFirstFrame() {
+                    renderer.layer.isHidden = false
+                } else {
+                    // No first frame (no drawable, the link not gone in time): the live card comes
+                    // back on the next update, logged, and the pictures are made again later.
+                    let failed = onFailed
+                    DispatchQueue.main.async { failed() }
+                }
             }
         } else {
             renderer.layer.isHidden = true

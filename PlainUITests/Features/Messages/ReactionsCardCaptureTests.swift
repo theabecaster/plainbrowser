@@ -62,8 +62,8 @@ final class ReactionsCardCaptureTests: XCTestCase {
         let screen = app.windows.firstMatch.frame
         let shown = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.frame)
         // Above the card where there is room under the header, else below it.
-        let top = shown.map(\.minY).min() ?? screen.midY, bottom = shown.map(\.maxY).max() ?? screen.midY
-        let y = top - 40 > screen.minY + 140 ? top - 40 : min(bottom + 40, screen.maxY - 40)
+        let cardTop = shown.map(\.minY).min() ?? screen.midY, cardBottom = shown.map(\.maxY).max() ?? screen.midY
+        let y = cardTop - 40 > screen.minY + 140 ? cardTop - 40 : min(cardBottom + 40, screen.maxY - 40)
         // In the conversation's own column (on an iPad or the Duo's inner screen it is a pane beside
         // the page, and the card belongs to the conversation, as the quick reactions do).
         let x = shown.isEmpty ? screen.midX : (shown.map(\.minX).min()! + shown.map(\.maxX).max()!) / 2

@@ -1,6 +1,7 @@
 import Foundation
 @testable import Messages
 import MessagesCore
+import Synchronization
 
 /// A scripted server (plan §8 "Tests": "Failure tests with the scripted seams"): the endpoints
 /// the engine uses, in memory. It routes sealed envelopes to device queues and never opens
@@ -1704,6 +1705,26 @@ final class TestClock: @unchecked Sendable {
     private var offset: UInt64 = 0
     var now: UInt64 { lock.withLock { UInt64(Date().timeIntervalSince1970 * 1000) + offset } }
     func advance(_ seconds: Double) { lock.withLock { offset += UInt64(seconds * 1000) } }
+}
+
+/// Holds the engines' waits, and so the test clock, while a condition holds (`Pair.make`: a card
+/// waiting for its picture's upload). Bounded: a hold that lasts `bound` seconds lets the wait go
+/// on, as a real phone's clock would, so a stuck upload never hangs a test.
+final class ClockHold: Sendable {
+    private let condition = Mutex<(@Sendable () async -> Bool)?>(nil)
+    private let bound: Duration
+
+    init(bound: Duration = .seconds(20)) { self.bound = bound }
+
+    func set(_ holds: @escaping @Sendable () async -> Bool) { condition.withLock { $0 = holds } }
+
+    func wait() async {
+        guard let holds = condition.withLock({ $0 }) else { return }
+        let deadline = ContinuousClock.now + bound
+        while ContinuousClock.now < deadline, !Task.isCancelled, await holds() {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 }
 
 /// Records the waits the engine asks for, and returns at once.

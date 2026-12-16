@@ -228,6 +228,22 @@ struct TestDevice: Sendable {
         try await engine.accept(requestID: conversation)
     }
 
+    /// A card of this device waits for its picture's upload: its outbox row is held, never tried
+    /// yet, until the wait `FixedChoices.messagesCardUploadWait` set ends (or the upload's end
+    /// makes it due at once). A row that failed a try (`attempts` > 0) waits out a retry instead.
+    func cardWaitsForItsPicture(now: Int64) async -> Bool {
+        guard let store = await engine.store else { return false }
+        return ((try? await store.read { db in
+            try db.int(
+                """
+                SELECT 1 FROM outbox o JOIN message m ON m.id = o.message_id
+                WHERE o.kind = 0 AND o.state = 1 AND o.attempts = 0 AND o.next_attempt_at > ? AND m.card_url IS NOT NULL LIMIT 1
+                """,
+                [now]
+            )
+        }) ?? nil) != nil
+    }
+
     func texts(in conversation: String) async -> [String] {
         // A key change row is this device's own line, not a message (KeyChangeRowTests reads it).
         await engine.messages(conversationID: conversation, limit: 200).items.filter { !$0.isKeyChangeRow }.map { item in
@@ -328,15 +344,29 @@ struct Pair {
         if requests { await server.setDMRequestsAtCreate(true) }
         let sleeps = Sleeps()
         let clock = TestClock()
+        let pictureWait = ClockHold()
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             if let beforeSleep { await beforeSleep(seconds) }
+            await pictureWait.wait()
             sleeps.record(seconds)
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)
         let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
+        // A card waits up to `FixedChoices.messagesCardUploadWait` (60 s) for its picture's upload,
+        // then goes without it. On the test clock any engine wait moves time by its whole length
+        // in 5 ms, so on a loaded Mac the outbox's own 60 s wait ended before an upload that was
+        // still running, and the card went without its picture (PendingRequestSendTests and
+        // ShareSendTests, "timed out waiting for Ben's card picture", 2026-12-10 to 12-16). The
+        // test clock stands still while a card waits for its picture, as a real minute would
+        // while an upload takes milliseconds.
+        pictureWait.set { [ana, ben] in
+            let now = Int64(clock.now)
+            for device in [ana, ben] where await device.cardWaitsForItsPicture(now: now) { return true }
+            return false
+        }
         try await ana.signUp(name: "ana", handle: "ana")
         try await ben.signUp(name: "ben", handle: "ben")
         if activate {

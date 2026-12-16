@@ -198,6 +198,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// Hide made here knows the list has it (`MessagesService.settle`).
     public var previewMessageID: String?
     public var previewIsHidden = false
+    /// The kind of Plain Team's mark on the message `preview` stands for (`welcome`: the app may
+    /// show its own words for it in the app's language), nil for any other message.
+    public var previewTeamKind: TeamMark.Kind?
     /// The chat's marked messages (client ids): a delivered notification of one goes
     /// (`NotificationRows.revealing`), and a Hide made here knows the list has it.
     public var hiddenMessageIDs: Set<String> = []

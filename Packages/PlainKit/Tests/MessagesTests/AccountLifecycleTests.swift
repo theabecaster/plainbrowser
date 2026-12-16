@@ -4470,6 +4470,14 @@ import UserNotifications
                 #expect(token2 != token1)
                 token2Raw = try #require(try secrets.read(.session))
                 deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
+                // The successor's prekeys once its upkeep has run: the upkeep the sign-in starts
+                // deletes the first session's private prekeys (orphans now) and tops up, and
+                // under load it finished after this read, so the checks below saw a set the
+                // engine had rightly changed. Taken after one full upkeep, the set is the
+                // successor's own; the stale delete must leave exactly it.
+                try await eventually("the successor's prekey upkeep is idle") { await phone.engine.prekeyUpkeep == false }
+                await phone.engine.maintainPrekeys()
+                try await eventually("the successor's prekey upkeep is idle again") { await phone.engine.prekeyUpkeep == false }
                 prekeys2 = try Set(secrets.prekeyIDs())
                 #expect(!prekeys2.isEmpty)
                 #expect(await phone.engine.deletingAccount == false)
@@ -14053,8 +14061,10 @@ import UserNotifications
         )
         try maxSignedIn.write(to: shared.session)
 
-        // Exhausted generation fails closed in extensions even before Sign Out.
-        let preExhaustedRequests = await phaseServer.requests.count
+        // Exhausted generation fails closed in extensions even before Sign Out. Only the Share
+        // sheet's requests are counted (its `Plain-Client`) and the extension's fetches: Ana's and
+        // Ben's engines stay connected and may make requests of their own meanwhile.
+        let preExhaustedRequests = await phaseServer.count("/", by: ShareSendTests.sheet)
         let preExhaustedFetches = FetchCounter()
         let preExhaustedProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -14073,7 +14083,7 @@ import UserNotifications
         let preExhaustedShareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
         #expect(preExhaustedShareResult.sent.isEmpty)
         #expect(HandoffStore(files: shared).waitingCount == 0)
-        let postExhaustedRequests = await phaseServer.requests.count
+        let postExhaustedRequests = await phaseServer.count("/", by: ShareSendTests.sheet)
         #expect(postExhaustedRequests == preExhaustedRequests)
 
         // Defer Sign Out (fault `signouts.json`): invalidation must NOT crash on `UInt64.max + 1`,
@@ -14133,7 +14143,7 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
 
         // Verify extensions refuse after cold launch.
-        let blockedRequestsBefore = await phaseServer.requests.count
+        let blockedRequestsBefore = await phaseServer.count("/", by: ShareSendTests.sheet)
         let blockedFetches = FetchCounter()
         let blockedProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -14153,7 +14163,7 @@ import UserNotifications
         #expect(blockedShareResult.sent.isEmpty)
         #expect(blockedShareResult.failed.map(\.reason) == [.signedOut])
         #expect(HandoffStore(files: shared).waitingCount == 0)
-        let blockedRequestsAfter = await phaseServer.requests.count
+        let blockedRequestsAfter = await phaseServer.count("/", by: ShareSendTests.sheet)
         #expect(blockedRequestsAfter == blockedRequestsBefore)
 
         // Clear fault and activate: foreground Sign Out retry succeeds cleanly.

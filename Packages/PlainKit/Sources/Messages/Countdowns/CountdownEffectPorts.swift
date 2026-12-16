@@ -223,7 +223,7 @@ public protocol CountdownRecordStoreLike: Sendable {
     /// `update` with `precheck` run while the record lock is held (declared here so a call
     /// through `any CountdownRecordStoreLike` reaches the store's own, locked version).
     func updateChecked<T: Sendable>(
-        precheck: @Sendable () -> Bool,
+        precheck: @escaping @Sendable () -> Bool,
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async throws -> T?
     /// Photos a write could not remove are tried again (declared for the same reason).
@@ -237,7 +237,7 @@ public extension CountdownRecordStoreLike {
     /// and changes nothing when it says no: a write decided on a setting read before the lock
     /// is checked again right before it lands (owner's rule, 2026-12-15). Nil when refused.
     func updateChecked<T: Sendable>(
-        precheck: @Sendable () -> Bool,
+        precheck: @escaping @Sendable () -> Bool,
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async throws -> T? {
         guard precheck() else { return nil }

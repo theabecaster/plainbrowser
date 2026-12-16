@@ -487,7 +487,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// write: nothing changes when it says no (a Show Previews switch or an account switch that
     /// came after the caller decided). Nil when refused.
     public func updateChecked<T: Sendable>(
-        precheck: @Sendable () -> Bool,
+        precheck: @escaping @Sendable () -> Bool,
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async throws -> T? {
         let baseRev = lastRevCounter

@@ -41,6 +41,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -180,6 +181,10 @@ type AssistConsent struct {
 
 // Team is team mode's state beside the friend's.
 type Team struct {
+	// workers are the loops startWorkers runs; a stop by a signal waits for
+	// them (stopWorkers) before the state closes.
+	workers sync.WaitGroup
+
 	cfg  TeamConfig
 	db   *sql.DB
 	ai   Assistant

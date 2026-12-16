@@ -89,7 +89,8 @@ ssh $L 'nice -n 15 timeout 7200 plain-linux-sim/bin/x86sim aot update >/dev/null
 # phone): its plain-lanes is the box's ~/plain-lanes, where jobs mirror a lane's sources; a local
 # build's sources are copied under home-view itself. The box's real home is never in the view.
 # Every test Mac may build a job's products, so each one's user gets the link.
-mac_users=()
+# This Mac builds too (its own build slot), so its user gets the link as well.
+mac_users=($(id -un))
 for pair in ${=PLAIN_BUILD_HOSTS}; do mac_users+=($(ssh ${pair#*=} 'id -un')); done
 say "the /Users/<user> links in Darling's base image (${(u)mac_users})"
 ssh $L bash -s -- $X86SIM_VERSION ${(u)mac_users} <<'EOF'

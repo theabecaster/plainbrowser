@@ -103,7 +103,9 @@ d=plain-linux-sim/products/$lane
 # this Mac this worktree. On the box /Users/<user> leads to ~/plain-linux-sim/home-view
 # (scripts/linux-sim/setup.sh), never to the box's real home: plain-lanes there is the box's
 # ~/plain-lanes, anything else is a copy under home-view.
-if [[ $built_on == local ]]; then srcdir=plain-linux-sim/home-view/${ROOT#$HOME/}; else srcdir=plain-lanes/$lane; fi
+if [[ $built_on != local ]]; then srcdir=plain-lanes/$lane
+elif [[ ${ROOT#$HOME/} == plain-lanes/* ]]; then srcdir=${ROOT#$HOME/}   # the view's plain-lanes is the box's
+else srcdir=plain-linux-sim/home-view/${ROOT#$HOME/}; fi
 [[ $srcdir != plain-linux-sim/home-view//* && $srcdir != plain-linux-sim/home-view/$ROOT ]] || to_mac "this worktree is not under the home folder"
 $ssh_l "rm -rf ${(q)srcdir} && mkdir -p ${(q)srcdir} plain-linux-sim/jobs/$lane" || to_mac "the box stopped answering"
 git ls-files -z | rsync -a --from0 --files-from=- ./ $L:${(q)srcdir}/ || to_mac "the sources could not be copied to the box"

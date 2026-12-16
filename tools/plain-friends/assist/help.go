@@ -299,7 +299,8 @@ func (h *Help) addNamesFrom(text string, add func(string)) {
 		flush := func() {
 			for i := range run {
 				for j := i + 1; j <= len(run) && j-i <= 6; j++ {
-					if !connectors[strings.ToLower(run[i])] && !connectors[strings.ToLower(run[j-1])] {
+					// A run may start with a capitalised connector ("On My iPhone"), never end with one.
+					if !connectors[run[i]] && !connectors[strings.ToLower(run[j-1])] {
 						add(strings.Join(run[i:j], " "))
 					}
 				}

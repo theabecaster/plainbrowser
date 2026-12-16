@@ -161,4 +161,3 @@ func TestTeamDeviceAskThenShare(t *testing.T) {
 		t.Fatal("details kept after deletion")
 	}
 }
-

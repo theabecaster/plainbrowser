@@ -200,7 +200,7 @@ type cacheEntry struct {
 // graderPromptHash names the grader's prompts: a cached result graded by
 // other prompts (or before faithfulness was graded) is graded again.
 var graderPromptHash = sync.OnceValue(func() string {
-	return assist.HashBytes([]byte(assist.GraderInstructions + "\n" + assist.FaithInstructions))
+	return assist.HashBytes([]byte(assist.GraderInstructions + "\n" + assist.FaithInstructions + "\n" + assist.FaithAbeNote))
 })
 
 // cacheKey is the row as written plus what its answer depends on.

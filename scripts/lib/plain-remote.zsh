@@ -79,13 +79,26 @@
 #   PLAIN_REMOTE_WAIT=<s>  stop waiting for a slot after <s> seconds: exit 75, nothing ran.
 #   PLAIN_REMOTE_TRY=1     one round of tries only (exit 75 at once when every slot is taken).
 #   PLAIN_REMOTE_KIND=build  the job runs no simulator (builds, macOS package tests, lint): it may
-#                          take a host's build-only slot (PLAIN_SIM_SLOTS, below). Default sim: a
-#                          job that does not say so may run a simulator and takes a simulator slot.
+#                          take a host's build-only slot (PLAIN_SIM_SLOTS, below), and on a host
+#                          that has one it takes only that slot. Default sim: a job that does not
+#                          say so may run a simulator and takes a simulator slot.
+# A job ends with its client (2026-12-15): while it runs, the client sends a heartbeat on the job's
+# stdin (the ssh connection), and a watchdog beside the job on the host stops the job's whole
+# process tree (its own process group, and every process started under it, by pid) when that
+# stdin closes (the client or its ssh ended: TERM, INT, HUP, KILL, the connection closed) or stays
+# silent for 10 minutes (PLAIN_REMOTE_GRACE). It sends TERM, then KILL 30 s later; the slot, lease,
+# build note and log line go as for any job that ends. A short network loss does not stop a job:
+# TCP holds the connection through it, and only 10 minutes of silence count, longer than any drop
+# seen on the test Macs' network (seconds to a minute) and as long as the ssh client's own keepalive
+# limit, so a client and its job give up on a dead connection at about the same time. The job's
+# command reads no stdin (/dev/null). This Mac's slots work the same way.
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_SIM_SLOTS="mac2=1"  how many of a host's slots run simulator jobs (alias=1 or 2; local is
 #                          this Mac). A host it does not name: all of them. With 1, the second slot
-#                          runs build jobs only, and a simulator job starts only while no other
-#                          job runs there that is not a build job (one of an older queue copy too).
+#                          runs build jobs only, build jobs run only there (never in the simulator
+#                          slot, so no simulator job waits behind a build with a slot free), and a
+#                          simulator job starts only while no other job runs there that is not a
+#                          build job (one of an older queue copy too).
 set -uo pipefail
 zmodload zsh/datetime
 src=$(git rev-parse --show-toplevel 2>/dev/null) || src=""
@@ -221,6 +234,18 @@ sshk=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6
 # test Macs always use /tmp), the polling interval, and the age at which a ticket is dead.
 qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOTE_STALE:-90}
 [[ $poll == <1-> && $stale == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_POLL and PLAIN_REMOTE_STALE are whole seconds" >&2; exit 2; }
+# The heartbeat while a job runs, every $beat seconds, and the silence after which its watchdog
+# stops it (see the top; the tests shorten both).
+beat=${PLAIN_REMOTE_BEAT:-5} grace=${PLAIN_REMOTE_GRACE:-600}
+[[ $beat == <1-> && $grace == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_BEAT and PLAIN_REMOTE_GRACE are whole seconds" >&2; exit 2; }
+# The heartbeat: a byte every $beat seconds while this client lives. When the client ends (even by
+# KILL) it stops within $beat seconds and the pipe closes; a write after its reader went ends it.
+# It runs while this client is its parent or its parent's parent (it is made in the process that
+# becomes ssh, or the subshell around a local job): a client that ended (a zombie its caller has
+# not reaped too) gives its children to launchd, and a pid used again is never their parent.
+beats() { local me=$$ up; zmodload zsh/system; local mine=$sysparams[pid]
+  while up=$(ps -o ppid= -p $mine 2>/dev/null | tr -d ' ') && [[ -n $up ]] &&
+    [[ $up == $me || $(ps -o ppid= -p $up 2>/dev/null | tr -d ' ') == $me ]]; do print -n .; sleep $beat; done; }
 # This job's place in line: a ticket (an empty file) in <tmp>/plain-queue (this Mac's own slots:
 # <tmp>/plain-queue/local, a line of their own) on every host it may run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
 # the first three fields, compared as numbers, order every waiter the same way on every host.
@@ -237,9 +262,10 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 #   held  another lane's priority mark (under 3 h old) is there and this job is not priority
 #   busy  another job runs in this job's checkout ($4, this Mac only)
 #   go    this job gets a free slot when the jobs with live tickets ahead of it, oldest first, each
-#         take a free slot they can use (a simulator job one of the first $5 slots, a build job any,
-#         a build-only one first); a whole-host job ahead takes every slot or, when not all are
-#         free, keeps them all (so later jobs never starve it)
+#         take a free slot they can use (a simulator job one of the first $5 slots, a build job any
+#         or, on a host with a cap ($5 under its slots), only a build-only one); a whole-host job
+#         ahead takes every slot or, when not all are free, keeps them all (so later jobs never
+#         starve it)
 #   wait  otherwise
 # $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots) or sim (a test Mac's two),
 # $3 dead after seconds, $4 the checkout's lock (local only), $5 the host's simulator slots.
@@ -349,7 +375,7 @@ for try in 1 2 3; do
     if /usr/bin/lockf -s -t 0 -k "$k" true; then if [ $i -le "$cap" ]; then fs=$((fs + 1)); else fb=$((fb + 1)); fi; continue; fi
     [ "$cap" -lt "$all" ] || continue
     [ "$k" = "$own" ] && continue
-    bp="" bs=""; read -r bp bs <"$k.build" 2>/dev/null
+    bp="" bs=""; { read -r bp bs <"$k.build"; } 2>/dev/null
     num "$bp" && [ -n "$bs" ] && [ "$(echo $(ps -o lstart= -p "$bp" 2>/dev/null))" = "$bs" ] && continue
     sims=$((sims - 1))
   done
@@ -358,14 +384,14 @@ for try in 1 2 3; do
   for n in $(echo "$ahead" | cut -d" " -f4); do
     case $n in
       s) [ $fs -gt 0 ] && [ $sims -gt 0 ] && fs=$((fs - 1)) sims=$((sims - 1)) ;;
-      b) if [ $fb -gt 0 ]; then fb=$((fb - 1)); elif [ $fs -gt 0 ]; then fs=$((fs - 1)); fi ;;
+      b) if [ $fb -gt 0 ]; then fb=$((fb - 1)); elif [ $fs -gt 0 ] && [ "$cap" -ge "$all" ]; then fs=$((fs - 1)); fi ;;
       w) fs=0 fb=0 ;;
     esac
   done
   # This job: on the slot it holds ($6), else on any it may use; a simulator job needs one of sims.
   case ${hk:-$mn} in
-    s) [ $fs -gt 0 ] && { [ "$mn" != s ] || [ $sims -gt 0 ]; } && v=go ;;
-    b) if [ -n "$hk" ]; then [ $fb -gt 0 ] && v=go; else [ $((fs + fb)) -gt 0 ] && v=go; fi ;;
+    s) [ $fs -gt 0 ] && { [ "$mn" != s ] || [ $sims -gt 0 ]; } && { [ "$mn" != b ] || [ "$cap" -ge "$all" ]; } && v=go ;;
+    b) if [ -n "$hk" ] || [ "$cap" -lt "$all" ]; then [ $fb -gt 0 ] && v=go; else [ $((fs + fb)) -gt 0 ] && v=go; fi ;;
     w) [ $fs -eq "$cap" ] && [ $fb -eq $((all - cap)) ] && v=go ;;
   esac
   [ $v = go ] && break
@@ -386,6 +412,39 @@ rm -f "$n"; exit $r'
 # unless the job has started there (.used.<ticket>, made by inner): a put that arrives late (its
 # ssh was slow) never brings back the ticket of a job that is running or done.
 put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && { [ -e "$q/.used.$1" ] || touch "$q/$1"; }'
+
+# The watchdog (perl, beside a running job; inner starts it): $1 the job's pid, also its process
+# group, $2 the grace. It reads the heartbeat on stdin and ends when the job and its group are gone.
+# When stdin closes or is silent for the grace, it stops the job: TERM to the group and to every
+# process under the job (some leave the group; each known by pid and start time, from ps before the
+# TERM), then KILL to those left after 30 s. It never stops anything else. A process that left the
+# job's tree before that look (its parent ended first) and its group is not found.
+dog='use strict; $SIG{PIPE} = "IGNORE"; my ($job, $grace) = @ARGV; my $last = time; my $why = "";
+# The job is there until its process and its group are both gone (it makes its group just after it
+# starts, maybe after this looks).
+while (kill(0, -$job) || kill(0, $job)) {
+  my $rin = ""; vec($rin, 0, 1) = 1;
+  if (select(my $r = $rin, undef, undef, 1) > 0) {
+    my $k = sysread(STDIN, my $b, 4096);
+    if (!$k) { $why = "its client is gone"; last }
+    $last = time; next;
+  }
+  if (time - $last >= $grace) { $why = "no word from its client for ${grace}s"; last }
+}
+exit 0 unless $why;
+# Stopping: inner, whose job may end at the TERM, waits for this to finish instead of ending it.
+$SIG{TERM} = "IGNORE";
+# Every process under the job, with its start time: a pid used again is never signalled.
+sub procs { my %p; for (`ps -A -o pid=,ppid=,lstart=`) { my ($pid, $pp, $st) = /^\s*(\d+)\s+(\d+)\s+(.*?)\s*$/ or next; $p{$pid} = [$pp, $st] } return %p }
+my %p = procs(); my %kids; for (keys %p) { push @{$kids{$p{$_}[0]}}, $_ }
+my @t = ($job); for (my $i = 0; $i < @t; $i++) { push @t, @{$kids{$t[$i]} || []} }
+my %st = map { $_ => ($p{$_} ? $p{$_}[1] : "") } @t;
+sub left { my %n = procs(); return grep { $n{$_} && $n{$_}[1] eq $st{$_} } @t }
+print STDERR "plain-remote: $why; stopping its job\n";
+kill "TERM", -$job; kill "TERM", left();
+for (1 .. 30) { last unless kill(0, -$job) || left(); sleep 1 }
+kill "KILL", -$job; kill "KILL", left();
+exit 1'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -416,7 +475,10 @@ if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
   echo $$ $(ps -o lstart= -p $$) >"$own.build.$$" && mv -f "$own.build.$$" "$own.build" && build=$own.build
   rm -f "$own.build.$$"
 fi
-unset plain_gate plain_pool plain_cap plain_kind plain_colock
+# With a watchdog (plain_watch, the grace, and plain_dog, its code; a queue copy from before
+# 2026-12-15 sends neither): the command runs in a process group of its own, the watchdog beside it.
+watch=${plain_watch:-} dog=${plain_dog:-}
+unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -435,22 +497,34 @@ release() {
 }
 done_job() {
   release
-  [ -n "$build" ] && read -r bp bs <"$build" 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
+  [ -n "$build" ] && { read -r bp bs <"$build"; } 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
   end=$(date +%s); h=$label
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
   echo "plain-remote: $h slot $slot: waited $((start - queued))s, ran $((end - start))s, exit $1" >&2
 }
-trap "done_job 129; exit 129" HUP
-trap "done_job 130; exit 130" INT
-trap "done_job 143; exit 143" TERM
+jp="" dp=""
+stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; jp="" dp=""; }
+trap "stop_job; done_job 129; exit 129" HUP
+trap "stop_job; done_job 130; exit 130" INT
+trap "stop_job; done_job 143; exit 143" TERM
 if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ]; then
   mkdir -p "$HOME/plain-lanes/.leases"
   lease=$HOME/plain-lanes/.leases/$lane.$$
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
-zsh -lc "$cmd"; r=$?
+if [ -n "$watch" ] && [ -n "$dog" ]; then
+  exec 3<&0
+  perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$cmd" </dev/null 3<&- & jp=$!
+  perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
+  exec 3<&-
+  wait "$jp"; r=$?
+  # A watchdog that is stopping the job ignores this and finishes (KILL to what is left) first.
+  kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null; jp="" dp=""
+else
+  zsh -lc "$cmd"; r=$?
+fi
 [ $r -eq 75 ] && touch "$ran.rc" 2>/dev/null
 trap - HUP INT TERM
 done_job $r
@@ -462,8 +536,9 @@ exit $r'
 # command's own 75 (inner's 76 with its .rc). The caller asks which after a 75: $3 is there when
 # the command exited 75, $3.busy when nothing ran, so any exit status passes through unchanged and
 # only a positive "nothing ran" allows another try.
-# A simulator job ($2 = s) tries only the host's first plain_cap slots; a build job (b) tries the
-# build-only slot first, so the simulator slots stay free for simulator jobs.
+# A simulator job ($2 = s) tries only the host's first plain_cap slots. A build job (b) on a host
+# with a cap (plain_cap 1) tries only the build-only slot, so a simulator job never waits behind a
+# build while a slot is free (2026-12-15); on a host without one it tries slot 2 first.
 # $1 inner, $2 need (s, b, w), $3 the started-path (a name in the host's tmp folder), $4 the host's
 # alias, $5 the job's ticket, then inner's folder, lane, queued, command
 outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 ticket=$5 t=${PLAIN_REMOTE_TMP:-/tmp}; shift 5
@@ -480,7 +555,7 @@ if [ "$n" = w ]; then
   /usr/bin/lockf -s -t 0 -k "$t/plain-sim-1.lock" /usr/bin/lockf -s -t 0 -k "$t/plain-sim-2.lock" /bin/sh -c "$inner" inner 1+2 "$@" "$ran" "$label" "$ticket"
   r=$?; [ $r -eq 75 ] && busy; ended $r
 fi
-order="1 2"; [ "$n" = b ] && order="2 1"; [ "$n" = s ] && [ "${plain_cap:-2}" = 1 ] && order=1
+order="1 2"; [ "$n" = b ] && order="2 1"; [ "${plain_cap:-2}" = 1 ] && { [ "$n" = s ] && order=1; [ "$n" = b ] && order=2; }
 # A slot that an older job needs (inner: 77 with .stale, nothing ran) leaves the next one to try.
 for s in $order; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
   [ $r -eq 77 ] && [ -e "$ran.stale" ] && { rm -f "$ran.stale"; continue; }
@@ -623,11 +698,13 @@ if (( prio )); then
 fi
 # This Mac's slots (plain-local.lock, logged as slot "local", and with PLAIN_LOCAL_SLOTS=2
 # plain-local-2.lock, slot "local-2"), nice'd, in the worktree itself: the first free one (a
-# simulator job only the first $local_cap, a build job the build-only one first). 75 = taken.
+# simulator job only the first $local_cap; a build job the build-only one first, and only that one
+# when the simulator slots are fewer than the slots). 75 = taken.
 local_cap=$(sim_cap local)
 local_names=(local ${${(M)local_slots:#2}:+local-2})
 [[ $need == s ]] && local_names=(${local_names[1,local_cap]})
 [[ $need == b ]] && local_names=(${(Oa)local_names})
+(( local_cap < ${#local_names} )) && [[ $need == b ]] && local_names=(${local_names[1]})
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name
@@ -635,7 +712,7 @@ run_local() {
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ) < <(beats); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
@@ -689,7 +766,7 @@ sync_to() {
   (( ${synced[(Ie)$h]} )) && return 0
   # Mark the lane as in use before anything else, under the reaper's lock: a lane is never removed
   # while a job is being synced into it.
-  $sshk "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
+  $sshk "$h" "mkdir -p ~/plain-lanes/$lane ~/plain-lanes/$lane/build && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
   rsync -az --timeout=300 --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
@@ -773,7 +850,9 @@ while true; do
     running_traps
     # A record name of its own for every try: an answer is only ever read for the try it is about.
     ran=plain-queue-rec.$lane.$queued.$$.$(( ++tries ))
-    ssh -o ConnectTimeout=30 "$h" "stale=$stale plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    # The heartbeat goes on its stdin (see the top). ssh gives up on a dead connection after about
+    # the same grace as the watchdog.
+    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then

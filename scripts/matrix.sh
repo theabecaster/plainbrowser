@@ -328,7 +328,10 @@ stop_recorders() {
   for pid in $recorders; do kill -INT $pid 2>/dev/null || true; done
   for pid in $recorders; do
     for i in {1..30}; do kill -0 $pid 2>/dev/null || break; sleep 1; done
-    kill -0 $pid 2>/dev/null && kill -9 $pid 2>/dev/null
+    if kill -0 $pid 2>/dev/null; then
+      kill -9 $pid 2>/dev/null || true
+      note "a recording was killed before it was written; its video may be cut short"
+    fi
     wait $pid 2>/dev/null || true
   done
   recorders=()
@@ -552,7 +555,11 @@ for row in $rows; do
           if (best == "" || (open && w > bw) || (!open && w < bw)) { best = id; bw = w }
         }
         END { print best }' $dir/displays.txt 2>/dev/null || true)
-      [[ -n $pick ]] && displays=($pick)
+      if [[ -n $pick ]]; then
+        displays=($pick)
+      else
+        note "$id: no screen found in $id/displays.txt; the default screen is recorded"
+      fi
     fi
     n=0
     for display in "${displays[@]}"; do

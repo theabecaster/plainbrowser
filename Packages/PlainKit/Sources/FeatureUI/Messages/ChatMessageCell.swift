@@ -1546,7 +1546,9 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
         }
         if c.isNow(at: now) {
-            guard !countdownSaidNow else { return false }
+            // Shown already at "Now" but from a layout measured while it ran (configured after
+            // zero, or a measure that crossed it): the answers row must still go.
+            guard !countdownSaidNow else { return layout?.answerCapsules.isEmpty == false }
             countdownSaidNow = true
             Signposts.signposter.emitEvent(Signposts.messagesCountdownZero)
             // One announcement at zero, only for a chat on screen (§14 A1).
@@ -1574,8 +1576,10 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
-    /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
-    /// (it overlaps the bubble's foot). `hasPlate`: false for text that has no bubble behind it.
+    /// in its own corners, with a photo's caption and a link's card over its words (they are one
+    /// message: outside the outline the card went blank for the length of the menu) and the
+    /// reactions' pill (it overlaps the bubble's foot). `hasPlate`: false for text that has no
+    /// bubble behind it.
     func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
@@ -1583,6 +1587,10 @@ final class ChatMessageCell: UICollectionViewCell {
         let path = UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))
         if let caption = captionView {
             path.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
+        }
+        if hasCardView, !cardView.isHidden, view !== cardView, cardView.superview === liftView {
+            let card = cardView.convert(cardView.bounds, to: liftView)
+            path.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
         if let pill = reactionsView {
             let pillFrame = pill.convert(pill.bounds, to: liftView)

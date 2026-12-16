@@ -436,6 +436,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// first countdown this account can answer (`ChatCountdown.intro`).
     var answerIntro: CGRect?
     var answerIntroText: String?
+    /// The buttons stand in a column (too wide for a row): one width, their words from the start.
+    var answerColumn = false
     /// Where the row's countdown stood when it was measured: a row shown again after its
     /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
     var countdownPhase: ChatMeasureCache.CountdownPhase = .none
@@ -1219,10 +1221,13 @@ nonisolated extension ChatMeasurer {
         // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
         var rows = 1
         if total > room {
+            // A column: one width for all three, the widest's (within the room), so they line up.
             rows = frames.count
+            let column = min(frames.map(\.1.width).max() ?? 0, room)
             frames = frames.enumerated().map { i, f in
-                (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + ChatRowLayout.capsuleGap), width: min(f.1.width, room), height: height))
+                (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + ChatRowLayout.capsuleGap), width: column, height: height))
             }
+            layout.answerColumn = true
         }
         let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
         let originX = own ? bubble.maxX - rowWidth : bubble.minX

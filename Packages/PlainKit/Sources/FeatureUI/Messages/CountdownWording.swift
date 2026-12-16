@@ -45,6 +45,16 @@ nonisolated public enum CountdownWording {
         }
     }
 
+    /// Someone else's answer said after their name ("Ana Reyes: In"): the short word, as the
+    /// chips' answers were always said (the buttons say "I'm in", which is the user's own voice).
+    static func spokenShort(_ a: CountdownAnswer) -> String {
+        switch a {
+        case .going: String(localized: "In", comment: "Someone's countdown answer to VoiceOver. es: Va")
+        case .late: String(localized: "Late", comment: "es: Tarde")
+        case .out: String(localized: "Can't", comment: "es: No puede")
+        }
+    }
+
     /// The emoji on an answer button: the reaction the answer becomes (answers-as-reactions), so
     /// the button shows what tapping it makes. VoiceOver never says it.
     public static func emoji(_ a: CountdownAnswer) -> String { a.emoji }
@@ -114,7 +124,7 @@ nonisolated public enum CountdownWording {
     /// own is said apart, "Your answer: I'm in"). On screen the 👍, ⏳ and 👎 chips say it
     /// (answers-as-reactions, owner 2026-12-15).
     public static func answersByName(_ c: ChatCountdown) -> String {
-        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(capsule($0.answer))" }.joined(separator: ", ")
+        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(spokenShort($0.answer))" }.joined(separator: ", ")
     }
 
     /// The answers row to VoiceOver: "Ana and Leo in, Sam late".

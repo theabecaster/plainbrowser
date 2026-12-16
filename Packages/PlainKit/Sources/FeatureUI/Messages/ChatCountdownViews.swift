@@ -135,8 +135,13 @@ final class CountdownCapsule: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ answer: CountdownAnswer, font: UIFont) {
+    /// In a column the emoji and word start at the leading inset (the three line up); in a row
+    /// they sit in the middle of their own fitted width.
+    private var leading = false
+
+    func show(_ answer: CountdownAnswer, font: UIFont, leading: Bool = false) {
         self.answer = answer
+        self.leading = leading
         emojiView.font = font
         wordView.font = font
         emojiView.text = CountdownWording.emoji(answer)
@@ -155,12 +160,17 @@ final class CountdownCapsule: UIButton {
         let emoji = emojiView.sizeThatFits(bounds.size), word = wordView.sizeThatFits(bounds.size)
         let inset = ChatRowLayout.capsuleInset
         let wordWidth = min(word.width, bounds.width - 2 * inset - emoji.width - ChatRowLayout.capsuleEmojiGap)
-        let startX = max(inset, (bounds.width - emoji.width - ChatRowLayout.capsuleEmojiGap - wordWidth) / 2)
+        let startX = leading ? inset : max(inset, (bounds.width - emoji.width - ChatRowLayout.capsuleEmojiGap - wordWidth) / 2)
+        let flipped = effectiveUserInterfaceLayoutDirection == .rightToLeft
         emojiView.frame = CGRect(x: startX, y: ((bounds.height - emoji.height) / 2).rounded(), width: emoji.width, height: emoji.height)
         wordView.frame = CGRect(
             x: emojiView.frame.maxX + ChatRowLayout.capsuleEmojiGap, y: ((bounds.height - word.height) / 2).rounded(),
             width: max(0, wordWidth), height: word.height
         )
+        // Right to left: the emoji leads from the right, the word after it.
+        if flipped {
+            for view in [emojiView, wordView] { view.frame.origin.x = bounds.width - view.frame.maxX }
+        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

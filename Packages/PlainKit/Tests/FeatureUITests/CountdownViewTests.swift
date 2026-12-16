@@ -88,6 +88,10 @@ struct CountdownViewTests {
         _ = ChatMeasurer.answersRow(c, into: &big, below: bubble, y: 60, own: false, fonts: ChatFonts(category: .accessibilityExtraExtraExtraLarge), width: 200, margin: 16)
         let ys = Set(big.answerCapsules.map(\.frame.minY))
         #expect(ys.count == 3, "they wrap under each other")
+        // In a column the three take one width, the widest's, and line up at the start.
+        #expect(Set(big.answerCapsules.map(\.frame.width)).count == 1)
+        #expect(Set(big.answerCapsules.map(\.frame.minX)).count == 1)
+        #expect(big.answerColumn && !layout.answerColumn)
     }
 
     /// Once answered, no row under the bubble: the answer is the message's reaction.

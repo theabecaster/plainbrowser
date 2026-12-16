@@ -243,22 +243,23 @@ import Testing
         try await ana.failWrites(.insert, on: "outbox")
         try await online(ana)
         try await eventually("the self copy arrives", seconds: 30) { await mentionCards(ana, in: dm).count == 1 }
-        // The store says nothing is owed; the scheduler is armed all the same: the late take-back
-        // is held in memory, no upkeep runs, and one wait is parked for the scheduler's next run.
-        // (In full runs the upkeep the reconnect starts was still running at the tick: the ticked
-        // run then ends at once, and the running one arms a wait no tick here ever ended.)
-        try await eventually("the upkeep is armed, with the take-back owed and nothing running") {
-            let owed = await ana.engine.commentLateTakeBackOwed, running = await ana.engine.commentUpkeepRunning
-            let armed = await ticker.armed, parked = await ticker.parked
-            return armed >= 1 && parked == 1 && owed && !running
+        // The store says nothing is owed; the scheduler is armed all the same.
+        try await eventually("the upkeep is armed, with the take-back owed") {
+            let owed = await ana.engine.commentLateTakeBackOwed
+            return await ticker.armed >= 1 && owed
         }
         #expect(await unsendsDone(ana, id) == 1)
         #expect(await unsentCount(ben, in: dm) == 0)
 
         try await ana.healWrites(.update, on: "comment_retraction")
         try await ana.healWrites(.insert, on: "outbox")
-        await ticker.tick()
-        try await eventually("ben's card is taken back", seconds: 30) { await unsentCount(ben, in: dm) == 1 }
+        // The scheduler's runs, as its timer would bring them: each parked wait ends. One tick was
+        // not always enough in full runs: an upkeep the reconnect started was still running (or
+        // queued) at that tick, so the ticked run ended at once and the next wait was armed.
+        try await eventually("ben's card is taken back by the scheduler's runs", seconds: 30) {
+            await ticker.tick()
+            return await unsentCount(ben, in: dm) == 1
+        }
         #expect(await mentionCards(ben, in: dm).isEmpty)
         await stop([ana, ana2, ben])
         await ticker.openAll()

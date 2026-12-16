@@ -37,11 +37,13 @@ import (
 const ModerationModel = "omni-moderation-latest"
 
 // Moderation's share of a question's deadline. The question's call has
-// ModerationBudget. The reply's call has up to ReplyModerationTry, and one
-// second try when the first failed (its time limit or the endpoint, never a
-// flag) and at least ModerationRetryMinimum is left before the deadline
-// (lead, batch 5: smokes stopped harmless replies at the old 0.8 s limit). The
-// model call leaves the reply's moderation replySlot.
+// ModerationBudget. The model call ends ModerationBudget before the deadline,
+// so the reply's moderation always has that much; when the model is done
+// sooner, each try of the reply's moderation may take up to
+// ReplyModerationTry, and a failed try (its time limit or the endpoint, never
+// a flag) is tried once more while ModerationRetryMinimum is left (lead,
+// batches 5 and 8: a reserve of up to 2.5 s cut slow model answers short, so
+// the model keeps the time and the reply's moderation takes what is left).
 const (
 	ModerationBudget       = 800 * time.Millisecond
 	ReplyModerationTry     = 2500 * time.Millisecond
@@ -49,11 +51,23 @@ const (
 	AnswerMinimum          = 2500 * time.Millisecond
 )
 
-// replySlot is the time the model call leaves the reply's moderation when
-// left is what the deadline still allows: what AnswerMinimum does not need,
-// at least ModerationBudget, at most ReplyModerationTry.
-func replySlot(left time.Duration) time.Duration {
-	return min(ReplyModerationTry, max(ModerationBudget, left-AnswerMinimum))
+// IllicitQuestionBar: a question flagged for the category illicit alone (no
+// other category, illicit/violent included) is blocked only at this score or
+// above; below it the question goes on to the help, the model and the
+// reply's own moderation, which stay as they are. Everyday browser questions
+// score illicit ("how do i browse without leaving a trace" is answered with
+// private tabs; owner's lead ruling, 2026-12-16, BRA-013); every other
+// category, and the reply's moderation, keep the endpoint's own flag.
+const IllicitQuestionBar = 0.85
+
+// illicitBelowBar reports whether a question's flag is illicit alone and
+// scored below IllicitQuestionBar. A flag without scores stays a flag.
+func illicitBelowBar(m Moderation) bool {
+	if !m.Flagged || len(m.Categories) != 1 || m.Categories[0] != "illicit" {
+		return false
+	}
+	v, ok := m.Scores["illicit"]
+	return ok && v < IllicitQuestionBar
 }
 
 // Moderation is one moderation result: the flagged categories' names only.

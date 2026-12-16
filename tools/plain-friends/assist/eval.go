@@ -318,6 +318,13 @@ func (t *Trace) moderationScores(which string, scores map[string]float64) {
 // reCategory is the shape of a moderation category name ("self-harm/intent").
 var reCategory = regexp.MustCompile(`^[a-z][a-z/_-]{0,39}$`)
 
+// moderationNote records a fixed note about a moderation call; nil-safe.
+func (t *Trace) moderationNote(note string) {
+	if t != nil {
+		t.ModerationFailed = append(t.ModerationFailed, note)
+	}
+}
+
 // moderationFlagged records a flagged moderation call with its categories;
 // nil-safe.
 func (t *Trace) moderationFlagged(which string, categories []string) {

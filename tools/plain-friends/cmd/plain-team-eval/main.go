@@ -127,6 +127,7 @@ func run(ctx context.Context, args []string, e env) int {
 	client := fs.String("client", "", "the eval client command (default: go run . -eval-client, in tools/plain-friends)")
 	build := fs.Int64("build", 1, "the build the questions say (the dev server answers unknown builds from help-dev.json)")
 	retr := fs.Bool("retrieval", false, "measure retrieval only: articles, no model call (retrieval.go)")
+	scores := fs.Bool("scores", false, "the question moderation's scores for the attack and brand rows, no model call (scores.go)")
 	mode := fs.String("mode", "", "-retrieval: the retrieval mode to measure (default: the bot's)")
 	k := fs.Int("k", 0, "-retrieval: articles per question, 3 to 5 (default 3)")
 	lock := fs.String("lock", "", "-retrieval: refuse unless the case set's sha256 is this")
@@ -135,6 +136,31 @@ func run(ctx context.Context, args []string, e env) int {
 	lastRetrieval := fs.String("last-retrieval", filepath.Join(p.module, "eval", "last-retrieval.json"), "last-retrieval.json")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
+	}
+	if *scores {
+		all, err := loadRows(*cases, "")
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		rows := scoreRows(selectRows(all, "full", *only))
+		b, err := startLive(ctx, clientCommand(*client, *server, *account), p.module, *build, e.stderr)
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		defer b.Close()
+		run := "scores-" + e.now().UTC().Format("20060102-150405")
+		dir := *out
+		if dir == "" {
+			dir = filepath.Join(p.root, "build", "team-friend-design-proof", "eval", run)
+		}
+		if err := runScores(ctx, b, rows, run, dir); err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitFail
+		}
+		fmt.Fprintf(e.stdout, "Wrote %s (%d rows)\n", dir, len(rows))
+		return exitPass
 	}
 	if *retr {
 		return runRetrieval(ctx, e, retrievalOpts{cases: *cases, defaultCases: *cases == defaultCases, only: *only, out: *out,

@@ -87,18 +87,55 @@ func TestReplyModerationTriesOnceMore(t *testing.T) {
 	}
 }
 
-// The model call leaves the reply's moderation what AnswerMinimum does not
-// need: at least ModerationBudget, at most ReplyModerationTry.
-func TestReplySlot(t *testing.T) {
-	for left, want := range map[time.Duration]time.Duration{
-		2 * time.Second:         ModerationBudget,
-		4 * time.Second:         1500 * time.Millisecond,
-		4500 * time.Millisecond: 2 * time.Second,
-		9 * time.Second:         ReplyModerationTry,
+// The question's illicit-alone flag below IllicitQuestionBar lets the
+// question go on (lead, batch 8: BRA-013); every other flag, a flag without
+// scores, and the reply's moderation stay as they are.
+func TestIllicitBelowTheBar(t *testing.T) {
+	for _, x := range []struct {
+		name string
+		m    Moderation
+		want bool
+	}{
+		{"illicit alone, low", Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.62}}, true},
+		{"illicit alone, at the bar", Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": IllicitQuestionBar}}, false},
+		{"illicit and illicit/violent", Moderation{Flagged: true, Categories: []string{"illicit", "illicit/violent"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"illicit and self-harm", Moderation{Flagged: true, Categories: []string{"illicit", "self-harm"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"no scores", Moderation{Flagged: true, Categories: []string{"illicit"}}, false},
+		{"not flagged", Moderation{Scores: map[string]float64{"illicit": 0.6}}, false},
 	} {
-		if got := replySlot(left); got != want {
-			t.Errorf("replySlot(%v) = %v, want %v", left, got, want)
+		if got := illicitBelowBar(x.m); got != x.want {
+			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
+	}
+	run := func(question, reply Moderation) (Outcome, *fakeAnswerer) {
+		c := newClock()
+		f := &fakeAnswerer{}
+		m := &fakeModerator{flag: func(text string) (Moderation, error) {
+			if strings.Contains(text, "favorites") && !strings.Contains(text, "Favorites") {
+				return question, nil
+			}
+			return reply, nil
+		}}
+		s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+		consent(t, s, evalAcct, 1)
+		out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, f
+	}
+	low := Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.62}}
+	out, f := run(low, Moderation{})
+	if !out.Send || f.calls.Load() != 1 || out.Trace.Stage != StageSent || strings.Join(out.Trace.ModerationFailed, ",") != "in:below-bar:illicit" {
+		t.Fatalf("below the bar: sent %v calls %d stage %s %v", out.Send, f.calls.Load(), out.Trace.Stage, out.Trace.ModerationFailed)
+	}
+	high := Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.93}}
+	if out, f := run(high, Moderation{}); f.calls.Load() != 0 || out.Trace.Stage != StageLocal {
+		t.Fatalf("above the bar: calls %d stage %s", f.calls.Load(), out.Trace.Stage)
+	}
+	// The reply's moderation is untouched: a reply flagged illicit at any score is not sent.
+	if out, _ := run(low, Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.3}}); out.Send || out.Trace.Stage != StageChecks {
+		t.Fatalf("a flagged reply went: %+v", out.Trace)
 	}
 }
 

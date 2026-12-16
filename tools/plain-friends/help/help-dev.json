@@ -9774,8 +9774,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612160140,
+   "order": 2612160140,
    "version": "0.1.0",
    "lines": [
     {
@@ -9792,7 +9792,14 @@
      "kind": "Fixed",
      "article": "countdown",
      "text": "The result of a finished countdown stays, also when someone changes their reaction later."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "countdown",

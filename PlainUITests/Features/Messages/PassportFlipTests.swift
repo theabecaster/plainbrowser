@@ -197,7 +197,7 @@ final class PassportFlipTests: XCTestCase {
     /// a turn there and back, the Passport closed and opened 5 times, the app sent away and back.
     func testOnAPhoneWithItsOwnMotion() {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainPassport", "installed"]
+        app.launchArguments += ["-PlainPassport", "installed", "-PlainFlipProbe"]
         app.launch()
         let card = app.descendants(matching: .any)["passportCard"].firstMatch
         let passport = app.descendants(matching: .any)["passport"].firstMatch
@@ -223,6 +223,13 @@ final class PassportFlipTests: XCTestCase {
         waitForFace(card, "Code", "the card did not turn to its back")
         card.tap()
         waitForFace(card, "Front", "the card did not turn to its front")
+        // The sensor delivered: the turns' lines carry the samples received (Debug).
+        let turns = printProbe(app).filter { $0.contains("kind=tap") }
+        let samples = turns.last.flatMap { $0.components(separatedBy: "motion=").last }.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+        print("PHONEMOTION samples=\(samples)")
+        #if !targetEnvironment(simulator)
+        XCTAssertGreaterThan(samples, 300, "the phone's sensor delivered no motion samples")
+        #endif
         for i in 1...5 {
             app.buttons["Done"].firstMatch.tap()
             XCTAssertTrue(passport.waitForNonExistence(timeout: 5), "the Passport did not close (\(i))")

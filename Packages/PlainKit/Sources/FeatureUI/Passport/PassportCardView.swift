@@ -545,7 +545,15 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
     /// agree, so switching between them never moves it).
     func resetLive() {}
 
+    #if DEBUG
+    /// Motion samples received since launch, for the probe's lines (a phone's sensor delivering).
+    static let debugSamples = Atomic<Int>(0)
+    #endif
+
     func receive(_ value: CGSize, at time: Double) {
+        #if DEBUG
+        Self.debugSamples.add(1, ordering: .relaxed)
+        #endif
         let (sink, publishes) = state.withLock { s -> ((@Sendable (SIMD2<Float>, Double) -> Void)?, Bool) in
             s.latest = value
             return (s.sink, s.publishes)

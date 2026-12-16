@@ -20,6 +20,8 @@ final class ReactionsCardCaptureTests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 20), "Noor's message with three 👍")
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+        // Read now: while the card shows it is all VoiceOver and the tests reach.
+        let rowFrame = row.frame
 
         let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
         XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
@@ -34,7 +36,7 @@ final class ReactionsCardCaptureTests: XCTestCase {
         // Above the message, or below its reactions where there is no room above: never on it.
         let rows = [mine] + app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex
         let top = rows.map(\.frame.minY).min() ?? 0, bottom = rows.map(\.frame.maxY).max() ?? 0
-        XCTAssertTrue(bottom <= row.frame.midY || top >= row.frame.maxY - 12, "the card clear of the message: rows \(top)...\(bottom), message \(row.frame)")
+        XCTAssertTrue(bottom <= rowFrame.midY || top >= rowFrame.maxY - 12, "the card clear of the message: rows \(top)...\(bottom), message \(rowFrame)")
         shot("reactions-card")
 
         mine.tap()

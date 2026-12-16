@@ -24,7 +24,7 @@ final class RelaunchPictureRepeatTests: XCTestCase {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         if !field.hasKeyboardFocus { app.buttons["addressPill"].tap() }
-        field.typeText(server.address("/launch") + "\n")
+        field.typeText(server.address("/launch-slow") + "\n")
         app.waitForPage("Launch Page")
         var missing = 0
         for round in 1...10 {
@@ -33,12 +33,14 @@ final class RelaunchPictureRepeatTests: XCTestCase {
             app.terminate()
             app = try launch(["-PlainTestStore"])
             let first = XCUIScreen.main.screenshot()
-            let blue = isBlue(first)
+            // The page answers 5 s late after the first time: what the first frame shows is the
+            // picture or nothing (paper or white).
+            let blue = isColoured(first)
             let picture = app.otherElements["launchPicture"]
             let value = picture.waitFor(timeout: 2) ? ((picture.value as? String) ?? "") : "no cover element"
             pause(1)
             let later = picture.exists ? ((picture.value as? String) ?? "") : "gone"
-            print("PICTURE round=\(round) firstFrameBlue=\(blue) value=[\(value)] later=[\(later)]")
+            print("PICTURE round=\(round) firstFrameColoured=\(blue) value=[\(value)] later=[\(later)]")
             if !blue { missing += 1 }
             app.waitForPage("Launch Page", timeout: 15)
         }
@@ -46,7 +48,7 @@ final class RelaunchPictureRepeatTests: XCTestCase {
         XCTAssertEqual(missing, 0, "the last page's picture is on the first frame every time")
     }
 
-    private func isBlue(_ shot: XCUIScreenshot) -> Bool {
+    private func isColoured(_ shot: XCUIScreenshot) -> Bool {
         guard let image = shot.image.cgImage,
               let pixel = image.cropping(to: CGRect(x: image.width / 3, y: image.height / 10, width: 1, height: 1)) else { return false }
         var rgba = [UInt8](repeating: 0, count: 4)
@@ -55,7 +57,7 @@ final class RelaunchPictureRepeatTests: XCTestCase {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return rgba[2] > 200 && rgba[0] < 100
+        return Int(rgba.prefix(3).max()!) - Int(rgba.prefix(3).min()!) > 40
     }
 }
 #endif

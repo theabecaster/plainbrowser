@@ -1511,8 +1511,10 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover)
-    /// in its own corners, with a photo's caption (they are one message) and the reactions' pill
-    /// (it overlaps the bubble's foot). `hasPlate`: false for text that has no bubble behind it.
+    /// in its own corners, with a photo's caption and a link's card over its words (they are one
+    /// message: outside the outline the card went blank for the length of the menu) and the
+    /// reactions' pill (it overlaps the bubble's foot). `hasPlate`: false for text that has no
+    /// bubble behind it.
     func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
@@ -1520,6 +1522,10 @@ final class ChatMessageCell: UICollectionViewCell {
         let path = UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))
         if let caption = captionView {
             path.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
+        }
+        if hasCardView, !cardView.isHidden, view !== cardView, cardView.superview === liftView {
+            let card = cardView.convert(cardView.bounds, to: liftView)
+            path.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
         if let pill = reactionsView {
             let pillFrame = pill.convert(pill.bounds, to: liftView)

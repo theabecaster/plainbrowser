@@ -88,6 +88,25 @@ import UIKit
         #expect(shape.path.bounds.integral == bubble.integral)
     }
 
+    /// A link's card over its words is the same message: the outline holds both, so the card
+    /// does not go blank under the menu (only the bubble lifted, 2026-12-15).
+    @Test func aLinksCardLiftsWithItsWords() throws {
+        let card = PostCard(
+            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
+            title: "Mist Trail to Vernal Fall", imageAspect: 1.5
+        )
+        let link = ChatMessage(
+            id: MessagesFixtureModel.id(871), sender: me, isOwn: true, text: "Meet at the trailhead", card: card, date: date, delivery: .read
+        )
+        let cell = try #require(try cells([link], isGroup: false).first)
+        let layout = try #require(cell.layout)
+        let bubble = try #require(layout.bubble), cardFrame = try #require(layout.card)
+        let shape = try #require(cell.liftPath())
+        #expect(shape.path.contains(CGPoint(x: cardFrame.midX, y: cardFrame.midY)), "the card is inside the lifted outline")
+        #expect(shape.path.contains(CGPoint(x: bubble.midX, y: bubble.midY)))
+        #expect(shape.path.bounds.integral == bubble.union(cardFrame).integral)
+    }
+
     /// Emoji alone has no bubble: it lifts as it is, with no plate to cast a shadow from.
     @Test func textWithNoBubbleLiftsWithNoPlate() throws {
         let emoji = ChatMessage(id: MessagesFixtureModel.id(821), sender: me, isOwn: true, text: "🎉", date: date, delivery: .read)

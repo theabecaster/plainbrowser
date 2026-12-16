@@ -118,6 +118,9 @@ public final class MessagesService {
     public internal(set) var plainTeamTrust: Bool?
     /// The cloud's offer as last read in this run (outer nil: not read yet).
     @ObservationIgnored public internal(set) var lastTeamAssist: TeamAssistOffer??
+    /// Plain Team trust reads: each takes a ticket; only a newer one than the last kept is kept.
+    @ObservationIgnored var plainTeamTrustTickets = 0
+    @ObservationIgnored var plainTeamTrustKept = 0
     /// Where Plain Team's help log lives on this phone: inside Messages' own folder, so signing
     /// out or deleting the account erases it with everything else (design §10.1).
     @ObservationIgnored public var teamHelpDirectory: URL?
@@ -212,6 +215,13 @@ public final class MessagesService {
                     // after the retire, still opens as the account that left (job 20).
                     teamLog.leave()
                     inTeamLog { await $0.retire(left: true) }
+                }
+                // Another account's Plain Team trust and offer are not this one's: read again.
+                if state.account?.id != account.account?.id {
+                    plainTeamTrust = nil
+                    lastTeamAssist = nil
+                    // A read for the account that left is never kept.
+                    plainTeamTrustKept = plainTeamTrustTickets
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }

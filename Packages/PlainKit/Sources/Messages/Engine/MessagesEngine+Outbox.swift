@@ -608,8 +608,9 @@ extension MessagesEngine {
         }
         // A question for Plain Team's cloud that waited past its expiry (no network meanwhile)
         // never goes: the chat showed the phone's answer long ago, and an answer now is of no use
-        // (lead, 2026-12-16). Only one never sealed: a sealed one may have reached the server.
-        if bundle == nil, item.kind == .control, let team = config.plainTeam, item.content.toAccount == team.uuidString,
+        // (lead, 2026-12-16). Sealed or not: one that reached the server late is dropped there too
+        // (Plain Team refuses a question past its expiry), so nothing is lost by dropping it here.
+        if item.kind == .control, let team = config.plainTeam, item.content.toAccount == team.uuidString,
            Self.isExpiredTeamQuestion(item.content.body, nowSeconds: nowMs / 1000) {
             // Removed as a refused control body is, and marked not sent.
             return .failed("team_q_expired")

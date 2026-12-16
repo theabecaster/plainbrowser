@@ -319,6 +319,10 @@ public final class TeamChat {
     @ObservationIgnored private var firstRefresh: Task<Void, Never>?
     /// The offer is known (read in this run, by this chat or an earlier one).
     @ObservationIgnored private var offerKnown = false
+    /// Questions waiting for the first read of the trust and the offer (the dots show meanwhile).
+    @ObservationIgnored private var refreshWaits = 0
+    /// The question of the one quiet try while the cloud is failing (`tryCloudQuietly`).
+    @ObservationIgnored private var quietTry: String?
     /// The log on disk has been read: nothing is written before, so nothing is lost (asks that
     /// come first wait for it).
     @ObservationIgnored private var loaded: Task<Void, Never>?
@@ -530,9 +534,11 @@ public final class TeamChat {
         append(asked)
         Task {
             await loaded?.value
-            // Asked before the trust and the offer are known: it waits for them (with the typing
-            // dots), then goes the normal way, consent card and reading notice included.
-            await waitForFirstRefresh()
+            // No network: the phone answers at once, before any wait or card (lead, 2026-12-16).
+            // Otherwise, asked before the trust and the offer are known: it waits for them (with
+            // the typing dots), then goes the normal way, consent card and reading notice included.
+            let offline = transport.isOffline()
+            if !offline { await waitForFirstRefresh() }
             markLoggable(asker)
             let decision = await decide(text)
             let lang = HelpText.language(of: text)
@@ -542,7 +548,7 @@ public final class TeamChat {
             case .safety, .passOn, .smalltalk: true
             default: false
             }
-            if !local, isTrusted, let provider {
+            if !local, !offline, isTrusted, let provider {
                 if let consent, consent.provider == provider, consent.cardVersion == FixedChoices.teamConsentCardVersion {
                     if consent.yes {
                         await askCloud(text, decision: decision, lang: lang, provider: provider, epoch: consent.epoch, interval: interval, asker: asker)
@@ -581,16 +587,40 @@ public final class TeamChat {
     /// typing dots meanwhile. Known already (the usual case): returns at once.
     private func waitForFirstRefresh() async {
         guard !(trustKnown && offerKnown), let firstRefresh else { return }
-        isWriting = true
-        let deadline = Task { try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait) }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await firstRefresh.value }
-            group.addTask { await deadline.value }
-            await group.next()
-            group.cancelAll()
+        refreshWaits += 1
+        updateWriting()
+        // Whichever comes first, the refresh or the wait's end; the other is let go.
+        let once = Once()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait)
+                once.run { done.resume() }
+            }
+            Task { @MainActor in
+                await firstRefresh.value
+                timer.cancel()
+                once.run { done.resume() }
+            }
         }
-        deadline.cancel()
-        isWriting = !waiting.isEmpty
+        refreshWaits -= 1
+        updateWriting()
+    }
+
+    /// The typing dots: while a cloud answer is written, or while a question waits for the first
+    /// read of the trust and the offer.
+    private func updateWriting() {
+        let writing = !waiting.isEmpty || refreshWaits > 0
+        if isWriting != writing { isWriting = writing }
+    }
+
+    /// Runs its body once, whoever calls first.
+    @MainActor private final class Once {
+        private var ran = false
+        func run(_ body: () -> Void) {
+            guard !ran else { return }
+            ran = true
+            body()
+        }
     }
 
     private func decide(_ text: String) async -> HelpDecision {
@@ -694,6 +724,9 @@ public final class TeamChat {
             append(fallback)
             logShown(fallback, for: asker, asked: nil)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            // Failing, online: the same question goes once more, quietly, to learn when the cloud
+            // works again; its answer is never shown (two answers under one question confuse).
+            if !transport.isOffline() { await tryCloudQuietly(text, lang: lang, provider: provider, epoch: epoch) }
             return
         }
         let id = UUID().uuidString.lowercased()
@@ -725,11 +758,34 @@ public final class TeamChat {
         if sent == nil { giveUp(id) }
     }
 
+    /// One quiet question while the cloud is failing, at most one at a time: an answer marks it
+    /// working again and is dropped (`received`); none in time counts as one more failure.
+    private func tryCloudQuietly(_ text: String, lang: String, provider: String, epoch: Int) async {
+        guard quietTry == nil else { return }
+        let id = UUID().uuidString.lowercased()
+        quietTry = id
+        let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
+        let body = TeamBodies.question(
+            id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
+            max: FixedChoices.teamQuestionMaxScalars, log: false, can: []
+        )
+        let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })
+        guard sent != nil else {
+            quietTry = nil
+            return
+        }
+        try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait)
+        if quietTry == id {
+            quietTry = nil
+            cloudHealth.noteFailure()
+        }
+    }
+
     /// Ends a cloud wait with the phone's answer.
     private func giveUp(_ id: String) {
         guard let wait = waiting.removeValue(forKey: id) else { return }
         wait.deadline.cancel()
-        isWriting = !waiting.isEmpty
+        updateWriting()
         // Dated when it shows, not when the question went: entries that came during the wait
         // stay before it.
         var fallback = wait.fallback
@@ -742,6 +798,12 @@ public final class TeamChat {
     }
 
     private func received(_ answer: TeamAnswer) {
+        // The quiet try's answer: the cloud works again; nothing shows.
+        if answer.inReplyTo == quietTry {
+            quietTry = nil
+            cloudHealth.noteSuccess()
+            return
+        }
         // Only an answer to a question this device asked and still waits for (§18), under the
         // consent it was asked with.
         guard let wait = waiting[answer.inReplyTo] else { return }
@@ -751,7 +813,7 @@ public final class TeamChat {
         waiting[answer.inReplyTo] = nil
         wait.deadline.cancel()
         cloudHealth.noteSuccess()
-        isWriting = !waiting.isEmpty
+        updateWriting()
         if answer.kind == TeamAnswer.deviceKind, let reason = answer.reason {
             // The card's words are the app's own fixed line for the reason, never the server's
             // text; its rows are fixed now, and are exactly what Share sends.
@@ -790,9 +852,9 @@ public final class TeamChat {
     public func answerDevice(_ share: Bool, entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var card = entries[index].device, card.choice == nil else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.teamDevice)
-        // Cloud answers stopped since the ask (withdrawn, the key changed, switched off): nothing
-        // goes, so the card says Not shared and the phone answers.
-        guard aiAnswersOn, let consent else {
+        // Cloud answers stopped since the ask (withdrawn, the key changed, switched off), or no
+        // network now: nothing goes, so the card says Not shared and the phone answers.
+        guard aiAnswersOn, let consent, !transport.isOffline() else {
             card.choice = .declined
             entries[index].device = card
             save()
@@ -822,6 +884,7 @@ public final class TeamChat {
             let deadline = Task { [weak self] in
                 try? await Task.sleep(until: end, clock: .continuous)
                 guard !Task.isCancelled, let self else { return }
+                if self.waiting[qid] != nil { self.cloudHealth.noteFailure() }
                 self.giveUp(qid)
             }
             waiting[qid] = CloudWait(
@@ -907,7 +970,7 @@ public final class TeamChat {
                     Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
                 }
             }
-            isWriting = !waiting.isEmpty
+            updateWriting()
         }
     }
 
@@ -934,7 +997,7 @@ public final class TeamChat {
             answerLocally(question.text, decision: decision, lang: HelpText.language(of: question.text), asker: question.asker)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
         }
-        isWriting = !waiting.isEmpty
+        updateWriting()
     }
 
     /// AI Answers in the chat's Info (§10.5): On shows the card again first; Off stops at once
@@ -1181,8 +1244,12 @@ public final class TeamChat {
             var message = ChatMessage(
                 id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: entry.text, date: entry.date
             )
+            // A place the cloud named shows only while Plain Team's key is the shipped one; the
+            // phone's own places are the app's (§6.2). The label shows whatever the trust.
+            let fromCloud = entry.layer == 2
             message.team = ChatTeamMark(
-                byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic, places: entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
+                byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic,
+                places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)), report: entry.report,
                 reportState: entry.reportState, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
                 device: entry.device, isLocal: true
             )

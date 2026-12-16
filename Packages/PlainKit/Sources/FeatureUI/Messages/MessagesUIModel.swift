@@ -100,6 +100,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var hidesMedia = false
     /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
     public var isHelpChat = false
+    /// Left out of the Messages list (and its search), still reachable by id: Plain Team's chat
+    /// before its trust is known or its first message came.
+    public var hidesFromList = false
 
     /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
     /// a chat's messages outside the conversation (its gallery) judges them by.

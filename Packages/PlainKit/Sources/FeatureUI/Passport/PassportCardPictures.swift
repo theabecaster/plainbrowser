@@ -83,8 +83,8 @@ enum PassportCardPictures {
         let frontMarkRect = CGRect(x: 18 * unit, y: 18 * unit, width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
         let backMarkRect = CGRect(x: Spacing.m, y: Spacing.m, width: 24 * MarkGeometry.aspect, height: 24)
         lastFailure = "mark"
-        guard let frontMark = markImage(icon: key.icon, size: frontMarkRect.size, scale: scale, kit: kit), await slice(),
-              let backMark = markImage(icon: .dawn, size: backMarkRect.size, scale: scale, kit: kit)
+        guard let frontMark = await markImage(icon: key.icon, size: frontMarkRect.size, scale: scale, kit: kit), await slice(),
+              let backMark = await markImage(icon: .dawn, size: backMarkRect.size, scale: scale, kit: kit)
         else { return nil }
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: key.colorScheme == .dark ? .dark : .light),
@@ -143,7 +143,7 @@ enum PassportCardPictures {
     }
 
     /// The mark as Core Animation draws it on screen, at `scale`, premultiplied BGRA.
-    static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat, kit: PaperCardKit) -> CGImage? {
+    static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat, kit: PaperCardKit) async -> CGImage? {
         // Its layers are made and laid out in their own transaction, committed before Core
         // Animation's renderer reads them (an uncommitted tree draws nothing).
         CATransaction.begin()
@@ -175,20 +175,39 @@ enum PassportCardPictures {
         renderer.addUpdate(renderer.bounds)
         renderer.render()
         renderer.endFrame()
-        // Same queue: done once this is.
-        guard let cb = kit.queue.makeCommandBuffer() else { return nil }
-        cb.commit()
-        cb.waitUntilCompleted()
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        // Core Animation's renderer finishes on the GPU in its own time: the pixels are read off the
+        // main thread once they are there (a few milliseconds), for at most 0.3 s.
+        let box = MarkTexture(texture: texture, view: view, renderer: renderer)
+        let read = await Task.detached(priority: .userInitiated) { () -> [UInt8]? in
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            var previous: [UInt8]?
+            for _ in 0..<150 {
+                box.texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+                // Done: drawn, and the same on two reads.
+                if bytes.contains(where: { $0 != 0 }) {
+                    if previous == bytes { return bytes }
+                    previous = bytes
+                }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            return nil
+        }.value
+        _ = box
         // Core Animation's renderer gave nothing: no pictures, the live card stays (Core Graphics
         // cannot draw the mark's folded corner, a 3D transform).
-        guard bytes.contains(where: { $0 != 0 }) else { return nil }
+        guard let bytes = read else { return nil }
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: SplashColor.space,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// The mark's texture while its pixels are read, and what drew it, kept alive until then.
+    nonisolated struct MarkTexture: @unchecked Sendable {
+        let texture: MTLTexture
+        let view: AnyObject
+        let renderer: AnyObject
     }
 
     /// What the utility queue turns into bitmaps.

@@ -14001,36 +14001,26 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
-- **One face per person, and answers in words (owner's reports and design lead, 2026-12-15,
-  fix-seen-face-twice).** The owner: "group chat I see someone viewed the message twice it's
-  after a countdown message", then on b81 in a DM: "now it shows the old read icon and the new
-  one after a message". The data was right (`placeFaces` gives each member one place); the
-  screen showed one answer up to three times (the answer's 👍 chip, a face with no mark that
-  read as "seen", and Read), and kept the face under a cancelled countdown for ever. Now an
-  answer shows once, in words: a DM says "Gab is in" ("You're late" on theirs) in Read's place
-  on that message; a group puts each answer's word before its faces ("In", "Late", "Can't",
-  "+N" each), so they never read as seen faces. Only while it runs and at "Now"; a settled one's
-  record names who was in, a cancelled or replaced one says only that. The seen strip leaves out
-  everyone whose answer face shows under that countdown (`ChatRowLayout.seenPeople`); "Seen by"
-  and VoiceOver keep the whole `seenBy`; a cover takes the answers away, so it brings them back
-  at once (`coveredSeen`). When a reader answers, their face glides from the strip into the
-  answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
-  the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
-  capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
-  it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
-  reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
-  chip on the countdown (`MessagesEngine.isAnswerReaction`): it is the answer when the fold
-  counted that very reaction (its client id) and its emoji is the person's answer's, so a
-  reaction sent after the countdown settled, was cancelled or replaced shows as any reaction,
-  whatever its emoji, while the answer it replaced never comes back as a chip
-  (fix-answers-followup, Codex on ea6e107cb). The user's own answer still on its way (offline, or
-  a change not confirmed) counts from the tap while it runs, in the chips and in the answers row
-  (`countdownItem` puts it in place of the confirmed one). Other reactions stay, and the same
-  emoji from someone whose answer is another; taking an answer back removes the reaction. In a
-  received group countdown the user has not answered, those who already answered show under the
-  capsules, in words and faces, and leave the seen strip. Nothing changes on the wire: an older build of Plain
-  still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
-  countdowns shows the chip and the "⏱" line.
+- **Answers are reactions (owner, 2026-12-15, answers-as-reactions; replaces "answers in words"
+  of b82 and b83).** The owner's first reports ("someone viewed the message twice", "the old read
+  icon and the new one") came from a countdown's answers drawn as small faces, the same faces as
+  "seen". The owner: "I don't like reusing the read receipts thing for showing [who answered] in a
+  countdown. I liked the emojis only, like a reaction of the message can also count as a vote."
+  So an answer is the message's reaction, the chip every reaction has: 👍 In, ⏳ Late, 👎 Can't,
+  counted, the user's own marked, at once when tapped (offline too). The row of words and faces
+  under the bubble is gone; the small faces mean only "seen", everybody who read it. Reacting with
+  one of the three on someone else's countdown that runs is the vote, sent as the answer
+  (`ConversationViewController.react`); one reaction per person, so another emoji replaces the
+  vote. A reaction with no `answer` member whose emoji is an answer's counts as that answer in the
+  fold (`CountdownBody.answer`), so an older build's plain 👍 votes on new builds, with no wire
+  change. Older builds still count only reactions that carry `answer`, so a plain 👍 from an older
+  build can make an older build's record miss that person (it shows the chip). A plain reaction
+  stored before this build has no answer in its event row and is not counted (a countdown running
+  across the update). After the end, a cancel or a replace the chips are plain reactions; the
+  record, counted on server time at the end, is the result. VoiceOver reads the answers by name
+  ("Ana Reyes: In"), never "thumbs up", while it runs. A tapped capsule travels to its chip
+  (`Motion.content`). Kept from before: the seen faces' rules, the record, a countdown row measured
+  again when it moved on off screen; a runner tap with nothing to send is stored as ignored.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 

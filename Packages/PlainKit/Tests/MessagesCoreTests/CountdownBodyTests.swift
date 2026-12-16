@@ -105,6 +105,17 @@ import Testing
         #expect(CountdownBody.answer(inBody: body("👍", "late"), emoji: "👍", remove: false) == nil)
         #expect(CountdownBody.answer(inBody: body("👍", "maybe"), emoji: "👍", remove: false) == nil)
         #expect(CountdownBody.answer(inBody: body("👍", "in", remove: true), emoji: "👍", remove: true) == nil)
+        // A plain reaction (no `answer` member, as an older build or a reaction menu sends it)
+        // counts by its emoji: 👍 In, ⏳ Late, 👎 Can't; any other emoji is no answer (owner,
+        // 2026-12-15: a reaction counts as a vote).
+        func plain(_ emoji: String, remove: Bool = false) -> Data {
+            data(#"{"t":"reaction","target":"\#(t)","target_author":"\#(t)","emoji":"\#(emoji)","remove":\#(remove)}"#)
+        }
+        #expect(CountdownBody.answer(inBody: plain("👍"), emoji: "👍", remove: false) == .going)
+        #expect(CountdownBody.answer(inBody: plain("⏳"), emoji: "⏳", remove: false) == .late)
+        #expect(CountdownBody.answer(inBody: plain("👎"), emoji: "👎", remove: false) == .out)
+        #expect(CountdownBody.answer(inBody: plain("❤️"), emoji: "❤️", remove: false) == nil)
+        #expect(CountdownBody.answer(inBody: plain("👍", remove: true), emoji: "👍", remove: true) == nil)
     }
 
     /// §5.1: the key is 16 bytes of base64url, one per (conversation, sender, client id).

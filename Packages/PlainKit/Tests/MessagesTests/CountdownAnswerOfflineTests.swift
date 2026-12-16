@@ -7,7 +7,7 @@ import Testing
 /// The user's own countdown answer counts at once, everywhere (fix-answers-followup), read
 /// through the engine's real path: Ben answers offline (his bundles held by the server), changes
 /// his answer, then takes it back, and his own screen shows each step at once: in the answers,
-/// as `myAnswer`, and never as a chip as well.
+/// as `myAnswer`, and as his reaction chip (answers-as-reactions).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownAnswerOfflineTests {
     private func makePerson(_ name: String, server: FakeServer) async throws -> TestDevice {
         let device = await TestDevice.make(
@@ -57,8 +57,13 @@ import Testing
             #expect(c.myAnswer == mine, "\(step): myAnswer")
             #expect(c.answers.first { $0.person.isMe }?.answer == mine, "\(step): his own answer in the answers, at once")
             #expect(c.answers.contains { $0.person.handle == "cy" && $0.answer == .going }, "\(step): Cy stays")
-            // His own reaction is no chip (a count of 0 keeps the menus' state); Cy's 👍 is her answer.
-            #expect(shown.reactions.allSatisfy { $0.count == 0 }, "\(step): no chip, \(shown.reactions)")
+            // The answers are the message's reactions (answers-as-reactions): Cy's 👍, and his own
+            // emoji at once, offline too, his in the menus.
+            var expected = ["👍": 1]
+            if let mine { expected[mine.emoji, default: 0] += 1 }
+            let chips = Dictionary(shown.reactions.map { ($0.emoji, $0.count) }, uniquingKeysWith: +)
+            #expect(chips == expected, "\(step): \(shown.reactions)")
+            #expect(shown.reactions.first { $0.includesMe }?.emoji == mine?.emoji, "\(step): his reaction in the menus")
         }
         try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
         try await check("In, offline", mine: .going)
@@ -72,6 +77,40 @@ import Testing
         try await eventually("Ana sees no answer from Ben") {
             let c = await item(ana, msgID, in: group)?.countdown
             return c?.answers.contains { $0.person.handle == "ben" } == false && c?.answers.contains { $0.person.handle == "cy" } == true
+        }
+    }
+
+    /// Mixed builds (answers-as-reactions): a plain 👍 with no `answer` member, as an older build
+    /// or a plain reaction sends it, counts as its sender's In on a running countdown, for the
+    /// sender and the others alike; ❤️ is no vote and takes the vote back (one reaction each).
+    @Test func aPlainThumbsUpIsAVote() async throws {
+        let server = FakeServer()
+        let ana = try await makePerson("ana", server: server)
+        let ben = try await makePerson("ben", server: server)
+        let id = await ben.accountID
+        _ = try await ana.engine.openConversation(withAccount: id)
+        let group = try await ana.engine.createGroup(name: "Game night", memberAccountIDs: [id])
+        try await eventually("group arrives") { await ben.probe.conversations.contains { $0.id == group } }
+        let now = await ana.engine.nowMs
+        let msgID = Identifiers.makeClientID(nowMs: now).uuidString
+        await ana.engine.send(
+            OutgoingMessage(text: "I'm on", countdown: OutgoingCountdown(durationS: 600, words: "10 min", emptyText: "On in 10 min")),
+            id: msgID, sentAt: Date(), conversationID: group
+        )
+        try await eventually("Ben has it") { await item(ben, msgID, in: group)?.countdown?.phase == .running }
+        // The engine's plain reaction path sends no `answer` member, as an older build does.
+        try await ben.engine.react(emoji: "👍", messageID: msgID, conversationID: group)
+        try await eventually("Ana counts Ben in") {
+            await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" && $0.answer == .going } == true
+        }
+        try await eventually("Ben's own fold too") {
+            await item(ben, msgID, in: group)?.countdown?.answers.contains { $0.person.isMe && $0.answer == .going } == true
+        }
+        let chip = await item(ana, msgID, in: group)?.reactions.first { $0.emoji == "👍" }?.count
+        #expect(chip == 1, "the chip is the vote")
+        try await ben.engine.react(emoji: "❤️", messageID: msgID, conversationID: group)
+        try await eventually("❤️ replaces the vote") {
+            await item(ana, msgID, in: group)?.countdown?.answers.contains { $0.person.handle == "ben" } == false
         }
     }
 }

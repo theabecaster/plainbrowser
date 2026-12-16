@@ -1545,7 +1545,7 @@ extension MessagesEngine {
                     return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
                 case .cut:
                     return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
-                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                case .tap(var action, let clearStop, let markRowAnsweredNothing):
                     var outboxPayload: CountdownActionOutboxPayload? = nil
                     var ordinaryReactionPayload: CountdownActionOutboxPayload? = nil
                     if !action.unread, action.sentState == .queued, let target = lookup {
@@ -1558,6 +1558,9 @@ extension MessagesEngine {
                             nowMs: now,
                             in: db
                         )
+                        // Nothing to send (the same reaction again): stored as ignored, never
+                        // left queued with no outbox (Codex on 1e04f0139).
+                        if outboxPayload == nil, tap.plainReaction != nil { action.sentState = .ignored }
                     } else if let plain = tap.plainReaction,
                               !action.unread,
                               action.sentState == .ignored,

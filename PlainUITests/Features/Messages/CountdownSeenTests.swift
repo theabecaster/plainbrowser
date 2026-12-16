@@ -20,13 +20,13 @@ final class CountdownSeenTests: XCTestCase {
         XCTAssertTrue(games.waitFor(timeout: 10), "the countdown shows")
         shot("countdown-seen-open")
         let samIn = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Games?", "Sam Okafor in")
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Games?", "Sam Okafor: In")
         ).firstMatch
         XCTAssertTrue(samIn.waitFor(timeout: 10), "Sam answers In")
         pause(1)
         shot("countdown-seen-answered")
         let leoLate = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Games?", "Leo Park late")
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Games?", "Leo Park: Late")
         ).firstMatch
         XCTAssertTrue(leoLate.waitFor(timeout: 10), "Leo changes to Late")
         pause(1)
@@ -36,8 +36,8 @@ final class CountdownSeenTests: XCTestCase {
 
         // DMs: the answer in words in Read's place, once.
         for (title, words, name) in [
-            ("Ana Reyes", "Ana is in", "countdown-dm-in"), ("Mia Chen", "Mia is late", "countdown-dm-late"), ("Dad", "Dad can't", "countdown-dm-cant"),
-            ("Noor Haddad", "You're in", "countdown-dm-received"), ("Board games", "Your answer", "countdown-group-six"),
+            ("Ana Reyes", "Ana Reyes: In", "countdown-dm-in"), ("Mia Chen", "Mia Chen: Late", "countdown-dm-late"), ("Dad", "Dad: Can't", "countdown-dm-cant"),
+            ("Noor Haddad", "Your answer: I'm In", "countdown-dm-received"), ("Board games", "Your answer: I'm In", "countdown-group-six"),
         ] {
             app.buttons["chat.back"].firstMatch.tap()
             XCTAssertTrue(open(title, in: app), "\(title) opens")
@@ -53,6 +53,26 @@ final class CountdownSeenTests: XCTestCase {
         XCTAssertTrue(squads.waitFor(timeout: 10), "Ana's countdown shows")
         pause(1)
         shot("countdown-seen-read-on")
+    }
+
+    /// The moment an answer is tapped: the In capsule travels to the 👍 chip (a strip of frames,
+    /// at a quarter speed). Game night: Ana's countdown, unanswered.
+    func testAnswerTravelsToItsChip() throws {
+        let app = launch(["-PlainAnimationSpeed", "0.25"])
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
+        XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
+        pause(1)
+        shot("answer-travel-00")
+        capsule.tap()
+        for index in 1...8 { shot(String(format: "answer-travel-%02d", index)) }
+        pause(1)
+        shot("answer-travel-09")
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Squads in 10", "Your answer: I'm In")).firstMatch
+                .waitFor(timeout: 5),
+            "the answer is the user's"
+        )
     }
 
     // MARK: Helpers

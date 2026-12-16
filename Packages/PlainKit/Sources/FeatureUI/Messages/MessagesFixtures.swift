@@ -306,6 +306,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted || scenario == .teamDevice { buildTeam(scenario) }
         if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { buildCountdowns(kinds: scenario == .countdownKinds) }
         if scenario == .countdownSeen { buildCountdownSeen() }
+        if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { addAnswerChips() }
         if scenario == .arrival {
             // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
             // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
@@ -747,6 +748,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
+            // The answer is the user's reaction, at once (answers-as-reactions).
+            if let old = c.myAnswer, let i = m.reactions.firstIndex(where: { $0.emoji == old.emoji }) {
+                m.reactions[i].count -= 1
+                m.reactions[i].isMine = false
+                if m.reactions[i].count <= 0 { m.reactions.remove(at: i) }
+            }
+            if let answer {
+                if let i = m.reactions.firstIndex(where: { $0.emoji == answer.emoji }) {
+                    m.reactions[i].count += 1
+                    m.reactions[i].isMine = true
+                } else {
+                    m.reactions.append(ChatReaction(emoji: answer.emoji, count: 1, isMine: true))
+                }
+            }
             c.myAnswer = answer
             c.answers.removeAll { $0.person.id == me.id }
             if let answer { c.answers.append(.init(person: me, answer: answer, isMe: true)) }
@@ -882,6 +897,25 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
+    /// Each countdown's answers as its reactions, as the engine reads them (answers-as-reactions):
+    /// 👍 In, ⏳ Late, 👎 Can't, counted, the user's own marked.
+    private func addAnswerChips() {
+        for (conversation, messages) in history {
+            for message in messages where message.countdown?.answers.isEmpty == false && message.reactions.isEmpty {
+                change(message.id, in: conversation) { m in
+                    if let c = m.countdown { m.reactions = Self.answerChips(c) }
+                }
+            }
+        }
+    }
+
+    nonisolated static func answerChips(_ c: ChatCountdown) -> [ChatReaction] {
+        CountdownAnswer.allCases.compactMap { answer in
+            let people = c.answers.filter { $0.answer == answer }
+            return people.isEmpty ? nil : ChatReaction(emoji: answer.emoji, count: people.count, isMine: people.contains { $0.isMe })
+        }
+    }
+
     // MARK: Who has read a countdown (the `countdownSeen` scenario)
 
     @ObservationIgnored private var countdownSeenPlays = false
@@ -903,7 +937,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         games.countdown = ChatCountdown(
             key: "games", phase: .running, start: start, end: start.addingTimeInterval(3600), answers: [.init(person: leo, answer: .going)], isMine: true
         )
-        // Leo's 👍 is his In, shown in words, not as a chip (`MessagesEngine.isAnswerReaction`).
         games.seenBy = [leo, sam]
         // A cancelled one before it: "Cancelled" alone, no answers.
         var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
@@ -924,14 +957,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
             m.countdown = ChatCountdown(
                 key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
             )
-            // No chip: the answer's own reaction (what older builds show) is the answer, shown
-            // once in words (`MessagesEngine.isAnswerReaction`).
             return m
         }
         if let dad = people["ramon"] {
             history[Conversation.ana, default: []] += [
                 own(9510, "I'm home", ago: 1500, phase: .cancelled, .init(person: ana, answer: .going)),
                 own(9511, "Dinner at 8?", ago: 60, .init(person: ana, answer: .going)),
+                // The owner's second case: a message after the countdown, which Ana read.
+                ChatMessage(id: Self.id(9514), sender: me, isOwn: true, text: "On my way", date: real.addingTimeInterval(-30), delivery: .read),
             ]
             history[Conversation.mia, default: []].append(own(9512, "Leaving now", ago: 50, .init(person: mia, answer: .late)))
             history[Conversation.dad, default: []].append(own(9513, "Call at 7?", ago: 40, .init(person: dad, answer: .out)))
@@ -966,8 +999,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         guard let leo = people["leo"], let sam = people["sam"] else { return }
         let games = Self.id(9501)
         let steps: [(Double, @MainActor () -> Void)] = [
-            (3, { self.change(games, in: Conversation.games) { $0.countdown?.answers.append(.init(person: sam, answer: .going)) } }),
-            (6, { self.change(games, in: Conversation.games) { $0.countdown?.answers = [.init(person: sam, answer: .going), .init(person: leo, answer: .late)] } }),
+            (3, { self.change(games, in: Conversation.games) { m in
+                m.countdown?.answers.append(.init(person: sam, answer: .going))
+                if let c = m.countdown { m.reactions = Self.answerChips(c) }
+            } }),
+            (6, { self.change(games, in: Conversation.games) { m in
+                m.countdown?.answers = [.init(person: sam, answer: .going), .init(person: leo, answer: .late)]
+                if let c = m.countdown { m.reactions = Self.answerChips(c) }
+            } }),
         ]
         countdownSeenPlay = Task { [weak self] in
             let start = ContinuousClock.now

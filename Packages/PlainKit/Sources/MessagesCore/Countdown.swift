@@ -119,11 +119,17 @@ public enum CountdownBody {
     }
 
     /// The answer a `reaction` body carries: only with its own emoji and not a removal (§5.1).
+    /// A reaction with no `answer` member whose emoji is an answer's (👍 In, ⏳ Late, 👎 Can't),
+    /// as an older build or any reaction menu sends it, counts as that answer too (owner,
+    /// 2026-12-15: "a reaction of the message can also count as a vote"); an `answer` member that
+    /// names another answer than its emoji counts as none, as before.
     public static func answer(inBody body: Data, emoji: String, remove: Bool) -> CountdownAnswer? {
-        guard !remove, let o = object(body), o["t"] as? String == "reaction", let raw = o[answerMember] as? String,
-              let answer = CountdownAnswer(rawValue: raw), answer.emoji == emoji
-        else { return nil }
-        return answer
+        guard !remove, let o = object(body), o["t"] as? String == "reaction" else { return nil }
+        if let raw = o[answerMember] as? String {
+            guard let answer = CountdownAnswer(rawValue: raw), answer.emoji == emoji else { return nil }
+            return answer
+        }
+        return CountdownAnswer.allCases.first { $0.emoji == emoji }
     }
 
     /// The words people see (§14 G10, T25): `text` without the sender's compatibility line, when

@@ -402,23 +402,20 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// each face in it (row coordinates, first to last), and "+N" past the pile.
     var seen: CGRect?
     var seenFaces: [CGRect] = []
-    /// The strip's people, in order: the message's `seenBy`, less those whose answer face shows
-    /// under the same countdown (an answer says they saw it; one face per person per message).
+    /// The strip's people, in order: the message's `seenBy`, everybody who read it, whether they
+    /// answered a countdown or not (answers are reactions: answers-as-reactions, owner 2026-12-15).
     var seenPeople: [ChatPerson] = []
     var seenMore: CGRect?
     var seenMoreText: String?
-    /// The strip of everyone in `seenBy` where the answers row stands, for `coveredInPlace`: a
-    /// cover takes the answers row away, so those who answered get their seen face back at once.
-    /// Nil when nobody was left out.
-    var coveredSeen: ChatSeenStrip?
     /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
     var teamCard: CGRect?
     /// The quiet line under a run of Plain Team's messages: "AI" or "Automatic" (design §2.1).
     var byline: CGRect?
     var bylineText: String?
     /// A countdown (chat-timer-plan §4.1): the line inside the bubble under the text (the ring
-    /// and the time, or the settled record), and the answers row under the bubble: three
-    /// capsules for a recipient who has not answered while it runs, else the answerers' faces.
+    /// and the time, or the settled record), and under the bubble the three capsules for a
+    /// recipient who has not answered while it runs. Answers show as the message's reactions
+    /// (👍 In, ⏳ Late, 👎 Can't: answers-as-reactions, owner 2026-12-15), never as faces.
     var countdownLine: CGRect?
     var countdownRing: CGRect?
     var countdownTime: CGRect?
@@ -426,14 +423,6 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var countdownRecord: String?
     var answers: CGRect?
     var answerCapsules: [(answer: CountdownAnswer, frame: CGRect)] = []
-    /// The answerers' faces, each with its person (`answerTexts` says which answer they gave).
-    var answerFaces: [(answer: CountdownAnswer, person: ChatPerson, frame: CGRect)] = []
-    /// The answers in words (fix-seen-face-twice, design lead 2026-12-15): in a DM the one line
-    /// ("Gab is in", "You're late") in Read's place; in a group each answer's word before its
-    /// faces ("In", "Late", "Can't") and their "+N".
-    var answerTexts: [(text: String, frame: CGRect)] = []
-    /// A DM's answer line shows: it says they saw it, so no Delivered or Read under it.
-    var answerLine = false
     /// Where the row's countdown stood when it was measured: a row shown again after its
     /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
     var countdownPhase: ChatMeasureCache.CountdownPhase = .none
@@ -482,17 +471,6 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.countdownRecord = nil
         covered.answers = nil
         covered.answerCapsules = []
-        covered.answerFaces = []
-        covered.answerTexts = []
-        covered.answerLine = false
-        if let full = coveredSeen {
-            covered.seen = full.strip
-            covered.seenFaces = full.faces
-            covered.seenPeople = full.people
-            covered.seenMore = full.more
-            covered.seenMoreText = full.moreText
-            covered.coveredSeen = nil
-        }
         covered.cover = content
         return covered
     }
@@ -1033,8 +1011,6 @@ nonisolated enum ChatMeasurer {
         case .delivery(let delivery):
             // A message on its way says nothing: the bubble is there. It says so only when it waits.
             if delivery == .sending { break }
-            // A DM's answer line says they saw it: it takes Read's (and Delivered's) place.
-            if layout.answerLine { break }
             footerParts.append(MessagesWording.delivery(delivery))
         case .notDelivered(let names):
             footerParts.append(MessagesWording.notDelivered(to: names))
@@ -1068,17 +1044,11 @@ nonisolated enum ChatMeasurer {
         // A group's faces: the people who read up to here, in a strip of their own under
         // everything else, at the trailing edge whoever wrote it (Instagram's and Messenger's
         // place, docs/research/group-seen.md).
-        // Someone whose answer face shows under this countdown has no seen face under it too: the
-        // answer already says they saw it (fix-seen-face-twice). The list and VoiceOver still
-        // name everyone in `seenBy`. While the capsules show, nobody's answer face does.
-        let answered = layout.answerFaces.isEmpty ? [] : Set(message.countdown?.answers.map(\.person.id) ?? [])
-        let seenPeople = answered.isEmpty ? message.seenBy : message.seenBy.filter { !answered.contains($0.id) }
-        if seenPeople.count < message.seenBy.count, let answers = layout.answers {
-            layout.coveredSeen = Self.seenStrip(message.seenBy, top: answers.minY, fonts: fonts, width: width, margin: margin)
-        }
+        // Everybody who read it, a countdown's answerers too: an answer is a reaction on the
+        // bubble, never a face, so nobody shows twice (answers-as-reactions).
+        let seenPeople = message.seenBy
         if !seenPeople.isEmpty {
-            // A little more room under an answers row: the two rows of faces never read as one.
-            let strip = Self.seenStrip(seenPeople, top: y + (layout.answers == nil ? 3 : 8), fonts: fonts, width: width, margin: margin)
+            let strip = Self.seenStrip(seenPeople, top: y + 3, fonts: fonts, width: width, margin: margin)
             layout.seen = strip.strip
             layout.seenPeople = strip.people
             layout.seenFaces = strip.faces
@@ -1181,121 +1151,38 @@ nonisolated extension ChatMeasurer {
         return (CGSize(width: min(maxWidth, ceil(size.width)), height: ceil(size.height)), ring, record)
     }
 
-    /// The answers row under the bubble, on the message's side: three capsules for a recipient
-    /// who has not answered while it runs; else the answers in words, once each (fix-seen-face-
-    /// twice, design lead 2026-12-15). A DM: one line, "Gab is in" or "You're late", in Read's
-    /// place. A group: each answer's word and then its faces, "In" then "Late" then "Can't", up to
-    /// the seen faces' count each, then "+N"; on one line, each on its own when that does not fit.
-    /// Only while it runs and at "Now": once settled the record says who was in, and a cancelled
-    /// or replaced one says only that. Returns the new `y`.
+    /// The three capsules under the bubble, on the message's side, for a recipient who has not
+    /// answered while it runs. Everything else an answer says is the message's reactions
+    /// (answers-as-reactions). Returns the new `y`.
     static func answersRow(
         _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, isGroup: Bool = true, fonts: ChatFonts,
         width: CGFloat, margin: CGFloat, now: Date = Date()
     ) -> CGFloat {
-        var top = y + 4
-        if !c.isMine, c.myAnswer == nil, c.isRunning(at: now) {
-            var x: CGFloat = 0
-            var frames: [(CountdownAnswer, CGRect)] = []
-            let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
-            for answer in CountdownAnswer.allCases {
-                let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
-                frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
-                x += w + ChatRowLayout.capsuleGap
-            }
-            let total = x - ChatRowLayout.capsuleGap
-            // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
-            // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
-            let room = own ? bubble.maxX - margin : width - margin - bubble.minX
-            var rows = 1
-            if total > room {
-                rows = frames.count
-                frames = frames.enumerated().map { i, f in (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + 4), width: f.1.width, height: height)) }
-            }
-            let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
-            let originX = own ? bubble.maxX - rowWidth : bubble.minX
-            layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
-            let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
-            // A group: those who already answered show under the capsules, in words and faces as
-            // anywhere else (fix-answers-followup), far enough below that the Answers target
-            // never takes a capsule's tap.
-            guard isGroup, !c.answers.isEmpty else {
-                layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
-                return maxY
-            }
-            top = maxY + 12
-        }
-        guard c.isRunning(at: now) || c.isNow(at: now) else { return y }
-        let room = own ? bubble.maxX - margin : width - margin - bubble.minX
-        let lineHeight = ceil(fonts.footerStrong.lineHeight)
-        if !isGroup {
-            guard let line = CountdownWording.answerLine(c) else { return y }
-            let size = (line as NSString).size(withAttributes: fonts.footerStrongAttrs)
-            let w = min(ceil(size.width), room)
-            let h = ceil(size.width) > room ? height(of: line, attributes: fonts.footerStrongAttrs, width: room) : lineHeight
-            let frame = CGRect(x: own ? bubble.maxX - w : bubble.minX, y: top, width: w, height: h)
-            layout.answerTexts = [(line, frame)]
-            layout.answerLine = true
-            layout.answers = frame
-            return frame.maxY
-        }
-        guard !c.answers.isEmpty else { return y }
-        let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), lineHeight)
-        let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
-        let wordGap: CGFloat = 5, segmentGap: CGFloat = 12
-        // Each answer's piece, laid out from 0: its word, its faces, its "+N".
-        typealias Piece = (width: CGFloat, texts: [(String, CGRect)], faces: [(CountdownAnswer, ChatPerson, CGRect)])
-        var pieces: [Piece] = []
-        for answer in CountdownAnswer.allCases {
-            let people = c.answers.filter { $0.answer == answer }.map(\.person)
-            guard !people.isEmpty else { continue }
-            let word = CountdownWording.capsule(answer)
-            let wordSize = (word as NSString).size(withAttributes: fonts.footerStrongAttrs)
-            var texts = [(word, CGRect(x: 0, y: (side - lineHeight) / 2, width: ceil(wordSize.width), height: lineHeight))]
-            let start = ceil(wordSize.width) + wordGap
-            // Fewer faces when a piece would not fit on its own line (the largest text): the
-            // rest go into "+N", never past the column.
-            var shown = min(people.count, FixedChoices.messagesSeenFaces)
-            while shown > 1 {
-                let more = people.count > shown ? 4 + ceil((MessagesWording.seenMore(people.count - shown) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) : 0
-                if start + side + CGFloat(shown - 1) * step + more <= room { break }
-                shown -= 1
-            }
-            let faces = (0..<shown).map { i in (answer, people[i], CGRect(x: start + CGFloat(i) * step, y: 0, width: side, height: side)) }
-            var end = start + side + CGFloat(shown - 1) * step
-            if people.count > shown {
-                let more = MessagesWording.seenMore(people.count - shown)
-                let moreSize = (more as NSString).size(withAttributes: fonts.footerStrongAttrs)
-                texts.append((more, CGRect(x: end + 4, y: (side - lineHeight) / 2, width: ceil(moreSize.width), height: lineHeight)))
-                end += 4 + ceil(moreSize.width)
-            }
-            pieces.append((end, texts, faces))
-        }
-        let total = pieces.map(\.width).reduce(0, +) + CGFloat(pieces.count - 1) * segmentGap
-        let stacked = total > room
-        var placedRect: CGRect?
-        var line = 0
+        let top = y + 4
+        guard !c.isMine, c.myAnswer == nil, c.isRunning(at: now) else { return y }
         var x: CGFloat = 0
-        // One line: the pieces side by side from the message's side. Stacked: one a line, each on
-        // the message's side.
-        let rowWidth = stacked ? (pieces.map(\.width).max() ?? 0) : total
-        for piece in pieces {
-            let pieceTop = top + CGFloat(line) * (side + 4)
-            let originX = stacked ? (own ? bubble.maxX - piece.width : bubble.minX) : (own ? bubble.maxX - rowWidth : bubble.minX) + x
-            for (text, frame) in piece.texts {
-                let f = frame.offsetBy(dx: originX, dy: pieceTop)
-                layout.answerTexts.append((text, f))
-                placedRect = placedRect.map { $0.union(f) } ?? f
-            }
-            for (answer, person, frame) in piece.faces {
-                let f = frame.offsetBy(dx: originX, dy: pieceTop)
-                layout.answerFaces.append((answer, person, f))
-                placedRect = placedRect.map { $0.union(f) } ?? f
-            }
-            if stacked { line += 1 } else { x += piece.width + segmentGap }
+        var frames: [(CountdownAnswer, CGRect)] = []
+        let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
+        for answer in CountdownAnswer.allCases {
+            let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
+            frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
+            x += w + ChatRowLayout.capsuleGap
         }
-        guard let rect = placedRect else { return y }
-        layout.answers = rect
-        return rect.maxY
+        let total = x - ChatRowLayout.capsuleGap
+        // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
+        // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
+        let room = own ? bubble.maxX - margin : width - margin - bubble.minX
+        var rows = 1
+        if total > room {
+            rows = frames.count
+            frames = frames.enumerated().map { i, f in (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + 4), width: f.1.width, height: height)) }
+        }
+        let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
+        let originX = own ? bubble.maxX - rowWidth : bubble.minX
+        layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
+        let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
+        layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
+        return maxY
     }
 }
 

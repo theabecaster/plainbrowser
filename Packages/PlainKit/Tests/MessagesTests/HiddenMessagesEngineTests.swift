@@ -286,7 +286,7 @@ import Testing
         try await store.write { db in try MessagesEngine.keepSettings([.pin(c, true)], in: db) }
         // The sync has read what it builds on and waits for the account's record; the newer record
         // lands here meanwhile.
-        await pair.server.holdAnswers("/account/settings")
+        await pair.server.holdAnswers("/account/settings", of: "ben", true)
         let sync = Task { await pair.ben.engine.syncSettings() }
         try await eventually("the sync's read is held") { await pair.server.answersWaiting("/account/settings") >= 1 }
         try await store.write { db in

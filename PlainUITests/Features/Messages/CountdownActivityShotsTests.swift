@@ -108,7 +108,9 @@ final class CountdownActivityShotsTests: XCTestCase {
     func testTheIslandTimeTicks() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         answerTheFirstCardQuestion()
-        for icon in ["Dawn", "Night", "Coral", "Paper"] {
+        // `PLAIN_TICKS_ONLY` ("tenmin,hundredmin"): only those boundary cards, no icon round.
+        let only = ProcessInfo.processInfo.environment["PLAIN_TICKS_ONLY"]?.split(separator: ",").map(String.init)
+        for icon in only == nil ? ["Dawn", "Night", "Coral", "Paper"] : [] {
             let app = show("alone@\(icon)")
             XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
             settle(4)
@@ -119,7 +121,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         }
         // Across a digit boundary: drawn at 10:0x, 1:00:0x and (narrow) 100:0x, shot again after
         // 9:59, 59:59 and 99:59.
-        for style in ["tenmin", "hour", "hundredmin"] {
+        for style in only ?? ["tenmin", "hour", "hundredmin"] {
             let app = show("\(style)@Dawn")
             XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
             settle(2)

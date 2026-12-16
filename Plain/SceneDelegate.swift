@@ -268,6 +268,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
+        #if DEBUG
+        SuspendLockProbe.installIfRequested()
+        #endif
         // A window a test run opened never comes back in the owner's app.
         if SceneState.isTestSession(session) {
             SceneState.destroy(session)

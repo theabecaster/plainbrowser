@@ -9745,6 +9745,11 @@
     {
      "kind": "Fixed",
      "article": "countdown",
+     "text": "iOS no longer closes Plain in the background while it keeps track of a countdown."
+    },
+    {
+     "kind": "Fixed",
+     "article": "countdown",
      "text": "A new countdown sent after the last one reached zero takes over its Lock Screen card, so one card shows, not two."
     }
    ]

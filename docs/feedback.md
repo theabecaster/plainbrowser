@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
+  thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
+  next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
+  on a countdown file shared with its extensions, and iOS kills an app that does that
+  (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
+  and ends after it; no background time means no lock, and the work waits for the next wake
+  (docs/decisions.md, "No file lock across a suspension").
 - **"lean more into the style of the address bar I like the outline and would like the color
   gradient to apply to the countdown matching the users chosen icon style" (owner, TestFlight,
   2026-12-15):** on branch `countdown-card-colors`. The Live Activity gets the focus rim's outline

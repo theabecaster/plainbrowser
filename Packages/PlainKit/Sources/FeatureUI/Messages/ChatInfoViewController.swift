@@ -28,7 +28,9 @@ protocol ChatGalleryHost: AnyObject {
     func galleryNote(_ items: [ChatGalleryCoverQuery])
     /// Incremental form of `galleryNote`: only items added or whose cover query (or Hide Media
     /// hiding) changed since the last note, and message ids no longer loaded in any tab.
-    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>)
+    /// `hidesMedia` is the chat's Hide Media when the note was queued: each note applies its own,
+    /// so an off and on in quick succession both reach the visit, in order.
+    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia: Bool)
     /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
     /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
@@ -1207,11 +1209,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let diff: (NoteState, [ChatGalleryCoverQuery], Set<UUID>)
             do {
                 let filterInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
-                let filter = self.host?.galleryNoteFilter()
-                let effectiveHidesMedia = filter?.hidesMedia ?? hidesMedia
+                // The Hide Media of this note's own moment, never the latest: a note queued
+                // while it was off diffs and delivers as off, even when it is on again by now.
+                var filter = self.host?.galleryNoteFilter()
+                filter?.hidesMedia = hidesMedia
                 Signposts.signposter.endInterval(Signposts.messagesGalleryLandingNotes, filterInterval)
                 diff = await Self.noteDiffOffMain(
-                    all, marks: marks, filter: filter, hidesMedia: effectiveHidesMedia, previous: prev
+                    all, marks: marks, filter: filter, hidesMedia: hidesMedia, previous: prev
                 )
             }
             let (next, changed, removed) = diff
@@ -1222,7 +1226,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let noteInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
             let wallStart = ContinuousClock.now
             let cpuStart = Self.threadCPU()
-            let removedOnlyRule = self.deliverNoteChanges(changed, removed: removed, notify: notify)
+            let removedOnlyRule = self.deliverNoteChanges(changed, removed: removed, hidesMedia: hidesMedia, notify: notify)
             let delivery = NoteDelivery(
                 wall: ContinuousClock.now - wallStart,
                 cpu: Self.threadCPU() - cpuStart,
@@ -1236,12 +1240,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func deliverNoteChanges(
-        _ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, notify: Bool
+        _ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia: Bool, notify: Bool
     ) -> (before: HiddenCoverRule, after: HiddenCoverRule)? {
         var removedOnlyRule: (before: HiddenCoverRule, after: HiddenCoverRule)?
         if !changed.isEmpty || !removed.isEmpty {
             let before = host?.galleryCoverRule()
-            host?.galleryNoteChanges(changed, removed: removed)
+            host?.galleryNoteChanges(changed, removed: removed, hidesMedia: hidesMedia)
             let after = host?.galleryCoverRule()
             if let before, let after, before != after,
                before.marks == after.marks, before.hidesMedia == after.hidesMedia,

@@ -1786,6 +1786,69 @@ import UIKit
         }
     }
 
+    /// Hide Media turned off and on again while the first note waits off main: each note diffs and
+    /// delivers with the flag of its own moment, so the off reaches the visit (the gallery-only
+    /// Show All grant ends) and the on covers the item again (Codex round 3, chat-gallery).
+    @MainActor @Test func hideMediaOffThenOnInFlightNotesEndTheGalleryGrant() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        model.setHidesMedia(true, for: chat)
+        let host = StubHost()
+        host.hidesMedia = true
+        host.visit = HiddenVisit()
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer { controller.holdsNotesForTest = false }
+            let historyIDs = Set(model.messages(in: chat).map(\.id))
+            let candidate = controller.listedForTest.first {
+                !historyIDs.contains($0.message) && ChatGalleryRules.carriesMedia($0)
+            }
+            let target = try #require(candidate, "Trail Crew has gallery-only media")
+            let targetMessage = target.message
+            let query = ChatGalleryCoverQuery(message: targetMessage, isMarked: false, carriesMedia: true)
+            try await until(controller, "the gallery-only media is noted and covered by Hide Media") {
+                host.visit?.mediaElsewhere.contains(targetMessage) == true && host.galleryIsCovered(query)
+            }
+
+            controller.showAllForTest()
+            try await until(controller, "Show All grants the covered gallery-only media", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                host.visit?.grantedElsewhere.contains(targetMessage) == true
+                    && host.visit?.shown.contains(targetMessage) == true
+                    && !controller.readingForTest
+            }
+
+            let enqueuedBefore = controller.notesEnqueuedForTest
+            let deliveredBefore = controller.notesDeliveredForTest
+            let heldBefore = controller.notesHeldForTest
+            let flagsBefore = host.notedHidesMedia.count
+
+            // Off, held off main; then on again before it is delivered. The chat's own flag
+            // (the host's) follows the model at once, as the chat screen's does.
+            controller.holdsNotesForTest = true
+            model.setHidesMedia(false, for: chat)
+            host.hidesMedia = false
+            try await until(controller, "the off note is queued and held") {
+                controller.notesEnqueuedForTest >= enqueuedBefore + 1 && controller.notesHeldForTest > heldBefore
+            }
+            model.setHidesMedia(true, for: chat)
+            host.hidesMedia = true
+            try await until(controller, "the on note is queued behind it") {
+                controller.notesEnqueuedForTest >= enqueuedBefore + 2
+            }
+
+            controller.holdsNotesForTest = false
+            try await until(controller, "both notes deliver") {
+                controller.notesDeliveredForTest >= deliveredBefore + 2
+            }
+            #expect(Array(host.notedHidesMedia.dropFirst(flagsBefore)) == [false, true], "each note carries its own Hide Media, in order")
+            #expect(host.visit?.grantedElsewhere.contains(targetMessage) == false, "the gallery-only grant ended with the off")
+            #expect(host.visit?.shown.contains(targetMessage) == false)
+            #expect(host.galleryIsCovered(query), "covered again by Hide Media")
+        }
+    }
+
     /// Under Hide Media, `ChatGalleryRules.shown` keeps `coverRow == true` even after Show All
     /// reveals everything loaded. Calling Show All (including when nothing loaded is covered) must
     /// not leave a sticky fade flag that forces subsequent landings through synchronous whole-list

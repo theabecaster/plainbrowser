@@ -567,10 +567,10 @@ final class ChatGalleryBridge: ChatGalleryHost {
         conversation?.noteGalleryItems(items.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) })
     }
 
-    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia: Bool) {
         conversation?.noteGalleryItems(
             changed: changed.map { (id: $0.message, isHidden: $0.isMarked, carriesMedia: $0.carriesMedia) },
-            removed: removed
+            removed: removed, hidesMedia: hidesMedia
         )
     }
 

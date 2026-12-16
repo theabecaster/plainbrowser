@@ -536,6 +536,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
 
     private let gateLock = NSLock()
+    /// The journal lock's hold while it is held (one holder at a time: the in-process gate).
+    private let currentHold = SharedFileLock.CurrentHold()
     private var gateHeld = false
     private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
@@ -1658,7 +1660,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         dataURL: URL,
         _ body: (_ dir: URL, _ dataURL: URL) throws -> T
     ) throws -> T {
+        currentHold.set(hold)
         defer {
+            currentHold.set(nil)
             hold.release()
             _ = close(hold.fd)
         }
@@ -1712,10 +1716,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     ) async throws -> T {
         let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
             let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
-            guard let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal") else {
-                _ = close(fd)
-                throw Failure.lockTimedOut
-            }
+            let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal")
             return try self.tryJournalFlockAndRun(hold: hold, dir: dir, dataURL: dataURL, body)
         }
         let hold: SharedFileLock.Hold
@@ -1736,11 +1737,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 await giveUpAsync(hold)
                 throw Failure.lockTimedOut
             }
-            do {
-                try await Task.sleep(for: min(remaining, pollInterval))
-            } catch {
-                await giveUpAsync(hold)
-                throw error
+            if hold.isStarting {
+                // The shared assertion is still starting: resumed the moment it answers.
+                await hold.awaitStart(until: deadline)
+            } else {
+                do {
+                    try await Task.sleep(for: min(remaining, pollInterval))
+                } catch {
+                    await giveUpAsync(hold)
+                    throw error
+                }
             }
             if Task.isCancelled {
                 await giveUpAsync(hold)
@@ -1801,7 +1807,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             _ = close(fd)
             throw Failure.lockUnavailable
         }
+        currentHold.set(hold)
         defer {
+            currentHold.set(nil)
             hold.release()
             _ = close(fd)
         }
@@ -1863,6 +1871,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             hook()
         }
         #endif
+        // The lock was dropped at the background assertion's expiry: another process may own the
+        // journal now; write nothing, the work stays owed (a lock timeout to the caller).
+        guard currentHold.intact else { throw Failure.lockTimedOut }
         do {
             try DurableFile.publish(data, at: dataURL)
         } catch {

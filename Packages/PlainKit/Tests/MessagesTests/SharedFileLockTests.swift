@@ -21,14 +21,34 @@ import Testing
             get { mutex.withLock { _refuse } }
             set { mutex.withLock { _refuse = newValue } }
         }
-        let hub: AssertionHub
-        private final class Box: @unchecked Sendable { weak var port: RecordingPort? }
+        let hub = AssertionHub()
+        /// When set, the system's answer comes this long after the ask, from another queue.
+        var startDelay: DispatchTimeInterval? {
+            get { mutex.withLock { _startDelay } }
+            set { mutex.withLock { _startDelay = newValue } }
+        }
+        private var _startDelay: DispatchTimeInterval?
+        private var _asks = 0
+        var asks: Int { mutex.withLock { _asks } }
 
         init(root: URL) {
             self.root = root.resolvingSymlinksInPath().path
-            let box = Box()
-            hub = AssertionHub { name, onExpire in box.port?.begin(name: name, onExpire: onExpire) }
-            box.port = self
+            hub.port = self
+        }
+
+        func start(
+            name: String,
+            onExpire: @escaping @Sendable () -> Void,
+            completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void
+        ) {
+            mutex.withLock { _asks += 1 }
+            if let delay = startDelay {
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                    completion(self.begin(name: name, onExpire: onExpire))
+                }
+            } else {
+                completion(begin(name: name, onExpire: onExpire))
+            }
         }
 
         var events: [String] { mutex.withLock { _events } }
@@ -198,7 +218,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "countdowns.json").path))
     }
 
-    // MARK: Effect lock
+    /// The record lock dropped at expiry mid-update: the update writes nothing and reports a lock
+    /// timeout (the write stays owed).
+    @Test func recordStoreWritesNothingAfterALostLock() async throws {
+        let dir = try tempDir("record-lost")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        let file = dir.appending(path: "countdowns.json")
+        let store = SystemCountdownRecordStore(url: file)
+        await SharedFileLock.withAssertionPort(port) {
+            await #expect(throws: SystemCountdownRecordStore.WriteError.lockTimedOut) {
+                try await store.update { rev, _ in
+                    // The system's time runs out while the update holds the lock (it returns after the grace).
+                    port.expiries.last?()
+                    rev += 1
+                }
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+        // MARK: Effect lock
 
     @Test func effectLockSuccessFailureCancellationAndRefusal() async throws {
         let dir = try tempDir("effect")
@@ -309,7 +349,7 @@ import Testing
         defer { close(fd) }
         let port = RecordingPort(root: dir)
         try await SharedFileLock.withAssertionPort(port) {
-            let hold = try #require(SharedFileLock.begin(fd: fd, reason: "test"))
+            let hold = SharedFileLock.begin(fd: fd, reason: "test")
             #expect(hold.tryLock() == .busy)
             let expire = try #require(port.expiries.last)
             await Task.detached { expire() }.value
@@ -369,12 +409,12 @@ import Testing
         try #require(fds.allSatisfy { $0 >= 0 })
         let first = try await SharedFileLock.withAssertionPort(port) { () async throws -> SharedFileLock.Hold in
             // One hold open first, so every other joins the running assertion.
-            let first = try #require(SharedFileLock.begin(fd: fds[0], reason: "test"))
+            let first = SharedFileLock.begin(fd: fds[0], reason: "test")
             await withTaskGroup(of: Bool.self) { group in
                 for fd in fds.dropFirst() {
                     group.addTask {
                         await Task.detached {
-                            guard let hold = SharedFileLock.begin(fd: fd, reason: "test") else { return false }
+                            let hold = SharedFileLock.begin(fd: fd, reason: "test")
                             defer { hold.release() }
                             return hold.tryLock() == .locked
                         }.value
@@ -405,8 +445,15 @@ import Testing
                     group.addTask {
                         await Task.detached {
                             for _ in 0..<200 {
-                                guard let hold = SharedFileLock.begin(fd: fd, reason: "test") else { continue }
-                                #expect(hold.tryLock() == .locked)
+                                let hold = SharedFileLock.begin(fd: fd, reason: "test")
+                                // Another thread's start may be in flight: busy until it answers.
+                                var result = hold.tryLock()
+                                let deadline = ContinuousClock.now + .seconds(5)
+                                while result == .busy, ContinuousClock.now < deadline {
+                                    sched_yield()
+                                    result = hold.tryLock()
+                                }
+                                #expect(result == .locked)
                                 hold.release()
                             }
                         }.value
@@ -429,16 +476,16 @@ import Testing
         let port = RecordingPort(root: dir)
         port.checkFreeAtEnd = false  // the expired assertion ends while the fresh one holds b
         try await SharedFileLock.withAssertionPort(port) {
-            let old = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            let old = SharedFileLock.begin(fd: fdA, reason: "test")
             #expect(old.tryLock() == .locked)
-            let waiting = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))  // joined, not locked
+            let waiting = SharedFileLock.begin(fd: fdB, reason: "test")  // joined, not locked
             let expire = try #require(port.expiries.last)
             await Task.detached { expire() }.value
             #expect(old.lostLock)
             #expect(RecordingPort.isFree(a))
             #expect(waiting.tryLock() == .expired)
             // A fresh assertion for a new hold, while the expired one's holds are still open.
-            let fresh = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))
+            let fresh = SharedFileLock.begin(fd: fdB, reason: "test")
             #expect(fresh.tryLock() == .locked)
             old.release()
             waiting.release()
@@ -448,11 +495,15 @@ import Testing
             fresh.release()
             #expect(RecordingPort.isFree(b))
             // Refusal while another assertion has expired.
-            let next = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            let next = SharedFileLock.begin(fd: fdA, reason: "test")
             let expireNext = try #require(port.expiries.last)
             await Task.detached { expireNext() }.value
             port.refuse = true
-            #expect(SharedFileLock.begin(fd: fdB, reason: "test") == nil)
+            let refusedTry = SharedFileLock.tryLock(fd: fdB, reason: "test")
+            guard case .refused = refusedTry else {
+                Issue.record("not refused: \(refusedTry)")
+                return
+            }
             next.release()
         }
         #expect(port.events.filter { $0 == "begin" }.count == 3, "\(port.events)")
@@ -470,10 +521,10 @@ import Testing
         defer { close(fdA); close(fdB) }
         let port = RecordingPort(root: dir)
         try await SharedFileLock.withAssertionPort(port) {
-            let a = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            let a = SharedFileLock.begin(fd: fdA, reason: "test")
             defer { a.release() }
             try #require(a.tryLock() == .locked)
-            let b = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))
+            let b = SharedFileLock.begin(fd: fdB, reason: "test")
             defer { b.release() }
             let expire = try #require(port.expiries.last)
             let expiring = Task.detached { expire() }
@@ -481,14 +532,89 @@ import Testing
             let deadline = ContinuousClock.now + .seconds(5)
             while !(a.isExpired && b.isExpired), ContinuousClock.now < deadline { await Task.yield() }
             try #require(a.isExpired && b.isExpired)
-            // A is in its grace (its lock not dropped yet); B is already stopped.
-            #expect(!a.lostLock)
+            // B was stopped before A's grace began (marking is the first pass), so from here on it
+            // can never lock, whether A's grace is still running or not.
             #expect(b.tryLock() == .expired)
             await expiring.value
             #expect(a.lostLock)
             #expect(b.tryLock() == .expired)
             #expect(RecordingPort.isFree(dir.appending(path: "b.lock").path))
         }
+    }
+
+        // MARK: A start that comes late
+
+    /// 64 async waiters while the system's answer takes 2 s: nobody is parked on the start, all are
+    /// served by one assertion (the f9 pool starvation on iOS, where the start needs a pool thread).
+    @Test func slowStartServesEveryWaiter() async throws {
+        let dir = try tempDir("slow-start")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        port.startDelay = .seconds(2)
+        let lock = CountdownEffectLock(lockDirectory: dir)
+        let served = await SharedFileLock.withAssertionPort(port) {
+            await withTaskGroup(of: Bool.self) { group in
+                for index in 0..<64 {
+                    group.addTask {
+                        (try? await lock.withLock(key: "a:k\(index)", deadlineMs: 10_000) { true }) ?? false
+                    }
+                }
+                var count = 0
+                for await ok in group where ok { count += 1 }
+                return count
+            }
+        }
+        #expect(served == 64)
+        #expect(port.asks == 1)
+        expectBalanced(port.events)
+    }
+
+    /// A start that answers after its only waiter gave up is ended at once: nothing leaks, and the
+    /// next hold asks for a fresh one.
+    @Test func lateStartWithNobodyLeftEnds() async throws {
+        let dir = try tempDir("late-start")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fd = open(dir.appending(path: "x.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        defer { close(fd) }
+        let port = RecordingPort(root: dir)
+        port.startDelay = .milliseconds(200)
+        await SharedFileLock.withAssertionPort(port) {
+            let hold = SharedFileLock.begin(fd: fd, reason: "test")
+            #expect(hold.tryLock() == .busy)  // still starting: busy, never refused
+            hold.release()
+            let deadline = ContinuousClock.now + .seconds(5)
+            while port.events.filter({ $0.hasPrefix("end") }).isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+            #expect(port.events == ["begin", "end"])
+            port.startDelay = nil
+            let next = SharedFileLock.begin(fd: fd, reason: "test")
+            #expect(next.tryLock() == .locked)
+            next.release()
+        }
+        #expect(port.asks == 2)
+        expectBalanced(port.events)
+    }
+
+    /// A refusal still refuses: every hold waiting for that start gets `.expired`, no lock.
+    @Test func refusedStartRefusesItsWaiters() async throws {
+        let dir = try tempDir("refused-start")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fds: [Int32] = (0..<4).map { open(dir.appending(path: "q\($0).lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600) }
+        defer { for fd in fds { close(fd) } }
+        let port = RecordingPort(root: dir)
+        port.refuse = true
+        port.startDelay = .milliseconds(100)
+        await SharedFileLock.withAssertionPort(port) {
+            let holds = fds.map { SharedFileLock.begin(fd: $0, reason: "test") }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while holds.contains(where: { $0.tryLock() == .busy }), ContinuousClock.now < deadline { await Task.yield() }
+            for hold in holds {
+                #expect(hold.tryLock() == .expired)
+                hold.release()
+            }
+        }
+        #expect(port.asks == 1)
+        #expect(port.events == ["refused"])
+        #expect(port.allFree())
     }
 
         // MARK: Source check

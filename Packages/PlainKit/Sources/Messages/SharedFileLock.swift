@@ -7,7 +7,9 @@ import Foundation
 /// taken and ends AFTER it is let go (docs/decisions.md, "No file lock across a suspension").
 ///
 /// - The system refuses the assertion (the app's background time is out): the lock is not
-///   taken (`.refused`). Callers treat that as they treat a lock timeout: the work stays owed.
+///   taken. Callers treat that as they treat a lock timeout: the work stays owed.
+/// - The assertion has not started yet: that is never a refusal; the lock reads as busy and the
+///   caller polls within its own deadline, as for a lock another process holds.
 /// - The assertion expires during a hold: the holder has `CountdownChoices.sharedLockExpiryGraceMs`
 ///   to let go by itself (holds are short: no await, no network, no photo decoding inside one);
 ///   after that the lock is dropped for it (`Hold.lostLock`), so the process is never suspended
@@ -15,10 +17,9 @@ import Foundation
 ///
 /// `ProcessInfo.performExpiringActivity` rather than `UIApplication.beginBackgroundTask`: it works
 /// the same in the app and in the extensions (which have no `UIApplication`), needs no UIKit in
-/// this package and no port wired by each host. Its block parks one dispatch thread while it runs,
-/// so the process holds ONE such assertion at a time, shared by every hold (`AssertionHub`): the
-/// first hold starts it, the others join it by a count, the last to leave ends it. Many waits at
-/// once never use up the thread pool.
+/// this package and no port wired by each host. Its block runs on a pool thread and parks there
+/// while the activity lasts, so the process runs ONE such assertion at a time, shared by every
+/// hold (`AssertionHub`), and nobody waits on a thread for it to start.
 public enum SharedFileLock {
     public enum Attempt {
         case locked(Hold)
@@ -40,20 +41,30 @@ public enum SharedFileLock {
     }
 
     /// A place in the process's shared background assertion for locking `fd`, and the lock once
-    /// taken. It covers every try of a wait (`tryLock()` again while `.busy`). `release()` lets go
-    /// of the lock if it is held, then leaves the assertion (the last to leave ends it); it never
-    /// closes the descriptor: the caller does that after `release()`.
+    /// taken. Until the assertion runs, `tryLock()` answers `.busy`; a refused one answers
+    /// `.expired`. It covers every try of a wait. `release()` lets go of the lock if it is held,
+    /// then leaves the assertion (the last to leave ends it); it never closes the descriptor: the
+    /// caller does that after `release()`.
     public final class Hold: @unchecked Sendable {
         public let fd: Int32
+        fileprivate let hub: AssertionHub
         private let mutex = NSLock()
         private var locked = false
         private var ended = false
         private var expired = false
         private var forced = false
-        private var place: (hub: AssertionHub, session: AssertionHub.Session)?
+        private var joined = false
+        /// The last `tryLock()` answered `.busy` because the assertion was still starting.
+        private var lastBusyWasStart = false
+        fileprivate var wasStarting: Bool { mutex.withLock { lastBusyWasStart } }
         private let letGo = DispatchSemaphore(value: 0)
+        /// Where the hold stands in the hub; read and written only under the hub's lock.
+        fileprivate var hubState: AssertionHub.HoldState = .none
 
-        fileprivate init(fd: Int32) { self.fd = fd }
+        fileprivate init(fd: Int32, hub: AssertionHub) {
+            self.fd = fd
+            self.hub = hub
+        }
 
         /// True when the assertion ran out during the hold and the lock was dropped for the holder:
         /// what the lock protects must not be changed any more; leave it owed.
@@ -64,9 +75,27 @@ public enum SharedFileLock {
         var isExpired: Bool { mutex.withLock { expired } }
         #endif
 
-        /// One nonblocking `flock(LOCK_EX | LOCK_NB)`, unless the assertion has run out.
+        /// One nonblocking `flock(LOCK_EX | LOCK_NB)` once the assertion runs: `.busy` while it has
+        /// not started (or another holder has the lock), `.expired` when it was refused or ran out.
         public func tryLock() -> Try {
-            mutex.withLock { () -> Try in
+            let needsJoin = mutex.withLock { () -> Try? in
+                if locked { return .locked }
+                if expired || ended { return .expired }
+                return joined ? nil : .busy
+            }
+            if needsJoin == .busy {
+                switch hub.standing(of: self) {
+                case .pending:
+                    mutex.withLock { lastBusyWasStart = true }
+                    return .busy
+                case .refused: return .expired
+                case .joined: mutex.withLock { joined = true }
+                }
+            } else if let needsJoin {
+                return needsJoin
+            }
+            return mutex.withLock { () -> Try in
+                lastBusyWasStart = false
                 if locked { return .locked }
                 if expired || ended { return .expired }
                 while true {
@@ -81,26 +110,36 @@ public enum SharedFileLock {
             }
         }
 
-        /// Lets go of the lock if held (once; later calls do nothing), then leaves the assertion.
+        /// Lets go of the lock if held (once; later calls do nothing), then leaves the assertion
+        /// (or stops waiting for it).
         public func release() {
-            let place: (hub: AssertionHub, session: AssertionHub.Session)? = mutex.withLock {
-                guard !ended else { return nil }
+            let first = mutex.withLock { () -> Bool in
+                guard !ended else { return false }
                 ended = true
                 if locked && !forced { _ = flock(fd, LOCK_UN) }
-                let p = self.place
-                self.place = nil
-                return p
+                return true
             }
+            guard first else { return }
             letGo.signal()
-            if let place { place.hub.leave(self, place.session) }
+            hub.leave(self)
         }
 
-        fileprivate func attach(_ hub: AssertionHub, _ session: AssertionHub.Session) {
-            mutex.withLock { place = (hub, session) }
+        /// The last `tryLock()` answered `.busy` only because the assertion was still starting:
+        /// `awaitStart(until:)` then waits for its answer with no thread held.
+        public var isStarting: Bool { wasStarting }
+
+        /// Suspends until the assertion's start answers (or `deadline`, or cancellation); then
+        /// `tryLock()` again at once. Returns at once if no start is awaited.
+        public func awaitStart(until deadline: ContinuousClock.Instant?) async {
+            await hub.awaitAnswer(for: self, deadline: deadline)
         }
 
-        // At the shared assertion's expiry (any thread). A hold that never locked, or has let go,
-        // is left alone (its fd may be closed and reused by then).
+        /// Spins briefly (well under a millisecond each) until the start answers or `deadline`:
+        /// for synchronous callers, which have no continuation to suspend.
+        fileprivate func spinForStart(until deadline: ContinuousClock.Instant) {
+            while hub.standing(of: self) == .pending, ContinuousClock.now < deadline { usleep(50) }
+        }
+
         /// First pass of an expiry: no new lock from now on. True when a lock is held.
         fileprivate func markExpired() -> Bool {
             mutex.withLock { () -> Bool in
@@ -109,7 +148,8 @@ public enum SharedFileLock {
             }
         }
 
-        /// Second pass: a held lock may be let go until `deadline`, then is dropped.
+        /// Second pass: a held lock may be let go until `deadline`, then is dropped. A hold that
+        /// never locked, or has let go, is left alone (its fd may be closed and reused by then).
         fileprivate func dropAfterGrace(deadline: DispatchTime) {
             if letGo.wait(timeout: deadline) == .timedOut {
                 mutex.withLock {
@@ -122,40 +162,57 @@ public enum SharedFileLock {
         }
     }
 
-    /// Joins the process's background assertion for locking `fd` (nothing is locked yet),
-    /// starting it if none runs. Nil when the system gives no time: take no lock. Off the main
-    /// thread: a start waits for the system.
-    public static func begin(fd: Int32, reason: String) -> Hold? {
+    /// The hold a lock's owner works under, for checks right before each write the lock protects:
+    /// a hold whose lock was dropped at expiry must write nothing more (the work stays owed).
+    public final class CurrentHold: @unchecked Sendable {
+        private let mutex = NSLock()
+        private var hold: Hold?
+        public init() {}
+        public func set(_ hold: Hold?) { mutex.withLock { self.hold = hold } }
+        /// False once the current hold lost its lock.
+        public var intact: Bool { mutex.withLock { !(hold?.lostLock ?? false) } }
+    }
+
+    /// A place in the process's background assertion for locking `fd` (nothing is locked yet):
+    /// it joins the running one, or asks the system for one without waiting for its answer.
+    public static func begin(fd: Int32, reason: String) -> Hold {
         let hub = assertionPort.port(for: fd).hub
-        let hold = Hold(fd: fd)
-        guard let session = hub.join(hold, reason: reason) else { return nil }
-        hold.attach(hub, session)
+        let hold = Hold(fd: fd, hub: hub)
+        hub.request(hold, reason: reason)
         return hold
     }
 
-    /// One try under its own assertion, begun first and ended at once unless the lock was taken.
+    /// One try, under its own place in the assertion. If the assertion is still starting it waits
+    /// for that, within `CountdownChoices.sharedLockAssertionStartMs` (polling, never parked on
+    /// the start). Off the main thread.
     public static func tryLock(fd: Int32, reason: String) -> Attempt {
-        guard let hold = begin(fd: fd, reason: reason) else { return .refused }
-        switch hold.tryLock() {
-        case .locked:
-            return .locked(hold)
-        case .busy:
-            hold.release()
-            return .busy
-        case .expired:
-            hold.release()
-            return .refused
-        case .failed(let code):
-            hold.release()
-            return .failed(code)
+        let hold = begin(fd: fd, reason: reason)
+        let deadline = ContinuousClock.now + .milliseconds(Int64(CountdownChoices.sharedLockAssertionStartMs))
+        while true {
+            switch hold.tryLock() {
+            case .locked:
+                return .locked(hold)
+            case .busy where hold.wasStarting && ContinuousClock.now < deadline:
+                // Still starting (a start is never a refusal): short spins, then try at once.
+                hold.spinForStart(until: deadline)
+            case .busy:
+                hold.release()
+                return .busy
+            case .expired:
+                hold.release()
+                return .refused
+            case .failed(let code):
+                hold.release()
+                return .failed(code)
+            }
         }
     }
 
-    /// Takes the lock on `fd` within `wait` (polling under one assertion, never blocking in the
-    /// kernel), runs `body`, lets go. Nil when the lock was not had in time, the system gave no
-    /// time, or `flock` failed. Synchronous: never call it on the main thread.
+    /// Takes the lock on `fd` within `wait` (polling, never blocking in the kernel or on the
+    /// assertion's start), runs `body`, lets go. Nil when the lock was not had in time, the system
+    /// gave no time, or `flock` failed. Synchronous: never call it on the main thread.
     public static func withLock<T>(fd: Int32, reason: String, wait: Duration, _ body: () throws -> T) rethrows -> T? {
-        guard let hold = begin(fd: fd, reason: reason) else { return nil }
+        let hold = begin(fd: fd, reason: reason)
         defer { hold.release() }
         let deadline = ContinuousClock.now + wait
         while true {
@@ -164,7 +221,11 @@ public enum SharedFileLock {
                 return try body()
             case .busy:
                 guard ContinuousClock.now < deadline else { return nil }
-                usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+                if hold.wasStarting {
+                    hold.spinForStart(until: deadline)
+                } else {
+                    usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+                }
             case .expired, .failed:
                 return nil
             }
@@ -212,9 +273,15 @@ public enum SharedFileLock {
 
 /// Starts background assertions for `SharedFileLock`, through its `hub`.
 protocol SharedLockAssertionPort: AnyObject, Sendable {
-    /// Nil when the system refuses. `onExpire` runs at most once, on any thread, when time is out;
-    /// the assertion lasts until it returns or `end()` is called, whichever is later.
-    func begin(name: String, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)?
+    /// Asks for an assertion without waiting: `completion` runs once, on any thread (perhaps before
+    /// this returns), with the assertion, or nil when the system refused. `onExpire` runs at most
+    /// once, when a granted assertion's time is out; it lasts until `onExpire` returns or `end()`
+    /// is called, whichever is later.
+    func start(
+        name: String,
+        onExpire: @escaping @Sendable () -> Void,
+        completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void
+    )
     /// The one shared assertion of this port.
     var hub: AssertionHub { get }
     /// The port that serves a lock on `fd` (tests route their own files to themselves).
@@ -229,12 +296,21 @@ protocol SharedLockAssertion: AnyObject, Sendable {
     func end()
 }
 
-/// One background assertion at a time, shared by every hold. Under one condition lock: the first
-/// hold starts it (others that arrive meanwhile wait for that same start, and are refused with it),
-/// later holds join by a count, the last to leave ends it. At expiry every hold in it gets one
-/// common grace, then loses its lock; that assertion takes no new holds, and the next hold asks the
-/// system for a fresh one (refused if there is no time).
+/// One background assertion at a time, shared by every hold, under one lock that nobody holds
+/// while waiting. A hold joins the running assertion, or waits (polling) for the start in flight,
+/// or asks for one; a start's answer joins every hold still waiting, or refuses them all, or, with
+/// nobody left, ends at once. The last hold to leave ends it. At expiry every hold in it first stops
+/// taking locks, then all share one grace before their locks are dropped; that assertion takes no
+/// new holds, and the next hold asks the system for a fresh one.
 final class AssertionHub: @unchecked Sendable {
+    enum HoldState {
+        case none, pending
+        case joined(Session)
+        case refused
+    }
+
+    enum Standing: Equatable { case pending, joined, refused }
+
     final class Session: @unchecked Sendable {
         fileprivate var assertion: (any SharedLockAssertion)?
         fileprivate var holds: [ObjectIdentifier: SharedFileLock.Hold] = [:]
@@ -242,82 +318,145 @@ final class AssertionHub: @unchecked Sendable {
         fileprivate var ended = false
     }
 
-    private let start: @Sendable (String, @escaping @Sendable () -> Void) -> (any SharedLockAssertion)?
-    private let condition = NSCondition()
+    /// Set once, right after the port is made, before any hold.
+    weak var port: (any SharedLockAssertionPort)?
+    private let mutex = NSLock()
     private var current: Session?
-    private var starting = false
-    private var startCount = 0
-    /// Waiters per start number (starts never overlap, so a waiter's start is the one after the
-    /// count it saw), and whether each awaited start was refused, kept until its last waiter reads it.
-    private var waitersByStart: [Int: Int] = [:]
-    private var refusedByStart: [Int: Bool] = [:]
+    /// The session whose start is in flight, and the holds waiting for it.
+    private var starting: Session?
+    private var pending: [ObjectIdentifier: SharedFileLock.Hold] = [:]
+    /// Async callers waiting for the start's answer, resumed the moment it comes (or when their
+    /// hold leaves, their task is cancelled or their deadline passes).
+    private var answerWaiters: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
 
-    init(start: @escaping @Sendable (String, @escaping @Sendable () -> Void) -> (any SharedLockAssertion)?) {
-        self.start = start
+    func request(_ hold: SharedFileLock.Hold, reason: String) {
+        let id = ObjectIdentifier(hold)
+        let toStart: Session? = mutex.withLock {
+            if let session = current, !session.expired, !session.ended {
+                session.holds[id] = hold
+                hold.hubState = .joined(session)
+                return nil
+            }
+            pending[id] = hold
+            hold.hubState = .pending
+            guard starting == nil else { return nil }
+            let session = Session()
+            starting = session
+            return session
+        }
+        guard let session = toStart else { return }
+        guard let port else {
+            started(session, nil)
+            return
+        }
+        port.start(
+            name: reason,
+            onExpire: { [weak self] in self?.expire(session) },
+            completion: { [weak self] assertion in self?.started(session, assertion) }
+        )
     }
 
-    func join(_ hold: SharedFileLock.Hold, reason: String) -> Session? {
-        let id = ObjectIdentifier(hold)
-        condition.lock()
-        if starting {
-            let awaited = startCount + 1
-            waitersByStart[awaited, default: 0] += 1
-            while starting { condition.wait() }
-            let refused = refusedByStart[awaited] ?? false
-            waitersByStart[awaited, default: 1] -= 1
-            if waitersByStart[awaited] == 0 {
-                waitersByStart[awaited] = nil
-                refusedByStart[awaited] = nil
+    func standing(of hold: SharedFileLock.Hold) -> Standing {
+        mutex.withLock {
+            switch hold.hubState {
+            case .joined: return .joined
+            case .refused, .none: return .refused
+            case .pending: return .pending
             }
-            if refused {
-                condition.unlock()
+        }
+    }
+
+    /// Suspends (no thread held) until the start `hold` waits for has answered, `deadline` has
+    /// passed, or the task is cancelled. Returns at once when `hold` is not waiting for a start.
+    func awaitAnswer(for hold: SharedFileLock.Hold, deadline: ContinuousClock.Instant?) async {
+        let id = ObjectIdentifier(hold)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = mutex.withLock { () -> Bool in
+                    guard case .pending = hold.hubState, !Task.isCancelled else { return true }
+                    answerWaiters[id] = continuation
+                    return false
+                }
+                if resumeNow {
+                    continuation.resume()
+                } else if let deadline {
+                    let left = ContinuousClock.now.duration(to: deadline)
+                    let nanos = max(0, left.components.seconds * 1_000_000_000 + left.components.attoseconds / 1_000_000_000)
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: nanos))) { [weak self] in
+                        self?.resumeWaiter(id)
+                    }
+                }
+            }
+        } onCancel: {
+            resumeWaiter(id)
+        }
+    }
+
+    private func resumeWaiter(_ id: ObjectIdentifier) {
+        mutex.withLock { answerWaiters.removeValue(forKey: id) }?.resume()
+    }
+
+    private func started(_ session: Session, _ assertion: (any SharedLockAssertion)?) {
+        var toResume: [CheckedContinuation<Void, Never>] = []
+        defer { for continuation in toResume { continuation.resume() } }
+        let endNow: (any SharedLockAssertion)? = mutex.withLock {
+            if starting === session { starting = nil }
+            let waiting = pending
+            pending.removeAll()
+            for id in waiting.keys {
+                if let continuation = answerWaiters.removeValue(forKey: id) { toResume.append(continuation) }
+            }
+            guard let assertion else {
+                for hold in waiting.values { hold.hubState = .refused }
+                return nil
+            }
+            session.assertion = assertion
+            // A late start with nobody left (or one that already ran out) ends at once.
+            guard !waiting.isEmpty, !session.expired else {
+                for hold in waiting.values { hold.hubState = .refused }
+                session.ended = true
+                return assertion
+            }
+            for (id, hold) in waiting {
+                session.holds[id] = hold
+                hold.hubState = .joined(session)
+            }
+            current = session
+            return nil
+        }
+        endNow?.end()
+    }
+
+    func leave(_ hold: SharedFileLock.Hold) {
+        let id = ObjectIdentifier(hold)
+        let endNow: (any SharedLockAssertion)? = mutex.withLock {
+            switch hold.hubState {
+            case .pending:
+                pending[id] = nil
+                hold.hubState = .none
+                answerWaiters.removeValue(forKey: id)?.resume()
+                return nil
+            case .joined(let session):
+                session.holds[id] = nil
+                hold.hubState = .none
+                guard session.holds.isEmpty, !session.ended else { return nil }
+                session.ended = true
+                if current === session { current = nil }
+                return session.assertion
+            case .none, .refused:
+                hold.hubState = .none
                 return nil
             }
         }
-        if let session = current, !session.expired, !session.ended {
-            session.holds[id] = hold
-            condition.unlock()
-            return session
-        }
-        let session = Session()
-        session.holds[id] = hold
-        starting = true
-        condition.unlock()
-        let assertion = start(reason) { [weak self, session] in self?.expire(session) }
-        condition.lock()
-        starting = false
-        startCount += 1
-        if waitersByStart[startCount] != nil { refusedByStart[startCount] = assertion == nil }
-        if let assertion {
-            session.assertion = assertion
-            if !session.expired { current = session }
-        } else {
-            session.holds.removeAll()
-        }
-        condition.broadcast()
-        condition.unlock()
-        return assertion == nil ? nil : session
-    }
-
-    func leave(_ hold: SharedFileLock.Hold, _ session: Session) {
-        condition.lock()
-        session.holds[ObjectIdentifier(hold)] = nil
-        let end = session.holds.isEmpty && !session.ended && session.assertion != nil
-        if end {
-            session.ended = true
-            if current === session { current = nil }
-        }
-        let assertion = end ? session.assertion : nil
-        condition.unlock()
-        assertion?.end()
+        endNow?.end()
     }
 
     private func expire(_ session: Session) {
-        condition.lock()
-        session.expired = true
-        if current === session { current = nil }
-        let holds = Array(session.holds.values)
-        condition.unlock()
+        let holds: [SharedFileLock.Hold] = mutex.withLock {
+            session.expired = true
+            if current === session { current = nil }
+            return Array(session.holds.values)
+        }
         // Every hold first stops taking locks, then all share one grace.
         let holding = holds.filter { $0.markExpired() }
         let deadline = DispatchTime.now() + .milliseconds(Int(CountdownChoices.sharedLockExpiryGraceMs))
@@ -331,23 +470,22 @@ final class AssertionHub: @unchecked Sendable {
 /// has no expiring activity, `beginActivity` holds the process's background activity instead.
 final class ProcessInfoAssertionPort: SharedLockAssertionPort, @unchecked Sendable {
     static let shared = ProcessInfoAssertionPort()
-    let hub = AssertionHub(start: ProcessInfoAssertionPort.start)
+    let hub = AssertionHub()
 
-    func begin(name: String, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)? {
-        Self.start(name: name, onExpire: onExpire)
-    }
+    private init() { hub.port = self }
 
-    private static func start(name: String, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)? {
+    func start(
+        name: String,
+        onExpire: @escaping @Sendable () -> Void,
+        completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void
+    ) {
         #if os(macOS)
-        return ActivityTokenAssertion(token: ProcessInfo.processInfo.beginActivity(options: [.background], reason: name))
+        completion(ActivityTokenAssertion(token: ProcessInfo.processInfo.beginActivity(options: [.background], reason: name)))
         #else
-        let assertion = ExpiringActivityAssertion(onExpire: onExpire)
+        let assertion = ExpiringActivityAssertion(onExpire: onExpire, completion: completion)
         ProcessInfo.processInfo.performExpiringActivity(withReason: name) { expired in
             if expired { assertion.expire() } else { assertion.run() }
         }
-        let start = DispatchTime.now() + .milliseconds(Int(CountdownChoices.sharedLockAssertionStartMs))
-        if assertion.started.wait(timeout: start) == .timedOut { assertion.abandon() }
-        return assertion.isRunning ? assertion : nil
         #endif
     }
 }
@@ -365,54 +503,56 @@ final class ActivityTokenAssertion: SharedLockAssertion, @unchecked Sendable {
 }
 #endif
 
+/// One `performExpiringActivity` run: answers the hub from its block (granted when the block is
+/// first called with `false`, refused when first called with `true`), then parks in the block
+/// until `end()` or the expiry handler has run. Nobody waits for it to start.
 final class ExpiringActivityAssertion: SharedLockAssertion, @unchecked Sendable {
     private enum State { case starting, running, refused, ended, expired }
     private let mutex = NSLock()
     private var state = State.starting
     private var onExpire: (@Sendable () -> Void)?
-    fileprivate let started = DispatchSemaphore(value: 0)
+    private var completion: (@Sendable ((any SharedLockAssertion)?) -> Void)?
     private let finish = DispatchSemaphore(value: 0)
 
-    init(onExpire: @escaping @Sendable () -> Void) { self.onExpire = onExpire }
-
-    var isRunning: Bool { mutex.withLock { state == .running } }
+    init(onExpire: @escaping @Sendable () -> Void, completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void) {
+        self.onExpire = onExpire
+        self.completion = completion
+    }
 
     fileprivate func run() {
-        let go = mutex.withLock { () -> Bool in
-            guard state == .starting else { return false }
+        let answer = mutex.withLock { () -> (@Sendable ((any SharedLockAssertion)?) -> Void)? in
+            guard state == .starting else { return nil }
             state = .running
-            return true
+            defer { completion = nil }
+            return completion
         }
-        started.signal()
-        guard go else { return }
+        guard let answer else { return }
+        answer(self)
         finish.wait()
     }
 
     fileprivate func expire() {
-        let (refusedNow, handler) = mutex.withLock { () -> (Bool, (@Sendable () -> Void)?) in
+        let (refusal, handler) = mutex.withLock { () -> ((@Sendable ((any SharedLockAssertion)?) -> Void)?, (@Sendable () -> Void)?) in
             switch state {
             case .starting:
                 state = .refused
-                return (true, nil)
+                defer { completion = nil }
+                return (completion, nil)
             case .running:
                 state = .expired
                 let h = onExpire
                 onExpire = nil
-                return (false, h)
+                return (nil, h)
             case .refused, .ended, .expired:
-                return (false, nil)
+                return (nil, nil)
             }
         }
-        if refusedNow {
-            started.signal()
+        if let refusal {
+            refusal(nil)
             return
         }
         handler?()
         finish.signal()
-    }
-
-    fileprivate func abandon() {
-        mutex.withLock { if state == .starting { state = .refused } }
     }
 
     func end() {

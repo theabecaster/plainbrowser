@@ -47,6 +47,14 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated let owedThumbnails = OwedThumbnails()
+    /// The record lock's hold while it is held: every write checks it is still intact first.
+    private nonisolated let currentHold = SharedFileLock.CurrentHold()
+
+    /// Throws (the write stays owed) when the record lock was dropped at the background
+    /// assertion's expiry: another process may own the files now.
+    private nonisolated func ensureLockIntact() throws {
+        guard currentHold.intact else { throw LockError(posixCode: ETIMEDOUT) }
+    }
 
     /// Thumbnails found missing under the record lock, made after it is let go.
     private final class OwedThumbnails: @unchecked Sendable {
@@ -270,17 +278,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 continuation.resume(returning: descriptor)
             }
         }
-        // One background assertion over the whole wait and the hold (SharedFileLock, 0xdead10cc),
-        // begun before the first try. No background time counts as a timeout: the write stays owed.
-        let begun: SharedFileLock.Hold? = await withCheckedContinuation { continuation in
-            Self.lockQueue.async {
-                continuation.resume(returning: SharedFileLock.begin(fd: fd, reason: "Plain countdown records"))
-            }
-        }
-        guard let hold = begun else {
-            await Self.closeRecordLockFDAsync(fd)
-            throw LockError(posixCode: ETIMEDOUT)
-        }
+        // A place in the shared background assertion over the whole wait and the hold (SharedFileLock),
+        // asked for before the first try. No background time counts as a timeout: the write stays owed.
+        // Never waits for the system: until the assertion runs, tries read as busy.
+        let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
@@ -293,6 +294,14 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             switch attempt {
             case .locked:
                 return hold
+            case .busy where hold.isStarting:
+                // The shared assertion is still starting: resumed the moment it answers.
+                if ContinuousClock.now >= deadline {
+                    await Self.releaseRecordLockAsync(hold)
+                    throw LockError(posixCode: ETIMEDOUT)
+                }
+                await hold.awaitStart(until: deadline)
+                continue
             case .busy:
                 break
             case .expired:
@@ -385,6 +394,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             return try await body()
         }
         let hold = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
+        currentHold.set(hold)
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
         #endif
@@ -404,6 +414,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #if DEBUG
         CountdownLockOrder.recordRelease(.record)
         #endif
+        currentHold.set(nil)
         await Self.releaseRecordLockAsync(hold)
         return try result.get()
     }
@@ -607,6 +618,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         keepingAccountTag: String?,
         baseRev: Int
     ) throws -> Int {
+        try ensureLockIntact()
         guard FileManager.default.fileExists(atPath: url.path) else {
             return baseRev + 1
         }
@@ -755,6 +767,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated func writeLocked(revCounter: Int, records: [String: CountdownRecordContent]) throws {
+        try ensureLockIntact()
         guard let url else {
             throw WriteError.missingContainerURL
         }
@@ -877,7 +890,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     let named = records.values.contains {
                         $0.words == .full && $0.accountTag == item.accountTag && $0.face?.photo?.id == item.photoID
                     }
-                    guard named, !FileManager.default.fileExists(atPath: item.file.path) else { continue }
+                    guard named, !FileManager.default.fileExists(atPath: item.file.path),
+                          self.currentHold.intact else { continue }
                     try? FileManager.default.createDirectory(at: item.file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     #if os(iOS)
                     try? data.write(to: item.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -892,6 +906,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// The card photos of the accounts a sign-out targets leave with their records; throws when
     /// one is still there, so the sign-out's clean-up is not counted done (it is retried).
     private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
+        try ensureLockIntact()
         guard let photosURL else { return }
         let fm = FileManager.default
         let tags: [String]

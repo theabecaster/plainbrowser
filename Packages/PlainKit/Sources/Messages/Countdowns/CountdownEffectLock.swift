@@ -319,20 +319,13 @@ public final class CountdownEffectLock: @unchecked Sendable {
         }
         guard fd >= 0 else { throw Failure.lockUnavailable }
 
-        // One background assertion over the whole wait and the op (SharedFileLock, 0xdead10cc),
-        // begun before the first try. No background time counts as a timeout: the op is deferred and
+        // A place in the shared background assertion over the whole wait and the op (SharedFileLock),
+        // asked for before the first try. No background time counts as a timeout: the op is deferred and
         // retried, as for a busy lock. If the time runs out during the op, the file lock is dropped
         // for it after a short grace (the in-process gate stays held until the op ends) and
         // `holdIntact` turns false, so the op starts no new outside effect.
-        let begun: SharedFileLock.Hold? = await withCheckedContinuation { continuation in
-            Self.lockQueue.async {
-                continuation.resume(returning: SharedFileLock.begin(fd: fd, reason: "Plain countdown effect"))
-            }
-        }
-        guard let hold = begun else {
-            await Self.closeFD(fd)
-            throw Failure.timedOut
-        }
+        // Never waits for the system: until the assertion runs, tries read as busy.
+        let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown effect")
         let poll = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
@@ -345,6 +338,14 @@ public final class CountdownEffectLock: @unchecked Sendable {
             switch attempt {
             case .locked:
                 return hold
+            case .busy where hold.isStarting:
+                // The shared assertion is still starting: resumed the moment it answers.
+                if let deadline, ContinuousClock.now >= deadline {
+                    await Self.release(hold)
+                    throw Failure.timedOut
+                }
+                await hold.awaitStart(until: deadline)
+                continue
             case .busy:
                 break
             case .expired:

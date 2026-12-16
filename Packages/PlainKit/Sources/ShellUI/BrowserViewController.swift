@@ -358,7 +358,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
         installSearchSheetGestures()
-        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
+        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true, fromField: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
         sheet.favoriteIcons = FavoriteIcons(
             cached: { [weak self] url, pixelSize in
@@ -2690,7 +2690,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// From the favorites strip's Edit Favorites (the search field is open: it closes for the
     /// sheet, which opens editing, and opens again after, showing the edited favorites) or from
     /// the page sheet's Favorites chip. A favorite tapped there opens in the tab, as History's do.
-    func showFavoritesEditor(editing: Bool = false) {
+    /// - Parameter fromField: opened from the search field's favorites (their tile's menu): the
+    ///   field comes back after the sheet even when the menu already ended the editing (a covering
+    ///   presentation does, fix-hold-keyboard).
+    func showFavoritesEditor(editing: Bool = false, fromField: Bool = false) {
         var opened = false
         let editor = sheets.favoritesEditor(
             startsEditing: editing,
@@ -2706,7 +2709,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             onDone: { [weak self] in self?.closeSheet() }
         )
         guard let editor else { return }
-        let wasEditing = isEditingAddress
+        let wasEditing = fromField || isEditingAddress
         if wasEditing { endEditing() }
         // Opened from the field: the field comes back once the sheet has gone, never under it or
         // under what took its place (a field out of sight keeps no keyboard, fix-hold-keyboard).

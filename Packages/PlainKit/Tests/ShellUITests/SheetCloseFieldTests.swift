@@ -63,6 +63,22 @@ struct SheetCloseFieldTests {
         try await Self.until("the field to come back") { browser.pill.textField.isFirstResponder }
     }
 
+    /// The tile's menu ended the editing before its Edit Favorites ran (a covering presentation
+    /// ends it, fix-hold-keyboard): the field still comes back after the sheet.
+    @Test func favoritesFromTheTilesMenuBringTheFieldBackAfterTheMenuEndedIt() async throws {
+        let (browser, window) = try Self.makeBrowser()
+        defer { Self.close(window, browser) }
+        _ = await browser.session.tabs.restoreSession()
+        browser.beginAddressEditing()
+        try #require(browser.pill.textField.isFirstResponder)
+        browser.endAddressEditing()
+        browser.showFavoritesEditor(editing: true, fromField: true)
+        let editor = try #require(browser.presentedViewController, "no Favorites sheet")
+        browser.closeSheet()
+        try await Self.until("the sheet to close") { browser.presentedViewController == nil && editor.view.window == nil }
+        try await Self.until("the field to come back") { browser.pill.textField.isFirstResponder }
+    }
+
     /// Favorites opened from the field, closed for another sheet (a link's Site Comments): the
     /// field stays closed under the new sheet.
     @Test func aSheetThatTakesTheFavoritesPlaceKeepsTheFieldClosed() async throws {

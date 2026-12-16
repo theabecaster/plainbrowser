@@ -30,10 +30,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   5. Fixed here (seen in the recordings, dev the same): a link's card over its words went blank
      for the length of the menu, since the lifted outline was the bubble alone; the outline now
      holds the card too (`ChatMessageLiftTests.aLinksCardLiftsWithItsWords`).
-  6. Not the hold, found on the way (own lane): after zero, someone else's countdown still offers
-     In, Late, Can't beside "Now" in the chat, while state-rules shows them only while it runs.
-     The tick at zero asks for a measure, but `ChatMeasureCache` keys a row on its message, not
-     on time, so the unchanged message keeps its cached layout with the capsules.
+  6. Fixed here, found on the way: after zero, someone else's countdown still offered In, Late,
+     Can't beside "Now" in the chat, while state-rules shows them only while it runs. The tick at
+     zero asked for a measure, but `ChatMeasureCache` keyed a row on its message, not on time,
+     so the unchanged message kept its cached layout. The cache now keys on the countdown's
+     phase (running, Now, settled); a tick within a phase measures nothing. Held at zero, the
+     row closes up once the message has landed (`ChatMeasureCacheTests`, the capture's Leo).
   7. Not fixed, not the same cause, read from the code and not reproduced yet: a reaction that arrives while the menu is up grows the pill
      past the outline the menu took at the press, so the new part of the pill is cut until the
      message lands. Same for an edit that changes the bubble's size under the menu. Needs the

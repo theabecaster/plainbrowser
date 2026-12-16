@@ -712,6 +712,15 @@ falls back to the phone's own help, with no error line.
      message in a chat is never pushed (design §7.1.5). The thread is simply there the next time
      the person opens Messages. The bot sends at most 20 welcomes a minute.
 
+**After Plain Team is live** (the next bot commit, each with its own smoke and records):
+- The dash fix: an em dash or en dash is a word break in the name and place checks, with a test
+  and an eval case built from BRA-097-en's first reply in smoke 24 ("…tap Open Copied Link—the
+  link appears in the first row.", stopped as an unknown place). Today such a right reply is
+  stopped and asked again, or the app's own help answers; nothing wrong is ever sent.
+- The welcome in Spanish for people whose Plain is in Spanish (owner, 2026-12-16), app side: a
+  build with the anchor shows its own welcome words in the app's language.
+- A day-long look at the bot's event stream resets (design §8.4).
+
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a
 welcome, reply or "fixed" line, hands a mail to Resend, and answers an operator's reply

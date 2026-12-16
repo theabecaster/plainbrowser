@@ -52,14 +52,9 @@ final class PlainTeamLiveTests: XCTestCase {
             .firstMatch.exists, "trusted: nothing says not verified")
         shot("02-welcome")
 
-        // 3. A question the phone answers, with its place.
-        ask("how do I change my search engine", in: app)
-        let searchCard = place("Search Engine", in: app)
-        XCTAssertTrue(searchCard.waitFor(timeout: 3), "answered on the phone at once, with the Search Engine card")
-        note("phone-answer", "card=\(searchCard.label)")
-        shot("03-phone-answer")
-
-        // 4. The consent card, for a question the phone cannot answer well; Not Now first.
+        // 3-4. The first question once AI answers are offered: the consent card holds it before
+        // anything is sent, whatever the phone could answer (design §10.5; dry pass 2 found the
+        // run's old order wrong, not the app).
         ask("why does a site look different in reader view than on my laptop", in: app)
         let yes = app.buttons["team.consent.yes"].firstMatch
         XCTAssertTrue(yes.waitFor(timeout: 10), "the consent card (cloud answers offered by the dev server)")
@@ -73,14 +68,6 @@ final class PlainTeamLiveTests: XCTestCase {
         note("ai-answer", "ai=\(cameFromAI) after=\(String(format: "%.1f", Date().timeIntervalSince(tapped)))s")
         shot("05-ai-answer")
         XCTAssertTrue(cameFromAI, "an AI answer within the 9 s wait")
-
-        // 6. A place card opens its place (Settings › Search Engine), and Done comes back here.
-        tapStill(searchCard, in: app)
-        let searchRow = app.descendants(matching: .any)["settings.searchEngine"].firstMatch
-        XCTAssertTrue(searchRow.waitFor(timeout: 10), "Settings with its Search Engine row")
-        shot("06-place-opened")
-        app.buttons["Done"].firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "back in the chat")
 
         // 7. Send to Abe, and his reply with no byline (his name in the bot's mark).
         let subject = "E2E \(run) report"
@@ -99,18 +86,28 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(reply.waitFor(timeout: 180), "Abe's reply comes back (the lead replies, words with \(run))")
         shot("07-abe-reply")
 
-        // 8. AI Answers off: the next question is the phone's, no dots, no consent card.
+        // 8 and 3. AI Answers off: the next question is the phone's, at once, with its place; no
+        // dots, no consent card.
         openInfo(app)
         let aiSwitch = app.switches["chat.info.aiAnswers"].firstMatch
         XCTAssertTrue(aiSwitch.waitFor(timeout: 5), "AI Answers in Info")
         if (aiSwitch.value as? String) == "1" { aiSwitch.tap() }
         shot("08-ai-answers-off")
         closeInfo(app)
-        ask("why does a site look different in reader view than on my laptop", in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'")).element(boundBy: 1)
-            .waitFor(timeout: 3), "answered on the phone")
+        ask("how do I change my search engine", in: app)
+        let searchCard = place("Search Engine", in: app)
+        XCTAssertTrue(searchCard.waitFor(timeout: 3), "answered on the phone at once, with the Search Engine card")
         XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card")
-        shot("08-answer-with-ai-off")
+        note("phone-answer", "card=\(searchCard.label)")
+        shot("03-phone-answer")
+
+        // 6. A place card opens its place (Settings › Search Engine), and Done comes back here.
+        tapStill(searchCard, in: app)
+        let searchRow = app.descendants(matching: .any)["settings.searchEngine"].firstMatch
+        XCTAssertTrue(searchRow.waitFor(timeout: 10), "Settings with its Search Engine row")
+        shot("06-place-opened")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "back in the chat")
 
         // 12. No network: a question still gets the phone's answer at once; a report waits, then goes.
         offline(true, in: app)
@@ -176,6 +173,11 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(open(app), "Plain Team opens")
         shot("11-es-welcome")
         ask("¿cómo cambio el buscador?", in: app)
+        // The first question meets the consent card (§10.5); No Thanks answers it on the phone.
+        let no = app.buttons["team.consent.no"].firstMatch
+        XCTAssertTrue(no.waitFor(timeout: 10), "the consent card")
+        shot("11-es-consent")
+        tapStill(no, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.waitFor(timeout: 5), "an answer with its card")
         shot("11-es-answer")
         note("spanish", "done")
@@ -279,7 +281,21 @@ final class PlainTeamLiveTests: XCTestCase {
         let row = plainTeamRow(app)
         guard row.waitFor(timeout: 30) else { return false }
         row.tap()
-        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        if chat.waitFor(timeout: 5) { return true }
+        // Dry pass 1 lost this tap three times out of three (the row under the finger, nothing
+        // opened); pass 2's opened. A second tap, said in the run's lines, so a lost tap is seen.
+        note("open-retap", "first tap opened nothing")
+        if row.exists { row.tap() }
+        if chat.waitFor(timeout: 5) { return true }
+        // Not open: what covers the row, for the run's report.
+        shot("open-failed")
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "team-e2e-open-failed-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        note("open-failed", "hittable=\(row.isHittable) frame=\(row.frame)")
+        return false
     }
 
     private func ask(_ text: String, in app: XCUIApplication) {

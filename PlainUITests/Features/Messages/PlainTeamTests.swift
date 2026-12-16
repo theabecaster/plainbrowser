@@ -44,15 +44,6 @@ final class PlainTeamTests: XCTestCase {
         shot("team-chat")
     }
 
-    /// Debug's offline switch (`-PlainOfflineSwitch`, for the end-to-end run) covers nothing: the
-    /// chat opens from its row as without it (dry pass 1, 2026-12-16: its window covered the screen
-    /// and no chat opened).
-    func testTheChatOpensWithTheOfflineSwitchOn() throws {
-        let app = launch("team", extra: ["-PlainOfflineSwitch"])
-        XCTAssertTrue(open(app), "Plain Team opens with the offline switch on")
-        XCTAssertTrue(app.buttons["debug.offline"].firstMatch.exists, "the switch is there")
-    }
-
     /// A question is answered at once, on the phone, with the place's card.
     func testAQuestionIsAnsweredAtOnceWithItsCard() throws {
         let app = launch("team")

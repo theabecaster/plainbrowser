@@ -324,11 +324,11 @@ func modNoticesAt(t *testing.T, ms []db.Migration) int {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = cd7ba6782 (2026-12-15; 0044 tombstone owner key promoted). Move it, and productionSums, after each promotion.
-const prodVersion = 44
+// server-prod = f56bf2f76 (2026-12-15; 0045 countdown conversation running promoted). Move it, and productionSums, after each promotion.
+const prodVersion = 45
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
-// (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
+// (migrations 1 to prodVersion, the same files, checksums enforced), every later migration applies; the
 // old build then refuses to start rather than serve a schema it does not know; and while it
 // still serves during the deploy overlap, its Delete Account (which knows nothing of 0017's
 // tables) still deletes an account that has history and settings.
@@ -669,8 +669,8 @@ func checkModNoticesBackfill(t *testing.T, pool *pgxpool.Pool, banned, author, h
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 44 as production applied them
-// (server-prod = cd7ba6782). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 45 as production applied them
+// (server-prod = f56bf2f76). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -718,6 +718,7 @@ var productionSums = map[int]string{
 	42: "94d71c91e6e7a06eac3f3cf90fccdda0dcf80d234bda86beceae12d15685f163",
 	43: "c3198899ca26c6cd1ec09abb2ffcd2dd4925baae5f26b37bba3ac246c2d8e30f",
 	44: "0b9c32800d90880dda07e7ce2e078e38b8e8ee9ea17116f31d45b752d5188d11",
+	45: "ace2947ad0dea0e3f9bb1218fa08602fa26be15310674c6ce361c73c83c01e20",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

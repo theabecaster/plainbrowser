@@ -29,6 +29,7 @@
         "DuoTests/testSidebarWidensToTitlesAndStaysInPortrait()",
         "DuoTests/testSidebarShowsFromTheFirstTab()",
         "DuoTests/testSidebarAndStripListTheTabsAndSwitchThem()",
+        "HelpPlaceWideTests",
         "IPadSplitTests",
         "PrivateWideTests",
         "SearchSheetIdleTests/testSubmittingAnAddressLetsTheAppIdle()",

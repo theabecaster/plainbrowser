@@ -35,6 +35,19 @@ public struct PassportEntry: Identifiable {
     }
 }
 
+extension PassportEntry {
+    /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
+    /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
+    /// Passport's list too.
+    var placeMarkID: String {
+        switch id {
+        case "messages.readReceipts": "passport.readReceipts"
+        case "messages.notifications": "passport.notifications"
+        default: id
+        }
+    }
+}
+
 /// A short line over the Passport with at most one button: the camera is off, or restricted.
 struct PassportToast: Equatable, Identifiable {
     var message: String
@@ -207,6 +220,9 @@ public final class PassportCoordinator {
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
     public var nearby: PassportNearby?
+    /// A Plain Team card's mark on the home's rows (`PlaceMarkRequest`), by the place's id.
+    /// Observed: a second card's request may replace the first on a Passport already showing.
+    public var placeMark: PlaceMarkRequest?
     /// The account's Notices; nil where the host has none (no Messages, or a build without them).
     public var notices: NoticesCenter?
 

@@ -444,7 +444,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
-                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.mentions, m.membership_version, m.author_id,
+                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id, m.mentions, m.membership_version, m.author_id, m.team,
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
                     FROM message m JOIN contact a ON a.id = m.author_id
@@ -707,6 +707,9 @@ extension MessagesEngine {
                     items[items.count - 1].countdown = Self.countdownItem(
                         read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
                     )
+                }
+                if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
+                    items[items.count - 1].team = team
                 }
                 if state != .unsent, r["mentions"] as String? != nil {
                     items[items.count - 1].mentions = try Self.mentionSpans(
@@ -974,6 +977,12 @@ extension MessagesEngine {
             else { return .stale }
             let found: String? = if let direct { direct } else { await conversationID(forPushThread: pushThread) }
             guard s.live else { return .stale }
+            // A reply to Plain Team from a notification is never a message (§2.1): it waits in the
+            // chat's field, to be asked there.
+            if let found, let conversation = ID16(uuidString: found), await isPlainTeamDM(conversation) {
+                guard s.live else { return .stale }
+                return await keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
+            }
             if let found {
                 let now = Date()
                 let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString

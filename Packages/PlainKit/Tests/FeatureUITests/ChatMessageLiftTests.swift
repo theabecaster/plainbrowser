@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import Foundation
+import MessagesCore
 import Testing
 import UIKit
 @testable import FeatureUI
@@ -93,6 +94,99 @@ import UIKit
         let cell = try #require(try cells([emoji], isGroup: false).first)
         let shape = try #require(cell.liftPath())
         #expect(cell.layout?.bubble == nil ? !shape.hasPlate : shape.hasPlate)
+    }
+
+    // MARK: Countdowns (owner, 2026-12-15: "when i hold a message with a countdown the countdown
+    // text acts weird and disappears")
+
+    private func countdown(_ phase: ChatCountdown.Phase = .running, mine: Bool, answers: [ChatCountdown.Answer] = []) -> ChatCountdown {
+        let start = Date().addingTimeInterval(-60)
+        return ChatCountdown(key: "lift", phase: phase, start: start, end: start.addingTimeInterval(600), answers: answers, isMine: mine)
+    }
+
+    /// The ring and the time (or the settled record) are drawn inside the bubble: they are the
+    /// message, so they lift with it and sit inside its outline. The answers row under the bubble
+    /// (someone else's capsules, the user's faces) stays in the row, as the footer does.
+    @Test func aCountdownLiftsWithItsMessageAndItsAnswersStay() throws {
+        var theirs = ChatMessage(id: MessagesFixtureModel.id(841), sender: ivy, isOwn: false, text: "Squads in 10", date: date)
+        theirs.countdown = countdown(mine: false, answers: [.init(person: sam, answer: .going)])
+        var own = ChatMessage(id: MessagesFixtureModel.id(842), sender: me, isOwn: true, text: "I'm on", date: date.addingTimeInterval(10), delivery: .read)
+        own.countdown = countdown(mine: true, answers: [.init(person: ivy, answer: .going), .init(person: sam, answer: .late)])
+        var ended = ChatMessage(id: MessagesFixtureModel.id(843), sender: ivy, isOwn: false, text: "Movie at 8", date: date.addingTimeInterval(20))
+        ended.countdown = countdown(.cancelled, mine: false)
+        for cell in try cells([theirs, own, ended], isGroup: true) {
+            let parts = try #require(cell.countdownPartsForTest)
+            let shape = try #require(cell.liftPath())
+            var inBubble: [UIView] = [parts.time]
+            if !parts.ring.isHidden { inBubble.append(parts.ring) }
+            for view in inBubble {
+                #expect(view.isDescendant(of: cell.liftView), "\(type(of: view)) lifts with the message")
+                let frame = view.convert(view.bounds, to: cell.liftView)
+                #expect(shape.path.contains(CGPoint(x: frame.midX, y: frame.midY)), "\(type(of: view)) is inside the lifted outline")
+                // Over the bubble, under the reactions' pill and any cover.
+                #expect(cell.liftView.subviews.firstIndex(of: view)! > cell.liftView.subviews.firstIndex(of: cell.bubbleView)!)
+            }
+            let answers = parts.answers.filter { !$0.isHidden }
+            for view in answers {
+                #expect(!view.isDescendant(of: cell.liftView), "\(type(of: view)) stays in the row")
+                #expect(view.isDescendant(of: cell.contentView))
+            }
+            #expect(cell.furnitureViews.filter { answers.contains($0) }.count == answers.count, "the answers are the row's furniture")
+        }
+    }
+
+    /// The system takes the lifted view into the menu's own window for the length of the menu.
+    /// There the time goes on counting each second, the ring goes on filling, and back in its
+    /// row both are where they were.
+    @Test func aLiftedCountdownKeepsCountingInTheMenusWindow() throws {
+        var theirs = ChatMessage(id: MessagesFixtureModel.id(851), sender: ivy, isOwn: false, text: "Squads in 10", date: date)
+        theirs.countdown = countdown(mine: false)
+        let cell = try #require(try cells([theirs], isGroup: false).first)
+        let chat = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        chat.addSubview(cell)
+        chat.isHidden = false
+        let parts = try #require(cell.countdownPartsForTest)
+        let home = try #require(cell.liftView.superview)
+        let timeFrame = parts.time.frame
+        // Under Reduce Motion the ring steps by the minute and never animates (§14 A3).
+        let fills = !UIAccessibility.isReduceMotionEnabled
+        #expect(parts.ring.isFilling == fills, "the ring fills on screen")
+
+        let menu = UIWindow(frame: chat.frame)
+        menu.isHidden = false
+        menu.addSubview(cell.liftView)
+        #expect(parts.time.window === menu)
+        #expect(parts.ring.isFilling == fills, "the ring goes on filling in the menu's window")
+        let now = Date()
+        cell.tickCountdown(now: now)
+        let first = parts.time.text
+        cell.tickCountdown(now: now.addingTimeInterval(2))
+        #expect(parts.time.text != first, "the time counts under the menu")
+        #expect(parts.time.text == CountdownWording.clock(theirs.countdown!.end.timeIntervalSince(now.addingTimeInterval(2))))
+        #expect(parts.time.frame == timeFrame, "in the same place")
+        #expect(!parts.time.isHidden && parts.time.alpha == 1)
+
+        home.addSubview(cell.liftView)
+        #expect(cell.liftView.frame == home.bounds)
+        #expect(parts.time.window === chat && parts.ring.isFilling == fills)
+        #expect(parts.time.frame == timeFrame)
+        chat.isHidden = true
+        menu.isHidden = true
+    }
+
+    /// Zero reached while the message is held in its menu: the time turns to "Now" and the
+    /// bubble does not pulse (the menu shows it cut to its outline at rest).
+    @Test func zeroUnderTheMenuFlipsWithoutAPulse() throws {
+        var theirs = ChatMessage(id: MessagesFixtureModel.id(861), sender: ivy, isOwn: false, text: "On in 1 min", date: date)
+        theirs.countdown = countdown(mine: false)
+        let cell = try #require(try cells([theirs], isGroup: false).first)
+        let chat = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        chat.addSubview(cell)
+        chat.isHidden = false
+        let end = try #require(theirs.countdown?.end)
+        #expect(cell.tickCountdown(now: end.addingTimeInterval(0.5), held: true))
+        #expect(cell.bubbleView.transform == .identity, "no pulse under the menu")
+        chat.isHidden = true
     }
 
     /// A row reused for a day line, then for a message again, shows its message.

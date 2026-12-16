@@ -1,0 +1,536 @@
+package assist
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+// Help is one build's help (§18's help bundle, help-<build>.json): its
+// articles, its place ids, and the phrase lists and fixed lines the app uses.
+type Help struct {
+	Build    int64
+	Articles []HelpArticle
+	Places   []string
+	Phrases  map[string]map[string][]string // group → language → phrases
+	Lines    map[string]map[string]string   // fixed line name → language → text
+	Strings  []string                       // optional: the build's control names
+	// Releases are the release notes the bundle holds (releases.go): only
+	// the bot's copies have them, never the app's bundle.
+	Releases []Release
+	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
+	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
+	Hash string
+
+	index     *bm25Index
+	names     map[string]bool // folded control names the build's help writes, for the path check
+	vocab     map[string]bool // help-eval.py's Index vocabulary, for small talk
+	vocabOnce sync.Once
+}
+
+// HelpArticle is one article of the bundle.
+type HelpArticle struct {
+	ID    string              `json:"id"`
+	Title string              `json:"title"`
+	Keys  map[string][]string `json:"keys"`
+	// Context is one line on where the article lives; Asks are questions it
+	// answers; Titles is the title per language. All optional, per language,
+	// and read tolerantly (embed.go): a value of another shape is ignored.
+	Context LangText          `json:"context,omitempty"`
+	Asks    LangList          `json:"asks,omitempty"`
+	Titles  LangText          `json:"titles,omitempty"`
+	Place   *string           `json:"place"`
+	Kind    string            `json:"kind"`
+	Since   int64             `json:"since"`
+	Answer  map[string]string `json:"answer"`
+	Body    map[string]string `json:"body"`
+}
+
+// text returns m[lang], else the English text.
+func pick(m map[string]string, lang string) string {
+	if s := m[lang]; s != "" {
+		return s
+	}
+	return m["en"]
+}
+
+// PlaceOf returns the article's place id, or "".
+func (a HelpArticle) PlaceOf() string {
+	if a.Place == nil {
+		return ""
+	}
+	return *a.Place
+}
+
+// forModel is the article as the model sees it, in the asker's language.
+func (a HelpArticle) forModel(lang string) Article {
+	return Article{ID: a.ID, Title: a.Title, Place: a.PlaceOf(), Kind: a.Kind, Answer: pick(a.Answer, lang), Body: pick(a.Body, lang)}
+}
+
+// ParseHelpJSON reads a help-<build>.json bundle (§18). `phrases` and `lines`
+// are optional; a line may be a string (every language) or a language map.
+func ParseHelpJSON(data []byte) (*Help, error) {
+	var raw struct {
+		Build    int64                      `json:"build"`
+		Articles []HelpArticle              `json:"articles"`
+		Places   []string                   `json:"places"`
+		Phrases  map[string]json.RawMessage `json:"phrases"`
+		Lines    map[string]json.RawMessage `json:"lines"`
+		Strings  []string                   `json:"strings"`
+		Releases []Release                  `json:"releases"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("help bundle: %w", err)
+	}
+	if raw.Build < 0 || len(raw.Articles) == 0 {
+		return nil, fmt.Errorf("help bundle: bad build or no articles")
+	}
+	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases,
+		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
+	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
+	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
+	// and hand-made bundles are group first: phrases[group][lang], lines[key][lang] or a string.
+	for name, v := range raw.Phrases {
+		if isLang(name) {
+			var groups map[string]json.RawMessage
+			if json.Unmarshal(v, &groups) != nil {
+				continue
+			}
+			for group, gv := range groups {
+				var list []string
+				if json.Unmarshal(gv, &list) == nil {
+					addPhrases(h, group, name, list)
+					continue
+				}
+				var nested map[string][]string
+				if json.Unmarshal(gv, &nested) == nil {
+					for inner, list := range nested {
+						addPhrases(h, inner, name, list)
+					}
+				}
+			}
+			continue
+		}
+		var byLang map[string][]string
+		if json.Unmarshal(v, &byLang) == nil {
+			h.Phrases[name] = byLang
+			continue
+		}
+		var list []string
+		if json.Unmarshal(v, &list) == nil {
+			h.Phrases[name] = map[string][]string{"en": list}
+		}
+	}
+	for name, v := range raw.Lines {
+		if isLang(name) {
+			var byKey map[string]string
+			if json.Unmarshal(v, &byKey) == nil {
+				for key, line := range byKey {
+					if h.Lines[key] == nil {
+						h.Lines[key] = map[string]string{}
+					}
+					h.Lines[key][name] = line
+				}
+			}
+			continue
+		}
+		var byLang map[string]string
+		if json.Unmarshal(v, &byLang) == nil {
+			h.Lines[name] = byLang
+			continue
+		}
+		var s string
+		if json.Unmarshal(v, &s) == nil {
+			h.Lines[name] = map[string]string{"en": s}
+		}
+	}
+	// The bundle calls the danger list "safety"; the checks below read "danger".
+	if h.Phrases["danger"] == nil && h.Phrases["safety"] != nil {
+		h.Phrases["danger"] = h.Phrases["safety"]
+	}
+	h.prepare()
+	return h, nil
+}
+
+// isLang reports whether a bundle key is a language code (the shipped bundle's first level).
+func isLang(key string) bool { return key == "en" || key == "es" }
+
+func addPhrases(h *Help, group, lang string, list []string) {
+	if h.Phrases[group] == nil {
+		h.Phrases[group] = map[string][]string{}
+	}
+	h.Phrases[group][lang] = append(h.Phrases[group][lang], list...)
+}
+
+// ParseHelpSeed reads docs/research/team-friend-help-seed.txt: blocks of
+// "=== id | title | keys, … | place" followed by the article's text. The
+// seed is English only; its keys mix English and Spanish, as written.
+func ParseHelpSeed(data []byte, build int64) (*Help, error) {
+	h := &Help{Build: build, Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
+	var cur *HelpArticle
+	var body []string
+	flush := func() {
+		if cur == nil {
+			return
+		}
+		text := strings.TrimSpace(strings.Join(body, "\n"))
+		cur.Body = map[string]string{"en": text}
+		cur.Answer = map[string]string{"en": firstSentences(text, 2, 300)}
+		h.Articles = append(h.Articles, *cur)
+		cur, body = nil, nil
+	}
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "=== ") {
+			if cur != nil {
+				body = append(body, line)
+			}
+			continue
+		}
+		flush()
+		parts := strings.Split(strings.TrimPrefix(line, "=== "), "|")
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("help seed: bad header %q", line)
+		}
+		a := HelpArticle{ID: strings.TrimSpace(parts[0]), Title: strings.TrimSpace(parts[1]), Kind: "howto", Keys: map[string][]string{}}
+		for _, k := range strings.Split(parts[2], ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				a.Keys["en"] = append(a.Keys["en"], k)
+			}
+		}
+		if p := strings.TrimSpace(parts[3]); p != "" && p != noneValue {
+			a.Place = &p
+		}
+		cur = &a
+	}
+	flush()
+	if len(h.Articles) == 0 {
+		return nil, fmt.Errorf("help seed: no articles")
+	}
+	seen := map[string]bool{}
+	for _, a := range h.Articles {
+		if p := a.PlaceOf(); p != "" && !seen[p] {
+			seen[p] = true
+			h.Places = append(h.Places, p)
+		}
+	}
+	h.prepare()
+	return h, nil
+}
+
+// firstSentences returns up to n sentences of text, at most max characters.
+func firstSentences(text string, n, max int) string {
+	out := ""
+	rest := text
+	for i := 0; i < n && rest != ""; i++ {
+		end := strings.IndexAny(rest, ".?!")
+		if end < 0 {
+			end = len(rest) - 1
+		}
+		next := out + rest[:end+1]
+		if len([]rune(next)) > max && out != "" {
+			break
+		}
+		out = next
+		rest = rest[end+1:]
+	}
+	return strings.TrimSpace(out)
+}
+
+// prepare builds the search index and the set of control names: the
+// build's string table when the bundle has one, every article title, every
+// step of a › path and every **bolded** name the articles write (the help
+// lint checks those against the app's strings), and every run of capitalised
+// words inside a sentence (not its first word, where any word is capitalised).
+func (h *Help) prepare() {
+	h.index = newBM25(h.Articles, false)
+	h.names = map[string]bool{}
+	add := func(name string) {
+		if name = strings.Trim(strings.TrimSpace(name), namePunct); name != "" {
+			h.names[nameKey(name)] = true
+		}
+	}
+	for _, s := range h.Strings {
+		add(s)
+	}
+	for _, a := range h.Articles {
+		add(a.Title)
+		for _, m := range []map[string]string{a.Answer, a.Body} {
+			for _, text := range m {
+				h.addNamesFrom(Normalize(text), add)
+			}
+		}
+	}
+}
+
+var reBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+
+func (h *Help) addNamesFrom(text string, add func(string)) {
+	for _, m := range reBold.FindAllStringSubmatch(text, -1) {
+		add(m[1])
+	}
+	for _, sentence := range splitSentences(text) {
+		parts := rePath.Split(sentence, -1)
+		if len(parts) > 1 {
+			for k, part := range parts {
+				switch {
+				case k == 0:
+					for _, c := range firstStep(part) {
+						add(c)
+					}
+				case k == len(parts)-1:
+					add(lastStep(part))
+				default:
+					add(part)
+				}
+			}
+		}
+		// Capitalised runs inside the sentence, and every shorter run in them.
+		words := strings.Fields(sentence)
+		var run []string
+		flush := func() {
+			for i := range run {
+				for j := i + 1; j <= len(run) && j-i <= 6; j++ {
+					if !connectors[strings.ToLower(run[i])] && !connectors[strings.ToLower(run[j-1])] {
+						add(strings.Join(run[i:j], " "))
+					}
+				}
+			}
+			run = nil
+		}
+		for k, w := range words {
+			bare := strings.Trim(w, namePunct)
+			if k > 0 && bare != "" && (capital(bare) || (len(run) > 0 && connectors[strings.ToLower(bare)])) {
+				run = append(run, bare)
+			} else {
+				flush()
+			}
+			if strings.ContainsAny(w[len(w)-1:], namePunct) {
+				flush()
+			}
+		}
+		flush()
+	}
+}
+
+// nameKey folds a name for comparison: case, and spaces.
+func nameKey(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
+// hasName reports whether name is one of the build's control names, ignoring
+// case; a name the app shows with a trailing "…" matches without it.
+func (h *Help) hasName(name string) bool {
+	if name == "" {
+		return false
+	}
+	k := nameKey(name)
+	return h.names[k] || h.names[strings.TrimSuffix(k, "…")] || h.names[k+"…"]
+}
+
+// HasPlace reports whether id is one of the build's place ids.
+func (h *Help) HasPlace(id string) bool {
+	for _, p := range h.Places {
+		if p == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Line returns the fixed line name in lang from the bundle, else the
+// built-in default, else English.
+func (h *Help) Line(name, lang string) string {
+	if h != nil {
+		if m := h.Lines[name]; m != nil {
+			if s := pick(m, lang); s != "" {
+				return s
+			}
+		}
+	}
+	if s := pick(defaultLines[name], lang); s != "" {
+		return s
+	}
+	return ""
+}
+
+// defaultLines are the fixed lines of §3 and §11, used when a bundle has none:
+// the same words as docs/help/lines.json (a test compares them).
+var defaultLines = map[string]map[string]string{
+	"provider": {
+		"en": "I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	"safety": {
+		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
+		"es": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
+	},
+	"reportBlock": {
+		"en": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
+		"es": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
+	},
+	"offTopic": {
+		"en": "I only know Plain, sorry. Anything there?",
+		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",
+	},
+	"passOn": {
+		"en": "Sure. Check this and tap Send to Abe.",
+		"es": "Claro. Revisa esto y toca Send to Abe.",
+	},
+	"thanks": {
+		"en": "Anytime.",
+		"es": "Cuando quieras.",
+	},
+	"hello": {
+		"en": "Hey. What can I help with in Plain?",
+		"es": "Hola. ¿En qué te ayudo con Plain?",
+	},
+	"who": {
+		"en": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
+		"es": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
+	},
+	"person": {
+		"en": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	"bot": {
+		"en": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
+		"es": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	// The identity lines with AI answers off (lead's ruling, 2026-12-10). The
+	// bot answers only under a current yes, so it never sends them; they are
+	// here so the defaults hold every line the app has.
+	"whoAuto": {
+		"en": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
+		"es": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
+	},
+	"personAuto": {
+		"en": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
+		"es": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	"botAuto": {
+		"en": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
+		"es": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+	},
+	// "Which company gets my questions?" (owner, 2026-12-10): where the policy
+	// is, and nothing more. The only fixed line that names the policy.
+	"privacy": {
+		"en": "That's in the Privacy Policy: Settings › About.",
+		"es": "Está en la Privacy Policy: Settings › About.",
+	},
+	"rough": {
+		"en": "Sorry it's being a pain. What were you trying to do?",
+		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
+	},
+	"notSure": {
+		"en": "Not sure on that one. Want me to pass it to Abe?",
+		"es": "No lo tengo claro. ¿Se lo paso a Abe?",
+	},
+}
+
+// HelpSource gives the help of a build, or false for a build it does not know.
+type HelpSource interface {
+	Help(build int64) (*Help, bool)
+}
+
+// SeedSource serves one parsed help for one build, or for every build when
+// Build is 0 (dry runs and tests).
+type SeedSource struct {
+	H     *Help
+	Build int64
+}
+
+func (s SeedSource) Help(build int64) (*Help, bool) {
+	if s.H == nil || (s.Build != 0 && build != s.Build) {
+		return nil, false
+	}
+	return s.H, true
+}
+
+// NewestBuild is the seed's build (0 for every build: no bound).
+func (s SeedSource) NewestBuild() int64 { return s.Build }
+
+// LoadSeedFile reads a help seed file for SeedSource.
+func LoadSeedFile(path string, build int64) (*Help, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHelpSeed(data, build)
+}
+
+// DirSource reads help-<build>.json from a directory, once per build. A
+// build with no file is unknown; the miss is not cached, so a file the lead
+// adds later is found without a restart. With DevFallback (the dev server
+// only), a build with no file of its own gets help-dev.json, the committed dev
+// bundle that Plain Dev builds ship: their build numbers are not TestFlight's.
+// DevHelpFile is the dev bundle's name in the help directory
+// (scripts/help-build.sh writes it beside the TestFlight builds' copies).
+const DevHelpFile = "help-dev.json"
+
+type DirSource struct {
+	Dir         string
+	DevFallback bool
+
+	mu    sync.Mutex
+	cache map[int64]*Help
+	notesCache
+}
+
+func (d *DirSource) Help(build int64) (*Help, bool) {
+	if build <= 0 || d.Dir == "" {
+		return nil, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if h, ok := d.cache[build]; ok {
+		return h, true
+	}
+	data, err := os.ReadFile(filepath.Join(d.Dir, fmt.Sprintf("help-%d.json", build)))
+	dev := false
+	if err != nil && d.DevFallback {
+		data, err = os.ReadFile(filepath.Join(d.Dir, DevHelpFile))
+		dev = true
+	}
+	if err != nil {
+		return nil, false
+	}
+	h, err := ParseHelpJSON(data)
+	if err != nil || (!dev && h.Build != build) {
+		return nil, false
+	}
+	if d.cache == nil {
+		d.cache = map[int64]*Help{}
+	}
+	d.cache[build] = h
+	return h, true
+}
+
+// NewestBuild is the newest build with a help file in the directory: no
+// shipped build is newer, so shared details naming a newer one are made up
+// (device.go). 0 when the directory has none.
+func (d *DirSource) NewestBuild() int64 {
+	names, _ := filepath.Glob(filepath.Join(d.Dir, "help-*.json"))
+	var newest int64
+	for _, n := range names {
+		var b int64
+		if _, err := fmt.Sscanf(filepath.Base(n), "help-%d.json", &b); err == nil && b > newest {
+			newest = b
+		}
+	}
+	return newest
+}
+
+// HashBytes is the hex sha256 of data: help_hash and prompt_hash.
+func HashBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}

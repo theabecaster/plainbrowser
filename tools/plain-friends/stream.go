@@ -103,6 +103,8 @@ var streamHTTP = &http.Client{}
 // serve receives until ctx ends, the session ends (an error with code
 // session_invalid) or another instance takes over (errReplaced).
 func (f *Friend) serve(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	r := &f.rx
 	// acked starts at 0: an acknowledgement lost before a restart goes
 	// again before the first connect.
@@ -168,6 +170,11 @@ func (f *Friend) serve(ctx context.Context) error {
 		if f.cfg.Review != nil && f.observe == nil {
 			f.reviewTick(ctx)
 		}
+		if f.team != nil && f.observe == nil {
+			if err := f.team.tick(ctx, f); dead(ctx, err) {
+				return err
+			}
+		}
 		if time.Since(lastTopUp) > 6*time.Hour {
 			lastTopUp = time.Now()
 			if err := f.topUp(ctx); err != nil {
@@ -189,22 +196,31 @@ func dead(ctx context.Context, err error) bool {
 func (f *Friend) wait(ctx context.Context) error {
 	r := &f.rx
 	if r.sc == nil {
+		f.mu.Unlock()
 		sleep(ctx, f.tm.tick)
+		f.mu.Lock()
 		return nil
 	}
 	t := time.NewTimer(f.tm.tick)
 	defer t.Stop()
+	events := r.sc.events
+	f.mu.Unlock() // workers may take the state while the loop waits
+	var ev api.Event
+	var ok, got bool
 	select {
 	case <-ctx.Done():
-		return nil
 	case <-t.C:
-		return nil
-	case ev, ok := <-r.sc.events:
-		if !ok {
-			return f.streamEnded(ctx)
-		}
-		return f.onEvent(ctx, ev)
+	case ev, ok = <-events:
+		got = true
 	}
+	f.mu.Lock()
+	if !got {
+		return nil
+	}
+	if !ok {
+		return f.streamEnded(ctx)
+	}
+	return f.onEvent(ctx, ev)
 }
 
 // openStream connects in the background, from the cursor after.
@@ -513,6 +529,11 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 			break // another friend's save failed: the process stops
 		}
 		if err := f.process(ctx, row); err != nil {
+			var later errRowLater
+			if errors.As(err, &later) {
+				stop = later // a team row whose work could not be saved, or must come again
+				break
+			}
 			if api.Transient(err) || errors.Is(err, context.Canceled) || api.Code(err) == "session_invalid" {
 				stop = errRowLater{err}
 				break
@@ -540,6 +561,9 @@ func (f *Friend) take(ctx context.Context, rows []api.Row) error {
 			f.saveFailed(err)
 			return errRowLater{fmt.Errorf("save: %w", err)}
 		}
+		if f.gate != nil {
+			f.saved = append(f.saved, savedQ{prev: before, q: done, at: time.Now()})
+		}
 	}
 	if err := f.ackPending(ctx); err != nil && stop == nil {
 		stop = err
@@ -563,17 +587,43 @@ func (f *Friend) halt(err error) {
 // ackPending acknowledges through the cursor if the server has not
 // answered an acknowledgement that far (a lost answer goes again).
 func (f *Friend) ackPending(ctx context.Context) error {
-	if f.st.LastQ <= f.rx.acked {
+	through := f.ackable(time.Now())
+	if through <= f.rx.acked {
 		return nil
 	}
-	if err := f.c.Ack(ctx, f.st.LastQ); err != nil {
+	if err := f.c.Ack(ctx, through); err != nil {
 		if api.Code(err) == "ack_ahead" {
 			f.halt(err)
 		}
 		return err
 	}
-	f.rx.acked = f.st.LastQ
+	f.rx.acked = through
 	return nil
+}
+
+// savedQ is one cursor save: the cursor before and after it, and when
+// (team mode's replica gate).
+type savedQ struct {
+	prev, q int64
+	at      time.Time
+}
+
+// ackable is how far the friend may acknowledge now: the saved cursor, or
+// with the replica gate (team mode, §8.2), the cursor before the oldest
+// save the replica does not hold yet. At start the whole saved cursor
+// waits for the replica too (team.go, newTeamFriend).
+func (f *Friend) ackable(now time.Time) int64 {
+	if f.gate == nil {
+		return f.st.LastQ
+	}
+	conf := f.gate.Confirmed()
+	for len(f.saved) > 0 && !f.saved[0].at.After(conf) {
+		f.saved = f.saved[1:]
+	}
+	if len(f.saved) == 0 {
+		return f.st.LastQ
+	}
+	return f.saved[0].prev
 }
 
 // Heartbeat: <state dir>/<name>.heartbeat.json, rewritten every minute so
@@ -601,7 +651,9 @@ func timeOrNil(t time.Time) *time.Time {
 func (f *Friend) nap(ctx context.Context, d time.Duration) {
 	end := time.Now().Add(d)
 	for ctx.Err() == nil && time.Now().Before(end) {
+		f.mu.Unlock()
 		sleep(ctx, min(time.Until(end), f.tm.heartbeat))
+		f.mu.Lock()
 		f.beat(false)
 	}
 }

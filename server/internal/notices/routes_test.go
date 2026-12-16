@@ -311,6 +311,8 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/auth/signup": true, "POST /v1/invites/preview": true,
 		"POST /v1/comments/read": true, "POST /v1/comments/replies": true, "POST /v1/comments/get": true, "POST /v1/comments/one": true,
 		"POST /v1/ai-reports": true,
+		// Plain Team's bot signs in with its secret, not a session (404 where it is not set).
+		"POST /v1/auth/team": true,
 	}
 	// Covered by passkey_flow_test: its finish checks the ceremony before
 	// the session, and refuses a banned one there.

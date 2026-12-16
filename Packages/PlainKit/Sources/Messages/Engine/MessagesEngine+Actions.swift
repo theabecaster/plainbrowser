@@ -234,6 +234,7 @@ extension MessagesEngine {
             guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
             let now = nowMs
             let sampledNow = sampledServerNowMs
+            let team = config.plainTeam
             // Not stored: the person is told it did not work (the server call repeats harmlessly), so
             // a block never looks made while messages from that person still show.
             let appliedCutLc: Int64?
@@ -242,6 +243,7 @@ extension MessagesEngine {
                     if blocked {
                         try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
                         try Self.dropOwedAccepts(of: account.uuidString, in: db)
+                        if account == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
                         if let preparedCut {
                             return try Self.applyBlockCutInTransaction(
                                 accountTag: preparedCut.accountTag,
@@ -276,6 +278,8 @@ extension MessagesEngine {
             } else {
                 notifyCountdownSchedulePass()
             }
+            // A notice to Plain Team waits while it is blocked, and goes once it is not.
+            if account == config.plainTeam { await flushTeamForget() }
             await publishAll()
         }
     }
@@ -339,6 +343,9 @@ extension MessagesEngine {
             // boot-started flag, A6).
             await boot()
             guard s.live else { return .failed }
+            // Plain Team takes no messages, whatever path a send came by (a notification's reply at
+            // a cold launch included): only its typed bodies go to it (design §2.1, §18).
+            if await isPlainTeamDM(conversation) { return .failed }
             if admission.isCancelled {
                 emit(.messagesChanged(conversationID: conversationID))
                 return .cancelled
@@ -368,6 +375,9 @@ extension MessagesEngine {
             guard token != nil, !known, !admission.hasClaimedCommit else { return .failed }
             _ = await drainQueue()
             guard s.live else { return .failed }
+            // The queue may have brought the conversation: Plain Team's is never sent a message
+            // (a cold launch's notification reply then stays a draft, `replyFromNotification`).
+            if await isPlainTeamDM(conversation) { return .failed }
             if admission.isCancelled {
                 emit(.messagesChanged(conversationID: conversationID))
                 return .cancelled
@@ -559,6 +569,7 @@ extension MessagesEngine {
 
         enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
         let sampledServerNow = sampledServerNowMs
+        let plainTeam = config.plainTeam
         guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return .failed }
         if admission?.isCancelled == true {
             admission?.unregister()
@@ -574,6 +585,9 @@ extension MessagesEngine {
             stored = try await writeStore.write { db -> Stored in
                 if admission?.isCancelled == true { return .cancelled }
                 guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                // Plain Team takes no messages, in the transaction that would store one (Codex r33,
+                // r34): a chat the stream made Plain Team's meanwhile is refused here too.
+                if try Self.isTeamChat(conversationRow, team: plainTeam, in: db) { return .declined }
                 if let condition, try !condition(db) { return .declined }
                 let me = try db.contactID(own.account, nowMs: now)
                 // The id was used before (a handoff record imported twice, a message already consumed).
@@ -1569,13 +1583,21 @@ extension MessagesEngine {
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
         let keys = accountDataKeys()
+        let team = config.plainTeam
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
-        let deleted: (through: UInt64, removed: [ID16])?
-        do { deleted = try await store.write("messages.deleteConversation") { db -> (through: UInt64, removed: [ID16])? in
+        let deleted: (through: UInt64, teamHelp: Bool, removed: [ID16])?
+        do { deleted = try await store.write("messages.deleteConversation") { db -> (through: UInt64, teamHelp: Bool, removed: [ID16])? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
+            // The chat with Plain Team: Plain Team is told, so it deletes its copy (`flushTeamForget`),
+            // and this phone's help log is owed an erase until it is gone (Codex r22): a removal
+            // that fails is tried again, and the old log is never read meanwhile.
+            try Self.oweTeamForget(id, server: conversation, team: team, nowMs: now, in: db)
+            // The delete's own id, in its sync and the settings record (review r28).
+            let deleteID = Identifiers.makeClientID(nowMs: now)
+            let teamHelp = try Self.oweTeamHelpEraseHere(id, team: team, nowMs: now, deleteID: deleteID.uuidString, in: db)
             // Up to the newest row this device holds: a name or a photo change read from the
             // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
             // record carries the photo's key.
@@ -1586,13 +1608,18 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
             let content = OutboxContent(
-                body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through), envelopeClass: EnvelopeClass.selfCopy.rawValue,
+                body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through, deleteID: deleteID),
+                envelopeClass: EnvelopeClass.selfCopy.rawValue,
                 audience: .own
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
             try Self.noteForget(forget, keys: keys, in: db)
-            try Self.keepSettings([.clear(conversationID, through), .pin(conversationID, false), .mark(conversationID, false)], in: db)
-            return (through, forget.map(\.client))
+            try Self.keepSettings(
+                [.clear(conversationID, through), .clearedBy(conversationID, deleteID.uuidString), .pin(conversationID, false),
+                 .mark(conversationID, false)],
+                in: db
+            )
+            return (through, teamHelp, forget.map(\.client))
         } } catch { throw surfaced(error) }
         if let removed = deleted?.removed, !removed.isEmpty {
             emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
@@ -1609,8 +1636,10 @@ extension MessagesEngine {
             Task { await self.flushHistory() }
             Task { await self.syncSettings() }
         }
+        await flushTeamForget()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        if deleted?.teamHelp == true { emit(.teamChatCleared) }
         wakeOutbox()
     }
 

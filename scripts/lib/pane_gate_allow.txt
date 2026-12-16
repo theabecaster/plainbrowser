@@ -14,3 +14,4 @@ Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+Messages.swift:
 Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+PostViewer.swift:makePostViewerView # viewerView.onOpenAsTab (Open as Tab button tap)
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift:debugSidePane # DEBUG-only capture harness (-PlainSidePane) simulating user opening and widening the side pane
 Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+MessagesTapScript.swift:debugMessagesTaps # DEBUG-only rapid-tap script simulating user taps, swipes, section picks, and Full Width
+BrowserViewController+HelpPlaces.swift:startHelpPlaceIfRequested # Debug-only launch hook for the help places UI tests (-PlainHelpPlace): it stands in for the person's taps once the page is ready

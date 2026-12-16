@@ -44,6 +44,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// Done on the list.
     public var onDone: (() -> Void)?
+    /// The window's places, for Plain Team's cards (docs/research/team-friend-design.md §6): what
+    /// a card shows and where its Open goes. Set by the shell; each conversation reads it here.
+    public weak var helpPlaces: (any HelpPlaceOpening)? {
+        // A conversation already open reads the new one too.
+        didSet { conversation?.helpPlaces = helpPlaces }
+    }
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
@@ -193,6 +199,13 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The conversation on screen, if one is.
     public var openConversation: UUID? { conversation?.conversationID }
 
+    /// The window's page or state changed: Plain Team's cards on screen say again whether each
+    /// place opens now (§2.4), instead of keeping what they said when they were drawn.
+    /// - Parameter force: redraw them even when nothing they read looks changed (a sheet closed).
+    public func helpPlacesMayHaveChanged(force: Bool = false) {
+        conversation?.helpPlacesMayHaveChanged(force: force)
+    }
+
     /// A screen is over the list: the swipe toward the trailing edge goes back to it.
     public var canGoBack: Bool { isViewLoaded && navigation.viewControllers.count > 1 }
 
@@ -214,12 +227,19 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         guard model.summary(id) != nil else { return }
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.helpPlaces = helpPlaces
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
         }
         if let message {
             conversation?.reveal(fromGallery: message, flash: true, announceIfGone: false)
         }
+    }
+
+    /// The list is what shows: no conversation over it, nothing on its way in or out, no sheet.
+    public var isListShownAlone: Bool {
+        isViewLoaded && navigation.topViewController === list && navigation.transitionCoordinator == nil
+            && presentedViewController == nil
     }
 
     /// Back to the list.
@@ -286,6 +306,14 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         info.onFold = { y in
             _ = bridge
             fold.measured(y)
+        }
+        // AI Answers turned on here: the consent card it asks shows in this window's chat.
+        info.onShowCard = { [weak self] card in
+            guard let self else { return }
+            self.dismiss(animated: true) { [weak self] in
+                guard let chat = self?.conversation, chat.conversationID == id else { return }
+                chat.showConsentCard(card)
+            }
         }
         let host = presentSheet(
             info, detents: [fold.detent, .large()],
@@ -466,6 +494,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.helpPlaces = helpPlaces
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: false)
         }

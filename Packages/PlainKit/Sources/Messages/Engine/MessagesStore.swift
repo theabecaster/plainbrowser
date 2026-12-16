@@ -719,6 +719,21 @@ final class MessagesStore: Sendable {
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label TEXT")
             try db.execute(sql: "ALTER TABLE countdown ADD COLUMN short_label_source TEXT")
         }
+        m.registerMigration("m24.plain-team") { db in
+            // Plain Team (docs/research/team-friend-design.md §6.2, §18): a text from Plain Team
+            // keeps its `team` mark (JSON: who wrote it, the place, the report it answers), shown
+            // only while Plain Team's key is the one the app ships. Idempotent: a development
+            // build of this branch applied it under an older name (m16, m22, m23.plain-team).
+            let hasTeam = try Row.fetchAll(db, sql: "PRAGMA table_info(message)").contains { ($0["name"] as String?) == "team" }
+            if !hasTeam { try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT") }
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS team_send (
+                  client_id BLOB PRIMARY KEY,
+                  state INTEGER NOT NULL,
+                  at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                """)
+        }
         return m
     }
 

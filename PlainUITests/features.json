@@ -726,6 +726,8 @@
         "MessagesPasteTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
+        "PlainTeamTests",
+        "PlainTeamCaptureTests",
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",
@@ -784,6 +786,21 @@
         "PostViewTests"
       ]
     },
+    "help-places": {
+      "about": "Plain Team's places: a card's Open, the route to every catalog place and its arrival mark (docs/research/team-friend-design.md §6).",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift",
+        "Packages/PlainKit/Sources/BrowserCore/HelpPlaceOpening.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift",
+        "Packages/PlainKit/Sources/DesignSystem/PlaceMark.swift",
+        "Packages/PlainKit/Sources/FeatureUI/PlaceMarkRows.swift",
+        "PlainUITests/Support/HelpPlaceDriver.swift"
+      ],
+      "classes": [
+        "HelpPlaceTests",
+        "HelpPlaceWideTests"
+      ]
+    },
     "messages-countdown": {
       "about": "Countdowns on messages (docs/research/chat-timer-plan.md): the ring, the answers, the composer's ways in, the sender's changes, Nudge.",
       "paths": [
@@ -823,6 +840,7 @@
       ],
       "classes": [
         "CountdownTests",
+        "CountdownHoldTests",
         "CountdownActivityProbeTests",
         "CountdownActivityShotsTests",
         "CountdownRealCardDeviceTests"

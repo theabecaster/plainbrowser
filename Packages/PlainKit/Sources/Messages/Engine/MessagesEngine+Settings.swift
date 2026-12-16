@@ -15,6 +15,8 @@ extension MessagesEngine {
         case pin(String, Bool)
         case mark(String, Bool)
         case clear(String, UInt64)
+        /// The id of the conversation's latest delete (`cleared_by`, review r28).
+        case clearedBy(String, String)
         /// An account's key as accepted here, and whether it was verified by its code.
         case trust(String, key: String, verified: Bool)
         /// An unverified friend's new key, taken by itself ("hold only verified friends"). It
@@ -103,6 +105,10 @@ extension MessagesEngine {
             let before = (cleared[conversation] as? NSNumber)?.uint64Value ?? 0
             cleared[conversation] = max(before, through)
             record["cleared"] = cleared
+        case .clearedBy(let conversation, let deleteID):
+            var by = (record["cleared_by"] as? [String: Any]) ?? [:]
+            by[conversation] = deleteID
+            record["cleared_by"] = by
         case .trust(let account, let key, let verified):
             var trust = (record["trust"] as? [String: Any]) ?? [:]
             trust[account] = ["key": key, "verified": verified]
@@ -330,7 +336,7 @@ extension MessagesEngine {
                 }
             case .galleryPin(let conversation, let item, let on, let at):
                 try mirrorGalleryPin(conversation, item: item, on, at: at, in: db)
-            case .clear, .trust, .trustAuto:
+            case .clear, .clearedBy, .trust, .trustAuto:
                 break
             }
         }
@@ -728,10 +734,12 @@ extension MessagesEngine {
         let recordData = Self.settingsData(record)
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
+        let team = config.plainTeam
+        let now = nowMs
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
         let applied = await store.attempt("messages.applySettings") { db -> (
-            forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data
+            forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool
         ) in
             // The operations still pending go on top here, in the same transaction. The callers
             // put them on top too, but read them earlier: a change noted since (Hide Media turned
@@ -752,6 +760,7 @@ extension MessagesEngine {
             let pins = (record["pins"] as? [String]) ?? []
             let marks = Set((record["unread_marks"] as? [String]) ?? [])
             let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+            let clearedBy = ((record["cleared_by"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? String }
             let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
             let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
@@ -773,8 +782,10 @@ extension MessagesEngine {
             // delete already applied).
             var deleted = Set<String>()
             var removedByConversation: [ID16: [ID16]] = [:]
+            var teamHelp = false
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
+                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) { teamHelp = true }
                 if let applied = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]), UInt64(applied) < through {
                     deleted.insert(c)
                 }
@@ -786,7 +797,7 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             return (
                 !forget.isEmpty, hiddenChanged, deleted, removedByConversation, receipts, !cleared.isEmpty,
-                Self.settingsData(["trust": record["trust"] ?? [String: Any]()])
+                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp
             )
         }
         if let removed = applied?.removed, !removed.isEmpty {
@@ -797,6 +808,8 @@ extension MessagesEngine {
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }
+        // Deleted on another phone: this phone's help log goes too.
+        if applied?.teamHelp == true { emit(.teamChatCleared) }
         // A chat whose Hide Media or marks changed, or whose messages a delete took: its open
         // thread reads its messages again, and a mention row's tap waiting on it looks its card
         // up again (design §3 step 3).

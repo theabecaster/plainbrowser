@@ -209,6 +209,10 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return httpx.ErrNotFound
 			}
 		}
+		// Plain Team never joins a group, nor opens a DM with a banned account (team.go).
+		if err := s.teamCommitRules(ctx, tx, sess.Account, k, added); err != nil {
+			return err
+		}
 		// Blocks, request limits and moderation's limits for a group
 		// create or add.
 		requests := map[ids.ID]bool{}

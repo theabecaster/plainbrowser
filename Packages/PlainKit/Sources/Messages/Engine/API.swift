@@ -263,6 +263,13 @@ enum AuthWire {
     struct Status: Codable, Sendable {
         let state: String?
         let rule: Int?
+        /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
+        var team_assist: String?
+        /// The id of the AI provider Plain Team uses while `team_assist` is `on`. The consent is
+        /// tied to it; the app never shows it (owner, 2026-12-10).
+        var team_ai_provider: String?
+        /// The company that processes Plain Team's questions while `team_assist` is `on`: the
+        /// consent card's one "Processed by <company>." line. Missing means no cloud answers.
     }
 
     struct InviteCode: Codable, Sendable { let code: String }

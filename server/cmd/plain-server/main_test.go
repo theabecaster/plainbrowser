@@ -138,6 +138,31 @@ func TestWordsEncode(t *testing.T) {
 	}
 }
 
+// check-config refuses a Plain Team without its provider and processor name
+// (exit 2, naming the variable; no switch, lead ruling 2026-12-15) and with
+// both prints the provider, never the company. Without the account, no line.
+func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	vars := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+		"PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	get := func(k string) string { return vars[k] }
+	var out, errOut bytes.Buffer
+	if code := checkConfig(get, &out, &errOut); code != 0 || strings.Contains(out.String(), "plain team") {
+		t.Fatalf("no account: %d %q", code, out.String())
+	}
+	vars["PLAIN_TEAM_ACCOUNT"] = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
+	out.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "PLAIN_TEAM_AI_PROVIDER") {
+		t.Fatalf("no provider: %d %q", code, errOut.String())
+	}
+	vars["PLAIN_TEAM_AI_PROVIDER"], vars["PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC"], vars["PLAIN_TEAM_AI_RETENTION_DAYS"] = "anthropic", "Example Co.", "30"
+	out.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "plain team: provider anthropic") ||
+		strings.Contains(out.String(), "Example Co.") {
+		t.Fatalf("set: %d %q", code, out.String())
+	}
+}
+
 // With --json anywhere, --database never takes a flag as its URL: the
 // refusal is the JSON error object, before the configuration or a
 // database.

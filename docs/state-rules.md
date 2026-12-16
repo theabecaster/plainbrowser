@@ -742,6 +742,27 @@ one toast for the batch, nothing in private.
 | Settings → Tab Layout | Always shown, last in its card (Search Engine, Archive Tabs, Tab Layout). Enabled only where a tab list fits (`tabLayoutAvailable`); elsewhere dimmed with its value, and the one line under the card says why ("This screen is too narrow for a tab list."). |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
 
+### Plain Team's places (2026-12-09, team-friend-places)
+
+A card's Open (docs/research/team-friend-design.md §6; docs/decisions.md, "Plain Team's places").
+Availability is `HelpPlace.availability(in:)`, read when the card shows and again at the tap.
+
+| Place | Phone | Wide (Duo inner, iPad: Messages in the pane) | Marked |
+|---|---|---|---|
+| `settings.*` | Settings over Messages; Done back to the chat | Settings over both | the row, scrolled to |
+| `page.menu`, `page.*` sheet items | Messages goes, then the page sheet | the page sheet's popover beside the pane | the tile, chip or row (More: none) |
+| `page.siteSettings` and its items | as above, then Site Settings' menu | as above | the item's glyph in the accent; the row when the item isn't on this page |
+| `page.appearance` | Messages goes, then the pill's Appearance menu; else Site Settings › Appearance | the same beside the pane | the current choice, or the Appearance item |
+| `tabs.switcher`, `tabs.private` | Messages goes, then the switcher (its Private side). With no tab of the user's the switcher has no card: "Open a page first." | the same | Private: the side |
+| `tabs.archived` | Messages goes, then Archived Tabs | the same | none |
+| `tabs.menu` | Messages goes, then the tabs button's menu | the same | Reopen Closed Tab; the Tabs button when nothing was closed |
+| `history`, `readingList`, `favorites`, `downloads` | Messages goes, then the sheet | the sheet; History as a sheet, so the pane keeps Messages | none |
+| `messages`, `messages.new`, `messages.addFriends` | the chat's own screen, back to its list | the pane, back to its list | New Message, Add Friends in the header |
+| `passport`, `passport.*` | the Passport over Messages | the Passport over both | the row (Delete Account: its words) |
+
+A pane with the whole width steps down to Narrow before a page's place opens. Signpost:
+`team.place.open`.
+
 ### Messages: typing (2026-12-07, typing lane)
 
 Rules: docs/decisions.md, "Messages: typing indicators". Code: `ChatTypingView`, `MessagesEngine+Typing`.
@@ -1407,6 +1428,26 @@ Rules: docs/decisions.md, "AutoFill for addresses and cards". Code: `AutoFillRul
 | Settings > AutoFill (row valued "1 address, 2 cards", empty with nothing saved) | Always | A switch |
 | Add Card in Settings | A device with a passcode and fewer than 10 cards; otherwise dimmed; with no passcode one line under it says "Set a passcode to save cards." (the section's only line) | A footer that explains (where cards live, what syncs, Face ID, the security code): Settings > AutoFill has none |
 | A card's row | Brand, last four, "Expires 03/29" or "Expired 03/24". A tap asks, then opens the card | The number in the list |
+
+## Messages: Plain Team's chat (2026-12-09, team-friend-design)
+
+Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
+
+| Control | Shows when | Notes |
+|---|---|---|
+| "Automatic answers" under the name | always in Plain Team's chat | "Answers with AI" once the person said yes and the server allows cloud answers |
+| "Automatic" / "AI" under a run | under the last message of each run of Plain Team's automatic answers / answers the AI wrote | only while Plain Team's key is the shipped one; never under the person's own questions, never under anything Abe wrote (no label means Abe; owner, 2026-12-10) |
+| Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |
+| Place card (Open ›) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." in place of Open when it can't open now; checked again at the tap |
+| Send to Abe card | a problem with no article, "tell Abe", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to Abe while ready; "Sending…" until the server takes it, then "Sent" |
+| Consent card | the first question that would go to the cloud, and AI Answers turned on in Info; never while the server offers no cloud answers (a server with no Plain Team) | No Thanks and Sure until answered, the small Privacy Policy link under its words (no provider's or processor's name anywhere on it: the policy names them, owner 2026-12-10), then "AI Answers: On/Off". Sure only on a card for the provider the server offers now; with no offer, an open card leaves the chat and its questions get the phone's answers |
+| Device card (2026-12-10, tfd-device-ask; `docs/research/team-assistant-next.md` §2) | Plain Team's cloud answer asks for the device details (kind `device`), cloud answers on, this build's card | The fixed ask line, the rows Share would send, Not Now and Share until one is tapped; then a capsule, a check and "Shared", or "Not shared". Never right after a choice; nothing goes before Share |
+| Message menu | any message in this chat | Copy only: no reply, reaction, swipe or tapback |
+| Info: AI Answers | once the person answered the consent card, while the server offers cloud answers (it does wherever there is a Plain Team) | Off stops sending at once; On shows the card again first |
+| Info: Hide Media | never in this chat | nothing in it to hide |
+| Info: the gallery | Links, plus Media or Files only when the chat holds one (lead, 2026-12-15). A gallery of one kind has no switcher (any chat, the general rule): with items, that kind's heading over them, in the gallery's header style, taking no touch; with none, nothing at all (no heading, no "No links", no spinner while it is read). Several kinds: the switcher, as in every chat (design lead, 2026-12-15) | the app gives no way to send a photo, video or file here (no + button, no share target) and Plain Team sends text; a tab that holds something (Plain Team's key changed, a message from before) still shows, so hiding never hides what exists; a one-segment switcher is a control that does nothing |
+| A failed message | "Not sent" in the failed red with no Retry, a tap on it (footer included) offers Delete alone: this chat never takes a message (`plain_team`), so Retry could only fail again (r38, design lead 2026-12-15) | Retry, Try Again |
+| Send in Plain, the share sheet | never list Plain Team | |
 
 ## Notices (2026-12-09, mod-notices-app lane)
 

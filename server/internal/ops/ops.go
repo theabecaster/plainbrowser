@@ -148,6 +148,8 @@ plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: 
 plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran or is pending is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
+plain-server team status [--database <url>]
+plain-server team backfill [--dry-run] [--account <id>]   (Plain Team for existing accounts: 200 a day)
 Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8> (with --json, text that starts with "--" must be).
 reports close, comments hold|remove|restore, ban, unban and appeals uphold|reverse take
     --json --op <token> [--expect-env <env>] [--expect-tells <app,push,email|none>] [--expect-effects <digest>]: one JSON object on stdout,
@@ -177,6 +179,8 @@ func ReadOnlyCommand(args []string) bool {
 		return sub == "list" || sub == "show"
 	case "account":
 		return sub == "history"
+	case "team":
+		return sub == "status" && len(args) == 2
 	}
 	return false
 }
@@ -254,7 +258,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for the commands that only read (status, ban-notes, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log)")
+		return errors.New("--database is for the commands that only read (status, ban-notes, capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, team status, log)")
 	}
 	if _, ok := flags["op"]; ok && pos[0] != "log" && writeCommand(pos) != "ops cancel" {
 		return errors.New("--op is for a write with --json (" + jsonWrites + "), log and ops cancel")
@@ -264,11 +268,11 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 			return errors.New("--" + f + " is only with --json --op on " + jsonWrites)
 		}
 	}
-	if _, ok := flags["dry-run"]; ok {
-		return errors.New("--dry-run is only with --json on " + jsonWrites)
+	if _, ok := flags["dry-run"]; ok && !(pos[0] == "team" && len(pos) > 1 && pos[1] == "backfill") {
+		return errors.New("--dry-run is only with --json on " + jsonWrites + ", and with team backfill")
 	}
 	e.JSON = flags["json"] == "1"
-	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status" || pos[0] == "ban-notes") {
+	if e.JSON && (!ReadOnlyCommand(pos) || pos[0] == "status" || pos[0] == "ban-notes" || pos[0] == "team") {
 		return errors.New("--json is for capabilities, reports list|show|summary, comments show|held|sites, appeals list|show, account history, log, ops cancel and the writes " + jsonWrites)
 	}
 	return e.dispatch(ctx, pos, flags)
@@ -382,6 +386,8 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 		return e.testers(ctx, pos[1:], flags["invites"])
 	case "review":
 		return e.reviewRun(ctx, arg(1))
+	case "team":
+		return e.teamRun(ctx, pos, flags)
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
 			return e.moderators(ctx, arg(2), arg(1) == "add", flags)

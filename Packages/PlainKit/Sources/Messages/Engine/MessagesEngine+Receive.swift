@@ -600,6 +600,8 @@ extension MessagesEngine {
                 let parkedActive = active
                 let parkedVisibleConv = visibleConversation
                 let parkedWaits = waitsSQL()
+                let parkedTeam = config.plainTeam
+                let parkedTeamKey = config.plainTeamKey
                 #if DEBUG
                 let beforeCommitHook = queueBatchBeforeCommitForTest
                 #endif
@@ -621,7 +623,8 @@ extension MessagesEngine {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
                                     visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys,
-                                    countdownAccountTag: batchCountdownAccountTag
+                                    countdownAccountTag: batchCountdownAccountTag,
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conversation, context: ctx, in: db) {
                                     applied.append((parkedPrepared, parkedResult, conversation, parkedPrepared.fields.senderAccount, false))
@@ -653,7 +656,7 @@ extension MessagesEngine {
                     for (prepared, result, conversation, _, _) in results {
                         notified.insert(conversation)
                         committed.insert(conversation.uuidString)
-                        if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                        if case .sync(.deleteConversation(let target, _, _)) = prepared.body {
                             notified.insert(target)
                             committed.insert(target.uuidString)
                         }
@@ -1021,6 +1024,7 @@ extension MessagesEngine {
             return r.conversationID
         case .block(let r):
             s.blockChanges += 1
+            let team = config.plainTeam
             let preparedCut: PreparedBlockCut?
             if r.blocked {
                 preparedCut = await prepareBlockCut(for: r.accountID.uuidString)
@@ -1034,6 +1038,7 @@ extension MessagesEngine {
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
+                    if r.accountID == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
                     if let preparedCut {
                         cutLc = try Self.applyBlockCutInTransaction(
                             accountTag: preparedCut.accountTag,
@@ -1084,6 +1089,8 @@ extension MessagesEngine {
             } else {
                 notifyCountdownDrained()
             }
+            // Plain Team blocked or unblocked on another phone: a notice owed here waits or goes.
+            if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
             return own.account
         case .void(let r):
             try await startStore.write { db in try self.commitQueue(r.q, in: db) }

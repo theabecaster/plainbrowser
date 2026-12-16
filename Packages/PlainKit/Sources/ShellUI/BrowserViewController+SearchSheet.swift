@@ -154,6 +154,7 @@ extension BrowserViewController {
             ui.dragInterval = nil
         }
         guard ui.isLaidOutOpen else {
+            sheet.endFades()
             sheet.isHidden = true
             return
         }
@@ -234,6 +235,7 @@ extension BrowserViewController {
         ui.showsMessages = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
+        sheet.endFades()
         sheet.isHidden = true
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.

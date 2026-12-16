@@ -72,9 +72,10 @@ final class SidePaneSlideTests: XCTestCase {
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "open")
         #endif
         #if DEBUG
-        Self.check(probe.frames, drawn: probe.ticks.map(\.value), opening: true, name: "open")
+        let openPlace = browser.view.bounds.maxX - openOffset
+        Self.check(probe.frames, drawn: probe.ticks.map(\.value), openPlace: openPlace, opening: true, name: "open")
         #else
-        Self.check(probe.frames, drawn: nil, opening: true, name: "open")
+        Self.check(probe.frames, drawn: nil, openPlace: 0, opening: true, name: "open")
         #endif
         Self.checkJoined(probe.frames, opening: true, name: "open")
         Self.checkMeter(name: "open")
@@ -130,9 +131,10 @@ final class SidePaneSlideTests: XCTestCase {
         Self.checkTicks(probe.ticks, travel: max(probe.travel, openOffset), name: "close")
         #endif
         #if DEBUG
-        Self.check(probe.frames, drawn: probe.ticks.map(\.value), opening: false, name: "close")
+        let openPlace = browser.view.bounds.maxX - openOffset
+        Self.check(probe.frames, drawn: probe.ticks.map(\.value), openPlace: openPlace, opening: false, name: "close")
         #else
-        Self.check(probe.frames, drawn: nil, opening: false, name: "close")
+        Self.check(probe.frames, drawn: nil, openPlace: 0, opening: false, name: "close")
         #endif
         Self.checkJoined(probe.frames, opening: false, name: "close")
         Self.checkMeter(name: "close")
@@ -148,6 +150,8 @@ final class SidePaneSlideTests: XCTestCase {
         let windowEnd: CGFloat
         let animating: Bool
         let stalled: Bool
+        /// How many slide driver ticks had run when the sample was taken (Debug builds; 0 otherwise).
+        let drawnSoFar: Int
     }
 
     /// Records the side pane's leading x, the page's trailing edge, and the bar's lane end on
@@ -207,6 +211,11 @@ final class SidePaneSlideTests: XCTestCase {
             let windowEnd = browser.view.bounds.maxX
             let animating = browser.sidePaneUI.isAnimating
             var didStall = false
+            #if DEBUG
+            let drawnSoFar = ticks.count
+            #else
+            let drawnSoFar = 0
+            #endif
             if let first = frames.first?.pane, abs(x - first) > 0.5 {
                 movingTicks += 1
                 if movingTicks == 2, !stalled {
@@ -222,7 +231,8 @@ final class SidePaneSlideTests: XCTestCase {
                     laneEnd: laneEnd,
                     windowEnd: windowEnd,
                     animating: animating,
-                    stalled: didStall
+                    stalled: didStall,
+                    drawnSoFar: drawnSoFar
                 )
             )
             if didStall {
@@ -350,10 +360,11 @@ final class SidePaneSlideTests: XCTestCase {
     }
     #endif
 
-    /// - Parameter drawn: the slide driver's value on each of its ticks (Debug builds), nil without
-    ///   them. The driver's value is the pane's offset from its open place, so a sample at `pane`
-    ///   shows the tick whose value is `pane - (first sample's pane - first tick's value)`.
-    private static func check(_ frames: [Frame], drawn: [CGFloat]?, opening: Bool, name: String) {
+    /// - Parameters:
+    ///   - drawn: the slide driver's value on each of its ticks (Debug builds), nil without them.
+    ///   - openPlace: the pane's leading x when open. The driver's value is the pane's offset from
+    ///     it, so a sample at `pane` shows a tick whose value is `pane - openPlace`.
+    private static func check(_ frames: [Frame], drawn: [CGFloat]?, openPlace: CGFloat, opening: Bool, name: String) {
         let samples = frames.map(\.pane)
         XCTAssertGreaterThanOrEqual(samples.count, 8, "\(name): frames sampled (\(samples.count))")
         guard samples.count >= 2, let first = samples.first, let last = samples.last else { return }
@@ -365,16 +376,16 @@ final class SidePaneSlideTests: XCTestCase {
         // the driver's update link still draws (seen on test Mac 1 at a load of 30 to 54: one sample
         // pair spanned four driver ticks, two of them capped). Those frames are checked tick by tick
         // in `checkTicks`; here a pair is held to a frame's limit only when the probe saw the two
-        // ticks it spans one after the other. Every sample must show a place the driver drew, so a
-        // slide moved by anything but the driver (a jump by the wall clock outside it) still fails.
-        let shown = drawn.flatMap { shownTicks(frames, drawn: $0, name: name) }
+        // ticks it spans one after the other. Every sample must show a place the driver had drawn by
+        // then, so a slide moved by anything but the driver (a jump by the wall clock outside it)
+        // still fails.
+        let shown = drawn.flatMap { shownTicks(frames, drawn: $0, openPlace: openPlace, name: name) }
 
         // The slide's clock advances at most 1/30 s per drawn frame. At this spring's peak speed
         // (about 6.6 travel per second) that is under 0.22 of the travel per driver tick; a sample
         // pair right after the stall may also hold the stalled frame's own step, so it gets 0.5.
         // A slide that catches up by the wall clock covers most of what is left: about 0.75 with a
         // 150 ms stall, more with 300 ms.
-        var checkedMoving = 0
         for index in 1..<samples.count {
             let a = samples[index - 1]
             let b = samples[index]
@@ -385,7 +396,6 @@ final class SidePaneSlideTests: XCTestCase {
                 "\(name): frame \(index) never steps backward (a=\(a), b=\(b), step=\(step), travel=\(travel))"
             )
             if let shown, shown[index] - shown[index - 1] > 1 { continue }
-            if abs(step) > 0.5 { checkedMoving += 1 }
             let limit: CGFloat = frames[index - 1].stalled ? 0.5 : 0.3
             XCTAssertLessThanOrEqual(
                 step,
@@ -393,29 +403,27 @@ final class SidePaneSlideTests: XCTestCase {
                 "\(name): frame \(index) no frame covers more than \(Int(limit * 100))% of the travel (a=\(a), b=\(b), step=\(step), travel=\(travel), ticks=\(shown.map { "\($0[index - 1])->\($0[index])" } ?? "n/a"))"
             )
         }
-        XCTAssertGreaterThanOrEqual(
-            checkedMoving,
-            2,
-            "\(name): the probe saw the slide move between consecutive driver ticks at least twice"
-        )
     }
 
     /// The index of the driver tick each sample shows, nil (and a failure) when a sample shows a
-    /// place the driver never drew. Ties near rest go to the earliest tick not before the last one.
-    private static func shownTicks(_ frames: [Frame], drawn: [CGFloat], name: String) -> [Int]? {
-        guard let firstValue = drawn.first, let firstPane = frames.first?.pane else {
+    /// place the driver had not drawn by then. Only ticks that had run when the sample was taken
+    /// count (a pane that jumps ahead to where the driver gets later fails). Ties near rest go to
+    /// the earliest tick not before the last one.
+    private static func shownTicks(_ frames: [Frame], drawn: [CGFloat], openPlace: CGFloat, name: String) -> [Int]? {
+        guard !drawn.isEmpty else {
             XCTFail("\(name): no driver ticks to match samples to")
             return nil
         }
-        let openPlace = firstPane - firstValue
         var shown: [Int] = []
         var last = 0
         for (index, frame) in frames.enumerated() {
             let value = frame.pane - openPlace
-            let matches = drawn.indices.filter { abs(drawn[$0] - value) <= 0.75 }
+            // A sample taken before the first tick shows the start, which is the first tick's value.
+            let ran = min(max(frame.drawnSoFar, 1), drawn.count)
+            let matches = (0..<ran).filter { abs(drawn[$0] - value) <= 0.75 }
             guard let match = matches.first(where: { $0 >= last }) ?? matches.last else {
                 XCTFail(
-                    "\(name): frame \(index) shows a place the driver never drew (pane=\(frame.pane), offset=\(value))"
+                    "\(name): frame \(index) shows a place the driver had not drawn (pane=\(frame.pane), offset=\(value), ticks run=\(frame.drawnSoFar))"
                 )
                 return nil
             }

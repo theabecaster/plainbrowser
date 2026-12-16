@@ -74,6 +74,7 @@ summary=build/test/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
+crashes=$ROOT/scripts/lib/test_crashes.py
 
 # Discovers every *CostTests suite or class under Packages/PlainKit/Tests/<Target>/, printing
 # "<Target>/<Suite>" per line. Used by both package phases so cost suites run isolated after the rest.
@@ -280,11 +281,30 @@ fi
 
 # run_tests <label> <xcresult> <log> <xcodebuild args...>: the run, a second try for the
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
+# A package test process that died during the run: CRASH lines in the summary, the run failed,
+# `crashed` set (scripts/lib/test_crashes.py; package runs only, where the test process is xctest).
+# A check that fails fails the run too: it is never read as "no crash".
+crash_check() {
+  local label=$1 since=$2 log=$3 out rc=0
+  [[ $label == "package tests"* ]] || return 0
+  out=$(python3 $crashes report --since $since --root $ROOT --keep $ROOT/build/test --log $log --label "$label" --wait 20) || rc=$?
+  case $rc in
+    0) crashed=1; failed=1; print -r -- "$out" | tee -a $summary ;;
+    1) ;;
+    *) failed=1; note "FAIL $label: the crash check failed, so a dead test process cannot be ruled out ($log)" ;;
+  esac
+}
+
 run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
-  local rc=0 counts fails again out=
+  local rc=0 counts fails again out= crashed=0 began=$(date +%s)
   rm -rf $bundle ${bundle:r}-rerun.xcresult
   xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  # A package test process that died is a CRASH, never a FLAKY test: xcodebuild restarts it and
+  # the tests it took read as failures that may pass alone (2026-12-16: ShellUITests' death hid
+  # behind eight test names). Named with its report's signature; the .ips is kept in build/test;
+  # the tests it took are named below, with no second try.
+  crash_check "$label" $began $log
   if (( rc == 124 )); then
     failed=1
     note "FAIL $label: xcodebuild wrote nothing for $xcb_idle s and was stopped ($log)"
@@ -348,7 +368,7 @@ run_tests() {
     return
   fi
   missing=(${(f)out})
-  if (( rc == 0 && ! ${#missing} )); then
+  if (( rc == 0 && ! ${#missing} && ! crashed )); then
     if (( p == 0 )); then
       # Every test asked skipped itself (a test for another kind of screen): not a failure,
       # never a pass; named.
@@ -359,7 +379,7 @@ run_tests() {
     fi
     return
   fi
-  if (( ! retry )); then
+  if (( ! retry || crashed )); then
     failed=1
     if (( ${#fails} || ${#missing} )); then
       note "FAIL $label: $f failed${missing:+, ${#missing} not reached}, $p passed ($bundle)"
@@ -399,8 +419,11 @@ run_tests() {
     print -l -- ${asked/#/  } | tee -a $summary
     return
   fi
+  local rerun_began=$(date +%s)
   xcb_idle_guard "$xcb_idle" "${log:r}-rerun.log" \
     "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath "${bundle:r}-rerun.xcresult" || rerun_rc=$?
+  # A death on the second try is a CRASH too: never FLAKY.
+  crash_check "$label (second try)" $rerun_began ${log:r}-rerun.log
   if (( rerun_rc == 124 )); then
     failed=1
     note "FAIL $label: the retry's xcodebuild wrote nothing for $xcb_idle s and was stopped (${log:r}-rerun.log)"
@@ -430,7 +453,7 @@ run_tests() {
   unpassed=($kept)
   local first="$f failed${missing:+, ${#missing} not reached}"
   # FLAKY only when the second run ended cleanly and passed every asked test.
-  if (( rerun_rc || ${#unpassed} )); then
+  if (( rerun_rc || ${#unpassed} || crashed )); then
     failed=1
     note "FAIL $label: $first; on a second try ${#unpassed} did not pass, ${#notrun} of them not run ($bundle)"
     print -l -- ${${unpassed:-$asked}/#/  } | tee -a $summary
@@ -516,7 +539,8 @@ if [[ $pkg_ios != none ]]; then
   fi
   # The package builds into its own derived data: its scheme is not the app's.
   pkg_cmd=(zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild
-    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test)
+    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg${PLAIN_SANITIZER:+-$PLAIN_SANITIZER} $timeouts
+    ${PLAIN_SANITIZER:+-enable${(C)PLAIN_SANITIZER}Sanitizer} ${PLAIN_SANITIZER:+YES} test)
   if (( run_pkg_main )); then
     pkg_main_label=${(j:,:)${(@)pkg_main_only#-only-testing:}}
     run_tests "package tests on $simname${pkg_main_label:+ ($pkg_main_label)}" \

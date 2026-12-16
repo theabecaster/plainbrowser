@@ -14740,6 +14740,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
     lane's. Whether Full Width (or a split half under the pane) should end when the user picks
     a tab or types an address is an owner question, filed with the lead (2026-12-10).
+    The owner's answer, the same day: "Show the page". Built 2026-12-16 (lane ui-followups,
+    branch `ui-show-the-page`): every pick the user makes goes through `showPicked` (show, then
+    `givePageItsRoom(.requestedTab)`), and the address field's submit asks the same, so the page
+    comes into view under Full Width and a split's half under the pane closes the pane. What
+    changes by itself (a tab closed, the switcher's Close All, a sync, the gallery leaving on its
+    own) keeps `show` alone.
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while

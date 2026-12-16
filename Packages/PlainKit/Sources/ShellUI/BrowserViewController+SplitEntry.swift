@@ -61,6 +61,9 @@ extension BrowserViewController {
     @discardableResult
     func combineTabs(_ tab: TabID, onto target: TabID) -> Bool {
         guard applyCombine(tab, onto: target) else { return false }
+        // The tab carried lands in the right pane, which the side pane covers: it closes for it,
+        // as for Open in Other Pane (owner, 2026-12-10, "Show the page").
+        givePageItsRoom(for: .otherPane, cause: .user)
         // ⌘Z parts them; ⇧⌘Z joins them again.
         registerUndoSplitChange(
             String(localized: "Split Tabs"),

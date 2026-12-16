@@ -1227,10 +1227,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // search is the engine's own address and stays as it is.
         let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
         // A post beside the chat sits in the page area under the bar: a new address for the
-        // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
-        // bar acts on the page the pane serves (state rules).
+        // page replaces it, as another tab does (`show`; Codex round 38). The page comes into
+        // view under Full Width (owner, 2026-12-10, "Show the page").
         dismissPostViewer()
         load(destination, kind: .typed, typed: typed)
+        givePageItsRoom(for: .requestedTab, cause: .user)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
     }
@@ -1411,6 +1412,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         dismissPostViewer()
         load(completion.url, kind: .typed)
+        givePageItsRoom(for: .requestedTab, cause: .user)
     }
 
     private func open(_ pick: SearchPick) {
@@ -1431,6 +1433,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
         dismissPostViewer()
         load(url, kind: .typed)
+        // The page asked for comes into view: under Full Width, or in a split's half under the
+        // pane (owner, 2026-12-10, "Show the page").
+        givePageItsRoom(for: .requestedTab, cause: .user)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }
 

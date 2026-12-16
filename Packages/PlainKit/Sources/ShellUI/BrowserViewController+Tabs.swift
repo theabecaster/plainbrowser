@@ -27,7 +27,7 @@ extension BrowserViewController {
         if !isShowingGallery, toggleSidebar() { return }
         if isShowingGallery {
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
-                galleryOpenTab(id)
+                galleryOpenTab(id, picked: false)
             } else {
                 leaveGalleryWithoutChoice()
             }
@@ -252,14 +252,15 @@ extension BrowserViewController {
             guard !ids.isEmpty, let tab = session.tabs.selected else { return Haptic.nothingThere.play() }
             Haptic.tap.play(in: view)
             endAddressEditing()
-            show(tab)
+            showPicked(tab)
         }
     }
 
     /// New Tab and New Private Tab: a new empty tab, straight to the search field. Always a new
     /// tab, from an empty tab too: as many as the user wants (owner, 2026-11-29; state rules,
     /// principle 7).
-    func openNewTab(private isPrivate: Bool, keepingSwipeQueue: Bool = false) {
+    /// `cause`: the door's own (a command from outside comes with its gate's ticket).
+    func openNewTab(private isPrivate: Bool, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         if isShowingGallery { dismissGalleryFading() }
@@ -275,6 +276,7 @@ extension BrowserViewController {
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
             session.tabs.store.endFallback(fallback.id)
             updateButtons()
+            givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
         case .addTab(let dropsFallback):
             // The new tab stays whatever its field does next: closing the field untouched leaves it
@@ -287,7 +289,7 @@ extension BrowserViewController {
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
-            show(tab, keepingSwipeQueue: keepingSwipeQueue)
+            showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, cause: cause)
             beginAddressEditing()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
             // Another tab the person made (its field open: the moment will see the keyboard).
@@ -304,7 +306,7 @@ extension BrowserViewController {
         let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
         if let id = session.tabs.mostRecent(private: false), session.tabs.isFallback(id) {
             if isShowingGallery { dismissGalleryFading() }
-            show(session.tabs.tab(id))
+            showPicked(session.tabs.tab(id))
             beginAddressEditing()
         } else {
             openNewTab(private: false)
@@ -344,7 +346,7 @@ extension BrowserViewController {
     /// A bar swipe landed on `tab`: it takes the page. `cover`, the picture that stood in for a tab
     /// without a web view, stays over the page until the restored page has loaded.
     func completeTabSwipe(to tab: Tab, cover: UIView?) {
-        show(tab, keepingSwipeQueue: true)
+        showPicked(tab, keepingSwipeQueue: true)
         guard let cover else { return }
         holdCover(cover, over: tab)
     }
@@ -496,7 +498,7 @@ extension BrowserViewController {
                         tabsUI.gallery?.reloadTabs(animated: false)
                         galleryOpenTab(tab.id)
                     } else {
-                        show(tab)
+                        showPicked(tab)
                     }
                 }
             },
@@ -535,7 +537,7 @@ extension BrowserViewController {
                 // The toast's button has no other answer than the page coming back (haptics plan, §4.7).
                 Haptic.tap.play(in: view)
                 endAddressEditing()
-                show(tab)
+                showPicked(tab)
             }
         }
     }

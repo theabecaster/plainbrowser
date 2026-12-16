@@ -640,7 +640,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   - `settleMessagesSurface` still listens for the app's background, not the window's scene's (iPad with two windows).
   - The Passport's ticket lookup (`browser(for:)` in `Plain/AppMessages.swift`, conversations and Notices links) has no unit test: the app target is outside the package tests.
 
-- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): open.**
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): fixed on branch `ui-show-the-page` (lane ui-followups, 2026-12-16), for the next TestFlight once merged.** The user's picks go through `showPicked` and the address submit through `givePageItsRoom(.requestedTab)`; the gallery's automatic exit, a tab closed and a sync do not.
   When Messages (or any side pane section) has the whole width, or a split's half is under the
   pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
   page comes into view ("Show the page"). This supersedes the state rules' line "page kept out

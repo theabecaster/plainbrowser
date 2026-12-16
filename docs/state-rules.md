@@ -478,7 +478,7 @@ holds the rows from the window's chips on.
 | The handle's menu (long press): the rests, Full Width, Hide Side Pane | Same as the handle; the rests that fit this width only; in a split, "Beside the Page" | The drag's menu equivalent, on the thing it acts on. |
 | Double tap on the handle | Same as the handle | Back to Narrow; at Narrow it bumps with "nothing there". |
 | Control-Command-S / -] / -[ | The pane can show (S); it is open and the divider can move (] and [) | Show or hide it, one rest wider or narrower; the whole width after the widest; stepping never closes it. |
-| The page with the pane over the whole width | Kept at its frame, drawn under the opaque pane and hidden from VoiceOver; the top bar spans the pane | Coming back relayouts nothing; the bar still acts on the page the pane serves. |
+| The page with the pane over the whole width | Kept at its frame, drawn under the opaque pane and hidden from VoiceOver; the top bar spans the pane | Coming back relayouts nothing. A page the user asks for (an address or a suggestion, a tab picked in the sidebar, strip, switcher or by a key, New Tab, a mode switch, Leave Private, Reopen Closed, an archived tab, a bar swipe, Browse for Me's sources and Search Instead) comes into view: the pane steps back to its width (`showPicked`, `givePageItsRoom(.requestedTab)`; owner, 2026-12-10, "Show the page"). A tab that changes by itself stays under it. |
 
 
 ### Search field (Editing mode)

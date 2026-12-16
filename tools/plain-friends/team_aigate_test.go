@@ -34,7 +34,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 		}
 	}
 	g.setHelp(t, baseHelp())
-	gates, err := os.ReadFile("eval/gates.json") // the committed bar, 0.98
+	gates, err := os.ReadFile("eval/gates.json") // the committed bar, 0.97 (owner, 2026-12-16)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestAIGate(t *testing.T) {
 		{"rate under the bar", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
 			g.retrieval(t, "bm25", 0.967, g.helpHash)
-		}, aiGateShut, "finds the needed article for 96.7 % of questions (967 of 1000, 2026-12-10); the bar is 98 %"},
+		}, aiGateShut, "finds the needed article for 96.7 % of questions (967 of 1000, 2026-12-10); the bar is 97 %"},
 		{"mode mismatch: hybrid recorded, bm25 configured", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
 			g.retrieval(t, "hybrid", 0.99, g.helpHash)
@@ -242,7 +242,7 @@ func TestTeamCheckConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &m); err != nil || code != 0 || m["ok"] != true {
 		t.Fatalf("open json: %d %q", code, out)
 	}
-	g.retrieval(t, "bm25", 0.97, g.helpHash)
+	g.retrieval(t, "bm25", 0.96, g.helpHash)
 	if code, _, _ = run(g); code != 1 {
 		t.Fatalf("under the bar: %d", code)
 	}

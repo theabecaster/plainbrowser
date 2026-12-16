@@ -616,7 +616,7 @@ falls back to the phone's own help, with no error line.
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
 | `PLAIN_TEAM_ENV` | Production: unset. The dev service only: `dev`, exactly. With it, a Plain Dev build (whose build number has no bundle of its own) is answered from `help-dev.json`; anything else is production |
 | `PLAIN_TEAM_AI_MODERATION` | Unset (`on`): questions and replies go through OpenAI's free moderation first, when the provider is OpenAI; `off` skips it |
-| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: unset (0.50 and 10). The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: `PLAIN_TEAM_AI_DAILY_USD` unset (0.50) and `PLAIN_TEAM_AI_MONTHLY_USD` = `8`. The provider's own hard limit on the key is $10 a month (owner, 2026-12-16): with the bot's cap below it, the bot stops first and gracefully (the app's own help answers), and the provider never cuts in. The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
 | `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
 | `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `5` and `1.50`, the defaults; a value can only lower them, and `0` turns the eval off |
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
@@ -711,6 +711,15 @@ falls back to the phone's own help, with no error line.
      request, the bot's chat create is not a request (they are friends), and Plain Team's first
      message in a chat is never pushed (design §7.1.5). The thread is simply there the next time
      the person opens Messages. The bot sends at most 20 welcomes a minute.
+
+**After Plain Team is live** (the next bot commit, each with its own smoke and records):
+- The dash fix: an em dash or en dash is a word break in the name and place checks, with a test
+  and an eval case built from BRA-097-en's first reply in smoke 24 ("…tap Open Copied Link—the
+  link appears in the first row.", stopped as an unknown place). Today such a right reply is
+  stopped and asked again, or the app's own help answers; nothing wrong is ever sent.
+- The welcome in Spanish for people whose Plain is in Spanish (owner, 2026-12-16), app side: a
+  build with the anchor shows its own welcome words in the app's language.
+- A day-long look at the bot's event stream resets (design §8.4).
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a

@@ -82,7 +82,10 @@ type Trace struct {
 	// Where the time went (assist.Trace): queue, question moderation,
 	// retrieval, model, reply moderation; and each moderation call that did
 	// not pass, by kind ("out:timeout", "in:flagged:illicit").
-	QueueMs          int64    `json:"queue_ms,omitempty"`
+	QueueMs int64 `json:"queue_ms,omitempty"`
+	// Hops: the runner's side of a question's way to the bot (bot.go); the
+	// trace's queue_ms is the server's accept to the bot's read.
+	Hops             *Hops    `json:"hops,omitempty"`
 	ModInMs          int64    `json:"mod_in_ms,omitempty"`
 	RetrievalMs      int64    `json:"retrieval_ms,omitempty"`
 	ModelMs          int64    `json:"model_ms,omitempty"`
@@ -147,8 +150,12 @@ type liveBot struct {
 	mu      sync.Mutex
 	waiters map[string]chan json.RawMessage
 	refused map[string]chan time.Duration
-	done    chan struct{}
-	err     error
+	// hops: per question id, when the runner wrote it to the eval client,
+	// and when the client began and finished its send (the server's accept
+	// lies between those two): the report names the late hop (lead, 2026-12-16).
+	hops map[string]*Hops
+	done chan struct{}
+	err  error
 
 	sendMu   sync.Mutex
 	lastSend time.Time
@@ -234,6 +241,10 @@ func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) 
 		return nil, b.err
 	}
 	b.waiters[id], b.refused[id] = w, refused
+	if b.hops == nil {
+		b.hops = map[string]*Hops{}
+	}
+	b.hops[id] = &Hops{}
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
@@ -245,6 +256,11 @@ func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) 
 		if err := b.send(ctx, body); err != nil {
 			return nil, err
 		}
+		b.mu.Lock()
+		if h := b.hops[id]; h != nil {
+			h.WroteMs = time.Now().UnixMilli()
+		}
+		b.mu.Unlock()
 		select {
 		case r := <-w:
 			return r, nil
@@ -303,11 +319,16 @@ func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(QuestionLife).Unix(), "eval": evalObject(q),
 		"can": []string{"device-rows"}}
 	raw, err := b.exchange(ctx, id, body)
+	b.mu.Lock()
+	hops := b.hops[id]
+	delete(b.hops, id)
+	b.mu.Unlock()
 	if err != nil {
 		return Trace{}, err
 	}
 	var tr Trace
 	err = json.Unmarshal(raw, &tr)
+	tr.Hops = hops
 	return tr, err
 }
 
@@ -566,6 +587,14 @@ func mustJSON(v any) json.RawMessage {
 	return b
 }
 
+// Hops is when a question was written to the eval client, and when the
+// client's send to the server began and returned (unix ms, this Mac's clock).
+type Hops struct {
+	WroteMs     int64 `json:"wrote_ms"`
+	SendStartMs int64 `json:"send_start_ms"`
+	SendDoneMs  int64 `json:"send_done_ms"`
+}
+
 // handle is one line from the eval client: a reply for a waiting exchange, a
 // refused send (429) for it, or the client's error.
 func (b *liveBot) handle(l evalwire.Line, stderr io.Writer) {
@@ -593,6 +622,18 @@ func (b *liveBot) handle(l evalwire.Line, stderr io.Writer) {
 		b.mu.Lock()
 		if r := b.refused[head.ID]; r != nil {
 			r <- time.Duration(l.RetryAfterMS) * time.Millisecond
+		}
+		b.mu.Unlock()
+	case "sent":
+		var s struct {
+			ID    string `json:"id"`
+			Start int64  `json:"start_ms"`
+			Done  int64  `json:"done_ms"`
+		}
+		json.Unmarshal(l.Body, &s)
+		b.mu.Lock()
+		if h := b.hops[s.ID]; h != nil {
+			h.SendStartMs, h.SendDoneMs = s.Start, s.Done
 		}
 		b.mu.Unlock()
 	case "error":

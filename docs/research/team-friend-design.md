@@ -1468,8 +1468,18 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
 - The bot's image carries both records and `gates.json` (`deploy/Dockerfile`). When the AI would be
   on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`, a key set), the bot
   needs both: the retrieval record for its own `PLAIN_TEAM_RETRIEVAL` mode at or above
-  `thresholds.retrieval` (98 %) at the image's `help-dev.json` hash, and the smoke record at its
-  prompt hash, model and help hash (`team_aigate.go`, package `evalgate`).
+  `thresholds.retrieval` (98 %) at the image's answer hash, and the smoke record at its prompt
+  hash, model and answer hash (`team_aigate.go`, package `evalgate`).
+- **The answer hash** (lead, 2026-12-16): the hash of `help-dev.json` without its `releases`
+  (`assist.AnswerHashOf`): articles, places, controls, phrases and fixed lines. With the prompt,
+  the model and the retrieval mode it is what decides an answer; any change to it shuts the gate.
+  The retrieval index holds the articles only, never the notes, so the notes cannot change what
+  it finds. The release notes have a record of their own, `eval/last-notes.json`
+  (`-suite notes -record-notes`: the release rows, and every note line's place test against its
+  own build's help), holding each build's note hash at the answer hash. Production tells a note
+  only when the record holds that very note; any other note is left out of every answer, never
+  told unchecked, and the gate stays open. A cut that only adds a note needs that short run, not
+  the smoke and retrieval runs.
 - If either is missing or fails, the AI stays off: on-phone answers only; reports, replies and the
   rest work. The bot never exits or restarts over it. It logs the reason once at start,
   `plain-team status` shows it, and `plain-team check-config [--json]` exits 1

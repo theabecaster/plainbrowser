@@ -597,7 +597,7 @@ falls back to the phone's own help, with no error line.
    after a TestFlight build, and `help-dev.json`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
    local metrics address when the bucket is set), `PLAIN_TEAM_EVAL_DIR` (the image's eval
    records, `/usr/local/share/plain-team/eval`: `gates.json`, `last-smoke.json`,
-   `last-retrieval.json`).
+   `last-retrieval.json`, `last-notes.json`).
 
 7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
    "bound to device …" or "published identity …", then "event stream connected". If the bucket
@@ -607,15 +607,17 @@ falls back to the phone's own help, with no error line.
    mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
    comes back in the chat as Abe.
 9. **Before the first production deploy** (the gate keeps the AI from calling out until the
-   records pass), and after any change to the prompt, the model, the help or
-   `PLAIN_TEAM_RETRIEVAL`: run the smoke eval and the retrieval eval on dev with `-record`
-   (`go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke`, then
-   `-retrieval -mode <production's mode> -record`), commit `last-smoke.json` and
-   `last-retrieval.json`, deploy, then `railway ssh --service plain-team -- plain-team
-   check-config` must exit 0. Exit 1 means the bot's production AI gate keeps the AI off; the
-   output names the missing or failing record. The bot keeps running either way: until the gate
-   passes, the app answers from its own help, and reports and replies work as before. The start
-   log and `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
+   records pass), and after any change to the prompt, the model, the help's articles, places,
+   controls, phrases or fixed lines, or `PLAIN_TEAM_RETRIEVAL`: on dev, run the smoke eval with
+   `-record-smoke`, the retrieval eval with `-retrieval -mode <production's mode> -record`, and the
+   notes eval with `-suite notes -record-notes` (`go -C tools/plain-friends run
+   ./cmd/plain-team-eval …`), commit `last-smoke.json`, `last-retrieval.json` and
+   `last-notes.json`, deploy, then `railway ssh --service plain-team -- plain-team check-config`
+   must exit 0. The smoke and retrieval records name the **answer hash**: the help without its
+   release notes. Exit 1 means the bot's production AI gate keeps the AI off; the output names
+   the missing or failing record. The bot keeps running either way: until the gate passes, the
+   app answers from its own help, and reports and replies work as before. The start log and
+   `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
 
 10. **After every TestFlight cut** (part of the build routine, lead): the cut commits the build's
    bundle, `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release
@@ -624,18 +626,23 @@ falls back to the phone's own help, with no error line.
      that build and sends nothing, so the app answers from its own help: nothing wrong is said,
      the person only goes without the cloud's answer (and without the device card, which only
      a cloud answer can bring).
-   - Because `help-dev.json` changed, the production AI gate shuts until the records match it
-     again. So: on dev, run the smoke eval with `-record-smoke` and the retrieval eval with
-     `-retrieval -mode <production's mode> -record` on the new help, commit `last-smoke.json`
-     and `last-retrieval.json`, promote, deploy, and check that `plain-team check-config` exits 0.
+   - **A cut that only adds the note** leaves the answer hash as it was: the gate stays open.
+     The new build's note is left out of every answer (the bot says nothing about it, and the
+     start log names it) until it has a record: on dev, after the dev deploy of the cut commit,
+     `plain-team-eval -suite notes -record-notes` (the release rows and the place test on every
+     note line, a few minutes), commit `last-notes.json`, promote, deploy.
+   - **A cut that also changes an article, place, control, phrase or fixed line** changes the
+     answer hash: the gate shuts exactly as before, until step 9's three records are made again.
      Until then the AI stays off in production (the app's own help answers), and nothing else
      waits.
 
 11. **Plain Team for every account** (owner, 2026-12-16: "once it's live all users should have
    plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is
-   greeted when it first opens Messages. Accounts made before Plain Team existed get both from the
-   backfill. Run it **the same day as the first deploy**, right after step 8 shows `"healthy":
-   true`, on `plain-server` (`railway ssh --service plain-server -- ./plain-server …`):
+   greeted when it first opens Messages; an account from before Plain Team is made its friend and
+   greeted at its first Messages start too. Accounts made before Plain Team that already use
+   Messages get both from the backfill. Run it **the same day as the first deploy**, right after
+   step 8 shows `"healthy": true`, on `plain-server` (`railway ssh --service plain-server --
+   ./plain-server …`):
    1. `team backfill --dry-run`: the accounts it would greet today, "would greet N of M
       eligible", and the day's greetings left. It writes nothing.
    2. `team backfill --account <the owner's account id>` (the id is in the lead's private notes,
@@ -644,14 +651,16 @@ falls back to the phone's own help, with no error line.
       `team status` counts the greeting `done` once the bot has sent the welcome (within a minute
       while the bot is healthy).
    3. `team backfill`: everyone else eligible, oldest first.
-   4. **The day limit:** at most 200 backfill greetings a UTC day, across runs. Production had 10
-      accounts on 2026-12-12, of which at most 8 can be greeted (Plain Team and the review
-      account never are), so one run covers everyone. The dry run's M is the real number.
-   5. **Again every day until nobody is left:** run `team backfill --dry-run` once a day; when
-      it says "would greet 0 of 0 eligible", nobody is left. While M is above 0, run `team
-      backfill` again. Eligible means with Messages keys: an account made before Plain Team that
-      has never opened Messages is not counted yet; it becomes eligible the day it opens Messages,
-      so the daily check also catches it.
+   - **The day limit:** at most 200 backfill greetings a UTC day, across the command and the
+     `team_backfill` job. Production had 10 accounts on 2026-12-12, of which at most 8 can be
+     greeted (Plain Team and the review account never are), so one run covers everyone. The dry
+     run's M is the real number.
+   - **No daily runs by hand.** The `team_backfill` job runs the backfill each hour. Eligible means
+     a session seen in the last 14 days (so the welcome lands well inside the queue's 30 days): an
+     account away longer is greeted the hour it is seen again. A greeting that could not be done
+     (its tries spent, or nobody signed in) is tried again once a day by the `team_greetings` job;
+     `team status` counts those as expired. Only a block, a ban or Delete Account end a greeting,
+     and a chat the person deleted is never written into again.
    - **No push.** The backfill wakes no phone, at any hour: the friendship is made without a
      request, the bot's chat create is not a request (they are friends), and Plain Team's first
      message in a chat is never pushed (design §7.1.5). The thread is simply there the next time

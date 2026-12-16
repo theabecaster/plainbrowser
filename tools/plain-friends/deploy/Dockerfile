@@ -26,8 +26,9 @@ COPY deploy/start.sh /usr/local/bin/plain-team-start
 # help-dev.json, which only the dev server (PLAIN_TEAM_ENV=dev) answers Plain Dev builds from.
 COPY help /usr/local/share/plain-team/help
 # The production AI gate (team_aigate.go): the bar and the eval records written on dev. The
-# records may be missing (the wildcard copies what exists); then production's AI stays off.
-COPY eval/gates.json eval/last-smoke.jso[n] eval/last-retrieval.jso[n] /usr/local/share/plain-team/eval/
+# records may be missing (the wildcard copies what exists); then production's AI stays off (a
+# missing last-notes.json only leaves every release note out of the answers).
+COPY eval/gates.json eval/last-smoke.jso[n] eval/last-retrieval.jso[n] eval/last-notes.jso[n] /usr/local/share/plain-team/eval/
 ENV PLAIN_TEAM_DB=/data/plain-team.db
 ENV PLAIN_TEAM_HELP_DIR=/usr/local/share/plain-team/help
 ENV PLAIN_TEAM_EVAL_DIR=/usr/local/share/plain-team/eval

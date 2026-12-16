@@ -12,7 +12,7 @@ import (
 // update. The server sends one: a priority-5 update RedrawAfterStart after the
 // push-to-start, the published content again with a new stamp.
 
-func redrawEnv(t *testing.T) (*deviceEnv, *chat, *person, string) {
+func redrawEnv(t *testing.T) (*env, *chat, *person, string) {
 	e := newDeviceEnv(t)
 	e.gateOff()
 	ana, _, atok := e.signUp("ana")

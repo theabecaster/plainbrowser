@@ -71,8 +71,8 @@ enum PassportCardPictures {
                             height: size.height + 2 * PassportCardPictureLayout.shadowMargin)
         let face = key.face
         lastFailure = "faces"
-        guard let front = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .card), size), await slice(),
-              let ink = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .ink), size), await slice(),
+        guard let front = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .card, icon: key.icon), size), await slice(),
+              let ink = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .ink, icon: key.icon), size), await slice(),
               // The back's paper and mark: the code is the renderer's own (`showCode`).
               let back = render(PassportCardBack(code: nil, environment: passport, width: width, picture: .some(nil)), size), await slice(),
               let shadowFront = render(PassportCardGround(shadowed: true).padding(PassportCardPictureLayout.shadowMargin), padded), await slice(),

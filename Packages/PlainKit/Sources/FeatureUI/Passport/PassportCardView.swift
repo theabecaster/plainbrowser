@@ -189,8 +189,8 @@ struct PassportCardFront: View {
         .frame(width: side, height: side)
         .foregroundStyle(stampStyle)
         .rotationEffect(.degrees(-12))
-        // Over the light, never washed by it: full ink on the dark card.
-        .opacity((colorScheme == .dark ? 1 : 0.78) * face.stamp)
+        // Over the light, never washed by it: full ink (AA on the card's ground).
+        .opacity(face.stamp)
         // It comes down onto the card: larger and lighter, then pressed in.
         .scaleEffect(1 + 0.5 * (1 - face.stamp))
         .accessibilityHidden(true)
@@ -530,17 +530,9 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
         set { state.withLock { $0.sink = newValue } }
     }
 
-    /// The live card's value back to rest, as when motion stops; the renderer is not told.
-    func resetLive() {
-        let publishes = state.withLock { s -> Bool in
-            s.latest = .zero
-            return s.publishes
-        }
-        guard publishes else { return }
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.onPublish?(.zero) }
-        }
-    }
+    /// Motion stopped: both cards keep the light where it was (the live card and the drawn one
+    /// agree, so switching between them never moves it).
+    func resetLive() {}
 
     func receive(_ value: CGSize, at time: Double) {
         let (sink, publishes) = state.withLock { s -> ((@Sendable (SIMD2<Float>, Double) -> Void)?, Bool) in
@@ -716,8 +708,9 @@ struct PassportCard: View {
             }
         }
         // The code is the renderer's own picture, apart from the card's (`showCode`).
-        .onChange(of: code?.webString(environment), initial: true) { _, string in
-            turn.showCode(string, width: width, scale: displayScale)
+        .onChange(of: "\(code?.webString(environment) ?? "")|\(width)|\(displayScale)", initial: true) { _, _ in
+            // A new code, or the same one at a new size: drawn again.
+            turn.showCode(code?.webString(environment), width: width, scale: displayScale)
         }
         .onAppear {
             angle = showsBack ? 180 : 0
@@ -1106,7 +1099,9 @@ final class PassportCardTurn {
             // Gone the moment its life runs out, wherever the card is (a drag held over it, the
             // back left up): the home model issues the next one as the back next shows.
             self.codeExpiry?.cancel()
-            if let left = self.codeLife() {
+            // Only a code with a number expires (a handle-only code, with no keys yet, never
+            // changes: clearing it would leave the back blank).
+            if string.contains("n="), let left = self.codeLife() {
                 self.codeExpiry = Task { [weak self] in
                     try? await Task.sleep(for: left)
                     guard !Task.isCancelled, let self, self.codeString == string else { return }

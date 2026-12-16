@@ -18126,9 +18126,20 @@ is what shows until the pictures for exactly this card are ready.
   edge never rises under the sheet's pinned header. At 0 and 180 degrees every vertex lands on its own pixel: the frame is the pictures. The
   shadow is the card's own, each point dropped to the page by how far the turn lifts it (6 pt per
   48 pt of height) and softened by smaller mips, the two faces' shadows crossing over mid-turn.
-- **The sheen** is drawn in the shader under the ink, placed and blended as the live overlay does
-  (multiply by day, plus lighter by night), the same light at rest and in the turn, so it runs on
-  through a flip. Motion samples arrive on their own queue and go straight to the renderer; the
+- **The card's light: the icon's own colors, never a rainbow** (owner, 2026-12-16: "the shine
+  looks like a rainbow"; of three options, "satin", approved: "that's the one I like"). Rule: the
+  card's light carries only the chosen icon's own colors, at most two neighbouring hues, never
+  three, never warm beside green; what moves is mostly light, a narrow soft white glint, and color
+  only tints it. One hue per icon, light to deep, in a wide soft band that slides with the tilt, the
+  glint in front (`PassportCardLight`): Dawn's lagoon blues 8DB6FF to 2973FF, Night's violet 7A6BE8
+  to deep blue, Coral's peach FF9E80 to copper E8794A, Paper's cream into ink at a low strength,
+  from the countdown card's icons (`CountdownCardTheme`) so the two match. On the dark card the
+  ground follows the icon (Night a deep indigo, Coral a deep copper; Dawn and Paper Deep Lagoon),
+  the stamp wears the icon's color at AA over the light, and Paper wears the light form of the mark.
+  Rejected: a wash that stays put (flat), a foil outline (lost the light).
+- **The light** is drawn in the shader under the ink, placed and blended as the live card's does
+  (the band multiplied by day, added by night; the glint over it), from one row of each, the same
+  light at rest and in the turn, so it runs on through a flip. Motion samples arrive on their own queue and go straight to the renderer; the
   render thread draws at the display's rate between the two latest samples (one sample behind).
   Below a quarter pixel of movement nothing is drawn, and the display link stops 0.5 s later. Motion
   stops with the Passport closed, the back up, the app in the background, Reduce Motion, Low Power

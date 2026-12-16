@@ -820,11 +820,16 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		if _, err := tx.Exec(ctx, `INSERT INTO countdown_device_starts (device_id, at) SELECT unnest($1::uuid[]), $2`, targets, now); err != nil {
 			return nil, "", err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3),
-			($1, 'redraw', $4, $3)`,
-			st.Key, now, end, now.Add(countdowns.RedrawAfterStart)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
+			st.Key, now, end); err != nil {
 			return nil, "", err
 		}
+	}
+	// One redraw after the cards first show this countdown, started or moved here in place: a
+	// card that drew it before its phone wrote the words draws them then (countdown-card-closed).
+	if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'redraw', $2, $3)`,
+		st.Key, now.Add(countdowns.RedrawAfterStart), end); err != nil {
+		return nil, "", err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES
 		($1, 'zero', $2, $3), ($1, 'end', $4, $3)`,
@@ -2232,7 +2237,8 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = $1
 			AND j.kind IN ('update', 'zero', 'end')
 			AND ((j.done_at IS NULL AND j.kind = 'update') OR (j.outcome = 'sent' AND j.done_at >= coalesce(
-				(SELECT max(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind = 'start'), j.done_at))))`,
+				(SELECT min(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind IN ('start', 'update') AND s.done_at IS NOT NULL), j.done_at)
+				AND j.done_at > (SELECT min(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind IN ('start', 'update') AND s.done_at IS NOT NULL))))`,
 			row.Key).Scan(&changed); err != nil {
 			return nil, "", time.Time{}, err
 		}
@@ -2429,21 +2435,32 @@ func (s *Service) redrawGate(ctx context.Context, j countdownJob, key string, no
 	if j.Attempts > 0 {
 		return "once", time.Time{}, nil
 	}
-	var startDone *time.Time
-	if err := s.Pool.QueryRow(ctx, `SELECT max(done_at) FROM countdown_jobs WHERE key = $1 AND kind = 'start'`, key).Scan(&startDone); err != nil {
-		return "", time.Time{}, fmt.Errorf("countdown redraw start: %w", err)
+	// The moment the cards first showed this countdown: its start, or the update that moved a
+	// replaced countdown's cards to it in place (whichever went first).
+	var shown *time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT min(done_at) FROM countdown_jobs WHERE key = $1 AND kind IN ('start', 'update')
+		AND done_at IS NOT NULL AND outcome = 'sent'`, key).Scan(&shown); err != nil {
+		return "", time.Time{}, fmt.Errorf("countdown redraw shown: %w", err)
 	}
-	if startDone == nil {
-		return "no_start", time.Time{}, nil
+	if shown == nil {
+		var waiting bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind IN ('start', 'update')
+			AND done_at IS NULL)`, key).Scan(&waiting); err != nil {
+			return "", time.Time{}, fmt.Errorf("countdown redraw waiting: %w", err)
+		}
+		if waiting {
+			return "", now.Add(countdownWait), nil
+		}
+		return "no_card", time.Time{}, nil
 	}
-	if at := startDone.Add(countdowns.RedrawAfterStart); now.Before(at) {
+	if at := shown.Add(countdowns.RedrawAfterStart); now.Before(at) {
 		return "", at, nil
 	}
-	// An update, zero or end sent since the start, or one waiting to go, redraws the card itself.
+	// A change sent after that moment, or one waiting to go, redraws the card itself.
 	var updated bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1
 		AND kind IN ('update', 'zero', 'end')
-		AND ((done_at >= $2 AND outcome = 'sent') OR (done_at IS NULL AND due_at <= $3)))`, key, *startDone, now).Scan(&updated); err != nil {
+		AND ((done_at > $2 AND outcome = 'sent') OR (done_at IS NULL AND kind = 'update')))`, key, *shown).Scan(&updated); err != nil {
 		return "", time.Time{}, fmt.Errorf("countdown redraw updated: %w", err)
 	}
 	if updated {

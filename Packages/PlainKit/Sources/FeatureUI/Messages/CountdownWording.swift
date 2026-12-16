@@ -34,13 +34,36 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// The short label on the bubble's capsules.
+    /// The word on an answer button, after its emoji (owner, 2026-12-16, countdown-answers-clear:
+    /// "👍 I'm in", "⏳ Late", "👎 Can't"). The app is English for now; the Spanish words wait in
+    /// each comment for the catalog pass (docs/decisions.md, "Countdown answers you can see").
     public static func capsule(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "In")
-        case .late: String(localized: "Late")
-        case .out: String(localized: "Can't")
+        case .going: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")
+        case .late: String(localized: "Late", comment: "Countdown answer button. es: Tarde")
+        case .out: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")
         }
+    }
+
+    /// The emoji on an answer button: the reaction the answer becomes (answers-as-reactions), so
+    /// the button shows what tapping it makes. VoiceOver never says it.
+    public static func emoji(_ a: CountdownAnswer) -> String { a.emoji }
+
+    /// The one-time line over the first countdown a person can answer (owner, 2026-12-16): who
+    /// started it (first name) and that the buttons are theirs to tap.
+    public static func intro(sender: String) -> String {
+        let first = sender.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty
+            ? String(localized: "A countdown started. Tap one to answer.", comment: "es: Empezó una cuenta atrás. Toca una para responder.")
+            : String(localized: "\(first) started a countdown. Tap one to answer.", comment: "es: <nombre> inició una cuenta atrás. Toca una para responder.")
+    }
+
+    /// VoiceOver's name for the three buttons together: "Answer to Ana's countdown".
+    public static func answersGroup(sender: String) -> String {
+        let first = sender.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty
+            ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
+            : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")
     }
 
     /// Why Countdown is dimmed in the composer, as its menu's second line (owner, 2026-12-15):

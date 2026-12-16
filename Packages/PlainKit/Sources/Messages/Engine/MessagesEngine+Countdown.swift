@@ -883,6 +883,9 @@ extension MessagesEngine {
         emit(.messagesChanged(conversationID: conversationID))
         notifyCountdownSchedulePass()
         wakeOutbox()
+        // An answer from anywhere (the bubble, the card, the notification) means the person knows
+        // the buttons: the one-time moment is had (owner, 2026-12-16).
+        if answer != nil { await markTaught(FixedChoices.messagesCountdownIntroTopic) }
     }
 
     private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) async -> Bool {

@@ -23,6 +23,9 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let mention: UIFont
     let italicBody: UIFont
     let countdown: UIFont
+    /// An answer button's emoji and word (subheadline semibold), and the one-time line over them.
+    let answer: UIFont
+    let answerIntro: UIFont
     /// The text's colors, taken on the main actor (the palette is its own), used off it.
     let ownText: UIColor
     let theirText: UIColor
@@ -46,6 +49,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let cardMetaAttrs: [NSAttributedString.Key: Any]
     let reactionAttrs: [NSAttributedString.Key: Any]
     let countdownAttrs: [NSAttributedString.Key: Any]
+    let answerAttrs: [NSAttributedString.Key: Any]
+    let answerIntroAttrs: [NSAttributedString.Key: Any]
     let bodyMinWidth: CGFloat
     let cardCaptionTwoLineHeight: CGFloat
     let fileDetailTwoLineHeight: CGFloat
@@ -77,6 +82,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         mention = ChatMetrics.font(.body, weight: .semibold, traits: traits)
         italicBody = body.italic
         countdown = UIFont.monospacedDigitSystemFont(ofSize: footerStrong.pointSize * 1.15, weight: .semibold)
+        answer = ChatMetrics.font(.subheadline, weight: .semibold, traits: traits)
+        answerIntro = ChatMetrics.font(.footnote, traits: traits)
         ownBodyAttrs = [.font: body, .foregroundColor: ownText]
         theirBodyAttrs = [.font: body, .foregroundColor: theirText]
         waitingBodyAttrs = [.font: italicBody, .foregroundColor: quietText]
@@ -92,6 +99,8 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         cardMetaAttrs = [.font: cardMeta]
         reactionAttrs = [.font: reaction]
         countdownAttrs = [.font: countdown]
+        answerAttrs = [.font: answer]
+        answerIntroAttrs = [.font: answerIntro]
         let insets = ChatMetrics.bubbleInsets
         bodyMinWidth = ceil(body.lineHeight) + insets.top + insets.bottom - insets.left - insets.right
         cardCaptionTwoLineHeight = ChatMeasurer.height(of: "A\nA", attributes: cardCaptionAttrs, width: .greatestFiniteMagnitude)
@@ -423,6 +432,10 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var countdownRecord: String?
     var answers: CGRect?
     var answerCapsules: [(answer: CountdownAnswer, frame: CGRect)] = []
+    /// The one-time line over the capsules ("Ana started a countdown. Tap one to answer."), on the
+    /// first countdown this account can answer (`ChatCountdown.intro`).
+    var answerIntro: CGRect?
+    var answerIntroText: String?
     /// Where the row's countdown stood when it was measured: a row shown again after its
     /// countdown moved on (settled off screen) is measured again (`ConversationViewController`).
     var countdownPhase: ChatMeasureCache.CountdownPhase = .none
@@ -471,6 +484,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.countdownRecord = nil
         covered.answers = nil
         covered.answerCapsules = []
+        covered.answerIntro = nil
+        covered.answerIntroText = nil
         covered.cover = content
         return covered
     }
@@ -989,7 +1004,9 @@ nonisolated enum ChatMeasurer {
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {
-            y = Self.answersRow(c, into: &layout, below: focus, y: y, own: own, isGroup: isGroup, fonts: fonts, width: width, margin: margin, now: now)
+            y = Self.answersRow(
+                c, into: &layout, below: focus, y: y, own: own, isGroup: isGroup, fonts: fonts, width: width, margin: margin, sender: message.sender.name, now: now
+            )
         }
 
         var footerParts: [String] = []
@@ -1129,9 +1146,13 @@ nonisolated extension ChatRowLayout {
     /// Between the words and the countdown's line, and between the ring and the time.
     static let countdownGap: CGFloat = 6
     static let countdownRingGap: CGFloat = 6
-    /// The capsules' height (their target is 44 pt tall, `ChatMessageCell`), and the gap between them.
-    static let capsuleHeight: CGFloat = 30
-    static let capsuleGap: CGFloat = 6
+    /// The answer buttons (countdown-answers-clear, owner 2026-12-16): at least 38 pt tall, their
+    /// target 44 (`ChatMessageCell`); 8 pt between them and over them; 14 pt inside each end; 5 pt
+    /// between the emoji and the word.
+    static let capsuleHeight: CGFloat = 38
+    static let capsuleGap: CGFloat = 8
+    static let capsuleInset: CGFloat = 14
+    static let capsuleEmojiGap: CGFloat = 5
 }
 
 nonisolated extension ChatMeasurer {
@@ -1162,33 +1183,56 @@ nonisolated extension ChatMeasurer {
     /// (answers-as-reactions). Returns the new `y`.
     static func answersRow(
         _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, isGroup: Bool = true, fonts: ChatFonts,
-        width: CGFloat, margin: CGFloat, now: Date = Date()
+        width: CGFloat, margin: CGFloat, sender: String = "", now: Date = Date()
     ) -> CGFloat {
-        let top = y + 4
+        var top = y + ChatRowLayout.capsuleGap
         guard !c.isMine, c.myAnswer == nil, c.isRunning(at: now) else { return y }
+        // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
+        let room = own ? bubble.maxX - margin : width - margin - bubble.minX
+        let originLeading = own ? nil : bubble.minX
+        // The first time only: who started it and that the buttons are to be tapped, one line in
+        // the footer's ink over them (two at large sizes), on the message's side.
+        if c.intro {
+            let text = CountdownWording.intro(sender: sender)
+            let natural = ceil((text as NSString).size(withAttributes: fonts.answerIntroAttrs).width)
+            let w = min(natural, room)
+            let h = natural > room ? height(of: text, attributes: fonts.answerIntroAttrs, width: room) : ceil(fonts.answerIntro.lineHeight)
+            layout.answerIntro = CGRect(x: originLeading ?? bubble.maxX - w, y: top, width: w, height: h)
+            layout.answerIntroText = text
+            top += h + ChatRowLayout.capsuleGap
+        }
         var x: CGFloat = 0
         var frames: [(CountdownAnswer, CGRect)] = []
-        let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.footerStrong.lineHeight) + 12)
+        let height = max(ChatRowLayout.capsuleHeight, ceil(fonts.answer.lineHeight) + 18)
         for answer in CountdownAnswer.allCases {
-            let w = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.footerStrongAttrs).width) + 24
+            let w = capsuleWidth(answer, fonts: fonts)
             frames.append((answer, CGRect(x: x, y: top, width: w, height: height)))
             x += w + ChatRowLayout.capsuleGap
         }
         let total = x - ChatRowLayout.capsuleGap
         // Too wide (the accessibility sizes): they wrap under each other rather than truncate.
-        // Measured from where the row starts: past a group's avatar there is less (Neon B #13).
-        let room = own ? bubble.maxX - margin : width - margin - bubble.minX
         var rows = 1
         if total > room {
             rows = frames.count
-            frames = frames.enumerated().map { i, f in (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + 4), width: f.1.width, height: height)) }
+            frames = frames.enumerated().map { i, f in
+                (f.0, CGRect(x: 0, y: top + CGFloat(i) * (height + ChatRowLayout.capsuleGap), width: min(f.1.width, room), height: height))
+            }
         }
         let rowWidth = rows == 1 ? total : (frames.map(\.1.width).max() ?? 0)
         let originX = own ? bubble.maxX - rowWidth : bubble.minX
         layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
         let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
-        layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
+        let firstY = layout.answerIntro?.minY ?? top
+        layout.answers = CGRect(x: originX, y: firstY, width: rowWidth, height: maxY - firstY)
         return maxY
+    }
+
+    /// An answer button's width: its emoji and word at the text size, a gap between them, and room
+    /// on both sides (`ChatMessageCell` draws them the same way).
+    static func capsuleWidth(_ answer: CountdownAnswer, fonts: ChatFonts) -> CGFloat {
+        let emoji = ceil((CountdownWording.emoji(answer) as NSString).size(withAttributes: fonts.answerAttrs).width)
+        let word = ceil((CountdownWording.capsule(answer) as NSString).size(withAttributes: fonts.answerAttrs).width)
+        return emoji + ChatRowLayout.capsuleEmojiGap + word + 2 * ChatRowLayout.capsuleInset
     }
 }
 

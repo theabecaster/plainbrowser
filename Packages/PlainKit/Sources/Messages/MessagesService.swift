@@ -907,6 +907,10 @@ public final class MessagesService {
     }
 
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
+    /// One-time moments this account has had (`MessagesBackend.isTaught`).
+    public func isTaught(_ topic: String) async -> Bool { await backend.isTaught(topic) }
+    public func markTaught(_ topic: String) async { await backend.markTaught(topic) }
+
     public func setHidesMedia(_ on: Bool, conversationID: String) {
         let id = conversationID.lowercased(), key = "media:" + id, token = UUID()
         hidesMediaAhead[id] = on

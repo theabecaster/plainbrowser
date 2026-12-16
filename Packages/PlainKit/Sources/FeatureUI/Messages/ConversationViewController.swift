@@ -124,6 +124,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Countdowns from the last history loaded on screen, so `updateCountdownTicker` never
     /// re-reads `model.messages(in:)` on appearance or surface visibility changes.
     var latestCountdowns: [ChatCountdown]?
+    /// The one-time moment over the first countdown this account can answer (owner, 2026-12-16):
+    /// due until the account has it (`taught` in its settings record); the message it shows on in
+    /// this visit; whether it showed on screen and its sweep played.
+    var countdownIntroDue = false
+    var countdownIntroMessage: UUID?
+    var countdownIntroShown = false
+    var countdownIntroSwept = false
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?
@@ -136,7 +143,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var rowsVersion = 0
     var indexByMessage: [UUID: Int] = [:]
     private var fonts = ChatFonts(category: .large)
-    private var measuredWidth: CGFloat = 0
+    private(set) var measuredWidth: CGFloat = 0
     private(set) var measuredMessages: [ChatMessage] = []
     /// How the rows of `measuredMessages` that show otherwise show (`hiddenModelChanged`): every
     /// measure of them applies these, so a hidden message is never measured as it is.
@@ -599,6 +606,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesOpenConversation)
         Paper.apply(to: view)
         view.accessibilityIdentifier = "chat.conversation"
+        loadCountdownIntro()
         fonts = ChatFonts(category: traitCollection.preferredContentSizeCategory)
 
         collectionView.backgroundColor = .clear
@@ -820,6 +828,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             thawRowMotion()
         }
         saveDraftNow()
+        // The person moved on: the first-time line has done its work (once per account).
+        endCountdownIntro()
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { endLease() }
     }
 
@@ -1209,12 +1219,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let takesRetries = takesRetries
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
+        pickCountdownIntro(in: messages)
+        let introMessage = countdownIntroMessage
         if !hasShownFirstRows {
             #if DEBUG
             onMainMeasuresForTests += 1
             lastMeasureRanOnMainForTests = true
             #endif
-            let recent = HiddenPatch.apply(patches, to: messages.suffix(firstWindow))
+            let recent = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages.suffix(firstWindow)), on: countdownIntroMessage)
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
             let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
@@ -1239,7 +1251,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             onMainMeasuresForTests += 1
             lastMeasureRanOnMainForTests = true
             #endif
-            let shownHere = HiddenPatch.apply(patches, to: messages)
+            let shownHere = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: countdownIntroMessage)
             latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
             let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
@@ -1295,7 +1307,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 // Covers and covered quotes put in place here, off the main thread.
-                let shownAll = HiddenPatch.apply(patches, to: messages)
+                let shownAll = ConversationViewController.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: introMessage)
                 let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
@@ -2420,7 +2432,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if team != nil { teamNoticeWillDisplay(cell) }
         // A row a glide's copy flies to, scrolled in mid-glide: its answer face waits too.
-        if let cell = cell as? ChatMessageCell { remeasureIfCountdownMovedOn(cell) }
+        if let cell = cell as? ChatMessageCell {
+            remeasureIfCountdownMovedOn(cell)
+            countdownIntroWillDisplay(cell)
+        }
         guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
               !transferWatch.ids.contains(id) else { return }
         transferWatch.ids.insert(id)
@@ -2510,6 +2525,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return self.accessibilityActions(for: message, links: cell.links)
             }
             cell.onOpenMention = { [weak self] mention in self?.openPerson(mention) }
+            cell.onCountdownAnswer = { [weak self] message, answer in self?.answerCountdown(answer, on: message) }
             if case .times = swipe { cell.setSwipe(reply: 0, armed: false, times: timesReveal) }
             if hiddenPicture != nil, cell.message?.id == hiddenPicture { cell.cardView.pictureView.alpha = 0 }
         }

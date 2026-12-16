@@ -29,6 +29,15 @@ extension FixedChoices {
     /// How long that press takes to show: the system's own quick press (ui-motion `Motion.quick`,
     /// 0.15 s), so a held finger sees it under it.
     public static let messagesCountdownCardPressSeconds = 0.15
+    /// The first countdown a person can answer (owner, 2026-12-16, countdown-answers-clear): one
+    /// sweep of light crosses its three buttons once, slow enough to follow with the eye (0.9 s,
+    /// about three of ui-motion's content moves) and after the row has settled on screen (0.35 s),
+    /// so it reads as "these are for you" and never as loading.
+    public static let messagesCountdownIntroSweepSeconds = 0.9
+    public static let messagesCountdownIntroSweepDelay = 0.35
+    /// What the one-time moment is remembered as, in the account's settings record (`taught`):
+    /// once per account, on every phone of it.
+    public static let messagesCountdownIntroTopic = "countdown-answers"
     /// The Lock Screen card's ring, which holds the sender's photo (owner, 2026-12-15: "in the
     /// middle of the countdown progress circle put the senders plain profile image"): 48 pt, so
     /// the photo inside it is a face at a glance and the ring still reads as the time going.

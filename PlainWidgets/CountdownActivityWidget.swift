@@ -41,7 +41,7 @@ struct CountdownActivityWidget: Widget {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .center, spacing: 10) {
                             CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
-                            CountdownTitle(record: record, onIsland: true)
+                            CountdownTitle(record: record, onIsland: true, answerable: state.z != 1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
                                 .layoutPriority(1)
@@ -150,7 +150,7 @@ struct CountdownLockView: View {
             // answers follow as their own buttons.
             HStack(alignment: .center, spacing: 12) {
                 CountdownRing(record: record, accountTag: accountTag, state: state, onIsland: false, size: .lock)
-                CountdownTitle(record: record, onIsland: false)
+                CountdownTitle(record: record, onIsland: false, answerable: state.z != 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // The time keeps its own width (the system's timer text otherwise reaches for all
                 // the room it can), so the words take everything up to it.
@@ -185,6 +185,8 @@ struct CountdownLockView: View {
 struct CountdownTitle: View {
     let record: CountdownActivityRecord?
     let onIsland: Bool
+    /// The card can still be answered now (not at "Now"): the first-time headline needs it.
+    var answerable = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -200,7 +202,7 @@ struct CountdownTitle: View {
             Text(headline)
                 .font(.headline)
                 .foregroundStyle(ink)
-                .lineLimit(1)
+                .lineLimit(intro && !typeSize.isAccessibilitySize ? 2 : 1)
                 .minimumScaleFactor(0.85)
                 .privacySensitive(sensitive)
             if let message {
@@ -229,6 +231,10 @@ struct CountdownTitle: View {
     /// card knows that much without saying anything private).
     private var headline: String {
         guard let record else { return String(localized: "Countdown") }
+        if intro, let sender = record.sender {
+            let first = sender.split(separator: " ").first.map(String.init) ?? sender
+            return String(localized: "\(first) started a countdown", comment: "Card headline, first time only. es: <nombre> inició una cuenta atrás")
+        }
         guard let face = record.face else {
             return record.isMine ? String(localized: "Your countdown") : String(localized: "Countdown")
         }
@@ -238,6 +244,14 @@ struct CountdownTitle: View {
             return name + " · " + group
         }
         return name
+    }
+
+    /// The first countdown this account can answer (owner, 2026-12-16): the headline says who
+    /// started it, in words, until the account has had the moment (`CountdownIntroFile`) or answers.
+    private var intro: Bool {
+        guard answerable, let record, record.face != nil, !record.isMine, record.canAnswer, record.answer == nil,
+              let sender = record.sender, !sender.isEmpty else { return false }
+        return !CountdownIntroFile.isTaught(record.accountTag)
     }
 
     private var message: String? {
@@ -471,21 +485,49 @@ struct CountdownButtons: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            button("in", String(localized: "In"))
-            button("late", String(localized: "Late"))
-            button("out", String(localized: "Can't"))
+            ForEach(CountdownCardAnswer.all, id: \.wire) { answer in button(answer) }
         }
         .dynamicTypeSize(...(onIsland ? DynamicTypeSize.xxLarge : DynamicTypeSize.accessibility1))
+        // VoiceOver: the three as one group, "Answer to Ana's countdown", each "I'm in, button".
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(groupLabel)
     }
 
-    private func button(_ answer: String, _ title: String) -> some View {
-        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer, accountTag: accountTag)) {
-            Text(title)
-        }
-        .buttonStyle(CountdownCapsuleStyle(chosen: record.answer == answer, onIsland: onIsland))
-        .accessibilityLabel(answer == "in" ? String(localized: "I'm In") : title)
-        .accessibilityAddTraits(record.answer == answer ? .isSelected : [])
+    private var groupLabel: String {
+        let first = record.sender?.split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty
+            ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
+            : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")
     }
+
+    private func button(_ answer: CountdownCardAnswer) -> some View {
+        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer.wire, accountTag: accountTag)) {
+            HStack(spacing: 5) {
+                // The answer's reaction: what tapping it makes on the message. Never spoken.
+                Text(answer.emoji).accessibilityHidden(true)
+                Text(answer.title)
+            }
+        }
+        .buttonStyle(CountdownCapsuleStyle(
+            chosen: record.answer == answer.wire, quiet: record.answer != nil && record.answer != answer.wire, onIsland: onIsland
+        ))
+        .accessibilityLabel(answer.title)
+        .accessibilityAddTraits(record.answer == answer.wire ? .isSelected : [])
+    }
+}
+
+/// The card's three answers (countdown-answers-clear, owner 2026-12-16): "👍 I'm in", "⏳ Late",
+/// "👎 Can't", the emoji the answer's reaction on the message. The wire values are the intent's.
+struct CountdownCardAnswer {
+    let wire: String
+    let emoji: String
+    let title: String
+
+    static let all = [
+        CountdownCardAnswer(wire: "in", emoji: "👍", title: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")),
+        CountdownCardAnswer(wire: "late", emoji: "⏳", title: String(localized: "Late", comment: "Countdown answer button. es: Tarde")),
+        CountdownCardAnswer(wire: "out", emoji: "👎", title: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")),
+    ]
 }
 
 /// An answer capsule. At touch-down it sinks and its fill deepens at once (owner, 2026-12-15:
@@ -493,6 +535,8 @@ struct CountdownButtons: View {
 /// the chosen fill. 36 pt tall, at least 44 pt to the finger.
 struct CountdownCapsuleStyle: ButtonStyle {
     let chosen: Bool
+    /// Another answer is chosen: this one steps back to an outline (still a button, still one tap).
+    var quiet = false
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -509,11 +553,11 @@ struct CountdownCapsuleStyle: ButtonStyle {
                 colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
                 startPoint: .leading, endPoint: .trailing
             ))
-            : AnyShapeStyle(ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1)))
+            : AnyShapeStyle(ink.opacity(dimmed || (quiet && !pressed) ? 0 : (pressed ? 0.24 : 0.1)))
         configuration.label
             .font(.subheadline.weight(.semibold))
             // On the icon's gradient: its own text color, 4.5:1 or more on every stop.
-            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink)
+            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink.opacity(quiet ? 0.78 : 1))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
@@ -525,7 +569,7 @@ struct CountdownCapsuleStyle: ButtonStyle {
                     if chosen, pressed { Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) }
                 }
             }
-            .overlay(dimmed ? Capsule().strokeBorder(ink.opacity(0.4), lineWidth: 1) : nil)
+            .overlay(dimmed || quiet ? Capsule().strokeBorder(ink.opacity(dimmed ? 0.4 : 0.26), lineWidth: 1) : nil)
             .contentShape(Capsule().inset(by: -4))
             .scaleEffect(pressed ? CountdownCardStyle.pressScale : 1)
             .animation(.easeOut(duration: CountdownCardStyle.pressSeconds), value: pressed)

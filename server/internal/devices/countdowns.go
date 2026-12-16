@@ -645,12 +645,16 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 	// end push is already due, and its phones may have ended the card. The new countdown takes that card too (TestFlight b84: a
 	// replace 76 s after zero left two cards), in place where every holder can
 	// follow, else that card ends at once when every holder gets the new one's
-	// card (lingering, below). Their state and the chat stay as they are.
+	// card (lingering, below). Their state and the chat stay as they are. Not
+	// one past settle (its phones dismissed the card), nor one a later start
+	// of the sender came after (some phones may have ended its card for that
+	// one's): the new countdown's start ends those (endLingeringAfterStart).
 	rows, err := tx.Query(ctx, `SELECT key, sender, ends_at >= $2 AND state = 'running' FROM countdowns c
 		WHERE conversation_id = $1 AND ((state = 'running' AND ends_at >= $2)
-		  OR (sender = $3 AND state IN ('running', 'ended') AND NOT published_end
-		    AND EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = c.key AND j.kind = 'end' AND j.done_at IS NULL)))
-		ORDER BY key FOR UPDATE`, c.ID, nowMs.Add(time.Millisecond), sender)
+		  OR (sender = $3 AND state IN ('running', 'ended') AND NOT published_end AND ends_at > $4
+		    AND EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = c.key AND j.kind = 'end' AND j.done_at IS NULL)
+		    AND NOT EXISTS (SELECT 1 FROM countdowns l WHERE l.conversation_id = c.conversation_id AND l.sender = c.sender AND l.seq > c.seq)))
+		ORDER BY key FOR UPDATE`, c.ID, nowMs.Add(time.Millisecond), sender, now.Add(-countdowns.Settle))
 	if err != nil {
 		return nil, "", err
 	}
@@ -995,9 +999,8 @@ func endLingeringCountdown(ctx context.Context, tx pgx.Tx, key, by string, now t
 // the countdown whose card moved to it; no answer is no proof) end at once,
 // while key still runs. Their state stays. It reads only what is stored, so
 // a retried or resumed start job finishes it too.
-func (s *Service) endLingeringAfterStart(ctx context.Context, key string) error {
-	now := s.now()
-	tag, err := s.Pool.Exec(ctx, `UPDATE countdown_jobs j SET due_at = $2
+func endLingeringAfterStart(ctx context.Context, q db.Querier, key string, now time.Time) error {
+	tag, err := q.Exec(ctx, `UPDATE countdown_jobs j SET due_at = $2
 		FROM countdowns b, countdowns a
 		WHERE b.key = $1 AND b.state = 'running' AND b.ends_at > $2
 		  AND a.conversation_id = b.conversation_id AND a.sender = b.sender AND a.key <> b.key AND a.seq < b.seq
@@ -1011,7 +1014,7 @@ func (s *Service) endLingeringAfterStart(ctx context.Context, key string) error 
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
+	_, err = q.Exec(ctx, `SELECT pg_notify($1, '')`, chanPush)
 	return err
 }
 
@@ -1319,24 +1322,36 @@ func countdownBackoff(n int) time.Duration {
 func (s *Service) finishCountdownJob(ctx context.Context, j countdownJob, outcome string, retry bool, due time.Time) error {
 	now := s.now()
 	if retry && due.Before(j.ExpiresAt) && (j.Kind != "start" || j.Attempts+1 < countdownMaxAttempts) {
-		_, err := s.Pool.Exec(ctx, `UPDATE countdown_jobs SET claimed_at = NULL, due_at = $2, outcome = $3 WHERE id = $1 AND claim = $4 AND done_at IS NULL`,
-			j.ID, due, "retry:"+outcome, j.Claim)
-		if err == nil && j.Kind == "start" && j.Key != nil {
-			err = s.endLingeringAfterStart(ctx, *j.Key)
-		}
-		return err
+		return s.finishStartTx(ctx, j, now, func(q db.Querier) error {
+			_, err := q.Exec(ctx, `UPDATE countdown_jobs SET claimed_at = NULL, due_at = $2, outcome = $3 WHERE id = $1 AND claim = $4 AND done_at IS NULL`,
+				j.ID, due, "retry:"+outcome, j.Claim)
+			return err
+		})
 	}
 	if retry {
 		outcome = "failed:" + outcome
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = $3 WHERE id = $1 AND claim = $4 AND done_at IS NULL`,
-		j.ID, now, outcome, j.Claim)
-	if err == nil && j.Kind == "start" && j.Key != nil {
-		// Whatever ended the start job, what it stored may prove the new
-		// card on every holder of the sender's card past zero (TestFlight b84).
-		err = s.endLingeringAfterStart(ctx, *j.Key)
+	return s.finishStartTx(ctx, j, now, func(q db.Querier) error {
+		_, err := q.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = $3 WHERE id = $1 AND claim = $4 AND done_at IS NULL`,
+			j.ID, now, outcome, j.Claim)
+		return err
+	})
+}
+
+// finishStartTx writes a job's outcome; for a start job, in one transaction
+// with endLingeringAfterStart, since what the start stored may prove the new
+// card on every holder of the sender's card past zero (TestFlight b84), and a
+// finished job is never claimed again.
+func (s *Service) finishStartTx(ctx context.Context, j countdownJob, now time.Time, write func(db.Querier) error) error {
+	if j.Kind != "start" || j.Key == nil {
+		return write(s.Pool)
 	}
-	return err
+	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		return endLingeringAfterStart(ctx, tx, *j.Key, now)
+	})
 }
 
 // waitAgain sets a job due again without spending an attempt.

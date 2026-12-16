@@ -215,6 +215,11 @@ func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, dead
 	return m, err
 }
 
+// DeliveryReserve is the time before the deadline at which the wait for a
+// question's second moderation gives up, so its fixed line can still be
+// delivered (Codex r9).
+const DeliveryReserve = 300 * time.Millisecond
+
 // lateVerdict is a question's second moderation try.
 type lateVerdict struct {
 	m   Moderation
@@ -238,10 +243,10 @@ func (s *Service) moderateLater(ctx context.Context, ev *Eval, text string, dead
 	return ch
 }
 
-// awaitVerdict waits for the question's second moderation until the deadline;
-// ok is false when none came.
-func (s *Service) awaitVerdict(ch <-chan lateVerdict, deadline time.Time) (lateVerdict, bool) {
-	wait := deadline.Sub(s.now())
+// awaitVerdict waits for the question's second moderation until until; ok is
+// false when none came.
+func (s *Service) awaitVerdict(ch <-chan lateVerdict, until time.Time) (lateVerdict, bool) {
+	wait := until.Sub(s.now())
 	if wait <= 0 {
 		select {
 		case v := <-ch:

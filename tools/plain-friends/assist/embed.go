@@ -516,28 +516,21 @@ type embedState struct {
 // and waits, at most timeout, for it: its spend is settled before the state
 // closes. False when it did not end in time.
 func (s *Service) Stop(timeout time.Duration) bool {
-	// A question's second moderation ends by its deadline, seconds at most.
-	lateDone := make(chan struct{})
-	go func() {
-		s.late.Wait()
-		close(lateDone)
-	}()
-	select {
-	case <-lateDone:
-	case <-time.After(timeout):
-		return false
-	}
+	// The embeddings stop first; then one timer waits for them and for the questions'
+	// second moderation tries, which end by their deadlines, seconds at most (Codex r9).
 	e := s.emb
-	if e == nil {
-		return true
+	if e != nil {
+		e.mu.Lock()
+		e.stopped = true
+		e.mu.Unlock()
+		e.stop()
 	}
-	e.mu.Lock()
-	e.stopped = true
-	e.mu.Unlock()
-	e.stop()
 	done := make(chan struct{})
 	go func() {
-		e.wg.Wait()
+		s.late.Wait()
+		if e != nil {
+			e.wg.Wait()
+		}
 		close(done)
 	}()
 	select {

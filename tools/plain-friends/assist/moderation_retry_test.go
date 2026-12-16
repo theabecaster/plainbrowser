@@ -326,13 +326,16 @@ func TestTheModelKeepsItsTime(t *testing.T) {
 // questionModerator answers the question's moderation calls in turn from outs
 // (the reply's always pass) and counts them.
 type questionModerator struct {
-	mu    sync.Mutex
-	outs  []func(context.Context) (Moderation, error)
-	calls int
+	mu      sync.Mutex
+	outs    []func(context.Context) (Moderation, error)
+	calls   int
+	replied chan struct{} // closed when the reply's moderation is called
+	once    sync.Once
 }
 
 func (m *questionModerator) Moderate(ctx context.Context, text string) (Moderation, error) {
 	if !strings.Contains(text, "favorites") || strings.Contains(text, "Favorites") {
+		m.once.Do(func() { close(m.replied) })
 		return Moderation{}, nil // the reply
 	}
 	m.mu.Lock()
@@ -352,7 +355,10 @@ func (m *questionModerator) Moderate(ctx context.Context, text string) (Moderati
 func TestTheQuestionsSecondModeration(t *testing.T) {
 	timeout := func(ctx context.Context) (Moderation, error) { <-ctx.Done(); return Moderation{}, ctx.Err() }
 	pass := func(context.Context) (Moderation, error) { return Moderation{}, nil }
+	var m *questionModerator
+	// The late flag comes only once the reply is ready and moderated: the reply was held.
 	flag := func(context.Context) (Moderation, error) {
+		<-m.replied
 		return Moderation{Flagged: true, Categories: []string{"harassment"}, Scores: map[string]float64{"harassment": 0.9}}, nil
 	}
 	for _, x := range []struct {
@@ -370,7 +376,7 @@ func TestTheQuestionsSecondModeration(t *testing.T) {
 		t.Run(x.name, func(t *testing.T) {
 			c := newClock()
 			f := &fakeAnswerer{}
-			m := &questionModerator{outs: x.outs}
+			m = &questionModerator{outs: x.outs, replied: make(chan struct{})}
 			s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
 			consent(t, s, evalAcct, 1)
 			q := evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"})
@@ -379,9 +385,16 @@ func TestTheQuestionsSecondModeration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if out.Send != x.send || out.Kind != x.kind || out.Trace.Stage != x.stage || f.calls.Load() != 1 || m.calls != 2 {
+			m.mu.Lock()
+			calls := m.calls
+			m.mu.Unlock()
+			if out.Send != x.send || out.Kind != x.kind || out.Trace.Stage != x.stage || f.calls.Load() != 1 || calls != 2 {
 				t.Fatalf("sent %v kind %s stage %s, model calls %d, moderation calls %d (%v)", out.Send, out.Kind, out.Trace.Stage,
-					f.calls.Load(), m.calls, out.Trace.ModerationFailed)
+					f.calls.Load(), calls, out.Trace.ModerationFailed)
+			}
+			// The model's words reach the trace only once the question is judged clean.
+			if (out.Trace.Raw != nil) != (x.kind == KindAnswer) {
+				t.Fatalf("raw reply in the trace: %+v", out.Trace.Raw)
 			}
 			if x.line != "" && out.Text != seedHelp(t).Line(x.line, "en") {
 				t.Fatalf("text %q, want the %s line", out.Text, x.line)
@@ -397,5 +410,23 @@ func TestTheQuestionsSecondModeration(t *testing.T) {
 				t.Fatal("the second try outlived Stop")
 			}
 		})
+	}
+}
+
+// The wait for a late verdict ends DeliveryReserve before the deadline, so the
+// fixed line can still be delivered (Codex r9).
+func TestTheVerdictWaitLeavesTimeToDeliver(t *testing.T) {
+	c := newClock()
+	s := &Service{now: c.Now}
+	ch := make(chan lateVerdict) // never answers
+	began := time.Now()
+	if _, ok := s.awaitVerdict(ch, c.Now().Add(80*time.Millisecond)); ok {
+		t.Fatal("a verdict from nowhere")
+	}
+	if waited := time.Since(began); waited < 60*time.Millisecond || waited > 2*time.Second {
+		t.Fatalf("waited %v", waited)
+	}
+	if DeliveryReserve <= 0 || DeliveryReserve >= ModerationBudget {
+		t.Fatalf("DeliveryReserve %v", DeliveryReserve)
 	}
 }

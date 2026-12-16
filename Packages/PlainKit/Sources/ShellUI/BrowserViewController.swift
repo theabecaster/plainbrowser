@@ -82,6 +82,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
     let barGate = BarItemGate()
     private var watchedBars: [ObjectIdentifier] = []
+    private var barWatchers: [BarTouchWatcher] = []
+    private var barGateObserver: NSObjectProtocol?
 
     /// The tab on screen (BrowserCore's `TabStore` owns the list; `EngineTabs` keeps it in step).
     var currentTab: Tab?
@@ -671,27 +673,37 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Watches presses on the bars (the system's vertical bar, the glass bar) for `barGate`, once
     /// per bar; the gate also asks whether one of their menus shows, and lets go when the app
     /// leaves the front.
-    private func installBarWatchers() {
-        let bars: [UIView] = [navigationController?.toolbar, buttonBar].compactMap { $0 }
+    func installBarWatchers() {
+        let bars: [UIView] = [navigationController?.toolbar, buttonBar, duo.sidebar?.view].compactMap { $0 }
         for bar in bars where !watchedBars.contains(ObjectIdentifier(bar)) {
             watchedBars.append(ObjectIdentifier(bar))
             let gate = barGate
-            bar.addGestureRecognizer(BarTouchWatcher(
+            let watcher = BarTouchWatcher(
                 began: { MainActor.assumeIsolated { gate.touchBegan() } },
                 ended: { MainActor.assumeIsolated { gate.touchEnded() } }
-            ))
+            )
+            barWatchers.append(watcher)
+            bar.addGestureRecognizer(watcher)
         }
-        guard watchedBars.count == bars.count, barGate.menuIsVisibleUnset else { return }
+        guard barGate.menuIsVisibleUnset else { return }
         barGate.menuIsVisible = { [weak self] in self?.aBarMenuIsVisible() ?? false }
-        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        barGate.resetWatchers = { [weak self] in self?.barWatchers.forEach { $0.forget() } }
+        // Layout that follows the bar's items (the pill's clearance, the skinny bar's reserves)
+        // and the controls held meanwhile: worked out again once, from the rules as they are.
+        barGate.onRelease = { [weak self] in self?.updateButtons() }
+        barGateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.barGate.appLeftFront() }
         }
     }
 
-    /// Whether a menu of the bars (their buttons, the system bar's items, the sidebar) shows now.
+    /// Whether a menu of the bars (their buttons, the system bar's items, the sidebar's All Tabs)
+    /// shows now. Asked only while a press holds the bars' changes.
     private func aBarMenuIsVisible() -> Bool {
         var interactions = Self.barMenuInteractions(in: navigationController?.toolbar)
         interactions += Self.barMenuInteractions(in: buttonBar)
+        if let sidebar = duo.sidebar?.allTabsMenuInteraction { interactions.append(sidebar) }
         var visible = false
         for interaction in interactions {
             interaction.updateVisibleMenu { menu in visible = true; return menu }

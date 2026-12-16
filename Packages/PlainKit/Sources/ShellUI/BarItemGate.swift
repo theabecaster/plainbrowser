@@ -1,36 +1,55 @@
 #if os(iOS)
 import UIKit
 
-/// The one door every change to the bar's items goes through (b86 and b88 full sets, iPhone Duo:
+/// The one door every change to the bars' items goes through (b86 and b88 full sets, iPhone Duo:
 /// a long press on Tabs began 0.13 s after a page showed; its menu's lift started and dissolved).
-/// A bar item set again while a finger is on the bar, or while one of its menus lifts or shows,
-/// can take the press or the menu away: the system's bar rebuilds the item's view. So while a
-/// press is on a bar or a menu shows, changes are held, the last one of each kind kept, and
-/// applied when it ends (lifted finger, cancelled touch, closed menu, the app leaving the
-/// front). Never lost, applied once, in arrival order of their first hold. Off the hold, a change
-/// runs at once: one Bool read on the hot path (scroll, load).
+/// A bar item set again while a finger (or a pointer's click) is on a bar, or while one of its
+/// menus shows, can take the press or the menu away: the system's bar rebuilds the item's view.
+/// So while a press is on a bar or a menu shows, changes are held, the last one of each kind kept,
+/// and applied once it ends (lifted finger, cancelled touch, closed menu, the app leaving the
+/// front), on the next turn of the main queue, after the pressed control has had its touch-up.
+/// Never lost, applied once, against the state at that moment (a change and its undo while held
+/// leave nothing to do). Off the hold a change runs at once: one Bool read (`isHeld`) decides.
 @MainActor
 final class BarItemGate {
-    /// What changes: an item's property, the toolbar's items. The latest change of a key wins.
+    /// What changes. The latest change of a key wins.
     enum Key: Hashable {
         case hidden(PageButton), enabled(PageButton), menu(PageButton), value(PageButton)
+        case selected(PageButton), badge(PageButton)
         case buttonVisibility(PageButton), buttonValue(PageButton), buttonMenu(PageButton)
-        case toolbarItems, sidebarMenu
+        case toolbarItems, sidebarMenu, sidebarToggle
     }
 
     private(set) var isHeld = false
     private var pending: [Key: () -> Void] = [:]
     private var order: [Key] = []
     private var touches = 0
+    /// Bumped by every touch: a release scheduled before a newer touch does nothing.
+    private var generation = 0
     private var menuCheck: Timer?
-    /// Whether one of the bars' menus shows now (`UIContextMenuInteraction.updateVisibleMenu`).
+    /// Whether one of the bars' menus shows now (`UIContextMenuInteraction.updateVisibleMenu`);
+    /// asked only while held.
     var menuIsVisible: () -> Bool = { false } { didSet { menuIsVisibleUnset = false } }
     private(set) var menuIsVisibleUnset = true
+    /// Runs after held changes were applied: layout that depends on them is worked out again.
+    var onRelease: () -> Void = {}
+    /// The watchers forget their touches (the app left the front: every touch is over).
+    var resetWatchers: () -> Void = {}
 
     /// Runs `change` now, or keeps it (the last of its key) until the hold ends.
     func apply(_ key: Key, _ change: @escaping () -> Void) {
         guard isHeld else { change(); return }
         if pending.updateValue(change, forKey: key) == nil { order.append(key) }
+    }
+
+    /// Sets a value only when it differs from `current`, read when the change is applied (a held
+    /// change and its undo leave nothing to set; never a stale value over a newer one).
+    func update<V: Equatable>(_ key: Key, current: @escaping () -> V, to desired: V, _ write: @escaping (V) -> Void) {
+        if isHeld {
+            apply(key) { if current() != desired { write(desired) } }
+        } else if current() != desired {
+            write(desired)
+        }
     }
 
     /// The changes waiting now (tests).
@@ -40,46 +59,65 @@ final class BarItemGate {
 
     func touchBegan() {
         touches += 1
+        generation &+= 1
         isHeld = true
         menuCheck?.invalidate(); menuCheck = nil
     }
 
-    /// A finger left the bar (lifted or cancelled). The hold lasts while a menu shows: then the
-    /// gate looks again every 0.3 s, and only then (never on the hot path).
+    /// A finger left the bar (lifted or cancelled). The release waits for the next turn of the
+    /// main queue, so the pressed control gets its touch-up (and a menu its start) first; it lasts
+    /// while a menu shows, looked at every 0.3 s, and only then.
     func touchEnded() {
         touches = max(0, touches - 1)
         guard touches == 0 else { return }
-        releaseWhenNoMenu()
+        let scheduled = generation
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.touches == 0, self.generation == scheduled else { return }
+                self.releaseWhenNoMenu()
+            }
+        }
     }
 
     /// The app leaves the front: every touch and menu is over.
     func appLeftFront() {
         touches = 0
-        release()
+        generation &+= 1
+        resetWatchers()
+        if isHeld { release() }
     }
 
     private func releaseWhenNoMenu() {
         menuCheck?.invalidate(); menuCheck = nil
         guard menuIsVisible() else { return release() }
-        menuCheck = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+        let scheduled = generation
+        menuCheck = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self, self.touches == 0, !self.menuIsVisible() else { return }
+                guard let self else { return timer.invalidate() }
+                guard self.touches == 0, self.generation == scheduled else { return timer.invalidate() }
+                guard !self.menuIsVisible() else { return }
                 self.release()
             }
         }
     }
 
+    /// Applies the held changes one key at a time, still held: a change that brings newer ones
+    /// (an update a write sets off) queues them behind, never under an older one.
     private func release() {
         menuCheck?.invalidate(); menuCheck = nil
+        guard isHeld else { return }
+        let held = !order.isEmpty
+        while !order.isEmpty {
+            let key = order.removeFirst()
+            pending.removeValue(forKey: key)?()
+        }
         isHeld = false
-        let changes = order.compactMap { pending[$0] }
-        pending = [:]; order = []
-        for change in changes { change() }
+        if held { onRelease() }
     }
 }
 
 /// Watches touches on a bar without taking part: it never recognizes, never cancels or delays a
-/// touch, and lets every other gesture run with it.
+/// touch, and lets every other gesture run with it. Fingers and a pointer's clicks alike.
 final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let began: () -> Void
     private let ended: () -> Void
@@ -92,8 +130,12 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         cancelsTouchesInView = false
         delaysTouchesBegan = false
         delaysTouchesEnded = false
+        allowedTouchTypes = [UITouch.TouchType.direct, .indirect, .indirectPointer, .pencil].map { NSNumber(value: $0.rawValue) }
         delegate = self
     }
+
+    /// The app left the front: no touch is down any more.
+    func forget() { down = 0 }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if down == 0 { began() }
@@ -104,6 +146,7 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches.count) }
 
     private func lift(_ count: Int) {
+        guard down > 0 else { return }
         down = max(0, down - count)
         guard down == 0 else { return }
         ended()
@@ -114,6 +157,9 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         super.reset()
         if down > 0 { down = 0; ended() }
     }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { false }

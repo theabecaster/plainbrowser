@@ -64,10 +64,13 @@ extension BrowserViewController {
         // The phone bar: More's hold is the tabs menu where the grabber stands for Tabs.
         let more = buttonBar.button(.more)
         if more.menu != nil {
-            refreshTabsMenu(.buttonMenu(.more), interactions: [more.contextMenuInteraction].compactMap { $0 }) { [weak self] in
-                guard let self else { return }
-                more.menu = tabsMenu()
+            var visible = false
+            more.contextMenuInteraction?.updateVisibleMenu { menu in
+                guard menu.identifier == Self.tabsMenuIdentifier else { return menu }
+                visible = true
+                return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
             }
+            if !visible { applyMoreMenu(refresh: true) }
         }
         refreshTabsMenu(.menu(.tabs), interactions: Self.contextMenuInteractions(in: navigationController?.toolbar)) { [weak self] in
             guard let self else { return }

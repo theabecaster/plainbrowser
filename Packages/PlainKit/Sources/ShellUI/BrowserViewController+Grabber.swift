@@ -20,10 +20,21 @@ extension BrowserViewController {
         pill.grabber.setWanted(shows && rules.barGrabber == .shown)
         pill.grabber.setPrivate(showsPrivateMode)
         // More's hold: the tabs menu wherever the grabber stands for Tabs (the Tabs button's hold).
+        applyMoreMenu(refresh: false)
+    }
+
+    /// More's hold is the tabs menu wherever the grabber stands for Tabs. One key for both its
+    /// writers (the grabber and a tabs refresh), worked out from the rules when it is applied, so
+    /// a held refresh never brings back a menu the bar has since taken away.
+    func applyMoreMenu(refresh: Bool) {
         let more = buttonBar.button(.more)
-        let wantsMenu = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs
-        if wantsMenu != (more.menu != nil) {
-            more.menu = wantsMenu ? tabsMenu() : nil
+        let wanted = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs
+        guard refresh || wanted != (more.menu != nil) || barGate.isHeld else { return }
+        barGate.apply(.buttonMenu(.more)) { [weak self] in
+            guard let self else { return }
+            let wantsMenu = self.rules.tabsSlotIsGrabber && self.rules.tabsSlot == .tabs
+            guard refresh || wantsMenu != (more.menu != nil) else { return }
+            more.menu = wantsMenu ? self.tabsMenu() : nil
             more.showsMenuAsPrimaryAction = false
             more.preferredMenuElementOrder = .fixed
         }

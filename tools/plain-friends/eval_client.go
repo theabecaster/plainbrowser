@@ -197,7 +197,6 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 	}
 }
 
-
 // evalSend sends one body to Plain Team. A 429 (the eval account keeps a
 // person's message limit, 30 a minute) is reported to the runner as a
 // refusal with the server's wait: the runner sends that body again after it

@@ -18,12 +18,28 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     func testEveryPresentationDark() throws { try presentations(in: [.dark]) }
 
-    private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
+    // The card in each app icon's colors (countdown-card-colors): one test per icon and
+    // appearance, three looks each (In chosen, unanswered, Now), so each stays far under the
+    // test's time allowance.
+    func testDawnLight() throws { try icon("Dawn", .light) }
+    func testDawnDark() throws { try icon("Dawn", .dark) }
+    func testNightLight() throws { try icon("Night", .light) }
+    func testNightDark() throws { try icon("Night", .dark) }
+    func testCoralLight() throws { try icon("Coral", .light) }
+    func testCoralDark() throws { try icon("Coral", .dark) }
+    func testPaperLight() throws { try icon("Paper", .light) }
+    func testPaperDark() throws { try icon("Paper", .dark) }
+
+    private func icon(_ name: String, _ appearance: XCUIDevice.Appearance) throws {
+        try presentations(in: [appearance], styles: ["answer", "open", "now"].map { "\($0)@\(name)" })
+    }
+
+    private func presentations(in appearances: [XCUIDevice.Appearance], styles fixed: [String]? = nil) throws {
         // A design capture (minutes of screenshots): on request only, as the other captures.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone); "<look>@<icon>"
         // draws it in that app icon's colors ("answer@Coral").
-        let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
+        let styles = fixed ?? ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance

@@ -1652,8 +1652,8 @@ extension MessagesEngine {
                     var enqueued = insertResult.enqueuedOutbox
                     // The answer and the account's having had the one-time moment commit together:
                     // a crash between them can never leave one without the other.
-                    let teaches = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
-                        && !(try Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic))
+                    let answers = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
+                    let teaches = try answers && !Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)
                     if teaches { try Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db) }
                     if let ordinaryReactionPayload, insertResult.inserted {
                         try Self.enqueue(

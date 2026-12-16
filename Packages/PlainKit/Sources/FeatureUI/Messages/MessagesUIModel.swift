@@ -207,12 +207,16 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
     /// Only people this account may see: nobody it blocked. Empty where it is not known (an old
     /// fixture): the reactions' card then names only the user.
     public var people: [ChatPerson]
+    /// Who reacted with it, as a number that changes when they do (the conversation's rows carry
+    /// no names): the reactions' card reads the people again when it changes.
+    public var reactorsKey: Int
 
-    public init(emoji: String, count: Int, isMine: Bool, people: [ChatPerson] = []) {
+    public init(emoji: String, count: Int, isMine: Bool, people: [ChatPerson] = [], reactorsKey: Int = 0) {
         self.emoji = emoji
         self.count = count
         self.isMine = isMine
         self.people = people
+        self.reactorsKey = reactorsKey
     }
 }
 

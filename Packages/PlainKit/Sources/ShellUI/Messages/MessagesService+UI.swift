@@ -1102,7 +1102,7 @@ final class MessagesServiceModel: MessagesUIModel {
                     )
                 }
             },
-            reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe) },
+            reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe, reactorsKey: $0.senders.hashValue) },
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
         message.notDeliveredTo = item.notDeliveredTo

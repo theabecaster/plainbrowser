@@ -24,8 +24,8 @@ extension MessagesEngine {
                         JOIN reaction r ON r.message_id = m.id
                         JOIN contact c ON c.id = r.reactor_id
                         WHERE v.server_id = ? AND m.client_id = ? AND a.account_id = ? COLLATE NOCASE AND m.state != ?
-                          AND r.emoji IS NOT NULL AND c.account_id NOT IN (SELECT account_id FROM block)
-                        ORDER BY r.sent_at, c.account_id
+                          AND r.emoji IS NOT NULL AND NOT EXISTS (SELECT 1 FROM block b WHERE b.account_id = c.account_id COLLATE NOCASE)
+                        ORDER BY r.sent_at, r.reactor_id
                         """,
                     arguments: [conversationID, client.bytes, author, StoredMessageState.unsent.rawValue]
                 )

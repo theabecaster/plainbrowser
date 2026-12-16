@@ -21,6 +21,11 @@ final class ChatReactionsCard: UIView {
     /// the newest answer shows (`ConversationViewController.showReactions`).
     var watched: [ChatReaction]?
     var asks = 0
+    /// Closed (or given up before it showed): it never shows again.
+    private(set) var closed = false
+    /// The container's size when it showed: a change (rotation, a Duo pane, an iPad window)
+    /// closes the card rather than leave it beside a message that moved.
+    private var shownSize: CGSize?
     /// Where the card was placed from, in the container: the pill, and the message it sits on.
     private var anchor: CGRect = .zero
     private var message: CGRect = .zero
@@ -65,6 +70,7 @@ final class ChatReactionsCard: UIView {
         }
         accessibilityViewIsModal = true
         accessibilityIdentifier = "chat.reactions"
+        card.accessibilityIdentifier = "chat.reactions.card"
     }
 
     @available(*, unavailable)
@@ -212,6 +218,7 @@ final class ChatReactionsCard: UIView {
         catcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(self)
         place(animated: false)
+        shownSize = bounds.size
         // Grows out of the pill, as the quick reactions grow from the message (ui-motion §3).
         if Motion.prefersCrossfade {
             card.alpha = 0
@@ -289,18 +296,35 @@ final class ChatReactionsCard: UIView {
     /// The message's reactions changed while the card is open: the rows follow (a fade under
     /// Reduce Motion); nobody left closes it.
     func update(_ reactors: ChatReactors) {
+        guard !reactors.isEmpty else { return dismiss(animated: superview != nil) }
         guard reactors != self.reactors else { return }
+        let focused = (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)?.accessibilityIdentifier
         self.reactors = reactors
-        guard !reactors.isEmpty else { return dismiss(animated: true) }
+        guard superview != nil else { return fill() }
         UIView.transition(with: stack, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.fill()
         }
         place(animated: true)
+        // VoiceOver stays in the card: on the user's own row when it was there, else the first.
+        if focused != nil {
+            let target = stack.arrangedSubviews.first { $0.accessibilityIdentifier == focused && $0.isAccessibilityElement }
+                ?? stack.arrangedSubviews.first { $0.isAccessibilityElement }
+            UIAccessibility.post(notification: .layoutChanged, argument: target)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let shownSize, superview != nil, bounds.size != shownSize else { return }
+        dismiss(animated: false)
     }
 
     func dismiss(animated: Bool) {
-        guard superview != nil else { return }
+        guard !closed else { return }
+        closed = true
+        isUserInteractionEnabled = false
         onDismiss()
+        guard superview != nil else { return }
         guard animated else { return removeFromSuperview() }
         UIView.animate(withDuration: Motion.popoverLeaveFade, animations: {
             self.card.alpha = 0

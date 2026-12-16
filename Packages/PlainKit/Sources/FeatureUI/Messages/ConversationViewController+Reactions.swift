@@ -9,14 +9,17 @@ import UIKit
 /// It closes when its message goes, is unsent, hidden or covered, or has no reaction left.
 extension ConversationViewController {
     /// `pill`: the reactions' pill; `focus`: the message's bubble or photo; both in `view`'s
-    /// coordinates.
+    /// coordinates. The card shows once its people are read (one indexed read, off the main
+    /// thread), so it never opens empty or with a name that is about to change.
     func showReactions(for message: ChatMessage, pill: CGRect, focus: CGRect) {
         reactionsCard?.dismiss(animated: false)
         let me = model.me
         let countdown = message.countdown != nil
-        let card = ChatReactionsCard(ChatReactors(message.reactions, me: me, countdown: countdown))
+        let card = ChatReactionsCard(ChatReactors(groups: []))
+        let id = message.id
+        let conversation = conversationID
         card.onRemove = { [weak self] emoji in
-            guard let self, let current = self.model.messages(in: self.conversationID).first(where: { $0.id == message.id }) else { return }
+            guard let self, let current = self.model.messages(in: conversation).first(where: { $0.id == id }) else { return }
             self.removeReaction(emoji, from: current)
         }
         card.onDismiss = { [weak self, weak card] in
@@ -24,16 +27,14 @@ extension ConversationViewController {
             self.reactionsCard = nil
         }
         reactionsCard = card
-        card.show(from: pill, message: focus, in: view, own: message.isOwn)
-        let id = message.id
-        let conversation = conversationID
         MessagesObservation.track(card) { [weak self, weak card] in
-            guard let self, let card, card.superview != nil else { return }
+            guard let self, let card, !card.closed else { return }
             guard let current = self.model.messages(in: conversation).first(where: { $0.id == id }),
                   current.kind == .message, !current.isHidden, !current.isCovered,
                   current.reactions.contains(where: { $0.count > 0 })
             else { return card.dismiss(animated: true) }
-            // Only a change of the reactions reads the people again.
+            // Only a change of the reactions (who and what, `ChatReaction.reactorsKey`) reads the
+            // people again.
             guard card.watched != current.reactions else { return }
             card.watched = current.reactions
             card.asks += 1
@@ -41,20 +42,28 @@ extension ConversationViewController {
             Task { @MainActor [weak self, weak card] in
                 guard let self else { return }
                 let found = await self.model.reactors(of: current, in: conversation)
-                guard let card, ask == card.asks, card.superview != nil else { return }
+                guard let card, ask == card.asks, !card.closed, self.reactionsCard === card else { return }
                 let list = ChatReactors(found, me: me, countdown: countdown)
-                if ask == 1 { Signposts.signposter.emitEvent(Signposts.messagesReactionsCard, "\(list.rows.count)") }
-                card.update(list)
+                if card.superview == nil {
+                    guard !list.isEmpty else { return card.dismiss(animated: false) }
+                    Signposts.signposter.emitEvent(Signposts.messagesReactionsCard, "\(list.rows.count)")
+                    card.update(list)
+                    card.show(from: pill, message: focus, in: self.view, own: message.isOwn)
+                } else {
+                    card.update(list)
+                }
             }
         }
     }
 
     /// The user's own reaction taken back from the card: on a countdown that is still running and
     /// not theirs, its answer goes back (as Answers' did); any other, the reaction.
+    /// Only while it is still theirs: a row read before a change (the reaction already gone or
+    /// replaced) never puts it back.
     private func removeReaction(_ emoji: String, from message: ChatMessage) {
         if let c = message.countdown, !c.isMine, c.isRunning(at: Date()), c.myAnswer?.emoji == emoji {
             answerCountdown(nil, on: message)
-        } else {
+        } else if message.reactions.contains(where: { $0.emoji == emoji && $0.isMine }) {
             Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
             model.toggleReaction(emoji, on: message.id, in: conversationID)
         }

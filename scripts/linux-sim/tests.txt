@@ -22,3 +22,38 @@ mac PlainUITests/HapticsTests
 # Speed and cost: never measured on the box.
 mac PlainUITests/PerfTests
 mac PlainUITests/PlainProofUITests
+
+# Check plan, 3 of 3 same as test Mac 1 (gate b88, iOS 27.2) on 2026-12-16: one phone, six phones
+# (each running every UI test of the plan), six phones. Code e2326389.
+linux PlainUITests/BlockedPageCaptureTests/testCaptureBlockedPage
+linux PlainUITests/DownloadsTests/testAttachmentsAndUnshowableTypesDownload
+linux PlainUITests/FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens
+linux PlainUITests/GestureTests/testLeadingEdgeSwipeReturnsToTheOpener
+linux PlainUITests/ImportCaptureTests/testImportFromSettingsShowsInFavoritesAndHistory
+linux PlainUITests/IntroTests/testSkipFromTheFirstStep
+linux PlainUITests/LaunchSplashTests/testColdLaunchWithNoTabsDivesIntoSearch
+linux PlainUITests/NewTabTests/testBarPlusOpensANewTabWithTheField
+linux PlainUITests/PhoneBarGrabberTests/testSwipeUpFromThePillOpensTheSwitcher
+linux PlainUITests/PrivateLockTests/testLocksAfterLeavingAndUnlocks
+linux PlainUITests/PrivateModeTests/testEveryCloseStaysPrivate
+linux PlainUITests/ReadingListTests/testTheSavedCopyOpensWhenThePageCannotLoad
+linux PlainUITests/SearchSheetTests/testTapOnThePageDismisses
+linux PlainUITests/ShellTests/testBackAndForward
+linux PlainUITests/ShellTests/testPullToRefresh
+linux PlainUITests/ShellTests/testSuggestionTap
+linux PlainUITests/ShellTests/testTypeAndGo
+linux PlainUITests/SystemTests/testAColdLaunchFromALinkOpensThePage
+linux PlainUITests/TabCloseTests/testTheLastCloseLeavesAnEmptyTabThatReopenFills
+linux PlainUITests/TabSearchTests/testSwitchToAnOpenTabFromTheAddressBar
+linux PlainUITests/TabsTests/testGalleryShowsEveryTabFlickClosesOneAndReopenBringsItBack
+linux PlainUITests/TabsTests/testPrivateTabLeavesNoHistory
+linux PlainUITests/TabsTests/testRelaunchRestoresEveryTab
+linux PlainUITests/TabsTests/testSwipingTheAddressBarSwitchesTabs
+linux PlainUITests/TypeInPlaceTests/testTypingOverTheAddressLoadsInTheSameTab
+linux PlainTests/ChatGalleryPresentationTests
+linux PlainTests/CornerTests
+linux PlainTests/CountdownCardRenderTests
+linux PlainTests/IntentTests
+linux PlainTests/MessagesBadgeRestoreTests
+linux PlainTests/SidePaneSlideTurnTests
+linux PlainTests/StartPictureTests

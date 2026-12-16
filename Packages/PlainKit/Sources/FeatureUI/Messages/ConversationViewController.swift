@@ -131,6 +131,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var countdownIntroMessage: UUID?
     var countdownIntroShown = false
     var countdownIntroSwept = false
+    /// The moment ended in this visit (an answer, the chat closing), or was found had elsewhere: a
+    /// read of "due" still on its way changes nothing, and no later countdown takes it.
+    var countdownIntroEnded = false
+    /// A countdown was picked for the line in this visit: it is never moved to a later one.
+    var countdownIntroPicked = false
+    /// When "due" was last read again while the line could show (another phone may have had it).
+    var countdownIntroCheckedAt: Date?
     private let picking = ChatAttachmentPicking()
     private let doubleTap = UITapGestureRecognizer()
     private var tapback: ChatTapbackView?

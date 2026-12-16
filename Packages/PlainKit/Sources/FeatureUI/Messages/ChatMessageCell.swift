@@ -1562,7 +1562,9 @@ final class ChatMessageCell: UICollectionViewCell {
                     UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) {
                         emoji.alpha = 0
                     } completion: { [weak self] _ in self?.land(emoji) }
-                    self.reactions.text = landed
+                    // The chip as the row has it now (a reaction that came in during the flight
+                    // is never undone by the count this flight carried).
+                    self.reactions.text = self.layout?.reactionText ?? landed
                     self.reactions.alpha = 1
                     self.reactions.transform = CGAffineTransform(scaleX: 1.15, y: 1.15)
                     Motion.animate(spring: Motion.quickSpring) { self.reactions.transform = .identity }
@@ -1679,6 +1681,10 @@ final class ChatMessageCell: UICollectionViewCell {
         // VoiceOver hears the time as it is now when it reads the bubble, not as it was.
         if let around = spokenAround {
             accessibilityLabel = (around.before + [CountdownWording.spoken(c, at: now)] + around.after).filter { !$0.isEmpty }.joined(separator: ", ")
+            // With the buttons as their own elements VoiceOver reads the message's element.
+            if !isAccessibilityElement, accessibilityElements?.first as? CountdownSpokenElement === spokenCountdown {
+                spokenCountdown.accessibilityLabel = accessibilityLabel
+            }
         }
         if c.isNow(at: now) {
             // Shown already at "Now" but from a layout measured while it ran (configured after

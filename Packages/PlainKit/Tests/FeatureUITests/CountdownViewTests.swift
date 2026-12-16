@@ -185,7 +185,9 @@ struct CountdownViewTests {
         let width: CGFloat = 375
         let rows = ChatMeasurer.measure(ChatTimeline(messages: [message], isGroup: true, now: Date()).rows, width: width, isGroup: true, fonts: fonts)
         let pill = try #require(rows.compactMap(\.reactions).first)
-        #expect(pill.minX >= ChatMetrics.margin - 0.5 && pill.maxX <= width - ChatMetrics.margin + 0.5)
+        // In the incoming column: past the sender's face in a group, never past the screen.
+        #expect(pill.minX >= ChatMetrics.margin + ChatMetrics.smallAvatar + ChatMetrics.avatarGap - 0.5)
+        #expect(pill.maxX <= width - ChatMetrics.margin + 0.5)
         #expect(pill.height > ceil(fonts.reaction.lineHeight) + 8, "it wraps onto more lines")
     }
 

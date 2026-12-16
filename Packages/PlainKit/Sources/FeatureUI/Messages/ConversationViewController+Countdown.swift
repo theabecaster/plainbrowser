@@ -23,27 +23,51 @@ extension ConversationViewController {
     // MARK: The one-time moment (owner, 2026-12-16, countdown-answers-clear)
 
     /// Asks once as the chat loads whether this account has had the moment; when it is due, the
-    /// rows are measured again with it.
+    /// rows are measured again with it. An answer or a close meanwhile wins over the read.
     func loadCountdownIntro() {
+        countdownIntroCheckedAt = Date()
         Task { [weak self] in
             guard let self else { return }
             let due = await self.model.countdownIntroDue()
-            guard due, !self.countdownIntroDue, !self.countdownIntroShown else { return }
+            guard due, !self.countdownIntroDue, !self.countdownIntroEnded else { return }
             self.countdownIntroDue = true
-            if !self.measuredMessages.isEmpty, self.measuredWidth > 0 {
-                self.measure(self.measuredMessages, patches: self.measuredPatches, width: self.measuredWidth)
-            }
+            self.remeasureForIntro()
         }
+    }
+
+    /// While the line may show, "due" is read again now and then (at most every
+    /// `messagesCountdownIntroRecheck`): another phone of the account may have had it meanwhile;
+    /// then it goes from here too, without counting as seen here.
+    func recheckCountdownIntro() {
+        guard countdownIntroDue, !countdownIntroEnded else { return }
+        let now = Date()
+        if let last = countdownIntroCheckedAt, now.timeIntervalSince(last) < FixedChoices.messagesCountdownIntroRecheck { return }
+        countdownIntroCheckedAt = now
+        Task { [weak self] in
+            guard let self else { return }
+            let due = await self.model.countdownIntroDue()
+            guard !due, self.countdownIntroDue, !self.countdownIntroEnded else { return }
+            self.countdownIntroEnded = true
+            self.countdownIntroDue = false
+            self.countdownIntroMessage = nil
+            self.remeasureForIntro()
+        }
+    }
+
+    private func remeasureForIntro() {
+        guard !measuredMessages.isEmpty, measuredWidth > 0 else { return }
+        measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
     }
 
     /// Which message carries the line in this visit: the first one this account can answer (a
     /// chat runs one countdown at a time; among the newest window, the newest). Kept while it can
     /// still be answered, dropped when it cannot (ended, cancelled), never moved to a later one.
     func pickCountdownIntro(in messages: [ChatMessage]) {
-        guard countdownIntroDue else {
+        guard countdownIntroDue, !countdownIntroEnded else {
             countdownIntroMessage = nil
             return
         }
+        recheckCountdownIntro()
         let now = Date()
         let window = messages.suffix(FixedChoices.messagesMeasureWindow)
         if let id = countdownIntroMessage {
@@ -51,8 +75,9 @@ extension ConversationViewController {
             countdownIntroMessage = nil
             return
         }
-        guard !countdownIntroShown else { return }
+        guard !countdownIntroPicked else { return }
         countdownIntroMessage = window.last(where: { Self.introEligible($0, now: now) })?.id
+        if countdownIntroMessage != nil { countdownIntroPicked = true }
     }
 
     nonisolated static func introEligible(_ message: ChatMessage, now: Date) -> Bool {
@@ -70,7 +95,8 @@ extension ConversationViewController {
 
     /// A row with the line comes on screen: the moment counts as seen, and its sweep plays once.
     func countdownIntroWillDisplay(_ cell: ChatMessageCell) {
-        guard cell.showsCountdownIntro else { return }
+        // Seen only while the conversation itself is on screen (not under a post or a page).
+        guard cell.showsCountdownIntro, isSurfaceShown, viewIfLoaded?.window != nil else { return }
         countdownIntroShown = true
         guard !countdownIntroSwept else { return }
         countdownIntroSwept = true
@@ -79,13 +105,14 @@ extension ConversationViewController {
 
     /// The first answer, or the chat closing after the line showed: the account has had it.
     func endCountdownIntro(remeasure: Bool = true) {
+        // An answer ends it even while "due" is still being read (the read then changes nothing).
+        if !remeasure { countdownIntroEnded = true }
         guard countdownIntroDue, countdownIntroShown || !remeasure else { return }
+        countdownIntroEnded = true
         countdownIntroDue = false
         countdownIntroMessage = nil
         model.countdownIntroSeen()
-        if remeasure, !measuredMessages.isEmpty, measuredWidth > 0 {
-            measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
-        }
+        if remeasure { remeasureForIntro() }
     }
 
     func changeCountdown(_ change: ChatCountdownChange, of message: ChatMessage) {

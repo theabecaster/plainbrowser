@@ -1474,6 +1474,9 @@ extension MessagesEngine {
         struct TxOutcome: Sendable {
             var drainOutcome: CountdownJournalDrainOutcome
             var conversationServerID: String?
+            /// An answer (not a take-back) from the card or the notification was taken: the person
+            /// knows the buttons, so the account has had the one-time moment (countdown-answers-clear).
+            var teaches = false
         }
 
         let txResult: TxOutcome? = try? await store.write { db -> TxOutcome in
@@ -1664,7 +1667,8 @@ extension MessagesEngine {
                             markRowAnsweredNothing: markRowAnsweredNothing,
                             enqueuedOutbox: enqueued
                         ),
-                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID
+                        conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID,
+                        teaches: insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
                     )
                 }
             }
@@ -1678,6 +1682,8 @@ extension MessagesEngine {
             if enqueuedOutbox {
                 wakeOutbox()
             }
+            // Drained for the account that owns the entry (checked above, in this actor turn).
+            if txResult.teaches { await markTaught(FixedChoices.messagesCountdownIntroTopic) }
         }
         return txResult.drainOutcome
     }

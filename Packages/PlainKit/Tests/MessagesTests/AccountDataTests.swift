@@ -197,7 +197,12 @@ import Testing
         try await eventually("receipts off on ana1") { await ana1.engine.readReceipts() == false }
         #expect(await ana1.engine.isTaught(topic))
         #expect(await ana3.engine.isTaught("another-topic") == false)
-        await stop(ana1, ana2, ana3)
+        // The record itself still holds it after that write: a phone added now reads it from the
+        // server (Codex r1: not only the phones' own mirrors).
+        let ana4 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana4 settled") { await ana4.engine.readReceipts() == false }
+        try await eventually("had on a phone added after another write") { await ana4.engine.isTaught(topic) }
+        await stop(ana1, ana2, ana3, ana4)
     }
 
     /// The record's merge: a topic is added once, never removed, and other members stay.

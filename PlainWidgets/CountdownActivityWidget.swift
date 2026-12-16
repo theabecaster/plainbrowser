@@ -198,8 +198,10 @@ struct CountdownTitle: View {
         // Reduce Transparency and Increase Contrast: the second lines in full ink.
         let quiet = solid || contrast == .increased
         let sensitive = record?.face?.sensitive ?? false
+        // Read once a draw: the App Group file is opened here only.
+        let intro = self.intro
         VStack(alignment: .leading, spacing: 1) {
-            Text(headline)
+            Text(headline(intro: intro))
                 .font(.headline)
                 .foregroundStyle(ink)
                 .lineLimit(intro && !typeSize.isAccessibilitySize ? 2 : 1)
@@ -229,7 +231,7 @@ struct CountdownTitle: View {
 
     /// The sender, "You", or without the words "Countdown" ("Your countdown" on one's own: the
     /// card knows that much without saying anything private).
-    private var headline: String {
+    private func headline(intro: Bool) -> String {
         guard let record else { return String(localized: "Countdown") }
         if intro, let sender = record.sender {
             let first = sender.split(separator: " ").first.map(String.init) ?? sender
@@ -494,7 +496,9 @@ struct CountdownButtons: View {
     }
 
     private var groupLabel: String {
-        let first = record.sender?.split(separator: " ").first.map(String.init) ?? ""
+        // A private card (Show Previews When Unlocked) never says whose countdown it is, even to
+        // VoiceOver: its name is shown only through the redacting views.
+        let first = record.face?.sensitive == false ? (record.sender?.split(separator: " ").first.map(String.init) ?? "") : ""
         return first.isEmpty
             ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
             : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")

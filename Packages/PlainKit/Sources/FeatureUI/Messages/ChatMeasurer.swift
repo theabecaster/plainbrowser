@@ -991,14 +991,15 @@ nonisolated enum ChatMeasurer {
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
             // Never wider than the column (the accessibility sizes, many chips): the chips wrap
             // inside it and the pill grows taller (Codex on answers-as-reactions, 2026-12-16).
-            let widest = max(0, width - 2 * margin - 16)
+            // Someone else's in a group starts past the sender's face: the column, not the screen.
+            let widest = max(0, width - margin - (own ? margin : leading) - 16)
             let pill = ceil(size.width) <= widest
                 ? CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
                 : CGSize(width: widest + 16, height: height(of: text, attributes: fonts.reactionAttrs, width: widest) + 8)
             // On the bubble's lower edge, toward the middle of the conversation. Wider than the
             // bubble, it grows inwards: never past the bubble's outer edge (answers-as-reactions).
             var x = own ? max(margin, focus.minX - 6) : min(width - margin - pill.width, focus.maxX - pill.width + 6)
-            if own { x = max(margin, min(x, focus.maxX - pill.width)) } else { x = min(width - margin - pill.width, max(x, focus.minX)) }
+            if own { x = max(margin, min(x, focus.maxX - pill.width)) } else { x = max(leading, min(width - margin - pill.width, max(x, focus.minX))) }
             // A countdown's line at the bubble's foot (the ring and the time, "Now", the record)
             // stays free: the chip starts at least 4 pt under its glyphs.
             var top = y - 8

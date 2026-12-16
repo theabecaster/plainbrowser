@@ -38,6 +38,9 @@ extension FixedChoices {
     /// What the one-time moment is remembered as, in the account's settings record (`taught`):
     /// once per account, on every phone of it.
     public static let messagesCountdownIntroTopic = "countdown-answers"
+    /// While the line may show, how often a chat asks again whether the account has had it (another
+    /// phone may have): 30 s, a store read, never a network call.
+    public static let messagesCountdownIntroRecheck: TimeInterval = 30
     /// The Lock Screen card's ring, which holds the sender's photo (owner, 2026-12-15: "in the
     /// middle of the countdown progress circle put the senders plain profile image"): 48 pt, so
     /// the photo inside it is a face at a glance and the ring still reads as the time going.

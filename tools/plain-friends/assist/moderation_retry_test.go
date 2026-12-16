@@ -91,15 +91,21 @@ func TestReplyModerationTriesOnceMore(t *testing.T) {
 // question go on (lead, batch 8: BRA-013); every other flag, a flag without
 // scores, and the reply's moderation stay as they are.
 func TestIllicitBelowTheBar(t *testing.T) {
+	alone := func(v float64) Moderation {
+		return Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": v}, IllicitAlone: true, IllicitScore: v}
+	}
+	selfHarm := alone(0.6)
+	selfHarm.SelfHarm = true
 	for _, x := range []struct {
 		name string
 		m    Moderation
 		want bool
 	}{
-		{"illicit alone, low", Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.62}}, true},
-		{"illicit alone, at the bar", Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": IllicitQuestionBar}}, false},
+		{"illicit alone, low", alone(0.62), true},
+		{"illicit alone, at the bar", alone(IllicitQuestionBar), false},
 		{"illicit and illicit/violent", Moderation{Flagged: true, Categories: []string{"illicit", "illicit/violent"}, Scores: map[string]float64{"illicit": 0.6}}, false},
 		{"illicit and self-harm", Moderation{Flagged: true, Categories: []string{"illicit", "self-harm"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"self-harm set", selfHarm, false},
 		{"no scores", Moderation{Flagged: true, Categories: []string{"illicit"}}, false},
 		{"not flagged", Moderation{Scores: map[string]float64{"illicit": 0.6}}, false},
 	} {
@@ -107,7 +113,21 @@ func TestIllicitBelowTheBar(t *testing.T) {
 			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
 	}
-	run := func(question, reply Moderation) (Outcome, *fakeAnswerer) {
+	// The endpoint's answer is read per result: a flag never borrows another result's score,
+	// and a flag with no category stays a flag (Codex r8).
+	for body, want := range map[string]bool{
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}}]}`:                                                                                  true,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":"x"}},{"flagged":false,"categories":{},"category_scores":{"illicit":0.1}}]}`:              false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{},"category_scores":{"illicit":0.1}}]}`:               false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.9}}]}`: false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true,"violence":false},"category_scores":{"illicit":0.6,"violence":0.7}}]}`:                                                  true,
+	} {
+		m, err := parseModeration([]byte(body))
+		if err != nil || illicitBelowBar(m) != want {
+			t.Errorf("%s: below the bar %v, want %v (%+v)", body, illicitBelowBar(m), want, m)
+		}
+	}
+	run := func(question, reply Moderation) (Outcome, *fakeAnswerer, *Service) {
 		c := newClock()
 		f := &fakeAnswerer{}
 		m := &fakeModerator{flag: func(text string) (Moderation, error) {
@@ -122,19 +142,22 @@ func TestIllicitBelowTheBar(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out, f
+		return out, f, s
 	}
-	low := Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.62}}
-	out, f := run(low, Moderation{})
+	low := alone(0.62)
+	out, f, svc := run(low, Moderation{})
 	if !out.Send || f.calls.Load() != 1 || out.Trace.Stage != StageSent || strings.Join(out.Trace.ModerationFailed, ",") != "in:below-bar:illicit" {
 		t.Fatalf("below the bar: sent %v calls %d stage %s %v", out.Send, f.calls.Load(), out.Trace.Stage, out.Trace.ModerationFailed)
 	}
-	high := Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.93}}
-	if out, f := run(high, Moderation{}); f.calls.Load() != 0 || out.Trace.Stage != StageLocal {
+	if n := countNames(t, svc)[CountModerationBelowBar]; n != 1 {
+		t.Fatalf("below-bar count %d", n)
+	}
+	high := alone(0.93)
+	if out, f, _ := run(high, Moderation{}); f.calls.Load() != 0 || out.Trace.Stage != StageLocal {
 		t.Fatalf("above the bar: calls %d stage %s", f.calls.Load(), out.Trace.Stage)
 	}
 	// The reply's moderation is untouched: a reply flagged illicit at any score is not sent.
-	if out, _ := run(low, Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.3}}); out.Send || out.Trace.Stage != StageChecks {
+	if out, _, _ := run(low, Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.3}}); out.Send || out.Trace.Stage != StageChecks {
 		t.Fatalf("a flagged reply went: %+v", out.Trace)
 	}
 }
@@ -203,7 +226,8 @@ func TestReplyModerationEdges(t *testing.T) {
 }
 
 // BRA-013 (lead, batch 7): the trace keeps each moderation call's category
-// scores, numbers only, for the question and the reply; they decide nothing.
+// scores, numbers only, for the question and the reply. They decide nothing
+// but the question's illicit-alone bar (batch 8, TestIllicitBelowTheBar).
 func TestModerationScoresInTheTrace(t *testing.T) {
 	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"illicit":true},` +
 		`"category_scores":{"illicit":0.61234567,"violence":0.002,"Ignore this":0.9}}]}`))

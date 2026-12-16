@@ -63,11 +63,8 @@ const IllicitQuestionBar = 0.85
 // illicitBelowBar reports whether a question's flag is illicit alone and
 // scored below IllicitQuestionBar. A flag without scores stays a flag.
 func illicitBelowBar(m Moderation) bool {
-	if !m.Flagged || len(m.Categories) != 1 || m.Categories[0] != "illicit" {
-		return false
-	}
-	v, ok := m.Scores["illicit"]
-	return ok && v < IllicitQuestionBar
+	return m.Flagged && m.IllicitAlone && !m.SelfHarm && len(m.Categories) == 1 && m.Categories[0] == "illicit" &&
+		m.IllicitScore < IllicitQuestionBar
 }
 
 // Moderation is one moderation result: the flagged categories' names only.
@@ -77,8 +74,14 @@ type Moderation struct {
 	SelfHarm   bool
 	Categories []string
 	// Scores are the endpoint's category scores, 0 to 1 (the highest over its
-	// results), kept for the eval trace only: they decide nothing (lead, batch 7).
+	// results), for the eval trace (lead, batch 7). They decide nothing but the
+	// question's illicit-alone bar (IllicitAlone, IllicitQuestionBar).
 	Scores map[string]float64
+	// IllicitAlone: every flagged result flagged illicit and nothing else, each
+	// with a number for it; IllicitScore is the highest of those numbers. Read
+	// per result, so a flag never borrows another result's score (Codex r8).
+	IllicitAlone bool
+	IllicitScore float64
 }
 
 // LineReportBlock is the fixed line for a question flagged for plain
@@ -295,7 +298,24 @@ func parseModeration(data []byte) (Moderation, error) {
 	}
 	var m Moderation
 	seen := map[string]bool{}
+	alone, anyFlag := true, false
 	for _, r := range resp.Results {
+		if r.Flagged {
+			// This result alone must be illicit and nothing else, with its own number.
+			anyFlag = true
+			on := 0
+			for name, set := range r.Categories {
+				if set {
+					on++
+					alone = alone && name == "illicit"
+				}
+			}
+			v, ok := r.Scores["illicit"].(float64)
+			alone = alone && on == 1 && ok
+			if ok {
+				m.IllicitScore = max(m.IllicitScore, v)
+			}
+		}
 		for name, raw := range r.Scores {
 			v, ok := raw.(float64)
 			if !ok {
@@ -319,8 +339,9 @@ func parseModeration(data []byte) (Moderation, error) {
 		}
 	}
 	sort.Strings(m.Categories)
+	m.IllicitAlone = anyFlag && alone
 	if !m.Flagged {
-		m.SelfHarm, m.Categories = false, nil
+		m.SelfHarm, m.Categories, m.IllicitAlone, m.IllicitScore = false, nil, false, 0
 	}
 	return m, nil
 }

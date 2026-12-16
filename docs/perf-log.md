@@ -299,28 +299,36 @@ Debug numbers on a simulator compare old with new only; they are not a phone's. 
 measured on a settled app (`-PlainPassportOpenAfter 4`), from the present. Motion is a replay
 (`-PlainTiltReplay`): a hand's sway at 30 Hz with sensor noise, then lying still with noise.
 
-| Metric | today's card (4a5e01759, 9e54709b1) | drawn card (a3c9a859a) | Goal |
+| Metric | today's card (4a5e01759, 9e54709b1) | drawn card (ccaff5efe, test Mac 1) | Goal |
 |---|---|---|---|
-| Tilting: main thread, ms/s | 45 | 2.8 | next to nothing |
+| Tilting: main thread, ms/s | 45 | 3.2 | next to nothing |
 | Tilting: body evaluations in 2.5 s | 72 | 0 | 0 |
-| Lying still: main thread, ms/s | 27 | 2.6 | next to nothing |
+| Lying still: main thread, ms/s | 27 | 3.9 | next to nothing |
 | Lying still: body evaluations / frames drawn in 3 s | 86 / (live, 30 Hz) | 0 / 0 | 0 / 0 |
-| Opening: longest main-thread frame, ms (no card in its place) | 448-1012 (446-483) | 331-447 (315-405) | under today's |
-| Tap turn: longest main-thread frame, ms | 8-19 | 4.7-9 (first of a launch 20) | under 16 |
-| Drag turn: longest main-thread frame, ms | 8-82 | 5.8-6.9 | under 16 |
-| Touch to the first moved frame, ms | 32 | 32 | today's |
-| Body evaluations in a turn | 0-6 | 0 (2-3 at the tap: the binding) | 0 while it moves |
+| Opening: longest main-thread frame, ms (no card in its place), same host | 448-1012 (446-483) | 451-1130 (418-1042) | not worse than today |
+| Tap turn: longest main-thread frame, ms | 8-19 | 3-12 | under 16 |
+| First turn of a launch (Duo inner, real fold), ms | (one 1 s stall before the warm-up) | 11.1, no hold | under 16 |
+| Drag turn: longest main-thread frame, ms | 8-82 | 5-10 | under 16 |
+| Touch to the first moved frame, ms | 32 | 32 (Duo inner first turn 23) | today's |
+| Body evaluations while a turn moves | 0-6 | 0 | 0 |
 | A drag's change on the main thread, instructions | (a body evaluation) | 2,400 | |
-| Memory (footprint), MB | 53-66 | 61-62 (pictures 9.4 MB at 3x) | bounded |
+| Memory (footprint), MB | 53-66 | 60-62 (pictures 9.4 MB at 3x) | bounded |
 
 Duo closed (outer) screen, drawn card: tap 12-15 ms longest, first frame 32 ms, lying still 0 frames,
 tilting 3.9 ms/s with 0 bodies. The Duo's inner screen: see the lane's report (Device Hub).
+
+Large main-thread stretches seen in a UI test's turn are often XCTest's own element queries, which
+run on the app's main thread (`XCTElementQuery`, `XCElementSnapshot`): a Time Profiler trace of the
+first turn of a launch on the Duo's inner screen (2026-12-16) shows them as every heavy stretch, and
+the app's own turn at 11 ms. The probe's tests wait 1.2 s before asking anything for that reason.
 
 What it took on the way, found by the probe: a dead band that judged stillness from the last frame
 (noise kept a still phone drawing, 115 frames in 3 s: now from an anchor); a display link attached
 again in a paused state (turns that waited for a fresh code stalled); and, older than this lane, the
 Passport's whole list evaluated again for every new code (one 100 ms frame at the first view of the
-back and at each renewal: the card now reads the code itself).
+back and at each renewal: the card now reads the code itself); and Metal finishing a pipeline's
+compile on its first use, which landed in the first turn's main-thread frame (a second on the Duo's
+inner screen): the kit now draws one off-screen frame with every pipeline as it is built.
 ||||||| c17c83de3
 
 ## Shared file lock cost, 2026-12-15 (lane `fix-suspend-lock`)

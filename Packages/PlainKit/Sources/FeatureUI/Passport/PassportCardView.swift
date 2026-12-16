@@ -356,6 +356,7 @@ struct PassportCard: View {
     }
 
     private func flip() {
+        PassportFlipProbe.shared.begin(.tap)
         showsBack.toggle()
     }
 
@@ -363,8 +364,10 @@ struct PassportCard: View {
         let interval = Signposts.signposter.beginAnimationInterval(Signposts.passportFlip)
         let animation: Animation = reduceMotion
             ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(Motion.sidePaneSettle(flicked: flicked))
+        PassportFlipProbe.shared.moved()
         withAnimation(animation) { angle = back ? 180 : 0 } completion: {
             Signposts.signposter.endInterval(Signposts.passportFlip, interval)
+            PassportFlipProbe.shared.end()
         }
         latch.reset()
     }
@@ -373,6 +376,7 @@ struct PassportCard: View {
     private func dragged(_ translation: CGFloat) {
         // Reduce Motion: the tap only.
         guard !reduceMotion else { return }
+        if dragStart == nil { PassportFlipProbe.shared.begin(.drag) }
         let start = dragStart ?? angle
         dragStart = start
         let turned = Double(abs(translation) / width) * 180
@@ -380,6 +384,7 @@ struct PassportCard: View {
         // Crossing the quarter turn is felt; coming back over it, lighter.
         let travelled = start < 90 ? angle : 180 - angle
         latch.update(CGFloat(travelled))?.play()
+        PassportFlipProbe.shared.moved()
     }
 
     /// Past the quarter turn, or a flick toward the other face, commits; else it returns.

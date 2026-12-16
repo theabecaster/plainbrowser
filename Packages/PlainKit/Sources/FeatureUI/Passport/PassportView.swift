@@ -352,6 +352,7 @@ struct PassportHomeView: View {
                                 showsBack: $showsBack, tilt: tilt
                             )
                         }
+                        if PassportFlipProbe.isEnabled { PassportFlipProbeLabel() }
                         // My Code shows the same row while it is up: one scan, one row.
                         if let scan = home.scan, !coordinator.showsMyCode {
                             ScanRow(scan: scan, home: home).frame(width: cardWidth)

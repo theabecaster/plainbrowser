@@ -853,6 +853,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// acts under a sheet left open over the page.
     override public func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
+        // Only a move the keyboard made (Tab, arrows: a heading): focus that follows a touch or
+        // the field closing is the touch path's own (`SidePaneTouchWatcher`), and acting on it
+        // could close a sheet the same moment opens.
+        guard !context.focusHeading.isEmpty else { return }
         sidePaneTookFocus(context.nextFocusedItem)
     }
 

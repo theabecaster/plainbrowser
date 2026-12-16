@@ -1,5 +1,7 @@
 #if os(iOS)
+import BrowserCore
 import UIKit
+import WebKit
 
 /// The one door every change to the bars' items goes through (b86 and b88 full sets, iPhone Duo:
 /// a long press on Tabs began 0.13 s after a page showed; its menu's lift started and dissolved).
@@ -55,13 +57,42 @@ final class BarItemGate {
     /// The changes waiting now (tests).
     var pendingCount: Int { pending.count }
 
+    /// Whether `view` is a page's (in a web view): a touch there never holds the bars' changes.
+    /// One walk up its ancestors (a public type check each), once per touch's start.
+    nonisolated static func isOnPage(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        while let v = current {
+            if v is WKWebView { return true }
+            current = v.superview
+        }
+        return false
+    }
+
     // MARK: The hold
 
     func touchBegan() {
         touches += 1
         generation &+= 1
+        let first = !isHeld
         isHeld = true
         menuCheck?.invalidate(); menuCheck = nil
+        // Never held for good: a press or a menu whose end the gate misses lets go after
+        // `FixedChoices.barChangeHoldLimit`, and the bar is as it would have been anyway.
+        if first { holdLimit(from: generation) }
+    }
+
+    private func holdLimit(from scheduled: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.barChangeHoldLimit) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isHeld else { return }
+                // Touches since then: a later hold gets its own full limit.
+                guard self.generation == scheduled else { return self.holdLimit(from: self.generation) }
+                self.touches = 0
+                self.generation &+= 1
+                self.resetWatchers()
+                self.release()
+            }
+        }
     }
 
     /// A finger left the bar (lifted or cancelled). The release waits for the next turn of the

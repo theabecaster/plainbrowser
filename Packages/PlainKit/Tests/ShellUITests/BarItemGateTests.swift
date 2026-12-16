@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import Foundation
+import WebKit
 @testable import ShellUI
 import Testing
 import UIKit
@@ -128,6 +129,24 @@ import UIKit
         #expect(!gate.isHeld)
         gate.apply(.buttonMenu(.tabs)) { runs += 1 }
         #expect(runs == 2)
+    }
+
+    /// The cost a touch adds: at its start one walk up the touched view's ancestors (its moves
+    /// cost nothing: the watcher has no `touchesMoved`). Measured on a 30-deep chain, deeper than
+    /// the bar's real one (about 15).
+    @Test func aTouchsStartCostsMicroseconds() {
+        var leaf = UIView()
+        let root = leaf
+        for _ in 0..<30 { let next = UIView(); leaf.addSubview(next); leaf = next }
+        let rounds = 20_000
+        let start = ContinuousClock.now
+        var onPage = 0
+        for _ in 0..<rounds where BarItemGate.isOnPage(leaf) { onPage += 1 }
+        let each = (ContinuousClock.now - start) / rounds
+        print("BarItemGate.isOnPage, 30 deep: \(each) per touch start")
+        #expect(onPage == 0)
+        #expect(each < .microseconds(20), "a touch's start costs \(each)")
+        _ = root
     }
 }
 #endif

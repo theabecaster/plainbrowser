@@ -84,7 +84,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var watchedBars: [ObjectIdentifier] = []
     private var barWatchers: [BarTouchWatcher] = []
     private var barGateObserver: NSObjectProtocol?
-    private weak var floatingBarCache: UIView?
 
     /// The tab on screen (BrowserCore's `TabStore` owns the list; `EngineTabs` keeps it in step).
     var currentTab: Tab?
@@ -675,9 +674,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// per bar; the gate also asks whether one of their menus shows, and lets go when the app
     /// leaves the front.
     func installBarWatchers() {
-        // On the window: the system keeps its vertical bar in a floating container of its own (a
-        // `FloatingBarHostingView`, not `navigationController.toolbar`: measured on the Duo,
-        // 2026-12-16), so only the window sees its touches. Only touches on a bar count.
+        // On the window: the system keeps its vertical bar in a container of its own, outside
+        // Plain's views and not `navigationController.toolbar` (measured on the Duo, 2026-12-16),
+        // so only the window sees its touches. Touches on the page do not count.
         if let window = view.window, !watchedBars.contains(ObjectIdentifier(window)) {
             watchedBars.append(ObjectIdentifier(window))
             let gate = barGate
@@ -702,48 +701,31 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
-    /// The system's vertical bar: its floating container, wherever UIKit keeps it.
-    private func systemBarViews() -> [UIView] {
-        // Found once and kept while it is in the window: a touch costs a weak read, not a search.
-        if let cached = floatingBarCache, cached.window != nil {
-            return [cached] + [navigationController?.toolbar].compactMap { $0 }
-        }
-        var found: [UIView] = []
-        func visit(_ v: UIView, depth: Int) {
-            if String(describing: type(of: v)).contains("FloatingBar") { found.append(v); return }
-            guard depth < 4 else { return }
-            for sub in v.subviews { visit(sub, depth: depth + 1) }
-        }
-        if let root = navigationController?.view { visit(root, depth: 0) }
-        floatingBarCache = found.first
-        if let toolbar = navigationController?.toolbar { found.append(toolbar) }
-        return found
-    }
-
-    /// Whether `touch` lands on a bar: the glass bar, the system's vertical bar, the sidebar.
+    /// Whether `touch` may be on a bar: anywhere but the page itself. Public means only: the
+    /// system keeps the Duo's vertical bar in a container of its own, out of Plain's view tree, so
+    /// every touch outside a web view counts (the pill, a sheet too: the bar's changes then wait
+    /// as long as that touch, no longer). One walk up the touched view's ancestors, at the touch's
+    /// start only; a touch's moves cost nothing.
     private func touchIsOnABar(_ touch: UITouch) -> Bool {
-        guard let touched = touch.view else { return false }
-        let bars: [UIView] = [buttonBar, duo.sidebar?.view].compactMap { $0 } + systemBarViews()
-        return bars.contains { touched.isDescendant(of: $0) }
+        touch.view.map { !BarItemGate.isOnPage($0) } ?? false
     }
 
-    /// Whether a menu of the bars (their buttons, the system bar's items, the sidebar's All Tabs)
-    /// shows now. Asked only while a press holds the bars' changes.
+    /// Whether a menu shows now: any context menu interaction in the window (the bars' and the
+    /// system's), the pages' own left out. Asked only while a press holds the bars' changes,
+    /// every 0.3 s at most.
     private func aBarMenuIsVisible() -> Bool {
-        var interactions = systemBarViews().flatMap { Self.barMenuInteractions(in: $0) }
-        interactions += Self.barMenuInteractions(in: buttonBar)
-        if let sidebar = duo.sidebar?.allTabsMenuInteraction { interactions.append(sidebar) }
+        guard let window = view.window else { return false }
         var visible = false
-        for interaction in interactions {
-            interaction.updateVisibleMenu { menu in visible = true; return menu }
-            if visible { return true }
+        func visit(_ v: UIView) {
+            guard !visible, !(v is WKWebView) else { return }
+            for case let interaction as UIContextMenuInteraction in v.interactions {
+                interaction.updateVisibleMenu { menu in visible = true; return menu }
+                if visible { return }
+            }
+            for sub in v.subviews { visit(sub) }
         }
-        return false
-    }
-
-    private static func barMenuInteractions(in view: UIView?) -> [UIContextMenuInteraction] {
-        guard let view else { return [] }
-        return view.interactions.compactMap { $0 as? UIContextMenuInteraction } + view.subviews.flatMap { barMenuInteractions(in: $0) }
+        visit(window)
+        return visible
     }
 
     /// Shows the page buttons in the system's vertical bar where it has one, otherwise in the

@@ -256,8 +256,17 @@ extension BrowserViewController {
         // A card growing into its page brings the page's buttons back with it, not after it.
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
         let items = rules.barShown && !galleryUp ? PageButton.allCases.compactMap { barItems[$0] } : []
-        barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] in
-            self?.setToolbarItems($0, animated: true)
+        barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] items in
+            guard let self else { return }
+            // The buttons coming back (editing ended: Return, Cancel, a suggestion picked) are
+            // ready at once, never gliding in: a press the moment the page shows lands on a
+            // button, not on one still being made (lead ruling, 2026-12-16: b86, b88 lost the
+            // tabs menu on the Duo; a rebuild 200 ms into a press took it). Going away still fades.
+            let returning = (self.toolbarItems ?? []).isEmpty && !items.isEmpty
+            #if DEBUG
+            BarMutationProbe.note("setToolbarItems n=\(items.count) animated=\(!returning)")
+            #endif
+            self.setToolbarItems(items, animated: !returning)
         }
     }
 

@@ -258,21 +258,22 @@ final class CountdownHoldTests: XCTestCase {
 
     /// The screen the app is on: on an open Duo the main screen is the outer one, dark; the
     /// app's window has the size of the one it is on (points), in the scene's space the probe uses.
-    /// Nil when no screen's shot is upright at the window's size (the open Duo's inner screen
-    /// comes sideways): the screen's checks are then left to the probe's.
+    /// The screen the app is on, upright in its window's points: on an open Duo the main
+    /// screen is the outer one, dark, and the inner one's shot keeps its panel's pixels with an
+    /// orientation tag that turns them (2006 by 2852 px for a landscape window); the tag is
+    /// applied here. Nil only when no screen matches the window.
     private func activeShot(_ app: XCUIApplication) -> UIImage? {
-        // The Duo's two screens: a shot matched by size still read blank where the probe placed
-        // the time on the inner one (its shots come sideways); the probe decides there.
-        guard XCUIScreen.screens.count == 1 else {
-            print("hold-probe: two screens; the screen is not read")
-            return nil
-        }
         let window = app.windows.firstMatch.frame.size
         for screen in XCUIScreen.screens {
-            let image = screen.screenshot().image
-            if abs(image.size.width - window.width) < 2, abs(image.size.height - window.height) < 2 { return image }
+            let shot = screen.screenshot()
+            guard let tagged = UIImage(data: shot.pngRepresentation, scale: shot.image.scale) else { continue }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = tagged.scale
+            let upright = tagged.imageOrientation == .up ? tagged
+                : UIGraphicsImageRenderer(size: tagged.size, format: format).image { _ in tagged.draw(at: .zero) }
+            if abs(upright.size.width - window.width) < 2, abs(upright.size.height - window.height) < 2 { return upright }
         }
-        print("hold-probe: no upright shot at \(window); the screen is not read")
+        XCTFail("no screen's shot is the app's window (\(window))")
         return nil
     }
 
@@ -343,15 +344,17 @@ final class CountdownHoldTests: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
         let room = history.frame.insetBy(dx: 0, dy: 60)
-        for step in 0..<22 {
+        // Not in view: newer first (a short way: the walk goes from the newest up), then older,
+        // a page at a time (a slow swipe moved too little on the Duo's outer screen).
+        for step in 0..<26 {
             if row.waitFor(timeout: 1) {
                 let frame = row.frame
                 if room.contains(frame) { return row }
                 if frame.minY < room.minY { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
-            } else if step < 10 {
-                history.swipeDown(velocity: .slow)
+            } else if step < 4 {
+                history.swipeUp()
             } else {
-                history.swipeUp(velocity: .slow)
+                history.swipeDown()
             }
             pause(0.8)
         }

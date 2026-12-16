@@ -142,19 +142,34 @@ final class PictureHold {
         }
     }
 
+    /// The page's paper under the picture, made once.
+    private func makeBacking(alpha: CGFloat) -> UIView? {
+        if let backing { return backing }
+        guard let superview = cover.superview else { return nil }
+        let paper = UIView(frame: cover.frame)
+        paper.autoresizingMask = cover.autoresizingMask
+        paper.backgroundColor = Palette.background
+        paper.isUserInteractionEnabled = false
+        paper.alpha = alpha
+        superview.insertSubview(paper, belowSubview: cover)
+        backing = paper
+        return paper
+    }
+
+    /// There is no picture (yet): the paper shows from the first frame, never the white of a page
+    /// that has not loaded; a picture that comes later fades in over it.
+    func paperUntilPicture() {
+        _ = makeBacking(alpha: 1)
+    }
+
+    /// The picture's strength now: half once eased.
+    var pictureAlpha: CGFloat { isEased ? 0.5 : 1 }
+
     /// The picture at full strength, or eased back over the page's paper.
     private func ease(_ eased: Bool) {
-        guard eased != isEased, let superview = cover.superview else { return }
+        guard eased != isEased, cover.superview != nil else { return }
         isEased = eased
-        if eased, backing == nil {
-            let paper = UIView(frame: cover.frame)
-            paper.autoresizingMask = cover.autoresizingMask
-            paper.backgroundColor = Palette.background
-            paper.isUserInteractionEnabled = false
-            paper.alpha = 0
-            superview.insertSubview(paper, belowSubview: cover)
-            backing = paper
-        }
+        if eased { _ = makeBacking(alpha: 0) }
         let paper = backing
         Motion.animate(Motion.crossfadeAnimation) { [cover] in
             paper?.alpha = eased ? 1 : 0

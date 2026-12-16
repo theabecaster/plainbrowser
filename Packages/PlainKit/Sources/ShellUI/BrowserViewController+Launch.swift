@@ -200,6 +200,7 @@ extension BrowserViewController {
     /// `FixedChoices.launchPictureWait`; otherwise it fades in the moment it is.
     func showLaunchPicture() {
         guard let cover = launchUI.cover, let picture = launchUI.plan.picture else {
+            launchUI.hold?.paperUntilPicture()
             #if DEBUG
             launchUI.cover?.accessibilityValue = "noPicture save=[\(LaunchDiagnostics.lastSave)]"
             #endif
@@ -216,6 +217,8 @@ extension BrowserViewController {
             #endif
             return
         }
+        // Not decoded in time: the paper until it comes.
+        launchUI.hold?.paperUntilPicture()
         #if DEBUG
         cover.accessibilityValue = "take=timedOut \(picture.diagnostic) save=[\(save)]"
         #endif
@@ -228,7 +231,8 @@ extension BrowserViewController {
             guard let self, let cover, cover === self.launchUI.cover, let image else { return }
             cover.alpha = 0
             cover.image = image
-            Motion.animate(Motion.quick) { cover.alpha = 1 }
+            let strength = self.launchUI.hold?.pictureAlpha ?? 1
+            Motion.animate(Motion.quick) { cover.alpha = strength }
         }
     }
 

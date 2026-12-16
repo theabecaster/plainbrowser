@@ -108,7 +108,8 @@ The Check plan names one test per flow, the fastest that proves it: launch, the 
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
-blocked page, import, History, Appearance, the edge swipe back, a link from another app, and a
+blocked page, import, History, a favorite added and edited from the field (its sheet's Done
+returns to the field; missed until fix-hold-keyboard-guard broke it, 2026-12-16), Appearance, the edge swipe back, a link from another app, and a
 held message and a held countdown under their menu (nothing moves; on the test Macs they skip, see
 "A keyboard with no first responder").
 

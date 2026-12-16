@@ -1,12 +1,5 @@
-#if canImport(UIKit)
-import Metal
-import QuartzCore
-
-/// What the splash's renderer and the Passport card's turn (`PaperCardKit`) share: paper lit by the
-/// one light, pipelines set up one way, pictures uploaded one way, multisampled targets that never
-/// leave the GPU's tile memory, and the `vertex_id`-indexed grid the fold's corner is drawn on.
-/// Built here once so the two cannot drift apart; the splash's shaders and calls are unchanged by it
-/// (`PaperMetalTests.theSplashShadersAreUnchanged` pins their sources).
+/// What the splash's renderer and the Passport card's turn share (below). The light is plain text,
+/// so the splash's shader source, which uses it, is the same on every platform.
 nonisolated enum PaperMetal {
     /// The dive's light on paper whose unit normal is `n`: top left, in front; ambient and diffuse
     /// normalized so flat paper facing the viewer gets exactly 1, so a still frame is its picture.
@@ -18,6 +11,18 @@ nonisolated enum PaperMetal {
         // Normalized so the flat sheet gets exactly 1.
         float lit = (ka + kd * max(dot(n, L), 0.0)) / (ka + kd * L.z);
     """
+}
+
+#if canImport(UIKit)
+import Metal
+import QuartzCore
+
+/// What the splash's renderer and the Passport card's turn (`PaperCardKit`) share: paper lit by the
+/// one light, pipelines set up one way, pictures uploaded one way, multisampled targets that never
+/// leave the GPU's tile memory, and the `vertex_id`-indexed grid the fold's corner is drawn on.
+/// Built here once so the two cannot drift apart; the splash's shaders and calls are unchanged by it
+/// (`PaperMetalTests.theSplashShadersAreUnchanged` pins their sources).
+nonisolated extension PaperMetal {
 
     /// A render pipeline as the splash makes them: 4x MSAA, depth, premultiplied blending into
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.

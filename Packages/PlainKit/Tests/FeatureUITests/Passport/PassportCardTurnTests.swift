@@ -37,7 +37,7 @@ import simd
 }
 
 /// The turn's numbers: a drag 1:1, caught in the middle and turned around, the release, the spring.
-@Suite struct PaperCardMotionTests {
+@Suite @MainActor struct PaperCardMotionTests {
     private let width = 354.0
 
     @Test func aDragTracksTheFinger() {
@@ -52,7 +52,7 @@ import simd
     @Test func aDragThatChangesItsMindPassesThroughRestWithoutAJump() {
         var last = PaperCardMotion.dragged(from: 0, translation: 0, width: width)
         // Right, then back left past where it began.
-        for t in stride(from: 0.0, through: 120, by: 2) + stride(from: 120.0, through: -120, by: -2) {
+        for t in Array(stride(from: 0.0, through: 120, by: 2)) + Array(stride(from: 120.0, through: -120, by: -2)) {
             let a = PaperCardMotion.dragged(from: 0, translation: t, width: width)
             #expect(abs(a - last) <= 2 / width * 180 + 1e-9)
             last = a
@@ -232,8 +232,8 @@ import simd
 }
 
 /// The renderer draws the card only with this card's pictures, and never switches in a live turn.
-@Suite struct PassportCardArtKeyTests {
-    private func key(_ change: (inout PassportCardArtKey) -> Void = { _ in }) -> PassportCardArtKey {
+@Suite @MainActor struct PassportCardArtKeyTests {
+    private func key(_ change: @MainActor (inout PassportCardArtKey) -> Void = { _ in }) -> PassportCardArtKey {
         var k = PassportCardArtKey(
             face: PassportCardFace(handle: "ivy", memberSince: "Member since December 2026", number: "No. 004213", stamp: 1),
             code: "https://plain.example/@ivy#k=a", icon: .dawn, colorScheme: .light, contrast: .standard,
@@ -245,7 +245,7 @@ import simd
 
     @Test func everythingThePicturesShowIsInTheKey() {
         let base = key()
-        let changes: [(inout PassportCardArtKey) -> Void] = [
+        let changes: [@MainActor (inout PassportCardArtKey) -> Void] = [
             { $0.face.handle = "ivy2" }, { $0.face.number = "No. 004214" }, { $0.face.memberSince = "Member since May 2027" },
             { $0.code = "https://plain.example/@ivy#k=b" }, { $0.code = nil }, { $0.icon = .night },
             { $0.colorScheme = .dark }, { $0.contrast = .increased }, { $0.typeSize = .accessibility3 },

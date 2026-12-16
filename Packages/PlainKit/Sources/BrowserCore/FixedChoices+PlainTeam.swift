@@ -21,13 +21,32 @@ extension FixedChoices {
     }
 
     /// Filled in by the lead once `plain.team` exists on each server (§13.2's rollout). Until then
-    /// nil, and the chat with any account is an ordinary chat.
+    /// nil, and the chat with any account is an ordinary chat. Debug builds also take
+    /// `-PlainTeamAnchor <server>:<account id>:<account key>` (`debugPlainTeam`).
     public static func plainTeam(for server: MessagesServer) -> PlainTeamAnchor? {
+        #if DEBUG
+        if let anchor = debugPlainTeam(for: server) { return anchor }
+        #endif
         switch server {
-        case .dev: nil
-        case .prod: nil
+        case .dev: return nil
+        case .prod: return nil
         }
     }
+
+    #if DEBUG
+    /// Debug's anchor for an end-to-end run (build/plain-team-e2e/plan.md): `-PlainTeamAnchor
+    /// dev:<account id>:<account key>`. The id and key belong to the server's Plain Team account,
+    /// which may be made anew, so they come from the run, never from the source. A wrong key here
+    /// is how a run checks that the app fails closed (§6.2). Another server's anchor is ignored.
+    public static func debugPlainTeam(
+        for server: MessagesServer, arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> PlainTeamAnchor? {
+        guard let i = arguments.firstIndex(of: "-PlainTeamAnchor"), i + 1 < arguments.count else { return nil }
+        let parts = arguments[i + 1].split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3, parts[0] == server.rawValue, UUID(uuidString: parts[1]) != nil, !parts[2].isEmpty else { return nil }
+        return PlainTeamAnchor(accountID: parts[1].lowercased(), accountKey: parts[2])
+    }
+    #endif
 
     /// How long a cloud answer may take before the answer from the help on the phone shows
     /// instead (§1: first words within 3 s is the bar). 9 s since b91 (lead, 2026-12-16): the

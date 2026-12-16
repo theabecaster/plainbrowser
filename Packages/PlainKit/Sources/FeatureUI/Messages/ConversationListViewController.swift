@@ -701,6 +701,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     }
 
     private func refresh(animated: Bool) {
+        #if DEBUG
+        DebugTouchLog.note("list refresh animated=\(animated)")
+        #endif
         let oldRequestCount = requestCount
         let oldBanner = banner
         let oldSetup = setup
@@ -909,7 +912,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list highlight \(indexPath.item)")
+        #endif
+    }
+
     func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list unhighlight \(indexPath.item)")
+        #endif
         DispatchQueue.main.async { [weak self] in self?.reorderIfWaiting() }
     }
 
@@ -940,6 +952,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list select \(indexPath.item)")
+        #endif
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
         case .conversation(let id): host?.listOpen(id)

@@ -33,7 +33,7 @@ extension MessagesService {
             ?? bundle.object(forInfoDictionaryKey: "PlainDevAuthSecret") as? String
         var configuration = MessagesEngineConfiguration(
             server: server, directory: directory,
-            clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: URLSessionTransport(),
+            clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: Self.liveTransport(),
             devAuthSecret: server == .dev ? secret.flatMap { $0.isEmpty ? nil : $0 } : nil
         )
         configuration.shared = shared?.files
@@ -47,6 +47,14 @@ extension MessagesService {
         service.plainTeamAnchor = anchor
         service.teamHelpDirectory = directory.appending(path: "PlainTeam", directoryHint: .isDirectory)
         return service
+    }
+
+    /// URLSession; in Debug under `-PlainOfflineSwitch`, behind the offline switch (`DebugNetwork`).
+    nonisolated static func liveTransport() -> any MessagesTransport {
+        #if DEBUG
+        if DebugNetwork.isSwitchOn { return DebugOfflineTransport(base: URLSessionTransport()) }
+        #endif
+        return URLSessionTransport()
     }
 
     /// The app's Keychain store for this build's server, alone: what `live` reads its secrets

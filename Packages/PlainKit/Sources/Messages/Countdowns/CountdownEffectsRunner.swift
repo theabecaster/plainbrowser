@@ -3124,16 +3124,25 @@ public actor CountdownEffectsRunner {
         // the transform so a stale fold write never overwrites Hide or leaks words (L2 r2 F6 / #13),
         // surfacing disk errors so the pass counts failures and defers (L2 r2 G4).
         do {
-            // Show Previews read again with the record lock held, right before the write: a switch
-            // after this pass read it must not land words it no longer allows (owner, 2026-12-15).
-            let notificationsRef = self.notifications
-            let previewsStillAllow: @Sendable () async -> Bool = {
+            // Show Previews read again right before the write and right after it (never with the
+            // record lock held: SharedFileLock allows no wait on the system inside a hold). A
+            // switch before the write lands nothing; one during it gets the next pass at once,
+            // which takes the words off (owner, 2026-12-15).
+            let allows: @Sendable (CountdownNotificationSettings) -> Bool = { now in
                 guard desired.words == .full else { return true }
-                let now = await notificationsRef.settings()
                 guard now.showPreviewsAlways || now.showPreviewsWhenUnlocked else { return false }
                 return desired.face.map { $0.sensitive == !now.showPreviewsAlways } ?? true
             }
-            guard let written = try await recordStore.updateChecked(precheck: previewsStillAllow, { revCounter, records -> RecordWriteOutcome in
+            guard allows(await notifications.settings()) else { return .retryRevisionChanged }
+            defer {
+                if desired.words == .full {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        if !allows(await self.notifications.settings()) { await self.schedulePass() }
+                    }
+                }
+            }
+            guard let written = try await recordStore.updateChecked(precheck: { true }, { revCounter, records -> RecordWriteOutcome in
                 if desired.words == .full {
                     if builtHidden || factsRef.isFoldHiddenSync(for: shownKey) || hiddenBox.isHidden(shownKey) {
                         return .droppedHidden

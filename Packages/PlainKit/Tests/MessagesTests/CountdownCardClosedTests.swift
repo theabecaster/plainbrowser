@@ -139,17 +139,32 @@ import Testing
 
     // MARK: Checked again under the lock
 
-    @Test func aSettingSwitchedBeforeTheWriteLandsNothing() async {
+    /// When Unlocked when the extension decides, Never by the time it wrote: the setting is read
+    /// again right after the write (never with the lock held), and the words go at once.
+    @Test func aSettingSwitchedDuringTheWriteTakesTheWordsOff() async {
         let store = FakeRecordStore()
         let reads = Counter()
-        // When Unlocked when the extension decides, Never when the lock is held.
         let outcome = await CountdownNSERecord.apply(
             plan: Self.plan(), accountTag: Self.tag, store: store,
             previews: { reads.next() == 0 ? Self.whenUnlocked : .never }, sameSession: { true }, stillShows: { true },
             markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
         )
-        #expect(outcome == .nothing)
-        #expect(store.record(for: "k1") == nil)
+        #expect(outcome == .wrote)
+        let r = store.record(for: "k1")
+        #expect(r?.words == .redacted && r?.label == nil && r?.senderName == nil && r?.face == nil)
+    }
+
+    /// Always when it decides, When Unlocked after: the record stays, marked private.
+    @Test func aSwitchToWhenUnlockedDuringTheWriteMarksThePhotoPrivate() async {
+        let store = FakeRecordStore()
+        let reads = Counter()
+        _ = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store,
+            previews: { reads.next() == 0 ? Self.always : Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
+        )
+        #expect(store.record(for: "k1")?.face?.sensitive == true)
+        #expect(store.record(for: "k1")?.label == "Game at 9")
     }
 
     /// Hidden, Hide Media or blocked after the decision (the fresh trust snapshot says so under

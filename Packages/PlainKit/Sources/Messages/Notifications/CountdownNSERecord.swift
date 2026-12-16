@@ -94,7 +94,7 @@ public enum CountdownNSERecord {
         }
         let now = await previews()
         if !now.showsWords {
-            let changed = try? await store.updateChecked(precheck: { await !previews().showsWords && sameSession() }) { rev, records in
+            let changed = try? await store.updateChecked(precheck: { sameSession() }) { rev, records in
                 var any = false
                 for (key, r) in records where r.accountTag == tag && r.words == .full {
                     any = true
@@ -110,11 +110,12 @@ public enum CountdownNSERecord {
         guard let plan, let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars)
         else { return .nothing }
         let key = record.key
-        // Everything that can change between the decision and the write, read again with the
-        // lock held: the setting, the session, the plan (hidden, Hide Media, blocked, the chat),
-        // and the extension's own cancel and replace marks.
-        let precheck: @Sendable () async -> Bool = {
-            guard !Task.isCancelled, await previews() == now, sameSession(), stillShows() else { return false }
+        // What can change between the decision and the write, read again with the lock held
+        // (synchronous reads only, SharedFileLock): the session, the plan (hidden, Hide Media,
+        // blocked, the chat) and the extension's own cancel and replace marks. Show Previews,
+        // an async read, is read just before (`now`) and just after.
+        let precheck: @Sendable () -> Bool = {
+            guard !Task.isCancelled, sameSession(), stillShows() else { return false }
             return !markedKeys().contains(key)
         }
         let wrote = try? await store.updateChecked(precheck: precheck) { rev, records in
@@ -125,7 +126,25 @@ public enum CountdownNSERecord {
             records[key] = stamped
             return true
         }
-        return wrote == true ? .wrote : .nothing
+        guard wrote == true else { return .nothing }
+        // Switched while it wrote: the words go again (Never), or the mark follows the setting.
+        // Cancelled (the notification is due): Plain's next pass reads the setting itself.
+        if Task.isCancelled { return .wrote }
+        let after = await previews()
+        if after != now {
+            _ = try? await store.updateChecked(precheck: { sameSession() }) { rev, records in
+                guard var r = records[key], r.accountTag == tag, r.words == .full else { return }
+                rev += 1
+                if after.showsWords {
+                    r.face?.sensitive = !after.always
+                } else {
+                    r = CountdownEffects.redacted(r)
+                }
+                r.rev = rev
+                records[key] = r
+            }
+        }
+        return .wrote
     }
 }
 

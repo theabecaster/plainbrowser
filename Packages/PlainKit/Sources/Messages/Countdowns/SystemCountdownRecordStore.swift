@@ -487,14 +487,17 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// write: nothing changes when it says no (a Show Previews switch or an account switch that
     /// came after the caller decided). Nil when refused.
     public func updateChecked<T: Sendable>(
-        precheck: @Sendable () async -> Bool,
+        precheck: @Sendable () -> Bool,
         _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
     ) async throws -> T? {
         let baseRev = lastRevCounter
         let outcome: (value: T, revCounter: Int)?
         do {
             outcome = try await withHeldRecordLock { () async throws -> (value: T, revCounter: Int)? in
-                guard await precheck() else { return nil }
+                // Synchronous: nothing waits on another process or the system while the lock is
+                // held (SharedFileLock). Async facts (Show Previews) are read just before and
+                // just after, by the caller.
+                guard try await Self.runOnLockQueue({ precheck() }) else { return nil }
                 // A file that is there but cannot be read or decoded is never taken for empty: a
                 // write on top of it would drop every record in it. Nothing is written then.
                 guard let before = try await Self.runOnLockQueue({ () -> ReadAllResult? in

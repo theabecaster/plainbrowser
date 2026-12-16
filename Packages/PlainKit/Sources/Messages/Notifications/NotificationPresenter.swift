@@ -211,7 +211,13 @@ public enum NotificationPresenter {
         while !done.isDone, ContinuousClock.now < bound {
             try? await Task.sleep(for: .milliseconds(25))
         }
-        if !done.isDone { work.cancel() }
+        // Never hand the notification back while the record lock may be held (SharedFileLock):
+        // cancelled, the work takes no lock any more, and a hold already taken is short and
+        // synchronous, so waiting for it to end costs milliseconds.
+        if !done.isDone {
+            work.cancel()
+            await work.value
+        }
     }
 
     static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {

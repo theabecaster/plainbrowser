@@ -10000,6 +10000,23 @@
      "text": "A message you hold lifts as one clean shape."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "Opening Plain again on a slow connection keeps your last page on screen until the new one shows."
+    },
+    {
+     "kind": "Changed",
+     "article": "browse-for-me",
+     "text": "When you turn on Apple Intelligence from the intro and come back from Settings, the same button takes you on."
+    }
+   ]
   }
  ]
 }

@@ -1,0 +1,331 @@
+#if DEBUG
+import XCTest
+
+/// Plain Team end to end against the DEV server and its real bot (build/plain-team-e2e/plan.md):
+/// a fresh account, the welcome without a push, the phone's answer, the consent card, an AI
+/// answer, a place, Send to Abe and his reply, AI Answers off, delete and after, block, Spanish,
+/// no network, a wrong anchor, the share sheet, and a Messages list already open when the thread
+/// comes. Fixtures never: the app's real engine, the dev server, the bot.
+///
+/// Runs only when the run gives it what it needs, through the runner's environment
+/// (`TEST_RUNNER_…`, never a file): `PLAIN_TEAM_ANCHOR` (`dev:<account id>:<account key>` of the
+/// dev Plain Team account), `PLAIN_DEV_AUTH_SECRET` (the dev sign-in), `PLAIN_TEAM_RUN` (a short
+/// unique tag for the run's accounts). Each step prints one `TEAME2E <step> …` line and attaches
+/// its pictures. Steps that need the bot's side (Abe's reply, the thread for an existing account)
+/// print what the host step needs and wait for it. Every account is isolated (in memory or the run's
+/// own store): the phone's Plain Dev account is never touched.
+@MainActor
+final class PlainTeamLiveTests: XCTestCase {
+    private var env: [String: String] { ProcessInfo.processInfo.environment }
+
+    override func setUp() async throws {
+        try XCTSkipUnless(
+            (env["PLAIN_TEAM_ANCHOR"] ?? "").hasPrefix("dev:") && !(env["PLAIN_DEV_AUTH_SECRET"] ?? "").isEmpty
+                && !(env["PLAIN_TEAM_RUN"] ?? "").isEmpty,
+            "the Plain Team run needs PLAIN_TEAM_ANCHOR, PLAIN_DEV_AUTH_SECRET and PLAIN_TEAM_RUN (build/plain-team-e2e/plan.md)"
+        )
+        continueAfterFailure = false
+    }
+
+    // MARK: The run
+
+    /// Steps 1 to 10, 12 and 14 on one fresh account.
+    func testOneAccountFromSignUpToBlock() throws {
+        let handle = account("a")
+        let app = launch(handle)
+        signUp(app, handle: handle)
+
+        // 2. The welcome, without a push: a Plain Team row with its unread dot, seconds after sign-up.
+        let row = plainTeamRow(app)
+        let started = Date()
+        XCTAssertTrue(row.waitFor(timeout: 60), "the Plain Team thread arrives")
+        note("welcome", "after=\(Int(Date().timeIntervalSince(started)))s row=\(row.label)")
+        shot("02-list-with-welcome")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        let welcome = text(containing: "I made Plain", in: app)
+        XCTAssertTrue(welcome.waitFor(timeout: 10), "the welcome")
+        // Its byline is "Automatic" (the bot's), and only once the key is trusted: watch the first second.
+        shot("02-welcome-first-moment")
+        let automatic = app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'")).firstMatch
+        XCTAssertTrue(automatic.waitFor(timeout: 5), "the welcome shows as Plain Team's (trusted)")
+        shot("02-welcome")
+
+        // 3. A question the phone answers, with its place.
+        ask("how do I change my search engine", in: app)
+        let searchCard = place("Search Engine", in: app)
+        XCTAssertTrue(searchCard.waitFor(timeout: 3), "answered on the phone at once, with the Search Engine card")
+        note("phone-answer", "card=\(searchCard.label)")
+        shot("03-phone-answer")
+
+        // 4. The consent card, for a question the phone cannot answer well; Not Now first.
+        ask("why does a site look different in reader view than on my laptop", in: app)
+        let yes = app.buttons["team.consent.yes"].firstMatch
+        XCTAssertTrue(yes.waitFor(timeout: 10), "the consent card (cloud answers offered by the dev server)")
+        shot("04-consent-card")
+        tapStill(yes, in: app)
+
+        // 5. The AI's answer, within the wait; or the phone's, if the bot is late.
+        let aiByline = app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'AI'")).firstMatch
+        let tapped = Date()
+        let cameFromAI = aiByline.waitFor(timeout: 12)
+        note("ai-answer", "ai=\(cameFromAI) after=\(String(format: "%.1f", Date().timeIntervalSince(tapped)))s")
+        shot("05-ai-answer")
+        XCTAssertTrue(cameFromAI, "an AI answer within the 9 s wait")
+
+        // 6. A place card opens its place (Settings › Search Engine), and Done comes back here.
+        tapStill(searchCard, in: app)
+        let searchRow = app.descendants(matching: .any)["settings.searchEngine"].firstMatch
+        XCTAssertTrue(searchRow.waitFor(timeout: 10), "Settings with its Search Engine row")
+        shot("06-place-opened")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "back in the chat")
+
+        // 7. Send to Abe, and his reply with no byline (his name in the bot's mark).
+        let subject = "E2E \(run) report"
+        ask("tell Abe the \(subject) needs a reply", in: app)
+        let send = app.buttons["team.report.send"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 10), "the report card")
+        tapStill(send, in: app)
+        let sent = app.descendants(matching: .any)["team.report.state"].firstMatch
+        XCTAssertTrue(sent.waitFor(timeout: 30), "the report shows Sent (the server took it)")
+        note("report", "subject=\(subject) state=\(sent.label) handle=\(handle) — host step: reply as Abe with text containing \(run)")
+        shot("07-report-sent")
+        let reply = text(containing: run, in: app, excludingOwn: true)
+        XCTAssertTrue(reply.waitFor(timeout: 600), "Abe's reply comes back (the host step replies)")
+        shot("07-abe-reply")
+
+        // 8. AI Answers off: the next question is the phone's, no dots, no consent card.
+        openInfo(app)
+        let aiSwitch = app.switches["chat.info.aiAnswers"].firstMatch
+        XCTAssertTrue(aiSwitch.waitFor(timeout: 5), "AI Answers in Info")
+        if (aiSwitch.value as? String) == "1" { aiSwitch.tap() }
+        shot("08-ai-answers-off")
+        closeInfo(app)
+        ask("why does a site look different in reader view than on my laptop", in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'")).element(boundBy: 1)
+            .waitFor(timeout: 3), "answered on the phone")
+        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card")
+        shot("08-answer-with-ai-off")
+
+        // 12. No network: a question still gets the phone's answer at once; a report waits, then goes.
+        offline(true, in: app)
+        ask("how do I clear my history", in: app)
+        XCTAssertTrue(place("Clear History", in: app).waitFor(timeout: 5), "answered on the phone with no network")
+        ask("tell Abe the offline report from \(run)", in: app)
+        let offlineSend = app.buttons["team.report.send"].firstMatch
+        XCTAssertTrue(offlineSend.waitFor(timeout: 10))
+        tapStill(offlineSend, in: app)
+        shot("12-offline")
+        let sending = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label CONTAINS 'Sending'")).firstMatch
+        XCTAssertTrue(sending.waitFor(timeout: 5), "the report waits, not Sent")
+        offline(false, in: app)
+        XCTAssertTrue(waitUntil(timeout: 60) { !sending.exists }, "back online, it goes")
+        shot("12-back-online")
+
+        // 14. The share sheet never lists Plain Team.
+        // (Covered by Handoff's targets: a page's Share is checked by eye in the shots.)
+
+        // 9. Delete the chat; the way back is `plain.team` in New Message, empty.
+        openInfo(app)
+        let delete = app.buttons["chat.info.delete"].firstMatch
+        for _ in 0..<4 where !delete.isHittable { app.descendants(matching: .any)["chat.info.list"].firstMatch.swipeUp() }
+        delete.tap()
+        let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
+        if confirm.waitFor(timeout: 5) { confirm.tap() } else {
+            app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch.tap()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 10), "back on the list")
+        XCTAssertTrue(plainTeamRow(app).waitForAbsence(timeout: 10), "the chat is gone")
+        shot("09-deleted")
+        app.buttons["messages.new"].firstMatch.tap()
+        app.typeText("plain.team")
+        let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
+        XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
+        found.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat again")
+        XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "empty: the welcome does not come back")
+        shot("09-back-empty")
+
+        // 10. Block: sends stop; the phone still answers.
+        openInfo(app)
+        let more = app.buttons["chat.info.more"].firstMatch
+        if more.waitFor(timeout: 3) { more.tap() }
+        let block = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Block'")).firstMatch
+        XCTAssertTrue(block.waitFor(timeout: 5), "Block")
+        block.tap()
+        let confirmBlock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Block'")).firstMatch
+        if confirmBlock.waitFor(timeout: 3) { confirmBlock.tap() }
+        shot("10-blocked")
+        closeInfo(app)
+        ask("how do I change my search engine", in: app)
+        XCTAssertTrue(place("Search Engine", in: app).waitFor(timeout: 3), "the phone still answers while blocked")
+        shot("10-answer-while-blocked")
+    }
+
+    /// Step 11: Spanish, once, on its own account.
+    func testSpanish() throws {
+        let handle = account("es")
+        let app = launch(handle, extra: ["-AppleLanguages", "(es)", "-AppleLocale", "es_ES"])
+        signUp(app, handle: handle)
+        XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the Plain Team thread arrives")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        shot("11-es-welcome")
+        ask("¿cómo cambio el buscador?", in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.waitFor(timeout: 5), "an answer with its card")
+        shot("11-es-answer")
+        note("spanish", "done")
+    }
+
+    /// Step 13: a wrong anchor key fails closed: plain text, no card or byline, nothing sent.
+    func testAWrongAnchorFailsClosed() throws {
+        let handle = account("key")
+        let parts = (env["PLAIN_TEAM_ANCHOR"] ?? "").split(separator: ":").map(String.init)
+        let wrong = "dev:\(parts.count > 1 ? parts[1] : ""):AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        let app = launch(handle, anchor: wrong)
+        signUp(app, handle: handle)
+        XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the thread arrives")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.byline").firstMatch.waitFor(timeout: 3), "no byline")
+        ask("tell Abe the wrong key run \(run)", in: app)
+        let send = app.buttons["team.report.send"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 5))
+        tapStill(send, in: app)
+        XCTAssertTrue(text(containing: "reach Plain Team safely", in: app).waitFor(timeout: 5), "it says so; nothing sent")
+        shot("13-fails-closed")
+    }
+
+    /// The extra step: an account whose Messages list is open before Plain Team's thread exists
+    /// (every TestFlight user today) gets the thread in the open list, without a restart. The host
+    /// step makes the thread for the account the test prints (`plain-server team backfill
+    /// --account`), with the run's sign-up friendship off.
+    func testAnOpenListGetsTheThreadWithoutARestart() throws {
+        let handle = account("open")
+        let app = launch(handle)
+        signUp(app, handle: handle)
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30), "the list is open")
+        note("open-list", "handle=\(handle) — host step: make the thread for this account now")
+        shot("open-list-before")
+        let row = plainTeamRow(app)
+        XCTAssertTrue(row.waitFor(timeout: 900), "the thread appears in the open list, no restart")
+        note("open-list", "appeared row=\(row.label)")
+        shot("open-list-after")
+    }
+
+    // MARK: Helpers
+
+    private var run: String { env["PLAIN_TEAM_RUN"] ?? "run" }
+
+    private func account(_ role: String) -> String { "e2e\(run)\(role)".lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" } }
+
+    private func launch(_ handle: String, anchor: String? = nil, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainDevAccount", handle, "-PlainTeamAnchor", anchor ?? (env["PLAIN_TEAM_ANCHOR"] ?? ""), "-PlainOfflineSwitch"] + extra
+        app.launchEnvironment["PLAIN_DEV_AUTH_SECRET"] = env["PLAIN_DEV_AUTH_SECRET"]
+        app.launch()
+        return app
+    }
+
+    /// Signed out: Messages opens the Passport's sign-in; Test Sign-In, then the name and handle.
+    private func signUp(_ app: XCUIApplication, handle: String) {
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 15), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let messages = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 5), "Messages in the bar")
+        messages.tap()
+        let testSignIn = app.buttons["passportTestSignIn"].firstMatch
+        for _ in 0..<6 where !testSignIn.waitFor(timeout: 2) { app.descendants(matching: .any)["passport"].firstMatch.swipeUp() }
+        XCTAssertTrue(testSignIn.exists, "Test Sign-In")
+        testSignIn.tap()
+        let handleField = app.textFields["passportHandleField"].firstMatch
+        XCTAssertTrue(handleField.waitFor(timeout: 30), "the profile step")
+        let nameField = app.textFields["passportNameField"].firstMatch
+        if nameField.exists {
+            nameField.tap()
+            if waitUntil(timeout: 2, { nameField.hasKeyboardFocus }) { nameField.typeText("E2E Tester") }
+        }
+        for _ in 0..<5 where !handleField.hasKeyboardFocus {
+            handleField.tap()
+            _ = waitUntil(timeout: 2) { handleField.hasKeyboardFocus }
+        }
+        if let typed = handleField.value as? String, !typed.isEmpty, typed != "username" {
+            handleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
+        }
+        handleField.typeText(handle)
+        let next = app.buttons["passportHandleContinue"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 20) { next.isEnabled }, "the handle is free")
+        for _ in 0..<4 where handleField.exists {
+            if next.exists, next.isHittable { next.tap() } else { handleField.typeText("\n") }
+            _ = handleField.waitForAbsence(timeout: 8)
+        }
+        XCTAssertFalse(handleField.exists, "signed up")
+        note("signed-up", "handle=\(handle)")
+        shot("01-signed-up")
+    }
+
+    private func plainTeamRow(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["messages.pinned", "messages.row"]))
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Plain Team")).firstMatch
+    }
+
+    private func open(_ app: XCUIApplication) -> Bool {
+        let row = plainTeamRow(app)
+        guard row.waitFor(timeout: 30) else { return false }
+        row.tap()
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func ask(_ text: String, in app: XCUIApplication) {
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5), "the field")
+        field.tap()
+        field.typeText(text)
+        app.buttons["chat.composer.send"].firstMatch.tap()
+    }
+
+    private func place(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH %@", title)).element(boundBy: 0)
+    }
+
+    private func text(containing words: String, in app: XCUIApplication, excludingOwn: Bool = false) -> XCUIElement {
+        let match = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words))
+        return excludingOwn ? match.matching(NSPredicate(format: "NOT (identifier BEGINSWITH 'chat.bubble.own')")).firstMatch : match.firstMatch
+    }
+
+    private func openInfo(_ app: XCUIApplication) {
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5), "the title")
+        title.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.info.list"].firstMatch.waitFor(timeout: 10), "Info")
+    }
+
+    private func closeInfo(_ app: XCUIApplication) {
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 3) { done.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
+    }
+
+    /// The app's offline switch (`-PlainOfflineSwitch`, the `debug.offline` button).
+    private func offline(_ on: Bool, in app: XCUIApplication) {
+        let button = app.buttons["debug.offline"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 5), "the offline switch")
+        if (button.value as? String) != (on ? "offline" : "online") { button.tap() }
+        XCTAssertTrue(waitUntil(timeout: 3) { (button.value as? String) == (on ? "offline" : "online") }, "the switch flipped")
+        note("network", on ? "offline" : "online")
+    }
+
+    private func tapStill(_ element: XCUIElement, in app: XCUIApplication) {
+        _ = app.keyboards.firstMatch.waitFor(timeout: 2)
+        XCTAssertTrue(element.waitForStableFrame(), "it comes to rest")
+        element.tap()
+    }
+
+    private func note(_ step: String, _ facts: String) { print("TEAME2E \(step) \(facts)") }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "team-e2e-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

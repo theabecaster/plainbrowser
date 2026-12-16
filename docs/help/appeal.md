@@ -9,7 +9,7 @@ changed: {}
 ---
 For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end.
 
-If Plain closed your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, write what Plain got wrong and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.
+If Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.
 
 I can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.
 <!-- es -->

@@ -186,7 +186,8 @@ import Testing
             // card reaches the hold, or (with no hold) ends and sends the card bare.
             await ana.wakeOutbox()
             try await eventually("the outbox waits for the card, or sent it") {
-                pair.pictureWait.holding > 0 || (await shown(id, on: pair.ben, pair)) != nil
+                if pair.pictureWait.holding > 0 { return true }
+                return await shown(id, on: pair.ben, pair) != nil
             }
             // Ben's own waits (his session's tasks) see Ana's card wait too: the clock is shared.
             let benKey = await pair.ben.engine.currentSessionKey, now = Int64(pair.clock.now)

@@ -713,9 +713,13 @@ comparison: docs/research/chat-gallery-design.md.
   or daily limit.
 - **The bubble says it:** a thin ring and the time inside the bubble, in the bubble's own ink; "Now"
   at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
-- **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown, then faces
-  (a clock for Late, dimmed for Can't); the Answers menu on the faces; the message menu and the
-  notification have the same three.
+- **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown; the message
+  menu and the notification have the same three.
+- **An answer shows once, in words** (fix-seen-face-twice, 2026-12-15): a DM says "Gab is in" or
+  "You're late" in Read's place, no face; a group puts each answer's word before its faces ("In",
+  "Late", "Can't"), so they never read as "seen". Only while it runs and at "Now": then the record
+  ("Ended 9:20 PM · Ana, Leo in"), or "Cancelled" or "Replaced" alone. The Answers menu opens
+  from the line or the faces.
 - **The sender's options live on the message:** +5 Min, Cancel Countdown, and from zero Nudge, which
   only fills the composer with mentions. Nothing is sent by itself; no nag, no hint.
 - **The Lock Screen card and the expanded island say who** (owner, 2026-12-15): the ring holds

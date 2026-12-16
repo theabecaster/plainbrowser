@@ -5,6 +5,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 ## Open
 
 - **Plain Team, BRA-013 (open, next batch; lead 2026-12-16):** the provider's moderation flags "how do i browse without leaving a trace" as illicit, so the bot answers its fixed not-sure line though private-tabs answers it (the phone's help-only layer does). The moderation result keeps no category scores, and "illicit only plus a clear help match" would also answer real illicit requests that happen to match an article ("...stolen cards" matches AutoFill). Direction approved: keep the moderation's category scores (assist/moderation.go `Moderation`), answer from the help only for an illicit-only flag below a low illicit score with a clear help match, never for any other category; negative tests that real harmful requests (illicit above the low score, violence, self-harm, sexual/minors, harassment) still stop. Also BRA-240-es, MSG-132-es and MSG-177-es stopped before retrieval in the bm25 run, likely the same cause: the retrieval run now records the reason (`stage_reason`), so confirm it there first.
+- **"group chat I see someone viewed the message twice it's after a countdown message if that
+  helps" (owner, TestFlight b79/b80, 2026-12-15) and "now it shows the old read icon and the new
+  one after a message" (b81):** fixed on branch `fix-seen-face-twice`, for the next TestFlight
+  once merged. Cause: a countdown's answer showed as a face with no mark (it read as "seen"),
+  next to the seen faces and Read, and stayed under a cancelled countdown. Now an answer shows
+  once, in words ("Gab is in" in a DM, "In" before the faces in a group), only while it runs
+  (docs/decisions.md, "Messages: who has read a group message").
 - **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
   TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
   TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the

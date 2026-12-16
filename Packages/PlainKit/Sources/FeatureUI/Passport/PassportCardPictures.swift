@@ -43,9 +43,10 @@ nonisolated enum PassportCardPictureLayout {
 
 /// Makes the card's pictures. SwiftUI draws its own views only on the main thread
 /// (`ImageRenderer`): those steps run there in short slices, one picture per run-loop turn, after
-/// the Passport has opened; the mark, a Core Animation drawing (`StemMarkView`), is drawn by Core
-/// Animation's own renderer (`CARenderer`) so it is the pixels the screen shows. The QR code, the
-/// pixel work and the upload run on a utility queue.
+/// the Passport has opened. The mark is drawn by the splash's own art code (`SplashArt`, Core
+/// Graphics), the code apart (`codeTexture`); the mark, the pixel work and the upload run on a
+/// utility queue. Every part is required: a part that fails leaves the live card on screen, logged
+/// (`PassportCardTurn.live`), and none of them can fail but for memory.
 @MainActor
 enum PassportCardPictures {
     /// The last step that failed, for the probe.
@@ -83,9 +84,13 @@ enum PassportCardPictures {
         let frontMarkRect = CGRect(x: 18 * unit, y: 18 * unit, width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
         let backMarkRect = CGRect(x: Spacing.m, y: Spacing.m, width: 24 * MarkGeometry.aspect, height: 24)
         lastFailure = "mark"
-        guard let frontMark = await markImage(icon: key.icon, size: frontMarkRect.size, scale: scale, kit: kit), await slice(),
-              let backMark = await markImage(icon: .dawn, size: backMarkRect.size, scale: scale, kit: kit)
-        else { return nil }
+        let icon = key.icon
+        let marks = await Task.detached(priority: .utility) { () -> (CGImage, CGImage)? in
+            guard let front = markImage(icon: icon, size: frontMarkRect.size, scale: scale),
+                  let back = markImage(icon: .dawn, size: backMarkRect.size, scale: scale) else { return nil }
+            return (front, back)
+        }.value
+        guard let (frontMark, backMark) = marks, !Task.isCancelled else { return nil }
         let traits = UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: key.colorScheme == .dark ? .dark : .light),
             UITraitCollection(accessibilityContrast: key.contrast == .increased ? .high : .normal),
@@ -142,72 +147,23 @@ enum PassportCardPictures {
         return (texture, CGRect(x: x, y: y, width: CGFloat(w) / scale, height: CGFloat(h) / scale))
     }
 
-    /// The mark as Core Animation draws it on screen, at `scale`, premultiplied BGRA.
-    static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat, kit: PaperCardKit) async -> CGImage? {
-        // Its layers are made and laid out in their own transaction, committed before Core
-        // Animation's renderer reads them (an uncommitted tree draws nothing).
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let view = StemMarkView(shadowed: false, theme: SplashTheme.theme(for: icon))
-        view.frame = CGRect(origin: .zero, size: size)
-        view.layoutIfNeeded()
+    /// The mark at `size` points, by the splash's own art code (`SplashArt`): the dawn in the
+    /// window, the ring's paper, the flap's contact shadow and the folded corner, laid out as
+    /// `StemMarkView` lays it (the mark's box fitted and centred). Core Graphics, any thread: nothing
+    /// to wait for, sharp at every size.
+    nonisolated static func markImage(icon: AppIconChoice, size: CGSize, scale: CGFloat) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
-        guard width > 0, height > 0 else { return nil }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .shared
-        guard let texture = kit.device.makeTexture(descriptor: d) else { return nil }
-        let root = CALayer()
-        root.anchorPoint = .zero
-        root.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        root.sublayerTransform = CATransform3DMakeScale(scale, scale, 1)
-        view.layer.anchorPoint = .zero
-        view.layer.position = .zero
-        root.addSublayer(view.layer)
-        CATransaction.commit()
-        CATransaction.flush()
-        let renderer = CARenderer(mtlTexture: texture, options: [
-            kCARendererColorSpace: SplashColor.space, kCARendererMetalCommandQueue: kit.queue,
-        ])
-        renderer.layer = root
-        renderer.bounds = root.bounds
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-        renderer.addUpdate(renderer.bounds)
-        renderer.render()
-        renderer.endFrame()
-        // Core Animation's renderer finishes on the GPU in its own time: the pixels are read off the
-        // main thread once they are there (a few milliseconds), for at most 0.3 s.
-        let box = MarkTexture(texture: texture, view: view, renderer: renderer)
-        let read = await Task.detached(priority: .userInitiated) { () -> [UInt8]? in
-            var bytes = [UInt8](repeating: 0, count: width * height * 4)
-            var previous: [UInt8]?
-            for _ in 0..<150 {
-                box.texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-                // Done: drawn, and the same on two reads.
-                if bytes.contains(where: { $0 != 0 }) {
-                    if previous == bytes { return bytes }
-                    previous = bytes
-                }
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-            return nil
-        }.value
-        _ = box
-        // Core Animation's renderer gave nothing: no pictures, the live card stays (Core Graphics
-        // cannot draw the mark's folded corner, a 3D transform).
-        guard let bytes = read else { return nil }
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: SplashColor.space,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
-    /// The mark's texture while its pixels are read, and what drew it, kept alive until then.
-    nonisolated struct MarkTexture: @unchecked Sendable {
-        let texture: MTLTexture
-        let view: AnyObject
-        let renderer: AnyObject
+        let theme = SplashTheme.theme(for: icon)
+        let box = StemGeometry.box
+        let fit = min(size.width / box.width, size.height / box.height)
+        return SplashBitmap(width: width, height: height) { ctx in
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: (size.width - box.width * fit) / 2, y: (size.height - box.height * fit) / 2)
+            ctx.scaleBy(x: fit, y: fit)
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            SplashArt.drawView(ctx, theme: theme)
+            SplashArt.drawMark(ctx, theme: theme, pixelsPerUnit: scale * fit, parts: [.paper, .flapShadow, .flap])
+        }?.image
     }
 
     /// What the utility queue turns into bitmaps.

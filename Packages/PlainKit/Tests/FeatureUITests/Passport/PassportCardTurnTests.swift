@@ -253,6 +253,79 @@ import simd
     }
 }
 
+/// The card's pictures, made as a Passport makes them: every part is there (faces, ink, the mark
+/// with its folded corner on both faces, the shadows, the sheen) and the code's texture. Fast: no
+/// UI run needs to find out that a part is missing.
+@Suite(.serialized) @MainActor struct PassportCardPicturesTests {
+    static func key(width: CGFloat = 354, scale: CGFloat = 3, scheme: ColorScheme = .light) -> PassportCardArtKey {
+        PassportCardArtKey(
+            face: PassportCardFace(handle: "ivy", memberSince: "Member since December 2026", number: "No. 004213", stamp: 1),
+            icon: .dawn, colorScheme: scheme, contrast: .standard, typeSize: .large, width: width, scale: scale, showsSheen: true
+        )
+    }
+
+    private func pixel(_ b: PaperBitmap, _ x: Int, _ y: Int) -> [UInt8] {
+        b.bytes.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            let i = y * b.bytesPerRow + x * (b.format == .r8Unorm ? 1 : 4)
+            return b.format == .r8Unorm ? [p[i]] : [p[i], p[i + 1], p[i + 2], p[i + 3]]
+        }
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark])
+    func everyPartIsThere(_ scheme: ColorScheme) async throws {
+        let kit = try #require(await PaperCardKit.load(), "a Metal device")
+        let key = Self.key(scheme: scheme)
+        let start = ContinuousClock.now
+        let made = await PassportCardPictures.make(key: key, environment: EnvironmentValues(),
+                                                   passport: PassportEnvironment(webHost: "plain.example", scheme: "plainbrowser"), kit: kit)
+        let art = try #require(made, "no pictures: \(PassportCardPictures.lastFailure)")
+        print("COST passport.pictures ms=\(String(format: "%.1f", Double((ContinuousClock.now - start).components.attoseconds) / 1e15 + Double((ContinuousClock.now - start).components.seconds) * 1000)) bytes=\(art.byteCount)")
+        let p = art.pictures
+        let size = PassportCardMetrics.size(width: 354)
+        #expect(p.front.width == Int((size.width * 3).rounded()) && p.front.height == Int((size.height * 3).rounded()))
+        #expect(p.back.width == p.front.width && p.ink.width == p.front.width)
+        // The paper, opaque, in the middle of each face.
+        #expect(pixel(p.front, p.front.width / 2, p.front.height / 2)[3] == 255)
+        #expect(pixel(p.back, p.back.width / 2, p.back.height / 2)[3] == 255)
+        // The mark on each face: its window's dawn is not the paper around it.
+        let unit = 354.0 / 354
+        let front = (x: Int((18 * unit + 17 * unit * MarkGeometry.aspect) * 3), y: Int((18 * unit + 17 * unit) * 3))
+        #expect(pixel(p.front, front.x, front.y) != pixel(p.front, front.x, Int(Double(p.front.height) * 0.6)), "no mark on the front")
+        let back = (x: Int((Spacing.m + 12 * MarkGeometry.aspect) * 3), y: Int((Spacing.m + 12) * 3))
+        #expect(pixel(p.back, back.x, back.y) != pixel(p.back, back.x, Int(Double(p.back.height) * 0.6)), "no mark on the back")
+        // The mark's folded corner: some pixel of its top right is the fold's color, not paper or sky.
+        // (Checked by eye in the strips; here: the mark is more than a disc.)
+        // The ink: the handle and the stamp are there.
+        let inked = p.ink.bytes.reduce(0) { $0 + ($1 > 128 ? 1 : 0) }
+        #expect(inked > p.ink.width * p.ink.height / 200, "no ink")
+        // The shadows: soft below the card, none far out.
+        let m = Int(PassportCardPictureLayout.shadowMargin * 3)
+        #expect(pixel(p.shadowFront, p.shadowFront.width / 2, p.shadowFront.height - m + 12)[0] > 0, "no shadow under the front")
+        #expect(pixel(p.shadowBack, p.shadowBack.width / 2, p.shadowBack.height - m + 12)[0] > 0, "no shadow under the back")
+        #expect(pixel(p.shadowFront, 0, 0)[0] == 0)
+        // The sheen's row has its colors.
+        #expect((0..<p.sheen.width).contains { pixel(p.sheen, $0, 0)[3] > 0 }, "no sheen")
+        // The code's own picture, centred on the back.
+        let code = try #require(PassportCardPictures.codeTexture("https://plain.example/@ivy#k=abc&n=def", width: 354, scale: 3, kit: kit))
+        #expect(abs(code.rect.midX - size.width / 2) <= 1 && abs(code.rect.midY - size.height / 2) <= 1)
+    }
+
+    @Test func theMarkHasItsFoldedCorner() throws {
+        // The flap's underside is the fold's coral on Dawn: a strongly red pixel in the mark's top right.
+        let image = try #require(PassportCardPictures.markImage(icon: .dawn, size: CGSize(width: 40 * MarkGeometry.aspect, height: 40), scale: 3))
+        let bitmap = try #require(SplashBitmap(width: image.width, height: image.height) { $0.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height)) })
+        var coral = 0
+        for y in 0..<(image.height / 2) {
+            for x in (image.width / 2)..<image.width {
+                let p = bitmap.pixel(x: x, y: y)
+                if p.a > 200, p.r > 200, p.g < 150, p.b < 150 { coral += 1 }
+            }
+        }
+        #expect(coral > 20, "no folded corner")
+    }
+}
+
 /// The renderer draws the card only with this card's pictures, and never switches in a live turn.
 @Suite @MainActor struct PassportCardArtKeyTests {
     private func key(_ change: @MainActor (inout PassportCardArtKey) -> Void = { _ in }) -> PassportCardArtKey {

@@ -112,6 +112,35 @@ final class CountdownActivityShotsTests: XCTestCase {
         _ = phase("end")
     }
 
+    /// The island's time ticks in its gradient (owner, 2026-12-16; b84 to b88 froze it): the
+    /// compact island, narrow on the iPhone Duo's outer screen, shot twice ten seconds apart;
+    /// the times read off the two shots must differ (checked on the contact sheet).
+    func testTheIslandTimeTicks() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        answerTheFirstCardQuestion()
+        for icon in ["Dawn", "Night", "Coral", "Paper"] {
+            let app = show("alone@\(icon)")
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            settle(4)
+            shot("ticks-\(icon)-a")
+            settle(10)
+            shot("ticks-\(icon)-b")
+            app.terminate()
+        }
+        // Across a digit boundary: drawn at 10:0x, 1:00:0x and (narrow) 100:0x, shot again after
+        // 9:59, 59:59 and 99:59.
+        for style in ["tenmin", "hour", "hundredmin"] {
+            let app = show("\(style)@Dawn")
+            XCUIApplication(bundleIdentifier: "com.apple.springboard").activate()
+            settle(2)
+            shot("ticks-\(style)-a")
+            settle(12)
+            shot("ticks-\(style)-b")
+            app.terminate()
+        }
+        _ = phase("end")
+    }
+
     /// The longest countdown (4:15:00) shows its whole time in the expanded island: the system's
     /// text for the island holds the full "4:14:5x", never an ellipsis.
     func testLongestTimeIsWholeInTheExpandedIsland() throws {

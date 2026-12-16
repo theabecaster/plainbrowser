@@ -13,6 +13,10 @@ extension ConversationViewController {
     /// thread), so it never opens empty or with a name that is about to change.
     func showReactions(for message: ChatMessage, pill: CGRect, focus: CGRect) {
         reactionsCard?.dismiss(animated: false)
+        // From the tap to the card's first frame (its people read first): the signpost, and in
+        // Debug builds the card's value in ms, which the UI test reports.
+        let opening = Signposts.signposter.beginInterval(Signposts.messagesReactionsOpen)
+        let tapped = ContinuousClock.now
         let me = model.me
         let countdown = message.countdown != nil
         let card = ChatReactionsCard(ChatReactors(groups: []))
@@ -45,7 +49,10 @@ extension ConversationViewController {
                 guard let card, ask == card.asks, !card.closed, self.reactionsCard === card else { return }
                 let list = ChatReactors(found, me: me, countdown: countdown)
                 if card.superview == nil {
-                    guard !list.isEmpty else { return card.dismiss(animated: false) }
+                    guard !list.isEmpty else {
+                        Signposts.signposter.endInterval(Signposts.messagesReactionsOpen, opening, "empty")
+                        return card.dismiss(animated: false)
+                    }
                     Signposts.signposter.emitEvent(Signposts.messagesReactionsCard, "\(list.rows.count)")
                     card.update(list)
                     // The history's visible part: never over the header or the composer.
@@ -53,6 +60,14 @@ extension ConversationViewController {
                         self.collectionView.bounds.inset(by: self.collectionView.adjustedContentInset), to: self.view
                     )
                     card.show(from: pill, message: focus, in: self.view, own: message.isOwn, area: history)
+                    // The next turn of the run loop: the frame with the card is committed.
+                    DispatchQueue.main.async {
+                        Signposts.signposter.endInterval(Signposts.messagesReactionsOpen, opening)
+                        #if DEBUG
+                        let ms = (ContinuousClock.now - tapped).components
+                        card.accessibilityValue = String(format: "%.1f", Double(ms.seconds) * 1000 + Double(ms.attoseconds) / 1e15)
+                        #endif
+                    }
                 } else {
                     card.update(list)
                 }

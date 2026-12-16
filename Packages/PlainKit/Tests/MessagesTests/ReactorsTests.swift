@@ -1,6 +1,7 @@
 import Foundation
 @testable import Messages
 import MessagesCore
+import PlainSQLite
 import Testing
 
 /// Who reacted with what (reaction-who): read for one message when the reactions' card opens, in
@@ -31,8 +32,11 @@ import Testing
         // A message the read cannot find (another author's id): nobody.
         #expect(await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: ben.accountID).isEmpty)
 
-        // Blocked: Ben's reaction leaves the card.
-        try await pair.ana.engine.setBlocked(true, accountID: ben.accountID)
+        // Blocked, the id spelled in capitals: stored in the store's one spelling, so Ben's
+        // reaction leaves the card and the chips' count.
+        try await pair.ana.engine.setBlocked(true, accountID: ben.accountID.uppercased())
+        let stored = try await #require(pair.ana.engine.store).read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
+        #expect(stored == [ben.accountID])
         let afterBlock = await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: author)
         #expect(afterBlock.map(\.emoji) == ["❤️"])
         // And out of the chips' count: the pill and the card agree.

@@ -25,6 +25,7 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
         let mine = app.descendants(matching: .any)["chat.reactions.mine"].firstMatch
         XCTAssertTrue(mine.waitFor(timeout: 3))
+        report(card, "first")
         XCTAssertTrue(mine.label.hasPrefix("You, 👍"), "the user's own row: \(mine.label)")
         let others = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.label)
         XCTAssertEqual(others.count, 2, "two others reacted: \(others)")
@@ -45,6 +46,7 @@ final class ReactionsCardCaptureTests: XCTestCase {
 
         // Open again: the user is no longer in it.
         XCTAssertTrue(tapPill(of: after, until: card))
+        report(card, "again")
         XCTAssertFalse(mine.exists)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.reactions.row").count, 2)
         // A tap outside closes it.
@@ -77,6 +79,13 @@ final class ReactionsCardCaptureTests: XCTestCase {
             }
         }
         return false
+    }
+
+    /// The tap to the card's first frame, as the app measured it (Debug builds put it in the
+    /// card's value).
+    private func report(_ card: XCUIElement, _ name: String) {
+        _ = waitUntil(timeout: 3) { ((card.value as? String) ?? "").isEmpty == false }
+        print("REACTIONS open \(name) ms=\((card.value as? String) ?? "?")")
     }
 
     private func open(_ title: String, in app: XCUIApplication) -> Bool {

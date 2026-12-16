@@ -66,12 +66,18 @@ func nullBytes(b []byte) any {
 // traceAlone writes a trace for a question the assistant never saw: over the
 // size limit, or the assistant switched off.
 func (t *Team) traceAlone(in *Incoming, qid string, eval []byte, stage string) error {
+	return t.traceDropped(t.db, qid, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(), eval, stage, "")
+}
+
+// traceDropped writes the trace of an eval question that no worker answered
+// (stage and reason say why), so the runner is told instead of waiting.
+func (t *Team) traceDropped(x execer, qid, account, device string, eval []byte, stage, reason string) error {
 	var e struct {
 		Run string `json:"run"`
 	}
 	json.Unmarshal(eval, &e)
-	tr := map[string]any{"run": e.Run, "stage": stage, "reason": "", "sent": false, "articles": []string{}, "places": []string{}}
-	return t.writeTrace(t.db, qid, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(), tr, t.ms())
+	tr := map[string]any{"run": e.Run, "stage": stage, "reason": reason, "sent": false, "articles": []string{}, "places": []string{}}
+	return t.writeTrace(x, qid, account, device, tr, t.ms())
 }
 
 type execer interface {

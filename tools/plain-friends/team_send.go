@@ -109,6 +109,9 @@ var errNoAudience = errors.New("nobody to send to")
 func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 	if r.Expires != 0 && t.now().UnixMilli() >= r.Expires {
 		t.finish(r.Key, "skipped", 0, "expired")
+		if r.Kind == "answer" || r.Kind == "eval" {
+			t.log.Printf("outbox %s: dropped: its deadline passed before delivery", r.Key)
+		}
 		return false
 	}
 	limit := sendTimeout

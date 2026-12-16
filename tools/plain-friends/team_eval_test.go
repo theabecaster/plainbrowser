@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,5 +237,73 @@ func TestTeamEvalTraceAndGrade(t *testing.T) {
 	}
 	if b := faith(`["no-such-article"]`); b["error"] != assist.GradeErrMalformed {
 		t.Fatalf("faith grade of an unknown article %v", b)
+	}
+}
+
+// syncBuffer is a log sink a test reads while workers may write.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// A question the bot drops leaves a line with its reason, and an eval
+// question its trace (lead, batch 5: four questions of smoke 3 got no answer
+// and left no line): one past its deadline when it arrives, and one no worker
+// took before its deadline.
+func TestADroppedQuestionLeavesALine(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	withAssistant(t, fx, true, []string{p.id.String()}, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
+	var logs syncBuffer
+	fx.team.log = log.New(&logs, "", 0)
+	fx.deliver(p, consentYes)
+
+	late := proto.NewV4().String()
+	if err := fx.deliver(p, evalQuestion(late, fx.clock.now().Add(-time.Second).Unix(), "where are my favorites", `{"run":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waiting := proto.NewV4().String()
+	if err := fx.deliver(p, evalQuestion(waiting, fx.clock.now().Add(5*time.Second).Unix(), "where are my favorites", `{"run":"r1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	fx.clock.add(6 * time.Second) // no worker ran
+	if err := fx.team.expireQuestions(); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	for _, want := range []string{
+		"team_q " + late + ": dropped: past its deadline on arrival",
+		"team_q " + waiting + ": dropped: no worker took it before its deadline",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no line %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "favorites") {
+		t.Errorf("a line holds the question's words:\n%s", out)
+	}
+	traces := map[string]string{}
+	for _, r := range outboxRows(t, fx) {
+		if r.kind == "eval" {
+			traces[r.key] = fmt.Sprint(r.body["stage"], " ", r.body["reason"])
+		}
+	}
+	if traces["eval-"+late] != "deadline expired on arrival" || traces["eval-"+waiting] != "deadline no worker in time" {
+		t.Fatalf("traces %v", traces)
+	}
+	if fx.count(`SELECT count(*) FROM questions`) != 0 {
+		t.Fatal("an expired question stayed")
 	}
 }

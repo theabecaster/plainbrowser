@@ -7406,6 +7406,49 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
+    /// No wedge after a transient store-open failure (account-session-object Codex round 5, C6/A7):
+    /// the store's read fails once, then the device key is found missing on the retry. The retry's
+    /// definitive answer clears the transient flag, so the session goes to ordinary unenrolled
+    /// recovery and Sign Out, enrolment and Start Fresh are not held by a stale flag.
+    @Test(.timeLimit(.minutes(2)))
+    func aTransientStoreFailureThenAMissingKeyLeavesNoWedge() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "plain-wedge-missing-key-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        try await phone.signUp(name: "ana", handle: "ana")
+        try await phone.engine.closeForTest()
+        await phone.engine.closeStore()
+        await phone.probe.stop()
+
+        // The store's open fails once: standing unknown, the flag holds. (The engine's own seam,
+        // not the shared file-read faults other suites use.)
+        let restarted = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
+            directory: directory, cloud: cloud, keyWait: 0.1
+        )
+        await restarted.engine.setStoreOpenFailuresRemaining(1)
+        await restarted.engine.boot()
+        #expect(await restarted.engine.storeOpenUnreadable == true)
+        #expect(await restarted.engine.store == nil)
+
+        // The retry finds the device key gone for good: a definitive answer.
+        try secrets.delete(.deviceKey)
+        await restarted.engine.reconcileSessionItem()
+        #expect(await restarted.engine.storeOpenUnreadable == false, "the definitive answer clears the transient flag")
+        #expect(await restarted.engine.session?.enrolled == false, "the device goes to ordinary unenrolled recovery")
+        #expect(await restarted.engine.hasUnreadableBootState == false, "nothing holds Sign Out, enrolment or Start Fresh")
+
+        try await restarted.engine.closeForTest()
+        await restarted.probe.stop()
+    }
+
     /// No-wedge: a LEAK-group presence read fails 3 times then succeeds automatically; nothing is
     /// lost and the account recovers to `.ready` and remains fully usable (for both signed-in and
     /// signed-out cold boots).

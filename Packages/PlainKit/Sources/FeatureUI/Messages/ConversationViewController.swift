@@ -518,6 +518,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var menuHeldMessage: UUID?
     /// The message the system holds lifted now, from the press until it has landed.
     var heldMessage: UUID? { menuHoldsRows ? menuHeldMessage : nil }
+    /// A countdown reached a new phase (zero, settle) while a message was held: its rows are
+    /// measured once the message has landed, so the held row never changes shape under its
+    /// menu (`releaseRows`).
+    var countdownMeasureWaits = false
     /// Rows whose cover moves with the next layout: closing over the message (true), or opening
     /// off it (false).
     var coverMoves: [UUID: Bool] = [:]
@@ -4622,6 +4626,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
+        defer {
+            if countdownMeasureWaits {
+                countdownMeasureWaits = false
+                animateNextLayout = true
+                measure(shownMessages(), width: columnWidth)
+            }
+        }
         guard let held = rowsAfterMenu else {
             // A change in place applied under the menu (Show All from a cover's menu, the visit
             // already open) may have missed the lifted message's cell: it takes its row now.

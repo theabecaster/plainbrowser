@@ -238,6 +238,42 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-1-chat-open")
     }
 
+    /// The same with the list's Start Fresh (a phone without the account key): one tap ends the
+    /// launch search AND opens the Passport with its question (ship-gaps-2, 2026-12-16: "the
+    /// Passport did not open on its ask").
+    func testOneTapOnStartFreshWithTheLaunchSearchUpOpensThePassport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        let startFresh = app.buttons.matching(identifier: "messages.setup.startFresh").allElementsBoundByIndex
+            .first { $0.exists && $0.isHittable }
+        let button = try XCTUnwrap(startFresh, "no Start Fresh on the pane's list")
+        button.waitForStableFrame()
+        shot("pane-launch-2-start-fresh-search-up")
+
+        app.tapMiddle(of: button)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "the launch search did not end on the tap"
+        )
+        XCTAssertTrue(
+            app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10),
+            "the Passport did not open on the one tap: it only ended the search"
+        )
+        shot("pane-launch-3-passport")
+    }
+
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
         app: XCUIApplication,
         searchField: XCUIElement,

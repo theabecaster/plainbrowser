@@ -37,6 +37,9 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
+        // The tabs menu opened while Page A was still loading closed again as the load ended (its
+        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -93,10 +96,57 @@ final class LaunchTests: XCTestCase {
         keep(XCUIScreen.main.screenshot(), "live page")
     }
 
+    /// A relaunch over a slow network (fix-relaunch-white, b91): the page answers 5 s late. From
+    /// the first frame until the live page is there, every screen shows the page, as its picture
+    /// (full, or eased back past 3 s) or live: never a blank screen between them. Read from shots
+    /// every quarter second, not from one picture.
+    func testSlowRelaunchNeverShowsABlankPage() throws {
+        // One tab is enough here: the slow page, left and ended.
+        let first = try launch(["-PlainTestStore", "-PlainResetStore"])
+        type(first, "/launch-slow")
+        first.waitForPage("Launch Page")
+        XCUIApplication.leaveForAnotherApp()
+        // The picture has up to 2 s to come back, then is encoded and written.
+        pause(3)
+        first.terminate()
+        let app = try launch(["-PlainTestStore"])
+        let start = Date()
+        var blank: [String] = []
+        let picture = app.otherElements["launchPicture"]
+        var sawPage = false
+        // Until the live page (green) is on screen and the picture is gone, and a moment after.
+        var after = 0
+        while Date().timeIntervalSince(start) < 15, after < 4 {
+            let shot = XCUIScreen.main.screenshot()
+            let color = pageColor(shot)
+            let t = String(format: "%.2f", Date().timeIntervalSince(start))
+            print("RELAUNCH t=\(t) r=\(color.red) g=\(color.green) b=\(color.blue)")
+            // The picture is blue (eased: a paler blue), the live page green; a bare ground, light
+            // or dark, has no colour of its own.
+            let saturation = max(color.red, color.green, color.blue) - min(color.red, color.green, color.blue)
+            if saturation < 0.15 {
+                blank.append("t=\(t)s \(color)")
+                keep(shot, "blank at \(t)")
+            }
+            let green = color.green > color.blue + 0.15 && color.green > color.red + 0.15
+            if green, !sawPage { keep(shot, "page at \(t)") }
+            if green, !picture.exists { sawPage = true }
+            if sawPage { after += 1 }
+            pause(0.25)
+        }
+        XCTAssertTrue(sawPage, "the live page (green) arrives and the picture goes")
+        XCTAssertTrue(blank.isEmpty, "never a blank page between the picture and the page: \(blank)")
+        // The live page takes touches: its link-free text is there to VoiceOver and taps.
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].firstMatch.waitFor(timeout: 2))
+    }
+
     func testRelaunchWithNoTabsOpensSearch() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
+        // The tabs menu opened while Page A was still loading closed again as the load ended (its
+        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))

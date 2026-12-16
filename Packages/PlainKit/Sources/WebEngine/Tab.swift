@@ -328,7 +328,21 @@ public final class Tab: Identifiable {
         set(\.loadError, nil)
     }
 
+    /// How many times the person stopped this tab's load: a picture held over the page keeps
+    /// standing (eased) rather than give way to a page stopped before it painted.
+    @ObservationIgnored public private(set) var stopCount = 0
+
+    /// A load that never began, even when asked (fix-relaunch-white): the tab shows the error
+    /// page a timed-out load shows, with Reload, never a white page.
+    public func failToStart() {
+        let url = savedURL
+        set(\.loadError, LoadError(NSError(
+            domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: url.map { [NSURLErrorFailingURLErrorKey: $0] } ?? [:]
+        )))
+    }
+
     public func stopLoading() {
+        stopCount &+= 1
         // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
         if showsPostFrame { return postFrame?.stopWaiting() ?? () }
         pool?.endAppLinkWait(of: self)

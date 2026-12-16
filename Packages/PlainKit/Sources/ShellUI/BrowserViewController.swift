@@ -78,6 +78,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     private let revealEdge = UIView()
     var barItems: [PageButton: UIBarButtonItem] = [:]
+    /// Every change to the bars' items goes through it: held while a press is on a bar or one of
+    /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
+    let barGate = BarItemGate()
+    private var watchedBars: [ObjectIdentifier] = []
 
     /// The tab on screen (BrowserCore's `TabStore` owns the list; `EngineTabs` keeps it in step).
     var currentTab: Tab?
@@ -664,6 +668,43 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         toolbarItems = PageButton.allCases.compactMap { barItems[$0] }
     }
 
+    /// Watches presses on the bars (the system's vertical bar, the glass bar) for `barGate`, once
+    /// per bar; the gate also asks whether one of their menus shows, and lets go when the app
+    /// leaves the front.
+    private func installBarWatchers() {
+        let bars: [UIView] = [navigationController?.toolbar, buttonBar].compactMap { $0 }
+        for bar in bars where !watchedBars.contains(ObjectIdentifier(bar)) {
+            watchedBars.append(ObjectIdentifier(bar))
+            let gate = barGate
+            bar.addGestureRecognizer(BarTouchWatcher(
+                began: { MainActor.assumeIsolated { gate.touchBegan() } },
+                ended: { MainActor.assumeIsolated { gate.touchEnded() } }
+            ))
+        }
+        guard watchedBars.count == bars.count, barGate.menuIsVisibleUnset else { return }
+        barGate.menuIsVisible = { [weak self] in self?.aBarMenuIsVisible() ?? false }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.barGate.appLeftFront() }
+        }
+    }
+
+    /// Whether a menu of the bars (their buttons, the system bar's items, the sidebar) shows now.
+    private func aBarMenuIsVisible() -> Bool {
+        var interactions = Self.barMenuInteractions(in: navigationController?.toolbar)
+        interactions += Self.barMenuInteractions(in: buttonBar)
+        var visible = false
+        for interaction in interactions {
+            interaction.updateVisibleMenu { menu in visible = true; return menu }
+            if visible { return true }
+        }
+        return false
+    }
+
+    private static func barMenuInteractions(in view: UIView?) -> [UIContextMenuInteraction] {
+        guard let view else { return [] }
+        return view.interactions.compactMap { $0 as? UIContextMenuInteraction } + view.subviews.flatMap { barMenuInteractions(in: $0) }
+    }
+
     /// Shows the page buttons in the system's vertical bar where it has one, otherwise in the
     /// glass bar under the pill. Layout follows the traits, never the device.
     private func updateBarMode() {
@@ -674,6 +715,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         usesVerticalBar = vertical
         if changed { updateStatusBarForStart() }
         navigationController?.setToolbarHidden(!vertical, animated: false)
+        installBarWatchers()
         // Nothing is ever pushed; the left edge belongs to the page's swipe back.
         navigationController?.interactivePopGestureRecognizer?.isEnabled = false
         // The bar leaves the glass container rather than hiding in it: a hidden view inside a

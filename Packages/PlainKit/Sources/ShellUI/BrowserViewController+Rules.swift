@@ -170,11 +170,13 @@ extension BrowserViewController {
                 // phone's bar has no room for it (Back's long press and the page sheet have it).
                 forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
-                buttonBar.setVisibility(applied, for: kind)
+                barGate.apply(.buttonVisibility(kind)) { [buttonBar] in buttonBar.setVisibility(applied, for: kind) }
             }
             guard let item = barItems[kind] else { continue }
-            if item.isHidden == applied.isVisible { item.isHidden = !applied.isVisible }
-            if item.isEnabled != applied.isEnabled { item.isEnabled = applied.isEnabled }
+            // Set only when it changes, and never under a press or an open menu (`BarItemGate`).
+            let hidden = !applied.isVisible, enabled = applied.isEnabled
+            if item.isHidden != hidden { barGate.apply(.hidden(kind)) { if item.isHidden != hidden { item.isHidden = hidden } } }
+            if item.isEnabled != enabled { barGate.apply(.enabled(kind)) { if item.isEnabled != enabled { item.isEnabled = enabled } } }
         }
         if phoneBar {
             placeForward(forwardInBar)
@@ -254,7 +256,10 @@ extension BrowserViewController {
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
         let items = rules.barShown && !galleryUp ? PageButton.allCases.compactMap { barItems[$0] } : []
         guard (toolbarItems ?? []) != items else { return }
-        setToolbarItems(items, animated: true)
+        barGate.apply(.toolbarItems) { [weak self] in
+            guard let self, (self.toolbarItems ?? []) != items else { return }
+            self.setToolbarItems(items, animated: true)
+        }
     }
 
     /// The tabs slot's face: always Tabs where it shows; the long press is the tabs menu.
@@ -264,8 +269,13 @@ extension BrowserViewController {
         let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
         let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
-        buttonBar.setAccessibilityValue(value, for: .tabs)
-        barItems[.tabs]?.accessibilityValue = value
+        // Set only when it changes (b88: set again on every update, under the finger too).
+        if buttonBar.button(.tabs).accessibilityValue != value {
+            barGate.apply(.buttonValue(.tabs)) { [buttonBar] in buttonBar.setAccessibilityValue(value, for: .tabs) }
+        }
+        if let item = barItems[.tabs], item.accessibilityValue != value {
+            barGate.apply(.value(.tabs)) { item.accessibilityValue = value }
+        }
         // The phone bar's grabber stands for Tabs: the address carries the count.
         let onPhoneBar = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs && usesSingleRow
         pill.tabCountValue = onPhoneBar ? value : nil

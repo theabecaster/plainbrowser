@@ -204,7 +204,7 @@ import Testing
 
     /// An upload that outlasts the card's wait (`FixedChoices.messagesCardUploadWait`, a slow
     /// network): the card goes without its picture at the wait's end; when the upload then ends,
-    /// Ana and Ben see the same card.
+    /// Ana and Ben see the same card, without it. Before, Ana's bubble kept a picture Ben never got.
     @Test func aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike() async throws {
         let pair = try await Pair.make(requests: true)
         await pair.server.hold("PUT /bucket/")
@@ -222,12 +222,15 @@ import Testing
         await pair.server.release("PUT /bucket/")
         #expect(await send.value)
         try await eventually("Ana's send settled") { await [.sent, .delivered, .read].contains(delivery(id, pair)) }
-        // Time for anything that follows the upload to land (a check that nothing differs).
-        try await Task.sleep(for: .seconds(2))
-        let mine = await shown(id, on: pair.ana, pair), theirs = await shown(id, on: pair.ben, pair)
-        print("LATE PICTURE ana aspect=\(String(describing: mine?.imageAspect)) file=\(mine?.imageFile != nil) ben aspect=\(String(describing: theirs?.imageAspect)) file=\(theirs?.imageFile != nil)")
-        #expect((mine?.imageFile != nil) == (theirs?.imageFile != nil), "Ana sees a picture Ben never gets, or the reverse")
-        #expect((mine?.imageAspect != nil) == (theirs?.imageAspect != nil), "one side keeps room for a picture the other has not")
+        // The card went without its picture: Ana's own bubble drops it once the upload ends
+        // (lead, 2026-12-16; the picture following as an edit is planned protocol work).
+        try await eventually("Ana's card drops the picture Ben never got") {
+            let mine = await shown(id, on: pair.ana, pair)
+            return mine != nil && mine?.imageFile == nil && mine?.imageAspect == nil
+        }
+        let theirs = try #require(await shown(id, on: pair.ben, pair))
+        #expect(theirs.imageFile == nil && theirs.imageAspect == nil)
+        #expect(await pair.server.downloads.isEmpty, "Ben fetched a picture his card does not name")
         await pair.stop()
     }
 

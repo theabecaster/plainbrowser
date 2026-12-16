@@ -522,7 +522,10 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
 /// Metal; a turn begun on the live faces ends on them (`fallbackTurning`).
 struct PassportCard: View {
     var face: PassportCardFace
-    var code: PassportCode?
+    /// The back's code, read in this view's body only: a new code (it is issued as the back comes
+    /// up, and renewed) re-evaluates the card, never the whole Passport list around it.
+    var codeOf: () -> PassportCode?
+    private var code: PassportCode? { codeOf() }
     var environment: PassportEnvironment
     var width: CGFloat
     @Binding var showsBack: Bool

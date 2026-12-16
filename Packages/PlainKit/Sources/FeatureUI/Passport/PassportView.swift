@@ -351,7 +351,7 @@ struct PassportHomeView: View {
                             Color.clear.frame(width: cardWidth, height: PassportCardMetrics.size(width: cardWidth).height)
                         } else if let account = home.account ?? leavingAccount {
                             PassportCard(
-                                face: PassportCardFace(account), code: home.code, environment: coordinator.environment, width: cardWidth,
+                                face: PassportCardFace(account), codeOf: { home.code }, environment: coordinator.environment, width: cardWidth,
                                 showsBack: $showsBack, tilt: tilt, codeRenews: { home.codeRenewsOnShow }, codeLife: { home.codeLifeLeft }
                             )
                         }

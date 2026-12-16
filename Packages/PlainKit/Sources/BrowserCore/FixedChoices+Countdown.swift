@@ -12,6 +12,13 @@ extension FixedChoices {
     public static let messagesCountdownPresets: [Int] = [300, 600, 1200, 1800, 3600]
     /// "Now" becomes the quiet record 15 minutes after zero (§4.1), long enough to see who came.
     public static let messagesCountdownSettle = 15 * 60
+    /// A card's longest life, from its start: a Live Activity's 8 hours (server `countdowns.Life`).
+    /// A record with no end of its own (written before ends were kept) is over after this.
+    public static let messagesCountdownCardLife = 8 * 60 * 60
+    /// One +5 Min (server `countdowns.ExtendStep`): an extension push moves a record's end by it.
+    public static let messagesCountdownExtendStep = 300
+    /// The +5s one countdown takes (server `countdowns.MaxExtensions`).
+    public static let messagesCountdownMaxExtensions = 3
     /// The ring's line, as a share of its side: thin, the bubble's text leads (§4.1).
     public static let messagesCountdownRingLine = 0.14
     /// The most characters of a countdown's message the Live Activity shows (owner, 2026-12-14:

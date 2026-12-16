@@ -15713,6 +15713,74 @@ image".
   (`computeRecord`), so a card moved in place to a replacing countdown shows that countdown's sender,
   and a hidden replacing message brings no photo back.
 
+## Countdown card while Plain is closed (owner, 2026-12-15, countdown-card-closed)
+
+A countdown that comes while Plain is closed showed only the ring: its record was written only
+by Plain. Facts measured on the test iPhone: docs/research/notes.md, "A countdown card while Plain
+is closed".
+
+- **The notification extension writes the record** from the push it decrypts, under Plain's own
+  rules (Show Previews Always or When Unlocked; never a hidden message, Hide Media or Never). It
+  only adds: a record Plain wrote always wins. Everything that can change between its decision and
+  the write is checked again with the record lock held (the session, a fresh trust snapshot, its
+  cancel marks: synchronous reads only, SharedFileLock). Show Previews is an async read, so it is
+  read just before and just after the write, never under the lock; switched to Never in between,
+  the words come off every record of the account, and a late When Unlocked mark touches only the
+  record it wrote while unchanged. It runs after the notification is ready and waits at most 3 s,
+  never past 25 s into the extension's 30 s. The check and the write are one synchronous hold
+  inside a gate: at the bound the gate closes, waiting only for a write already inside
+  (milliseconds), so the notification is never handed back with the lock held and nothing lands
+  after it. A picture already in the App Group or the initial; nothing is fetched. Under Never it
+  takes the words off every record of the account.
+- **Plain, woken in the background by the card's push-to-start,** starts Messages, writes the
+  record from its own copy and redraws the card, in one pass bounded at 20 s; the extension's
+  Darwin notification asks a running Plain to look again.
+- **A card drawn before any record existed (part 2B):** Plain redraws a server-started card only at
+  the server's own stamp, and that update is not drawn; the server sends one redraw, priority 10,
+  30 s after the start or an in-place move (countdown-card-redraw, migration 0048), and the card
+  draws the record then (proven on the test iPhone, docs/research/notes.md). Priority 5 was not
+  drawn within 45 s. Rejected: Plain bumping the server's stamp (§13.4: the stamps are the
+  server's).
+- **Show Previews Never while Plain is closed:** iOS tells no process; the extension redacts at
+  its next push, Plain at its next run, and the drawn card changes at its next update.
+- **Deleted after the countdown ends, the next time Plain or the extension runs** (the privacy
+  policy, owner's wording 2026-12-15). Every record carries its card's own end (`over`: zero, then
+  the 15 minutes of "Now", server time, placed on the phone's clock with the record's own offset)
+  and its sender. Every push the extension handles for the account deletes, in its one bounded
+  hold and after adding the new countdown's record, the account's records that are over,
+  cancelled (the cancel push before zero, or its mark), or replaced (a newer countdown of the same
+  sender in the chat); a +5 moves `over` by five minutes, once per row seq and at most three
+  times, before the over check (a late one still extends). Plain keeps a record the extension
+  wrote that it has not been able to read yet (no fold, no stop, no full read of its queue since
+  it first saw it: its push-to-start card can come before the message) and deletes it as soon
+  as a full read passes it with no message, or at once on any stop (chat left or deleted, sender
+  blocked). The record gate
+  is the request's own, closed at every hand-back of the notification, the expiry's included. When nothing is to be done (a
+  lock-free look) it takes no lock. A thumbnail goes in the same write when no record names it any
+  more. Plain deletes a record once no card is live (cards end at the settle), at every pass: its
+  launch, a card's push-to-start, the extension's Darwin note, and every background refresh, which
+  it asks iOS for at the next `over` (a help, not a promise). The card draws no words, name or
+  picture from a record past its end. Limit: with Plain never opened and no push after the end, no
+  process runs, so the record stays (never drawn) until the next run; the policy says so.
+- **Only on the phone** (lead, 2026-12-16): `countdowns.json` and every card thumbnail, with the
+  thumbnails' folder, are excluded from iCloud and computer backups after each write (an atomic
+  write makes a new file, so the attribute is set again each time). Every card file is written
+  through a temp file of our own name (`.<name>.plain-tmp-<UUID>`, then `rename`); Plain removes
+  such leftovers older than 2 minutes (a write takes milliseconds) at launch and at each countdown pass, by that exact pattern,
+  in the App Group's records and thumbnails folders only (`CountdownCardFiles`).
+- **When a newer countdown takes the card over** (same sender, same chat: replaced, cancelled or
+  past zero; fix-countdown-after-zero): the extension writes the old key's record as the new
+  countdown's stand-in (its key, words, face and end, as Plain's own `recordFold` stand-in), so a
+  card waiting for the server's move keeps words whichever lands first. Without a new record
+  (hidden, Hide Media, Never) the old one is deleted; a cancel of the new one deletes its stand-in.
+- **Not ours, noted:** iOS keeps the delivered notification (with the message's words) until it
+  is cleared, and keeps its own rendered snapshots of Live Activities; Plain controls neither.
+- **Reminders under Never** carry only "Countdown" (no name, group or words); a scheduled one is
+  replaced at Plain's next pass. Delivered rows stay: iOS already shows them without content
+  under Never, and removing them would take the person's reminder away.
+- **A card's tap** carries its account tag; the chat opens only under that account (checked right
+  before it opens), otherwise the list.
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share

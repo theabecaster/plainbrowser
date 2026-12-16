@@ -654,9 +654,25 @@ extension MessagesEngine {
         } else {
             mine = nil
         }
+        // The user's own answer counts at once, everywhere (fix-answers-followup): a tap still on
+        // its way (offline) or a change not confirmed yet stands in the answers in place of what
+        // the fold last confirmed, so the row never shows nothing or the previous choice.
+        var shown = answers
+        if !isMine, phase == .running, shown.first(where: { $0.person.isMe })?.answer != mine {
+            let person = shown.first(where: { $0.person.isMe })?.person
+                ?? people[me].map { var p = $0; p.isMe = true; return p }
+                ?? MessageItem.Sender(accountID: me, handle: nil, isMe: true)
+            shown.removeAll { $0.person.isMe }
+            // Taken back (offline too): no face of theirs is left beside the capsules.
+            if let mine { shown.append(.init(person: person, answer: mine)) }
+            shown.sort {
+                let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!
+                return a != b ? a < b : $0.person.shownName.localizedStandardCompare($1.person.shownName) == .orderedAscending
+            }
+        }
         return MessageCountdown(
             key: read.key, phase: phase, end: Date(timeIntervalSince1970: TimeInterval(wall(state.end)) / 1000), durationS: Int(read.durationS),
-            extensions: state.extensions, answers: answers, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
+            extensions: state.extensions, answers: shown, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
         )
     }
 

@@ -1192,7 +1192,7 @@ nonisolated extension ChatMeasurer {
         _ c: ChatCountdown, into layout: inout ChatRowLayout, below bubble: CGRect, y: CGFloat, own: Bool, isGroup: Bool = true, fonts: ChatFonts,
         width: CGFloat, margin: CGFloat, now: Date = Date()
     ) -> CGFloat {
-        let top = y + 4
+        var top = y + 4
         if !c.isMine, c.myAnswer == nil, c.isRunning(at: now) {
             var x: CGFloat = 0
             var frames: [(CountdownAnswer, CGRect)] = []
@@ -1215,8 +1215,14 @@ nonisolated extension ChatMeasurer {
             let originX = own ? bubble.maxX - rowWidth : bubble.minX
             layout.answerCapsules = frames.map { ($0.0, $0.1.offsetBy(dx: originX + (rows == 1 ? 0 : (own ? rowWidth - $0.1.width : 0)), dy: 0)) }
             let maxY = layout.answerCapsules.map(\.frame.maxY).max() ?? top
-            layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
-            return maxY
+            // A group: those who already answered show under the capsules, in words and faces as
+            // anywhere else (fix-answers-followup), far enough below that the Answers target
+            // never takes a capsule's tap.
+            guard isGroup, !c.answers.isEmpty else {
+                layout.answers = CGRect(x: originX, y: top, width: rowWidth, height: maxY - top)
+                return maxY
+            }
+            top = maxY + 12
         }
         guard c.isRunning(at: now) || c.isNow(at: now) else { return y }
         let room = own ? bubble.maxX - margin : width - margin - bubble.minX

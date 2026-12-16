@@ -14019,11 +14019,16 @@ research it and use the same method." The research, with dated sources and what 
   capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
   it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
   reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
-  chip on the countdown (`MessagesEngine.withoutAnswers`): matched by each person's answer, not
-  by the stored `reaction.answer` column, so a reaction restored from the history log (which
-  carries no answer) counts the same. Other reactions stay, and the same emoji from someone whose
-  answer is another. Changing the answer swaps the reaction, so the new one is left out the same
-  way; taking it back removes the reaction. Nothing changes on the wire: an older build of Plain
+  chip on the countdown (`MessagesEngine.isAnswerReaction`): it is the answer when the fold
+  counted that very reaction (its client id) and its emoji is the person's answer's, so a
+  reaction sent after the countdown settled, was cancelled or replaced shows as any reaction,
+  whatever its emoji, while the answer it replaced never comes back as a chip
+  (fix-answers-followup, Codex on ea6e107cb). The user's own answer still on its way (offline, or
+  a change not confirmed) counts from the tap while it runs, in the chips and in the answers row
+  (`countdownItem` puts it in place of the confirmed one). Other reactions stay, and the same
+  emoji from someone whose answer is another; taking an answer back removes the reaction. In a
+  received group countdown the user has not answered, those who already answered show under the
+  capsules, in words and faces, and leave the seen strip. Nothing changes on the wire: an older build of Plain
   still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
   countdowns shows the chip and the "⏱" line.
 

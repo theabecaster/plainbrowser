@@ -1007,6 +1007,16 @@ final class PassportCardTurn {
         spring(from: from, velocity: turning ? shown.velocity : 0, to: PaperCardMotion.tapTarget(angle: from, heading: turning ? heading : nil), flicked: false)
     }
 
+    /// A turn's first frame, drawn here and shown with this run loop's transaction: on the next
+    /// refresh, as a SwiftUI change made here would be, not a display link tick later.
+    private func firstFrameNow() {
+        guard let renderer, !renderer.layer.isHidden else { return }
+        CATransaction.begin()
+        let shown = renderer.presentFirstFrame(ahead: 1.0 / 60)
+        CATransaction.commit()
+        if shown { PassportFlipProbe.shared.moved() }
+    }
+
     /// A finger is down: the display link runs, ready for the turn.
     func warm() {
         renderer?.update { _ in }
@@ -1032,8 +1042,10 @@ final class PassportCardTurn {
             if codeRenews() { renderer.setCode(nil) }
         }
         let angle = PaperCardMotion.dragged(from: dragStart ?? 0, translation: t, width: Double(width))
+        let first = dragAngle != angle && renderer.read({ $0.drive }) == .rest(rest)
         dragAngle = angle
         renderer.update { $0.drive = .drag(angle); $0.shown = (angle, 0) }
+        if first { firstFrameNow() }
         // Crossing the quarter turn is felt; coming back over it, lighter.
         latch.update(CGFloat(PaperCardMotion.travelled(angle, from: origin)))?.play()
     }
@@ -1097,6 +1109,7 @@ final class PassportCardTurn {
         let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
                                      start: CACurrentMediaTime(), timeScale: renderer.timeScale)
         renderer.update { $0.drive = .spring(spring) }
+        firstFrameNow()
     }
 
     /// The renderer drew the landed frame at `angle`.

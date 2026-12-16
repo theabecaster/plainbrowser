@@ -704,8 +704,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// Draws the current state now and schedules it, for the main thread to present with its
     /// transaction (the swap from the live view). Main thread, while the render thread's link is
     /// paused or before it starts. False when there was nothing to draw with.
+    /// `ahead`: the frame shows on the next refresh, so it is drawn for then (a turn's first frame
+    /// is never its resting angle again).
     @MainActor
-    func presentFirstFrame() -> Bool {
+    func presentFirstFrame(ahead: Double = 0) -> Bool {
         guard art != nil, !suspended.load(ordering: .relaxed) else { return false }
         // A layer a display link still drives gives no drawable: take none unless it is gone.
         guard setLinked(false, wait: true) else {
@@ -717,7 +719,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         layer.presentsWithTransaction = true
         state.withLock { $0.dirty = true }
         lastDrawn = nil
-        guard let frame = frame(at: CACurrentMediaTime()), let drawable = layer.nextDrawable(),
+        guard let frame = frame(at: CACurrentMediaTime() + ahead), let drawable = layer.nextDrawable(),
               let cb = encode(frame, into: drawable.texture) else {
             layer.presentsWithTransaction = false
             return false

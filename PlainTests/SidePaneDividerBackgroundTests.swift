@@ -44,15 +44,19 @@ final class SidePaneDividerBackgroundTests: XCTestCase {
         let divider = try XCTUnwrap(browser.sidePaneUI.divider)
         guard !Motion.prefersCrossfade else { throw XCTSkip("Reduce Motion: the settle crossfades at once") }
 
+        let restBefore = browser.sidePaneUI.restWidth
         let moved = divider.step(wider: true, cause: .user) || divider.step(wider: false, cause: .user)
         XCTAssertTrue(moved, "the divider has a rest to step to (may act: \(browser.sidePaneDividerMayAct))")
-        await waitFrames(2)
+        // At once, in the same turn: no frame can end the spring first.
         XCTAssertTrue(divider.isSettlingForTest, "the settle runs")
 
         NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
 
         XCTAssertFalse(divider.isSettlingForTest, "the settle ended when the scene left")
         XCTAssertFalse(divider.isActive)
+        // Ended where it was going (not stopped where it was): the new rest is committed.
+        XCTAssertNotEqual(browser.sidePaneUI.restWidth, restBefore, "the step's rest is committed")
+        XCTAssertFalse(browser.sidePaneUI.takesOver)
     }
 
     private func waitFrames(_ count: Int) async {

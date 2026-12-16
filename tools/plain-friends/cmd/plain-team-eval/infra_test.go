@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -83,5 +85,17 @@ func TestASickServerIsAskedOnceMore(t *testing.T) {
 				t.Fatalf("status %s infra %v after %d asks, want %s %q after %d (%+v)", res.Status, res.Infra, b.asks, x.status, x.infra, x.asks, res)
 			}
 		})
+	}
+}
+
+// A rubric longer than the grader takes stops the run before it starts (smoke 5).
+func TestALongRubricStopsTheRun(t *testing.T) {
+	dir := t.TempDir()
+	row := `{"id":"L-es","suite":"smoke","cat":"voice","lang":"es","q":"hola","kind":["answer"],"rubric":"` + strings.Repeat("x", assist.MaxGradeRubric+1) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "a.jsonl"), []byte(row+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadRows(dir, ""); err == nil || !strings.Contains(err.Error(), "at most 240") {
+		t.Fatalf("err %v", err)
 	}
 }

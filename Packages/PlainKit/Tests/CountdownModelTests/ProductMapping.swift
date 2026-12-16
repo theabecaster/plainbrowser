@@ -408,6 +408,8 @@ enum ProductMapping {
         case cardEnd(id: Int, stop: Bool, rule: String)
         case cardStart(w: Int, rule: String)
         case cardRedraw(id: Int, contentE: Int, contentZ: Bool, stamp: Int, staleWall: Int, rule: String)
+        /// Outside the model (one countdown per run): a replaced countdown's card moved in place.
+        case cardRetarget(id: Int, rule: String)
         case writeRecord(ComparableRecordFields)
         case deleteRecord
         case drain(ComparableDrainDecision)
@@ -418,7 +420,7 @@ enum ProductMapping {
             switch self {
             case .now(let a): a.why.rule
             case .remAdd(_, _, let r), .remRemove(_, _, _, _, _, let r), .rowRemove(let r),
-                 .cardEnd(_, _, let r), .cardStart(_, let r), .cardRedraw(_, _, _, _, _, let r): r
+                 .cardEnd(_, _, let r), .cardStart(_, let r), .cardRedraw(_, _, _, _, _, let r), .cardRetarget(_, let r): r
             case .writeRecord, .deleteRecord, .drain, .promote, .leaveCut: nil
             }
         }
@@ -434,6 +436,7 @@ enum ProductMapping {
             case .cardStart(let w, let rule): "cardStart(w: \(w), rule: \(rule))"
             case .cardRedraw(let id, let e, let z, let st, let sw, let rule):
                 "cardRedraw(\(id), e: \(e), z: \(z), stamp: \(st), staleWall: \(sw), rule: \(rule))"
+            case .cardRetarget(let id, let rule): "cardRetarget(\(id), rule: \(rule))"
             case .writeRecord(let rec): "writeRecord(\(rec))"
             case .deleteRecord: "deleteRecord"
             case .drain(let d): "drain(\(d))"
@@ -1448,6 +1451,8 @@ enum ProductMapping {
                     staleWall: fromMs(staleWallMs, tickMs: tickMs),
                     rule: rule
                 )
+            case .cardRetarget(_, _, let cardID):
+                return .cardRetarget(id: modelCardID(from: cardID) ?? -1, rule: rule)
             }
         case .writeRecord(_, let content):
             return .writeRecord(ComparableRecordFields(
@@ -1504,7 +1509,7 @@ enum ProductMapping {
             return 4
         case .cardEnd(_, _, let rule):
             return 5 + endRulePriority(rule)
-        case .writeRecord, .deleteRecord, .cardStart, .cardRedraw, .drain, .promote, .leaveCut:
+        case .writeRecord, .deleteRecord, .cardStart, .cardRedraw, .cardRetarget, .drain, .promote, .leaveCut:
             return 20
         }
     }

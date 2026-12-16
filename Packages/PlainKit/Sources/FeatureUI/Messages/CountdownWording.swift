@@ -87,25 +87,11 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// A DM's answer, in Read's place (fix-seen-face-twice): "Gab is in", "Gab is late", "Gab
-    /// can't" (the other person's first name, on the user's own countdown); "You're in", "You're
-    /// late", "You can't" (the user's own answer, on theirs). Nil while nobody has answered.
-    public static func answerLine(_ c: ChatCountdown) -> String? {
-        if !c.isMine {
-            guard let mine = c.myAnswer else { return nil }
-            switch mine {
-            case .going: return String(localized: "You're in")
-            case .late: return String(localized: "You're late")
-            case .out: return String(localized: "You can't")
-            }
-        }
-        guard let other = c.answers.first else { return nil }
-        let first = other.person.name.split(separator: " ").first.map(String.init) ?? other.person.name
-        switch other.answer {
-        case .going: return String(localized: "\(first) is in")
-        case .late: return String(localized: "\(first) is late")
-        case .out: return String(localized: "\(first) can't")
-        }
+    /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's
+    /// own is said apart, "Your answer: I'm In"). On screen the 👍, ⏳ and 👎 chips say it
+    /// (answers-as-reactions, owner 2026-12-15).
+    public static func answersByName(_ c: ChatCountdown) -> String {
+        c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(capsule($0.answer))" }.joined(separator: ", ")
     }
 
     /// The answers row to VoiceOver: "Ana and Leo in, Sam late".

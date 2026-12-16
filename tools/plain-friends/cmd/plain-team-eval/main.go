@@ -114,6 +114,7 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
+	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
 	cases := fs.String("cases", defaultCases, "case files: a folder of *.jsonl or one file")
 	layer1 := fs.String("layer1", filepath.Join(p.root, "docs", "research", "team-friend-eval.jsonl"), "layer 1 rows")
@@ -147,6 +148,15 @@ func run(ctx context.Context, args []string, e env) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(e.stderr, "plain-team-eval: "+format+"\n", a...)
 		return exitUsage
+	}
+	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run.
+	if *fresh || *record || *recordSmoke {
+		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
+		if err != nil {
+			return fail("fresh cache: %v", err)
+		}
+		defer os.RemoveAll(d)
+		*cacheDir = d
 	}
 	if *suite != "smoke" && *suite != "full" {
 		return fail("-suite is smoke or full")

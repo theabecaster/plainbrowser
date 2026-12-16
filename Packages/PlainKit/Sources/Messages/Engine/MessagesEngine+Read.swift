@@ -478,12 +478,12 @@ extension MessagesEngine {
             let marks = ids.map { _ in "?" }.joined(separator: ",")
             let idArguments = StatementArguments(ids)
 
-            var reactions = [Int64: [(emoji: String, account: String, client: ID16?)]]()
+            var reactions = [Int64: [(emoji: String, account: String)]]()
             for r in try Row.fetchAll(
-                db, sql: "SELECT r.message_id, r.emoji, r.client_id, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.emoji IS NOT NULL AND r.message_id IN (\(marks)) ORDER BY r.sent_at",
+                db, sql: "SELECT r.message_id, r.emoji, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.emoji IS NOT NULL AND r.message_id IN (\(marks)) ORDER BY r.sent_at",
                 arguments: idArguments
             ) {
-                reactions[r["message_id"], default: []].append((r["emoji"], r["account_id"], (r["client_id"] as Data?).flatMap { ID16($0) }))
+                reactions[r["message_id"], default: []].append((r["emoji"], r["account_id"]))
             }
             var edits = [Int64: [String]]()
             for r in try Row.fetchAll(
@@ -658,29 +658,8 @@ extension MessagesEngine {
                     default: content = .unsupported
                     }
                 }
-                // A countdown's answer shows once, in words: the reaction it travels as is left out
-                // of the chips (`isAnswerReaction`). The user's own stays as a count of 0, for the
-                // reaction menus only.
-                let countdownShown: MessageCountdown? = state != .unsent ? countdowns[rowID].flatMap {
-                    Self.countdownItem($0, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers)
-                } : nil
-                let counted = countdowns[rowID]?.state?.countedClientIDs ?? []
-                let folded = countdowns[rowID]?.state?.answers ?? [:]
                 var grouped = [MessageItem.Reaction]()
                 for reaction in reactions[rowID] ?? [] {
-                    if let countdown = countdownShown,
-                       Self.isAnswerReaction(
-                           account: reaction.account, emoji: reaction.emoji, client: reaction.client, of: countdown, counted: counted, folded: folded, me: me
-                       ) {
-                        let mine = reaction.account.caseInsensitiveCompare(me) == .orderedSame
-                        guard mine else { continue }
-                        if let i = grouped.firstIndex(where: { $0.emoji == reaction.emoji }) {
-                            grouped[i].includesMe = true
-                        } else {
-                            grouped.append(.init(emoji: reaction.emoji, count: 0, includesMe: true, senders: []))
-                        }
-                        continue
-                    }
                     if let i = grouped.firstIndex(where: { $0.emoji == reaction.emoji }) {
                         grouped[i].count += 1
                         grouped[i].senders.append(reaction.account)
@@ -724,7 +703,15 @@ extension MessagesEngine {
                 ))
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
-                if let countdownShown { items[items.count - 1].countdown = countdownShown }
+                if state != .unsent, let read = countdowns[rowID] {
+                    let countdown = Self.countdownItem(
+                        read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
+                    )
+                    items[items.count - 1].countdown = countdown
+                    if let countdown {
+                        items[items.count - 1].reactions = Self.withPendingAnswer(items[items.count - 1].reactions, of: countdown, me: me)
+                    }
+                }
                 if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
                 }
@@ -783,23 +770,34 @@ extension MessagesEngine {
         return page ?? ([], false, 0, nil)
     }
 
-    /// Whether a reaction on a countdown is its person's answer, shown once in words and not as
-    /// a chip too (fix-seen-face-twice rule 3; fix-answers-followup). An answer travels as a
-    /// reaction with its emoji (👍 In, ⏳ Late, 👎 Can't), which older builds show as a chip. It is
-    /// the answer when the fold counted that very reaction (`countedClientIDs`) and its emoji is
-    /// the one the person's answer has; a reaction sent after the countdown settled, was
-    /// cancelled or replaced is a new one, not counted, so it shows as any reaction, whatever its
-    /// emoji, while the answer it replaced never comes back as a chip. The user's own answer still
-    /// on its way (offline, or a change not confirmed yet) counts from the tap while it runs.
-    nonisolated static func isAnswerReaction(
-        account: String, emoji: String, client: ID16?, of countdown: MessageCountdown, counted: Set<ID16>, folded: [ID16: CountdownAnswer], me: String
-    ) -> Bool {
-        let isMe = account.caseInsensitiveCompare(me) == .orderedSame
-        if isMe, !countdown.isMine, countdown.phase == .running, let mine = countdown.myAnswer, mine.emoji == emoji { return true }
-        // A counted reaction is matched against the answer the fold confirmed, not the one shown
-        // (a change still on its way shows already, while the stored reaction is the old one).
-        guard let client, counted.contains(client), let id = ID16(uuidString: account.lowercased()), let answer = folded[id] else { return false }
-        return answer.emoji == emoji
+    /// The user's answer as their reaction from the tap on (answers-as-reactions): an answer still
+    /// waiting in the countdown runner's journal (a held clock, a read gate) has no reaction row
+    /// yet, so its emoji stands in for the stored one until it drains: the chip is there at once
+    /// and the capsules hand over to it. Only on someone else's countdown that runs.
+    nonisolated static func withPendingAnswer(_ reactions: [MessageItem.Reaction], of countdown: MessageCountdown, me: String) -> [MessageItem.Reaction] {
+        guard !countdown.isMine, countdown.phase == .running else { return reactions }
+        let stored = reactions.first { $0.includesMe }?.emoji
+        let wanted = countdown.myAnswer?.emoji
+        // A stored answer emoji while the user's answer is none: taken back, on its way.
+        let answerEmoji = Set(CountdownAnswer.allCases.map(\.emoji))
+        guard stored != wanted, wanted != nil || stored.map(answerEmoji.contains) == true else { return reactions }
+        let meID = me.lowercased()
+        var out = reactions
+        if let stored, let i = out.firstIndex(where: { $0.emoji == stored }) {
+            out[i].count -= 1
+            out[i].includesMe = false
+            out[i].senders.removeAll { $0.lowercased() == meID }
+            if out[i].count <= 0 { out.remove(at: i) }
+        }
+        guard let wanted else { return out }
+        if let i = out.firstIndex(where: { $0.emoji == wanted }) {
+            out[i].count += 1
+            out[i].includesMe = true
+            out[i].senders.append(meID)
+        } else {
+            out.append(.init(emoji: wanted, count: 1, includesMe: true, senders: [meID]))
+        }
+        return out
     }
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before

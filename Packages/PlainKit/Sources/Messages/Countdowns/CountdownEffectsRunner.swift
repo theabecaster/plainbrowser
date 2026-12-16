@@ -367,7 +367,7 @@ public actor CountdownEffectsRunner {
     }
 
     private enum FailedOpKey: Hashable, Sendable {
-        case remAdd(String), cardStart(String), cardEnd(String), cardRedraw(String), writeRecord(String), deleteRecord(String)
+        case remAdd(String), cardStart(String), cardEnd(String), cardRedraw(String), cardRetarget(String), writeRecord(String), deleteRecord(String)
     }
 
     private enum RecordWriteOutcome: Sendable {
@@ -776,6 +776,20 @@ public actor CountdownEffectsRunner {
         triggerPass("launch")
     }
 
+    /// The cards' look changed outside their records (the person picked another app icon, whose
+    /// colors the card wears): every card Plain started draws once more, with its own content and
+    /// stamp (an unchanged content at the same stamp redraws a local card, chat-timer-plan C14).
+    /// A card the server started is left alone: its stamps are the server's and ActivityKit does
+    /// not draw an update at the same stamp on it (docs/research/notes.md, "A countdown card while
+    /// Plain is closed"), so it takes the new colors at its next push. No push, no new state.
+    public func redrawLiveCards() async {
+        guard !isStopped else { return }
+        let localCards = await activityKit.liveActivities().filter { !$0.isPushed }
+        guard !localCards.isEmpty else { return }
+        for card in localCards { redrawPendingCardIDs.insert(card.id) }
+        triggerPass("look")
+    }
+
     public func handleForeground() async {
         startRefused = false
         let workLive = await facts.isCountdownWorkLive()
@@ -1075,25 +1089,40 @@ public actor CountdownEffectsRunner {
         let hideFacts = await facts.snapshot()
         let isHiddenNow = hideFacts.foldsByKey[key]?.isHidden == true
         hiddenKeysBox.noteHideChange(isHiddenNow, for: key)
+        var showing: [String] = []
         if isHiddenNow {
-            // Atomically redact any existing record for `key` AND advance `revCounter` even when no
-            // record exists yet so any in-flight stale `.full` write built before Hide is rejected
-            // inside `recordStore.update(_:)` (L2 r2 F6 / #13).
-            try? await recordStore.update { revCounter, records in
-                revCounter += 1
-                if var existing = records[key], existing.words != .redacted {
-                    existing.words = .redacted
-                    existing.label = nil
-                    existing.senderName = nil
-                    existing.goingNames = []
-                    existing.rev = revCounter
-                    records[key] = existing
-                }
-            }
+            // Atomically redact every record that shows `key` (its own, and a replaced countdown's
+            // whose card waits to be moved to it) AND advance `revCounter` even when no record
+            // exists yet so any in-flight stale `.full` write built before Hide is rejected inside
+            // `recordStore.update(_:)` (L2 r2 F6 / #13).
+            showing = await redactRecordsShowing([key], alwaysBumpRev: true)
         }
         await removeFirst(keys: [key], reach: .hide)
         await syncRecordAndFastRedraw(for: key)
+        for other in showing where other != key { await syncRecordAndFastRedraw(for: other) }
         schedulePass()
+    }
+
+    /// Redacts, in one record-store step, every record that shows one of `keys`: the countdown's
+    /// own, and a replaced countdown's record that shows it while that card waits for its server's
+    /// move (owner, 2026-12-15). Words, names and face go; the next pass rewrites or deletes them
+    /// as the rules say. Returns the record keys that show one of `keys`.
+    @discardableResult
+    private func redactRecordsShowing(_ keys: Set<String>, alwaysBumpRev: Bool = false) async -> [String] {
+        guard !keys.isEmpty else { return [] }
+        let result = try? await recordStore.update { revCounter, records -> [String] in
+            let showing = records.filter { keys.contains($0.key) || keys.contains($0.value.key) }.map(\.key).sorted()
+            let leaky = showing.filter { k in records[k].map { $0.words != .redacted || $0.face != nil } ?? false }
+            if alwaysBumpRev || !leaky.isEmpty { revCounter += 1 }
+            for k in leaky {
+                guard let existing = records[k] else { continue }
+                var redacted = CountdownEffects.redacted(existing)
+                redacted.rev = revCounter
+                records[k] = redacted
+            }
+            return showing
+        }
+        return result ?? []
     }
 
     /// Reconciles armed countdown records against what rang while Plain was away while the account
@@ -1279,20 +1308,8 @@ public actor CountdownEffectsRunner {
             for key in hiddenKeys {
                 hiddenKeysBox.noteHideChange(true, for: key)
             }
-            let hiddenSet = Set(hiddenKeys)
-            try? await recordStore.update { revCounter, records in
-                revCounter += 1
-                for key in hiddenSet {
-                    if var existing = records[key], existing.words != .redacted {
-                        existing.words = .redacted
-                        existing.label = nil
-                        existing.senderName = nil
-                        existing.goingNames = []
-                        existing.rev = revCounter
-                        records[key] = existing
-                    }
-                }
-            }
+            // Every record that shows a hidden countdown, a waiting handoff record included.
+            await redactRecordsShowing(Set(hiddenKeys), alwaysBumpRev: true)
             await removeFirst(keys: hiddenKeys, reach: .hide)
         }
 
@@ -2023,6 +2040,53 @@ public actor CountdownEffectsRunner {
                 conversationDeleted: factsSnap.deletedKeys.contains(key) || ownRecordDeleted,
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
+        }
+        // A replaced countdown's card that changes in place to the countdown that replaced it
+        // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
+        // never ends it and the new one never starts a second card. Several replaces read in one
+        // snapshot (A by B by C) hand a card to the last, the one that runs; when more than one
+        // of them still has a card, the nearest to it wins (its channel is the one a server
+        // moves: a fallback ended the earlier ones' channels).
+        var offers: [(depth: Int, from: String, to: String)] = []
+        var laterByKey: [String: [String]] = [:]
+        for key in sortedKeys {
+            guard var to = inputsByKey[key]?.fold?.replacedByKey else { continue }
+            var visited: Set<String> = [key]
+            var later = [to]
+            while !visited.contains(to), let f = inputsByKey[to]?.fold, let next = f.replacedByKey {
+                visited.insert(to)
+                to = next
+                later.append(to)
+            }
+            guard !visited.contains(to) else { continue }
+            offers.append((later.count, key, to))
+            laterByKey[key] = later
+        }
+        for offer in offers.sorted(by: { ($0.depth, $0.from) < ($1.depth, $1.from) }) {
+            guard let a = inputsByKey[offer.from], let b = inputsByKey[offer.to], b.inheritedCard == nil,
+                  let card = CountdownEffects.handoff(from: a, to: b, ctx, config)
+            else { continue }
+            inputsByKey[offer.from]?.handoffCardID = card.id
+            if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
+            inputsByKey[offer.to]?.inheritedCard = card
+        }
+        // A card past zero whose sender's later countdown in the chat shows a card
+        // now ends at once instead of at settle (TestFlight b84): a card of its own that its rules
+        // keep (a pushed one the server moved there counts as its own), or a local card Plain is
+        // moving there. Never before: a later one with no card (not answered, refused, cancelled
+        // first) leaves this card as it was, and a pushed card that only waits for its server's
+        // move does not count, since the server may move another card or end that one.
+        for (key, later) in laterByKey where inputsByKey[key]?.handoffCardID == nil {
+            let shown = later.contains { k in
+                guard let b = inputsByKey[k] else { return false }
+                if let inherited = b.inheritedCard, !inherited.isPushed { return true }
+                return CountdownEffects.cardsForSignedInAccount(b, ctx).contains { c in
+                    (!c.isPushed && c.id == b.handoffCardID)
+                        || (CountdownEffects.cardKept(b, pushed: c.isPushed, ctx, config)
+                            && (c.isPushed || b.local.verifiedCardIDs.contains(c.id)))
+                }
+            }
+            if shown { inputsByKey[key]?.successorHasCard = true }
         }
         var snapStopLcs: [String: Int64] = [:]
         snapStopLcs.reserveCapacity(sortedKeys.count)
@@ -3072,12 +3136,15 @@ public actor CountdownEffectsRunner {
         ownership: OpOwnership
     ) async -> RecordWriteOutcome {
         let latestFacts = await facts.snapshot()
+        // Words are checked against the countdown the record shows (`desired.key`): its own, or
+        // the replacing one while this key's pushed card waits to be moved.
+        let shownKey = desired.key
         guard ownership.matchesSignedIn(latestFacts),
-              let latestFold = latestFacts.foldsByKey[key],
-              latestFold.held
+              let ownFold = latestFacts.foldsByKey[key], ownFold.held,
+              let latestFold = latestFacts.foldsByKey[shownKey]
         else { return .droppedHidden }
         if latestFold.isHidden {
-            hiddenKeysBox.markHidden(key)
+            hiddenKeysBox.markHidden(shownKey)
         }
         // Drop immediately if the fold became hidden after an unredacted record was built (L2 r2 F6).
         if desired.words == .full && (builtHidden || latestFold.isHidden) {
@@ -3091,7 +3158,7 @@ public actor CountdownEffectsRunner {
         do {
             return try await recordStore.update { revCounter, records -> RecordWriteOutcome in
                 if desired.words == .full {
-                    if builtHidden || factsRef.isFoldHiddenSync(for: key) || hiddenBox.isHidden(key) {
+                    if builtHidden || factsRef.isFoldHiddenSync(for: shownKey) || hiddenBox.isHidden(shownKey) {
                         return .droppedHidden
                     }
                     if let existing = records[key], existing.words == .redacted {
@@ -3124,12 +3191,12 @@ public actor CountdownEffectsRunner {
                   input.record != nil || !CountdownEffects.cardsForSignedInAccount(input, snap.ctx).isEmpty
             else { return }
             let expectedRev = snap.revCounter
-            let desired = CountdownEffects.computeRecord(fold, snap.ctx, rev: expectedRev + 1)
+            guard let desired = CountdownEffects.recordContent(input, snap.ctx, rev: expectedRev + 1) else { return }
             let outcome = await writeRecordAtomically(
                 for: key,
                 desired: desired,
                 expectedRev: expectedRev,
-                builtHidden: fold.isHidden,
+                builtHidden: (input.recordFold ?? fold).isHidden,
                 builtRecordRev: input.record?.rev,
                 builtRecordWasRedacted: input.record?.words == .redacted,
                 ownership: expected
@@ -3209,9 +3276,10 @@ public actor CountdownEffectsRunner {
                     currentSnap = await captureSnapshot()
                     guard ownership.matchesSignedIn(currentSnap.ctx),
                           let input = currentSnap.inputsByKey[recordKey],
-                          let fold = input.fold, fold.held
+                          let fold = input.fold, fold.held,
+                          let content = CountdownEffects.recordContent(input, currentSnap.ctx, rev: currentSnap.revCounter + 1)
                     else { return }
-                    desiredContent = CountdownEffects.computeRecord(fold, currentSnap.ctx, rev: currentSnap.revCounter + 1)
+                    desiredContent = content
                 }
                 guard let currentInput = currentSnap.inputsByKey[recordKey],
                       let currentFold = currentInput.fold, currentFold.held
@@ -3220,7 +3288,7 @@ public actor CountdownEffectsRunner {
                     for: recordKey,
                     desired: desiredContent,
                     expectedRev: currentSnap.revCounter,
-                    builtHidden: currentFold.isHidden,
+                    builtHidden: (currentInput.recordFold ?? currentFold).isHidden,
                     builtRecordRev: currentInput.record?.rev,
                     builtRecordWasRedacted: currentInput.record?.words == .redacted,
                     ownership: ownership
@@ -3325,6 +3393,74 @@ public actor CountdownEffectsRunner {
             await executeCardRedrawUnderLock(
                 key: key, cardID: cardID, rule: rule, fallbackStaleWallMs: fallbackStaleWallMs, ownership: ownership
             )
+        case .cardRetarget(_, let fromKey, let cardID):
+            await executeCardRetargetUnderLock(key: key, fromKey: fromKey, cardID: cardID, rule: rule, ownership: ownership)
+        }
+    }
+
+    /// Locked in-place move of a replaced countdown's local card to `key`, the sender's countdown
+    /// that replaced it (owner, 2026-12-15): one update of the SAME activity to the new end, zero
+    /// off and the pointer `k`, never an end and a start. It takes a fresh verification stamp
+    /// (verified as a start is). Then the card's tracking moves from `fromKey` to `key`. A card
+    /// that is gone is left to the ordinary rules (the next pass ends or starts as before). Pushed
+    /// cards are never moved here: their server moves them (`CountdownEffects.handoff`).
+    private func executeCardRetargetUnderLock(
+        key: String, fromKey: String, cardID: String, rule: String, ownership: OpOwnership
+    ) async {
+        defer { inFlightRedrawByCardID.removeValue(forKey: cardID) }
+        let freshSnap = await captureSnapshot()
+        guard !isStopped, ownership.matchesSignedIn(freshSnap.ctx),
+              let input = freshSnap.inputsByKey[key], let card = input.inheritedCard,
+              card.id == cardID, card.key == fromKey, card.accountTag == ownership.accountTag, !card.isPushed,
+              let fold = input.fold
+        else { return }
+        let ctx = freshSnap.ctx
+        let wallPlus = ctx.wallNowMs.addingReportingOverflow(999)
+        let wallSecCeil = Int64(clamping: (wallPlus.overflow ? UInt64.max : wallPlus.partialValue) / 1_000)
+        let fresh = wallSecCeil.addingReportingOverflow(config.stampMarginSeconds)
+        let verification = fresh.overflow ? Int64.max : fresh.partialValue
+        let stamp = max(verification, card.content.stamp == Int64.max ? Int64.max : card.content.stamp + 1)
+        let content = CountdownCardContent(
+            endServerMs: fold.endServerMs, zero: false, stamp: stamp, shownKey: key == card.startKey ? nil : key
+        )
+        let stale = CountdownEffects.staleWallMs(ctx, endServerMs: fold.endServerMs) ?? fold.endServerMs
+        let recordRev: Int? = freshSnap.records[key].flatMap {
+            CountdownActivityRecord.matchesAccountTag($0.accountTag, cardAccountTag: card.accountTag) ? $0.rev : nil
+        }
+        inFlightRedrawByCardID[cardID] = LastDrawnKey(recordRev: recordRev, stamp: stamp)
+        emit(Signposts.messagesCountdownActivityUpdate, rule: rule)
+        let readback: CountdownCardSnapshot?
+        do {
+            readback = try await activityKit.update(cardID: cardID, content: content, staleWallMs: stale, timestampSeconds: stamp)
+        } catch {
+            failedOpCountsThisPass[.cardRetarget(cardID), default: 0] += 1
+            return
+        }
+        guard !isStopped else { return }
+        guard let readback, readback.key == key else {
+            // Gone: the ordinary rules take it from here.
+            failedOpCountsThisPass[.cardRetarget(cardID), default: 0] += 1
+            return
+        }
+        failedOpCountsThisPass.removeValue(forKey: .cardRetarget(cardID))
+        let verified = readback.content.stamp == stamp
+        lastDrawnByCardID[cardID] = LastDrawnKey(recordRev: readback.drawn?.rev ?? recordRev, stamp: readback.content.stamp)
+        let postSnap = await captureSnapshot()
+        guard ownership.matchesSignedIn(postSnap.ctx) else { return }
+        let bootSession = postSnap.ctx.bootSession
+        let seenLc = postSnap.ctx.nextLc
+        // The replaced countdown lets the card go as its own (never "gone"), then the new one
+        // takes it as seen, and a local card as verified.
+        await mutateLocalState(for: fromKey, ownership: ownership, onlyIfChanged: true) { current in
+            Self.clearCardTracking(cardID, in: &current, clearStopEnd: false)
+            current.verifiedCardIDs.removeAll { $0 == cardID }
+            current.seenLcByCardID.removeValue(forKey: cardID)
+        }
+        await mutateLocalState(for: key, ownership: ownership, onlyIfChanged: true) { current in
+            if verified, !current.verifiedCardIDs.contains(cardID) { current.verifiedCardIDs.append(cardID) }
+            if current.seenBoot != bootSession { current.seenCardIDs = []; current.seenBoot = bootSession }
+            if !current.seenCardIDs.contains(cardID) { current.seenCardIDs.append(cardID) }
+            if current.seenLcByCardID[cardID] == nil { current.seenLcByCardID[cardID] = seenLc }
         }
     }
 
@@ -3630,6 +3766,20 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
+        // A card planned to end for this countdown that a move has since made another one's (a
+        // replace or a new countdown after zero took it in place) is not ended: the next pass
+        // decides for it under its new countdown. Account-wide ends and stops go on regardless.
+        let accountWide: Set<String> = [
+            CountdownEffectsRule.cardWrongAccountOrStop, CountdownEffectsRule.cardConversationLeft, CountdownEffectsRule.signOutEnd,
+        ]
+        if !stop, !accountWide.contains(rule),
+           let fresh = freshSnap.liveCards.first(where: { $0.id == cardID }), fresh.key != key {
+            return
+        }
+        // A card past zero ends for its sender's later card only while that card is still there.
+        if rule == CountdownEffectsRule.cardSuperseded {
+            guard let input = freshSnap.inputsByKey[key], input.successorHasCard, input.handoffCardID != cardID else { return }
+        }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })
             ?? fallbackCards.first(where: { $0.id == cardID })
@@ -3714,6 +3864,9 @@ public actor CountdownEffectsRunner {
         // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
         let preStartFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preStartFacts) else { return }
+        // The effect lock was dropped mid-op (background time out): no card now; the saved start
+        // intent leaves it owed for the next pass.
+        guard CountdownEffectLock.holdIntact else { return }
 
         guard let started = try? await activityKit.start(req) else {
             guard !isStopped else { return }
@@ -3841,7 +3994,21 @@ public actor CountdownEffectsRunner {
     // MARK: Small Bookkeeping & Signposts
 
     private func triggerPass(_ label: String) { emitEvent(Signposts.messagesCountdownPass, label); resetPassGuards(); schedulePass() }
-    private func removeOwnedAndSchedule(keys: [String]?) async { resetPassGuards(); await removeFirst(keys: keys, reach: .owned); schedulePass() }
+    private func removeOwnedAndSchedule(keys: [String]?) async {
+        resetPassGuards()
+        // A blocked sender's, a left or deleted chat's words leave every card at once, a waiting
+        // handoff record included (the pass then ends the cards and deletes the records).
+        // Callers often name no keys (the whole chat or sender): the facts say which countdowns
+        // are now in a deleted or left chat or from a blocked sender.
+        if let keys {
+            await redactRecordsShowing(Set(keys))
+        } else {
+            let f = await facts.snapshot()
+            await redactRecordsShowing(f.deletedKeys.union(f.blockedKeys).union(f.leftKeys))
+        }
+        await removeFirst(keys: keys, reach: .owned)
+        schedulePass()
+    }
 
     private func acquireLcAllocationFence() async {
         if !lcAllocationFenceHeld {
@@ -4035,7 +4202,8 @@ public actor CountdownEffectsRunner {
              .rowRemove(let key, _),
              .cardEnd(let key, _, _),
              .cardStart(let key, _, _, _),
-             .cardRedraw(let key, _, _, _, _): key
+             .cardRedraw(let key, _, _, _, _),
+             .cardRetarget(let key, _, _): key
         }
     }
 
@@ -4049,6 +4217,7 @@ public actor CountdownEffectsRunner {
         case .begin(.cardStart(let key, _, _, _), _): opKey = .cardStart(key)
         case .begin(.cardEnd(_, let id, _), _): opKey = .cardEnd(id)
         case .begin(.cardRedraw(_, let id, _, _, _), _): opKey = .cardRedraw(id)
+        case .begin(.cardRetarget(_, _, let id), _): opKey = .cardRetarget(id)
         case .writeRecord(let key, _): opKey = .writeRecord(key)
         case .deleteRecord(let key): opKey = .deleteRecord(key)
         default: return false

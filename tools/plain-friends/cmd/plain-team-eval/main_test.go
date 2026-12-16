@@ -257,9 +257,24 @@ func TestCache(t *testing.T) {
 	if cached < 4 {
 		t.Fatalf("%d cached rows", cached)
 	}
+	if !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", len(o.results)-cached, len(o.results))) {
+		t.Fatalf("no fresh count:\n%s", o.summary)
+	}
+	// -fresh (and -record-smoke) take an empty cache: every row is asked again (lead, batch 7).
+	f.out = filepath.Join(f.dir, "fresh")
+	before := calls.Load()
+	o = runIt(t, f, env{dryReply: count}, "-suite", "smoke", "-fresh")
+	for _, r := range o.results {
+		if r.Cached {
+			t.Fatalf("%s came from the cache in a fresh run", r.ID)
+		}
+	}
+	if calls.Load()-before < int32(cached) || !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", len(o.results), len(o.results))) {
+		t.Fatalf("a fresh run asked %d rows:\n%s", calls.Load()-before, o.summary)
+	}
 	// Another grader model is another key: everything runs again.
 	f.out = filepath.Join(f.dir, "release")
-	before := calls.Load()
+	before = calls.Load()
 	runIt(t, f, env{dryReply: count}, "-suite", "smoke", "-tier", "release")
 	if calls.Load()-before < 3 {
 		t.Fatal("the cache ignored the grader model")

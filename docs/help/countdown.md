@@ -1,7 +1,7 @@
 ---
 title: Countdown on a message
 title_es: Cuenta atrás en un mensaje
-keys: { en: [countdown, timer, chat timer, count down, i'm in, late, can't, nudge, +5 min, cancel countdown, on in 20 min, who is coming, meet up, live activity, lock screen, dynamic island, how long until], es: [cuenta atrás, temporizador, cronómetro, voy, tarde, no puedo, avisar, cancelar cuenta atrás, quién viene, quedar, pantalla de bloqueo] }
+keys: { en: [countdown, timer, chat timer, count down, i'm in, late, can't, nudge, +5 min, cancel countdown, on in 20 min, who is coming, meet up, live activity, lock screen, dynamic island, how long until], es: [cuenta atrás, temporizador, cronómetro, voy, tarde, no puedo, cancelar cuenta atrás, quién viene, quedar, pantalla de bloqueo] }
 place: none
 kind: howto
 since: 2612091530
@@ -9,10 +9,16 @@ changed: {}
 ---
 In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.
 
-The message shows a ring and the time left, then Now at zero. The friends you sent it to answer In (they're coming), Late or Can't; you answer a friend's countdown the same way. The answers show once, in words, under it: in a chat with one friend a line like Ana is in, in a group each answer with the faces of who gave it. In a group you see who's in before you answer. A reaction after it ends is a normal reaction.
+The message shows a ring and the time left, then Now at zero. Under a friend's countdown, tap 👍 I'm in, ⏳ Late or 👎 Can't: your answer goes on the message as a reaction and the buttons go away. Reacting with one of those three does the same. To change it, touch and hold the message and pick another; pick the same one again to take it back.
+
+Running late? Write to your friend in your chat, or tap Late on their countdown. A countdown you start tells nobody you're late.
 
 Touch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.
 
-A countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.
+A countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.
 <!-- es -->
-En un chat, mantén pulsado Send, toca Countdown y elige de 5 minutos a 1 hora. Quienes la reciben responden In (van), Late (llegan tarde) o Can't (no pueden); a la de un amigo respondes igual. Mantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge.
+En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown.
+
+En la cuenta atrás de un amigo, toca I'm in, Late o Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Para cambiarla, mantén pulsado el mensaje y elige otra.
+
+¿Llegas tarde? Escríbele en vuestro chat o toca Late en su cuenta atrás: una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde. Mantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge.

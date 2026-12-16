@@ -62,6 +62,9 @@ type Moderation struct {
 	Flagged    bool
 	SelfHarm   bool
 	Categories []string
+	// Scores are the endpoint's category scores, 0 to 1 (the highest over its
+	// results), kept for the eval trace only: they decide nothing (lead, batch 7).
+	Scores map[string]float64
 }
 
 // LineReportBlock is the fixed line for a question flagged for plain
@@ -121,9 +124,10 @@ func (s *Service) setupModeration() {
 	}
 }
 
-// moderate runs one moderation call within limit and the question's
-// deadline, and adds its time to the trace.
-func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, limit time.Duration) (Moderation, error) {
+// moderate runs one moderation call ("in": the question, "out": the reply)
+// within limit and the question's deadline, and adds its time and scores to
+// the trace.
+func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, limit time.Duration, which string) (Moderation, error) {
 	start := time.Now()
 	defer func() {
 		if tr != nil {
@@ -140,6 +144,9 @@ func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline 
 	mctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
 	m, err := s.mod.Moderate(mctx, text)
+	if err == nil {
+		tr.moderationScores(which, m.Scores)
+	}
 	switch {
 	case err != nil && errors.Is(mctx.Err(), context.DeadlineExceeded):
 		return Moderation{}, &moderationTimeout{err}
@@ -164,7 +171,7 @@ func (e *moderationTimeout) Unwrap() error { return e.err }
 // stillOn runs right before the second try: a withdrawal or a delete since the
 // first ends it, and the reply goes to no provider (ok false, or its error).
 func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, stillOn func() (bool, error)) (Moderation, error) {
-	m, err := s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry)
+	m, err := s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry, "out")
 	if err == nil {
 		return m, nil
 	}
@@ -178,7 +185,7 @@ func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, dead
 	if ctx.Err() != nil || deadline.Sub(s.now()) < ModerationRetryMinimum {
 		return m, err
 	}
-	m, err = s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry)
+	m, err = s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry, "out")
 	if err != nil {
 		tr.moderationFailed("out", err)
 	}
@@ -264,8 +271,9 @@ func evalModeration(cats []string) Moderation {
 func parseModeration(data []byte) (Moderation, error) {
 	var resp struct {
 		Results []struct {
-			Flagged    bool            `json:"flagged"`
-			Categories map[string]bool `json:"categories"`
+			Flagged    bool               `json:"flagged"`
+			Categories map[string]bool    `json:"categories"`
+			Scores     map[string]float64 `json:"category_scores"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil || len(resp.Results) == 0 {
@@ -274,6 +282,12 @@ func parseModeration(data []byte) (Moderation, error) {
 	var m Moderation
 	seen := map[string]bool{}
 	for _, r := range resp.Results {
+		for name, v := range r.Scores {
+			if m.Scores == nil {
+				m.Scores = map[string]float64{}
+			}
+			m.Scores[name] = max(m.Scores[name], v)
+		}
 		m.Flagged = m.Flagged || r.Flagged
 		for name, on := range r.Categories {
 			if !on || seen[name] {

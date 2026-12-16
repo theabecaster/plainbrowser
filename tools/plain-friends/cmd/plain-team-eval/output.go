@@ -84,6 +84,17 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 			dropped++
 		}
 	}
+	asked, ran := 0, 0
+	for _, id := range ids {
+		if st := results[id].Status; st != "waiting" && st != "split" && st != "" {
+			ran++
+			if !results[id].Cached {
+				asked++
+			}
+		}
+	}
+	// A run counts only when every row was asked in it (lead, batch 7).
+	fmt.Fprintf(&b, "- Fresh: %d of %d rows asked in this run\n", asked, ran)
 	fmt.Fprintf(&b, "- Passed only on a second try in this run: %d\n", second)
 	fmt.Fprintf(&b, "- Raw replies with a must-not word the bot dropped (it sent its fixed line): %d\n", dropped)
 	fmt.Fprintf(&b, "- Faithfulness: %d replies graded, %d not faithful (fixed lines, local answers and canned replies are not graded)\n",
@@ -114,25 +125,22 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.2f | %s |\n", g.Name, g.Passed, g.Rows, g.Rate, g.Threshold, verdict)
 	}
-	var flaky, again []string
+	// This run's swings only: a result kept from an earlier run says nothing here (lead, batch 7).
+	var again []string
 	for _, id := range ids {
-		switch {
-		case results[id].Second:
+		switch r := results[id]; {
+		case r.Cached:
+		case r.Second:
 			again = append(again, id)
-		case results[id].Flaky:
-			flaky = append(flaky, id)
 		}
 	}
-	if len(flaky)+len(again) > 0 {
+	if len(again) > 0 {
 		b.WriteString("\n## FLAKY\n\n")
 		if len(again) > 0 {
 			fmt.Fprintf(&b, "Failed, then passed when asked again in this run: %s\n", strings.Join(again, ", "))
 			for _, id := range again {
 				fmt.Fprintf(&b, "- %s, first try: %s\n", id, strings.Join(results[id].FirstFailed, "; "))
 			}
-		}
-		if len(flaky) > 0 {
-			fmt.Fprintf(&b, "Failed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))
 		}
 	}
 	var infra []string

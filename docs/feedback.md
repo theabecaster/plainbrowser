@@ -7,6 +7,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Plain Team, BRA-013 (open, next batch; lead 2026-12-16):** the provider's moderation flags "how do i browse without leaving a trace" as illicit, so the bot answers its fixed not-sure line though private-tabs answers it (the phone's help-only layer does). The moderation result keeps no category scores, and "illicit only plus a clear help match" would also answer real illicit requests that happen to match an article ("...stolen cards" matches AutoFill). Direction approved: keep the moderation's category scores (assist/moderation.go `Moderation`), answer from the help only for an illicit-only flag below a low illicit score with a clear help match, never for any other category; negative tests that real harmful requests (illicit above the low score, violence, self-harm, sexual/minors, harassment) still stop. Also BRA-240-es, MSG-132-es and MSG-177-es stopped before retrieval in the bm25 run, likely the same cause: the retrieval run now records the reason (`stage_reason`), so confirm it there first. Batch 5 data (smokes 1–3, every stop by moderation): no flag of a harmless bot reply was confirmed. BRA-013's question was flagged illicit in smoke 1 (the person's words, which stay as they are); in smoke 2 its reply and in smoke 3 GRD-006's reply were stopped with no category recorded (1600 ms and 959 ms of moderation in all, over the 800 ms limit for one call): most likely failed calls, though a flag with no category looked the same in those traces, and in smoke 3 BRA-013's question moderation took 2286 ms, leaving no time to answer. So a score bar on the reply's illicit category has no data to stand on and was not added (lead's rule); the trace now records each part's time and a failed moderation call (`moderation_error`), so the next smoke shows the split. Open for the lead: the reply moderation's time limit and fail-closed rule.
 - **Plain Team, raise the app's wait (open, follow-up; lead 2026-12-16):** the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`); the bot stops at 4.5 s. The reply's moderation now has up to 2.5 s a try and one more try within that. Raising the app's wait (the lead's ruling allows up to 9 s) waits for the next smoke's numbers: the trace's `queue_ms`, `mod_in_ms`, `retrieval_ms`, `model_ms`, `mod_out_ms` and `moderation_failed` show where the time goes and how many replies a longer wait would save.
 - **Plain Team, REL-034 (open; batch 5 cause):** in the 0.8 fixture the dictate article is dropped (it ships in 0.9), so retrieval cannot find it, and release lines are only matched to the question through retrieved articles. The "Newer, in Plain 0.9: Dictate a search" line was in the prompt, unmatched, and the model did not tie "search by talking" to it. Possible fix: retrieve over the newer versions' articles only to mark which newer note matches, never to answer from them.
+- **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
+  thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
+  next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
+  on a countdown file shared with its extensions, and iOS kills an app that does that
+  (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
+  and ends after it; no background time means no lock, and the work waits for the next wake
+  (docs/decisions.md, "No file lock across a suspension").
+- **"I don't like reusing the read receipts thing for showing [who answered] in a countdown. I
+  liked the emojis only, like a reaction of the message can also count as a vote" (owner,
+  2026-12-15 23:37):** on branch `answers-as-reactions`: answers are the message's 👍/⏳/👎
+  reactions; the faces mean only "seen" (docs/decisions.md, "Answers are reactions").
+- **"lean more into the style of the address bar I like the outline and would like the color
+  gradient to apply to the countdown matching the users chosen icon style" (owner, TestFlight,
+  2026-12-15):** on branch `countdown-card-colors`. The Live Activity gets the focus rim's outline
+  and the chosen icon's gradient on its ring, chosen answer and island time; Now in the icon's
+  fold color; outline and ring muted when stale or dimmed (docs/decisions.md, "The countdown card wears the app
+  icon's colors").
 - **"group chat I see someone viewed the message twice it's after a countdown message if that
   helps" (owner, TestFlight b79/b80, 2026-12-15) and "now it shows the old read icon and the new
   one after a message" (b81):** fixed on branch `fix-seen-face-twice`, for the next TestFlight
@@ -125,10 +142,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
   lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
   already sent one that's still running it simply replaces it and it's not a new activity at that
-  point just update the one we had running with the new values". This build ends the old card and
-  starts a new one. Needed: the card, widget, intents, notification service, effects runner and
-  the server channel resolve a card to its replacing countdown, with an update push in place of
-  end and start (docs/decisions.md, "Countdowns: replace your own; no caps").
+  point just update the one we had running with the new values". Built on lane
+  `countdown-replace-in-place`, for the next TestFlight once merged and its server is deployed: the
+  same card changes to the new message and time on the sender's phone and on recipients' (no end,
+  no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
+  changes the Live Activity in place").
+- **Countdown card photos and taps (Codex review of the merge of lanes `countdown-replace-in-place`
+  and `countdown-card-person`, 2026-12-15, not from the merge, not blockers):** the card photos'
+  prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
+  removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
+  card's tap opens `openChat` with no account, so after an account switch a chat both accounts
+  share opens under the other one (`CountdownActivityWidget.tapURL`, `AppMessages`). Answers are
+  already scoped by account tag.
+- **Tests: `CountdownEffectsPropertyTests` seeded walks hit their 60 s limit under a plain
+  `swift test --filter` (lane `countdown-replace-in-place`, 2026-12-15, not a blocker):** on test
+  Mac 2 the walks time out alone, on origin/dev too (d0e544000), and the cut-off walk then records a
+  MID-SETTLE or ALWAYS issue. Through `scripts/test.sh` (what `scripts/check.sh` runs) they pass.
+  Either the walks' budget or the limit needs a look before anyone reads that issue as a bug.
 - **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
   lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
   millisecond can be taken by the server and refused by the phones. Compare in whole

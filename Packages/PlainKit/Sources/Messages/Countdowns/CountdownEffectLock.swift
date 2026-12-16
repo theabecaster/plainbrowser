@@ -299,7 +299,8 @@ public final class CountdownEffectLock: @unchecked Sendable {
 
     // MARK: Cross-Process Timed `flock` (Off Cooperative Pool & Main Thread)
 
-    private func acquireFileLock(key: String, deadline: ContinuousClock.Instant?) async throws -> SharedFileLock.Hold? {
+    private func acquireFileLock(key: String, deadline lockDeadline: ContinuousClock.Instant?) async throws -> SharedFileLock.Hold? {
+        var deadline = lockDeadline
         guard let lockDirectory else { return nil }
         try Task.checkCancellation()
         let fileURL = lockDirectory.appending(path: Base64URL.encode(Crypto.sha256(Data(key.utf8)).raw.prefix(16)) + ".lock")
@@ -339,12 +340,12 @@ public final class CountdownEffectLock: @unchecked Sendable {
             case .locked:
                 return hold
             case .busy where hold.isStarting:
-                // The shared assertion is still starting: resumed the moment it answers.
-                if let deadline, ContinuousClock.now >= deadline {
+                // The shared assertion is still starting: resumed the moment it answers; the start
+                // has its own bound and does not use up this lock's deadline.
+                guard await hold.awaitStart(extending: &deadline) else {
                     await Self.release(hold)
                     throw Failure.timedOut
                 }
-                await hold.awaitStart(until: deadline)
                 continue
             case .busy:
                 break

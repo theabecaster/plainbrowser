@@ -793,17 +793,22 @@ is none.
 ### 7.4 Removed, blocked, existing accounts
 
 - **Block:** as for anyone. The server stops content both ways; the bot's sends succeed and reach
-  nobody. Plain Team is never re-added: the friendship is made only at sign-up.
+  nobody. Plain Team is never re-added: the friendship is made at sign-up, or for an account
+  from before Plain Team at its first identity or by the backfill, and never after a block.
 - **Delete the chat:** it goes like any chat, and only this phone and the person's account know
   (the bot cannot). The bot writes again only to answer something the person sent (a report, a
   layer 2 question) or a "fixed" line. The app drops any Plain Team message that answers a request
   made before the chat was deleted (`in_reply_to`, a report id, or a `fixed` line), so a deleted
   chat comes back only when they write again. The way back: type `plain.team` in
   New Message or Add Friends.
-- **Existing accounts:** `plain-server team backfill [--dry-run] [--account <id>]` makes the
-  friendship and a `team_greetings` row for each active account with an identity that is not
-  Plain Team, not the review account, not banned, has no block either way, no DM with Plain Team
-  and no greeting row; 200 a day, lowest priority. Run last (§13.2). Recommended: yes.
+- **Existing accounts** (owner, 2026-12-16: "all users should have plain team as a thread on
+  messages"): `plain-server team backfill [--dry-run] [--account <id>]`, and the `team_backfill`
+  job each hour, make the friendship and a `team_greetings` row for each active account with an
+  identity and a session seen in the last 14 days that is not Plain Team, not the review account,
+  not banned, has no block either way, no DM with Plain Team and no greeting row; 200 a UTC day
+  across both. An account from before Plain Team with no identity yet gets both at its first
+  identity. A greeting that could not be done (tries spent, nobody signed in) expires and is armed
+  again once a day while the account can be welcomed and holds no message from Plain Team.
 
 ### 7.5 When the bot is down
 

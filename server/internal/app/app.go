@@ -601,6 +601,9 @@ func (a *App) buildAuth() error {
 	// Plain Team (docs/research/team-friend-design.md §7.1.4, §8.4): greetings queued again,
 	// and the watchdog, by email through the report alerts' address and budget.
 	a.Jobs.Add(jobs.Job{Name: "team_greetings", Interval: 10 * time.Minute, Run: a.Devs.RequeueGreetings})
+	// Every existing account gets Plain Team (owner, 2026-12-16): the backfill each hour, within
+	// its 200 a UTC day, for accounts seen in the last 14 days.
+	a.Jobs.Add(jobs.Job{Name: "team_backfill", Interval: time.Hour, Run: a.Devs.BackfillJob})
 	a.Jobs.Add(jobs.Job{Name: "team_watch", Interval: 5 * time.Minute, Run: alerts.TeamWatch(a.Devs.TeamProblems)})
 	// Moderation notices (docs/research/mod-notices-design.md): decisions
 	// are recorded and the app's routes, push and email are on.

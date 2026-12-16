@@ -1756,19 +1756,23 @@ final class ChatMessageCell: UICollectionViewCell {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
         let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
-        let path = UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))
+        var parts = [UIBezierPath(roundedRect: frame, cornerRadius: min(radius, frame.height / 2))]
         if let caption = captionView {
-            path.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
+            parts.append(UIBezierPath(roundedRect: caption.convert(caption.bounds, to: liftView), cornerRadius: caption.layer.cornerRadius))
         }
         if hasCardView, !cardView.isHidden, view !== cardView, cardView.superview === liftView {
             let card = cardView.convert(cardView.bounds, to: liftView)
-            path.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
+            parts.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
         if let pill = reactionsView {
             let pillFrame = pill.convert(pill.bounds, to: liftView)
-            path.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+            parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
         }
-        return (path, view !== textLabel)
+        // One outline, the parts' union: appended shapes that overlap can wind against each other
+        // and leave a hole where they meet (the time of a countdown with its reactions pill read
+        // as outside the lifted outline, fix-hold-keyboard).
+        let union = parts.dropFirst().reduce(parts[0].cgPath) { $0.union($1.cgPath) }
+        return (UIBezierPath(cgPath: union), view !== textLabel)
     }
 
     /// The row's furniture a hold leaves in place, where the row shows it (tests read it).

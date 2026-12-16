@@ -37,6 +37,7 @@ final class CountdownHoldTests: XCTestCase {
         // The menu's items show before the system's lift has ended, and nothing reports its end:
         // the place is read once the lifted message stands still.
         pause(0.8)
+        try app.skipForTheSimulatorsKeyboard()
         // Up: the lift's own motion has ended (the probe reads the drawn opacity, not the model's).
         let first = try XCTUnwrap(
             probe(in: app, until: { $0.menu && $0.mirror && $0.seconds != nil }),
@@ -328,7 +329,8 @@ final class CountdownHoldTests: XCTestCase {
 
     private func launch(_ scenario: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainHoldProbe"]
+        // No launch search: nothing raises a keyboard the simulator could leave drawn over the menu.
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list", "-PlainHoldProbe", "-PlainNoLaunchSearch"]
         app.launch()
         return app
     }

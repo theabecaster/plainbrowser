@@ -467,6 +467,23 @@ final class PassportTilt {
             && UIApplication.shared.applicationState != .background
     }
 
+    /// The motion queue's handler. Made here, outside the main actor: a closure written in this
+    /// main-actor class would be the main actor's, and Swift checks that when CoreMotion calls it on
+    /// the motion queue, ending the app on the first sample (b91, 2026-12-16). It holds only the feed.
+    nonisolated static func motionHandler(feed: PassportTiltFeed) -> CMDeviceMotionHandler {
+        { motion, _ in
+            guard let attitude = motion?.attitude else { return }
+            deliver(roll: attitude.roll, pitch: attitude.pitch, to: feed)
+        }
+    }
+
+    /// A sample as the sheen takes it: roll and pitch over 0.6 radian, pitch about a phone held at 0.6.
+    nonisolated static func deliver(roll: Double, pitch: Double, to feed: PassportTiltFeed) {
+        let x = max(-1, min(1, roll / 0.6))
+        let y = max(-1, min(1, (pitch - 0.6) / 0.6))
+        feed.receive(CGSize(width: x, height: y), at: CACurrentMediaTime())
+    }
+
     private func reconsider() {
         let wanted = users > 0 && Self.allowed
         guard wanted != running else { return }
@@ -489,13 +506,7 @@ final class PassportTilt {
         #endif
         if wanted, manager.isDeviceMotionAvailable {
             manager.deviceMotionUpdateInterval = 1 / 30
-            let feed = feed
-            manager.startDeviceMotionUpdates(to: queue) { motion, _ in
-                guard let attitude = motion?.attitude else { return }
-                let roll = max(-1, min(1, attitude.roll / 0.6))
-                let pitch = max(-1, min(1, (attitude.pitch - 0.6) / 0.6))
-                feed.receive(CGSize(width: roll, height: pitch), at: CACurrentMediaTime())
-            }
+            manager.startDeviceMotionUpdates(to: queue, withHandler: Self.motionHandler(feed: feed))
         } else {
             manager.stopDeviceMotionUpdates()
             // The live card's sheen rests at its middle; the drawn one keeps its last place (it is

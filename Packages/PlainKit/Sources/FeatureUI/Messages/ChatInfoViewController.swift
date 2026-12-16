@@ -1706,6 +1706,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var since = ContinuousClock.now
         /// The main thread's CPU time when it was held.
         var sinceCPU = Duration.zero
+        #if DEBUG
+        /// How many landings and pin moves had applied when it was held (`holdDetailsForTest`).
+        var landingsAtHold = 0
+        var pinMovesAtHold = 0
+        #endif
     }
 
     /// The actions held at the gate, by their turn, while their item is read.
@@ -1733,6 +1738,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         action.hold = Signposts.signposter.beginInterval(Signposts.messagesGalleryGateHold)
         action.since = ContinuousClock.now
         action.sinceCPU = Self.threadCPU()
+        #if DEBUG
+        action.landingsAtHold = readAgainCPUForTest.count
+        action.pinMovesAtHold = pinMoveCPUForTest.count
+        #endif
         heldTurn += 1
         let turn = heldTurn
         held[turn] = action
@@ -1808,6 +1817,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             holdsForTest.append(ContinuousClock.now - action.since)
             holdsCPUForTest.append(Self.threadCPU() - action.sinceCPU)
             holdLandingEventsForTest.append("heldFinish")
+            let landings = readAgainCPUForTest.dropFirst(action.landingsAtHold)
+            holdDetailsForTest.append(
+                "\(action.id.prefix(8)) work \(Self.threadCPU() - action.sinceCPU) wall \(ContinuousClock.now - action.since) landings \(landings.count) "
+                    + "(\(landings.map { "\($0)" }.joined(separator: " "))) pin moves \(pinMoveCPUForTest.count - action.pinMovesAtHold) ran \(item != nil)"
+            )
             #endif
         }
         resumeLandingHoldWaitersIfReady()
@@ -6472,6 +6486,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private(set) var landingWaitBoundHitForTest = 0
     /// Order of gate-held action finishes (`"heldFinish"`) and list applies (`"landingApply"`).
     private(set) var holdLandingEventsForTest: [String] = []
+    /// Each held action at its finish: its work, wall time, and the landings and pin moves that
+    /// applied while it was held (the gallery cost tests print them).
+    private(set) var holdDetailsForTest: [String] = []
     /// Optional hook invoked right after a landing registers its hold waiter (before suspending).
     var onLandingWaitForHoldForTest: (@MainActor () -> Void)?
     /// A change the model published that Info has not taken in yet.

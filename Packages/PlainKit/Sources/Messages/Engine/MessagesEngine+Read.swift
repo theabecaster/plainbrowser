@@ -186,7 +186,7 @@ extension MessagesEngine {
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.id AS m_id, m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.card_author,
-                      m.card_data, m.delivered, m.read, m.client_id AS m_client,
+                      m.card_data, m.delivered, m.read, m.client_id AS m_client, m.team AS m_team,
                       (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS m_countdown_line,
                       a.account_id AS m_author
                     FROM conversation c
@@ -323,6 +323,10 @@ extension MessagesEngine {
                 summary.hidesMedia = hidesMedia
                 summary.previewMessageID = lastClient
                 summary.previewIsHidden = previewIsHidden
+                // Plain Team's mark on the last message (stored for its account only): its kind.
+                if hasMessage, !own, !lastUnsent, !previewIsHidden, let team = r["m_team"] as String? {
+                    summary.previewTeamKind = (try? JSONDecoder().decode(TeamMark.self, from: Data(team.utf8)))?.kind
+                }
                 summary.hiddenMessageIDs = hiddenMarks[id] ?? []
                 summary.isReadOnly = state == .left || state == .unverifiable
                 if state == .unverifiable {
@@ -712,7 +716,8 @@ extension MessagesEngine {
                         items[items.count - 1].reactions = Self.withPendingAnswer(items[items.count - 1].reactions, of: countdown, me: me)
                     }
                 }
-                if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
+                // An unsent message keeps no mark: its notice is never Plain Team's words again.
+                if !isMe, state != .unsent, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
                 }
                 if state != .unsent, r["mentions"] as String? != nil {

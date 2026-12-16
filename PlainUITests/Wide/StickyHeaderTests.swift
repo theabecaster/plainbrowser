@@ -17,6 +17,7 @@ final class StickyHeaderTests: XCTestCase {
         let app = XCUIApplication.isolated()
         let pages = ["/a", page].map { "http://" + server.address($0) }.joined(separator: ",")
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainTabLayout", layout, "-PlainOpen", pages]
+        app.launchArguments += ["-PlainObscuredProbe"]
         if let corner = ProcessInfo.processInfo.environment["PLAIN_STATUS_CORNER"] {
             app.launchArguments += ["-PlainStatusCorner", corner]
         }
@@ -39,11 +40,36 @@ final class StickyHeaderTests: XCTestCase {
         app.webViews.images["headerBox"].firstMatch.frame.minY
     }
 
-    /// The header's top is the bar's visible bottom (±1 pt).
+    /// The header's top is the bar's visible bottom (±1 pt). One known exception is reported, not
+    /// failed: Plain's obscured top and the web view's are both the bar's bottom, and only the
+    /// page's fixed layer is drawn from an earlier frame of the follow, below the bar by at most
+    /// `webKitFixedLayerLag` (WebKit, docs/feedback.md; docs/research/webkit-fixed-layer-lag.md).
+    /// Anything else (Plain's or the web view's value off, a larger gap, a header above the bar)
+    /// fails as before.
     private func assertHeaderUnderBar(_ app: XCUIApplication, _ state: String, file: StaticString = #filePath, line: UInt = #line) {
         let bar = barBottom(app), header = headerTop(app)
-        print("sticky-header: \(state): bar \(bar), header \(header)")
+        let readout = obscuredReadout(app)
+        print("sticky-header: \(state): bar \(bar), header \(header), Plain \(readout?.plain ?? -1), web view \(readout?.webView ?? -1)")
+        if abs(header - bar) > 1, let readout, abs(readout.plain - bar) < 0.01, abs(readout.webView - bar) < 0.01,
+           header > bar, header - bar <= Self.webKitFixedLayerLag {
+            let note = "Known WebKit issue, the fixed layer one step behind the obscured top: \(state): bar \(bar), "
+                + "header \(header), Plain \(readout.plain), web view \(readout.webView)"
+            XCTContext.runActivity(named: note) { _ in }
+            print("sticky-header: " + note)
+            return
+        }
         XCTAssertEqual(header, bar, accuracy: 1, "\(state): the header sits just under the bar", file: file, line: line)
+    }
+
+    /// One frame of the band's follow at the end of a collapse: the lag seen was 1.047 to 1.054 pt
+    /// (7 of 21 runs on a loaded test Mac, none on an idle one, 2026-12-16).
+    private static let webKitFixedLayerLag: CGFloat = 1.5
+
+    /// The obscured top Plain last set and the web view's own (`-PlainObscuredProbe`, Debug).
+    private func obscuredReadout(_ app: XCUIApplication) -> (plain: CGFloat, webView: CGFloat)? {
+        let words = app.descendants(matching: .any)["obscured.probe"].firstMatch.label.split(separator: " ")
+        guard words.count == 4, let plain = Double(words[1]), let webView = Double(words[3]) else { return nil }
+        return (CGFloat(plain), CGFloat(webView))
     }
 
     private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat, hold: TimeInterval = 0.3) {

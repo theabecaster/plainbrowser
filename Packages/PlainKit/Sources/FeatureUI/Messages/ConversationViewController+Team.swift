@@ -67,6 +67,9 @@ extension ConversationViewController {
     }
 
     func teamAction(_ action: TeamCardAction, on message: ChatMessage) {
+        #if DEBUG
+        DebugTouchLog.note("team action \(String(describing: action).prefix(40)) chat=\(team != nil) report=\(message.team?.report != nil)")
+        #endif
         guard let team else { return }
         // Any later card action, or leaving the chat, outdates an Open still checking its key.
         teamActions += 1

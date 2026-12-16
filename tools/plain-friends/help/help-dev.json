@@ -10054,6 +10054,23 @@
      "text": "When you turn on Apple Intelligence from the intro and come back from Settings, the same button takes you on."
     }
    ]
+  },
+  {
+   "build": 2612161658,
+   "order": 2612161658,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages takes your tap as soon as it looks still after opening."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Sending in a long chat is quicker again."
+    }
+   ]
   }
  ]
 }

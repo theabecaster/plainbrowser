@@ -699,7 +699,7 @@ extension BrowserViewController {
             shield.frame = surface.view.bounds
             shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             shield.isAccessibilityElement = false
-            shield.arrive()
+            shield.arrive(over: surface.view)
             surface.view.addSubview(shield)
         } else {
             shield.removeFromSuperview()
@@ -724,6 +724,10 @@ extension BrowserViewController {
             // The height is read each frame: a rotation mid-way keeps it on the edge.
             let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
             Self.offsetMessagesSurface(surface.view, by: away)
+            // Arriving, within 1 pt of its place it looks still and is hit-tested where it is
+            // drawn: the shield goes now, not at the spring's rest about 0.2 s later, so a tap on
+            // what shows is taken (lead, 2026-12-16: the Plain Team run lost row taps to it).
+            if self.messagesUI.surfaceTarget { self.messagesUI.surfaceShield.drawn(away: away) }
             // Under the switcher the bar is the switcher's to place (it came up mid-way).
             if !isShowingGallery { setChromeGalleryProgress(progress) }
         }
@@ -1923,14 +1927,52 @@ final class MessagesSurfaceShield: UIView {
     /// Messages is at rest: new touches pass through, and the shield goes when `pressed` ends.
     private var isLeaving = false
 
-    /// Messages arrives (again): the shield takes every touch.
-    func arrive() {
-        isLeaving = false
+    /// The surface it covers. In a UI test's launch only (Debug, `TestIsolation`), its
+    /// accessibility value says `arriving` while the shield takes touches and `settled` once taps
+    /// reach Messages, a signal the test waits for before it taps (lead, 2026-12-16: never a lost
+    /// tap and a retap, never a fixed wait). Never otherwise: VoiceOver would read it.
+    private weak var covered: UIView?
+
+    private static var saysArrival: Bool {
+        #if DEBUG
+        TestIsolation.isActive
+        #else
+        false
+        #endif
     }
 
-    /// Messages came to rest: the shield goes now, or once the press on Done lifts. Closing
-    /// Messages removes it at once (`removeFromSuperview`), the press with it.
+    /// Messages arrives (again): the shield takes every touch.
+    func arrive(over surface: UIView) {
+        isLeaving = false
+        lastAway = .infinity
+        covered = surface
+        if Self.saysArrival { surface.accessibilityValue = "arriving" }
+    }
+
+    /// Taps reach Messages from now on.
+    private func settle() {
+        if Self.saysArrival { covered?.accessibilityValue = "settled" }
+    }
+
+    /// How far from its place Messages was last drawn while it arrives.
+    private var lastAway = CGFloat.infinity
+
+    /// A frame of the arrival, `away` points from its place: within 1 pt and coming in (never
+    /// still moving out, as a reopen right after a close does at first, its spring keeping the
+    /// close's speed: Codex, 2026-12-16), Messages looks still and is hit-tested where it is
+    /// drawn, so the shield goes.
+    func drawn(away: CGFloat) {
+        defer { lastAway = away }
+        // Coming in means a real earlier frame farther out: never the first frame of an arrival
+        // (a reopen right after a close keeps the close's outward speed for a few frames: Codex).
+        guard superview != nil, !isLeaving, away < 1, lastAway.isFinite, away <= lastAway else { return }
+        leave()
+    }
+
+    /// Messages came to rest (or within 1 pt of it): the shield goes now, or once the press on
+    /// Done lifts. Closing Messages removes it at once (`removeFromSuperview`), the press with it.
     func leave() {
+        settle()
         guard pressed != nil else { return removeFromSuperview() }
         isLeaving = true
     }
@@ -1956,6 +1998,7 @@ final class MessagesSurfaceShield: UIView {
         pressed?.done.isHighlighted = false
         pressed = nil
         isLeaving = false
+        settle()
         super.removeFromSuperview()
     }
 

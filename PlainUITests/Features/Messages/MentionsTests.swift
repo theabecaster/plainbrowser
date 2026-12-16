@@ -36,7 +36,9 @@ final class MentionsTests: XCTestCase {
         XCTAssertFalse(row("Sam Okafor", in: app).exists, "Sam does not")
         shot("mention-list-filtered")
         row("Noor Haddad", in: app).tap()
-        XCTAssertTrue(list.waitForNonExistence(timeout: 3) || !list.isHittable, "the suggestions go")
+        // Gone from the screen, not only out of reach: after the pick the list leaves the tree on
+        // the iPhone 17 and the Duo (2026-12-16), so "not hittable" (under the keyboard) never counts.
+        XCTAssertTrue(list.waitForNonExistence(timeout: 3), "the suggestions go")
         XCTAssertEqual(field.value as? String, "Noor Haddad ", "the name and a space, no @")
         shot("mention-field")
         let send = app.buttons["chat.composer.send"]

@@ -9,18 +9,34 @@ final class FixtureTeamTransport: TeamChatTransport {
     private let trusted: Bool
     private let offer: TeamAssistOffer?
     private let asksDevice: Bool
+    /// The trust and the offer as stored before the chat opens; false: not known at open, read a
+    /// moment later (`team-unknown`).
+    private let knownAtOpen: Bool
+    /// No network (`team-offline`).
+    private let offline: Bool
     private var inFlight: Set<String> = []
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
     /// - Parameter offer: what the made-up server offers; nil is articles only.
-    init(trusted: Bool, offer: TeamAssistOffer?, asksDevice: Bool = false) {
+    init(trusted: Bool, offer: TeamAssistOffer?, asksDevice: Bool = false, knownAtOpen: Bool = true, offline: Bool = false) {
         self.trusted = trusted
         self.offer = offer
         self.asksDevice = asksDevice
+        self.knownAtOpen = knownAtOpen
+        self.offline = offline
     }
 
-    func isTrusted() async -> Bool { trusted }
-    func assistOffer() async -> TeamAssistOffer? { offer }
+    func isTrusted() async -> Bool {
+        if !knownAtOpen { try? await Task.sleep(for: .milliseconds(1500)) }
+        return trusted
+    }
+    func assistOffer() async -> TeamAssistOffer? {
+        if !knownAtOpen { try? await Task.sleep(for: .milliseconds(1500)) }
+        return offer
+    }
+    func trustNow() -> Bool? { knownAtOpen ? trusted : nil }
+    func cachedOffer() -> TeamAssistOffer?? { knownAtOpen ? .some(offer) : nil }
+    func isOffline() -> Bool { offline }
 
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
         guard stillWanted() else { throw CancellationError() }

@@ -509,4 +509,11 @@ Platform Security "WidgetKit security", read 2026-12-15) and developer forums 74
   sender's name, the message and the sender's initial in the ring on the Lock Screen card (cover
   sheet) and in the expanded island. Plain writes the record, so this is the card's normal path;
   a card the server starts while Plain is closed still has no record (part 2).
+- **When Unlocked, real path (2026-12-15, 19:45):** the test iPhone's Show Previews is Always
+  (read in Settings); for the proof Plain Dev's own setting was set to When Unlocked, a countdown
+  came from another account (`plain-friends smoke`, with a profile photo) while Plain Dev was
+  open, and the Lock Screen card (cover sheet) showed the photo in the ring, the name and the
+  message; Plain Dev's setting was then put back to Always (Default). The phone has no passcode, so
+  a truly locked phone was not seen: the rule there is the code's (words and face are written under
+  Always and When Unlocked, never under Never or for a hidden message; `CountdownCardPersonTests`).
 

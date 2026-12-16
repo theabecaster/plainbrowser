@@ -9976,6 +9976,11 @@
      "kind": "Changed",
      "article": "passport",
      "text": "The card turns smoothly as one sheet of paper, and its light wears your icon's color."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tabs-menu",
+     "text": "On iPhone Duo's outer screen, holding Tabs right after entering an address always opens its menu."
     }
    ]
   }

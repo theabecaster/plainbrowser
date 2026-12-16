@@ -672,8 +672,11 @@ extension MessagesEngine {
                        Self.isAnswerReaction(
                            account: reaction.account, emoji: reaction.emoji, client: reaction.client, of: countdown, counted: counted, folded: folded, me: me
                        ) {
+                        // The user's own answer is their reaction in the menus only while it runs
+                        // (a tap takes it back); once it has ended the same emoji is a new, real
+                        // reaction (answers-after-end, `settledAnswerTap`).
                         let mine = reaction.account.caseInsensitiveCompare(me) == .orderedSame
-                        guard mine else { continue }
+                        guard mine, countdown.phase == .running else { continue }
                         if let i = grouped.firstIndex(where: { $0.emoji == reaction.emoji }) {
                             grouped[i].includesMe = true
                         } else {

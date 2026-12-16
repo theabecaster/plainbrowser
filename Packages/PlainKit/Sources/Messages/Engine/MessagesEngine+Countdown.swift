@@ -1526,19 +1526,24 @@ extension MessagesEngine {
                     return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
                 case .cut:
                     return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
-                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                case .tap(var action, let clearStop, let markRowAnsweredNothing):
                     var outboxPayload: CountdownActionOutboxPayload? = nil
                     var ordinaryReactionPayload: CountdownActionOutboxPayload? = nil
                     if !action.unread, action.sentState == .queued, let target = lookup {
                         outboxPayload = try Self.buildReactionOutboxPayload(
                             answer: action.value.countdownAnswer,
                             plainReaction: tap.plainReaction,
+                            settledRule: action.postEnd && tap.plainReaction != nil,
                             clientID: actionClientID,
                             target: target,
                             ownAccount: ownAccount,
                             nowMs: now,
                             in: db
                         )
+                        // Nothing to send (the same reaction again, or a removal a settled answer
+                        // keeps): stored as ignored, never left queued with no outbox
+                        // (answers-after-end, Codex on 1e04f0139).
+                        if outboxPayload == nil, tap.plainReaction != nil { action.sentState = .ignored }
                     } else if let plain = tap.plainReaction,
                               !action.unread,
                               action.sentState == .ignored,
@@ -1555,6 +1560,7 @@ extension MessagesEngine {
                         ordinaryReactionPayload = try Self.buildReactionOutboxPayload(
                             answer: nil,
                             plainReaction: plain,
+                            settledRule: true,
                             clientID: actionClientID,
                             target: target,
                             ownAccount: ownAccount,
@@ -1850,9 +1856,40 @@ extension MessagesEngine {
         return nil
     }
 
+    /// A reaction tap on a countdown that has ended, whose stored reaction of the user's is the
+    /// answer the fold counted (answers-after-end, approved 2026-12-15): the answer's emoji is no
+    /// longer the user's reaction in the menus, so the same emoji sends a new, real reaction
+    /// (`fresh`), and a removal does nothing (`keep`): the tap never withdraws the answer silently,
+    /// even when the menu was opened while it still ran. Nil: the ordinary rule. `ended`: decided
+    /// by the caller on server time (the runner's `postEnd`, from the tap's own moment); a
+    /// cancelled or replaced countdown has ended by the fold itself. Never a phone clock.
+    enum SettledAnswerTap { case fresh, keep }
+
+    nonisolated static func settledAnswerTap(
+        messageRow: Int64, conversationRow: Int64, me: ID16, current: String?, storedClient: Data?, tapped: String?, ended: Bool, in db: Database
+    ) throws -> SettledAnswerTap? {
+        guard let current, let client = storedClient.flatMap({ ID16($0) }) else { return nil }
+        guard let read = try readCountdowns([messageRow], conversationRow: conversationRow, me: me.uuidString, in: db)[messageRow],
+              let state = read.state, ended || state.terminal == .cancelled || state.terminal == .replaced,
+              state.countedClientIDs.contains(client)
+        else { return nil }
+        if tapped == nil { return .keep }
+        return tapped == current ? .fresh : nil
+    }
+
+    /// Whether a countdown has ended by its own end time on the server's clock (a sampled
+    /// reading only; unsampled says no). For the path without the countdown runner.
+    nonisolated static func countdownEndedOnServerTime(messageRow: Int64, conversationRow: Int64, me: ID16, serverNowMs: UInt64?, in db: Database) throws -> Bool {
+        guard let serverNowMs,
+              let state = try readCountdowns([messageRow], conversationRow: conversationRow, me: me.uuidString, in: db)[messageRow]?.state
+        else { return false }
+        return state.terminal != nil || serverNowMs >= state.end
+    }
+
     private nonisolated static func buildReactionOutboxPayload(
         answer: CountdownAnswer?,
         plainReaction: CountdownPlainReactionPayload? = nil,
+        settledRule: Bool = false,
         clientID: ID16,
         target: CountdownOrderLookup,
         ownAccount: ID16,
@@ -1862,13 +1899,21 @@ extension MessagesEngine {
         let reactor = try db.contactID(ownAccount, nowMs: nowMs)
         let existing = try Row.fetchOne(
             db,
-            sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?",
+            sql: "SELECT emoji, seq, client_id FROM reaction WHERE message_id = ? AND reactor_id = ?",
             arguments: [target.messageRowID, reactor]
         )
         let current: String? = existing?["emoji"]
         if let plain = plainReaction {
             let one: String? = plain.remove ? nil : plain.emoji
-            guard current != one else { return nil }
+            // Only where the runner decided the countdown has ended: its post-end plain reaction (on
+            // server time, from the tap's moment) or the ordinary reaction on a cancelled or
+            // replaced one.
+            let settled = settledRule ? try settledAnswerTap(
+                messageRow: target.messageRowID, conversationRow: target.conversationRowID, me: ownAccount, current: current,
+                storedClient: existing?["client_id"], tapped: one, ended: true, in: db
+            ) : nil
+            if settled == .keep { return nil }
+            guard current != one || settled == .fresh else { return nil }
             guard let wire = one ?? current else { return nil }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",

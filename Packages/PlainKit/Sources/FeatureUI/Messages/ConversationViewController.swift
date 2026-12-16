@@ -4181,9 +4181,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func react(_ emoji: String, to message: ChatMessage) {
+    /// The user's reaction as a menu shows it: a countdown's answer is theirs only while it runs.
+    /// A row read before the end may still say so (a natural end changes nothing stored), so the
+    /// menu looks at the end itself (answers-after-end, Codex on 1e04f0139); the engine decides
+    /// the tap on the server's clock.
+    static func shownReaction(of message: ChatMessage, now: Date = Date()) -> String? {
+        let mine = message.reactions.first { $0.isMine }?.emoji
+        if let c = message.countdown, !c.isMine, !c.isRunning(at: now), let answer = c.myAnswer, mine == answer.emoji { return nil }
+        return mine
+    }
+
+    /// `shownMine`: the user's reaction as the menu showed it when it opened.
+    private func react(_ emoji: String, to message: ChatMessage, shownMine: String?) {
         Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
-        model.toggleReaction(emoji, on: message.id, in: conversationID)
+        model.toggleReaction(emoji, shownMine: shownMine, on: message.id, in: conversationID)
     }
 
     private func copy(_ message: ChatMessage) {
@@ -4345,9 +4356,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
-            let mine = message.reactions.first { $0.isMine }?.emoji
+            let mine = Self.shownReaction(of: message)
             let quick = FixedChoices.messagesQuickReactions.map { emoji in
-                let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message) }
+                let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message, shownMine: mine) }
                 action.state = emoji == mine ? .on : .off
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
@@ -4974,11 +4985,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             picker.show(over: focus, in: view, own: message.isOwn)
             return
         }
-        let mine = message.reactions.first { $0.isMine }?.emoji
+        let mine = Self.shownReaction(of: message)
         let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
         picker.onPick = { [weak self] emoji in
             guard let self else { return }
-            self.react(emoji, to: message)
+            self.react(emoji, to: message, shownMine: mine)
         }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
         tapback = picker

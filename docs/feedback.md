@@ -10,6 +10,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   the first countdown a person can answer gets one line, "Ana started a countdown. Tap one to
   answer.", and one sweep of light, once per account (docs/decisions.md, "Countdown answers you
   can see").
+- **Countdown answers, Codex r3 leftovers (lane countdown-answers-clear, 2026-12-16, not blockers):**
+  (a) answer, take back and answer again before the first emoji lands: the first flight's emoji
+  snapshot stays until the row is reused (`ChatMessageCell`, the `answered` block; cancel flights
+  before a new token). (b) An answer that fails with no change to the message leaves the first-time
+  line up with its recheck stopped; and a recheck read still on its way holds the conversation and
+  may measure again after it closed when the line never showed (`ConversationViewController+Countdown`:
+  measure again on a failed answer; keep and cancel the read task on disappear).
 - **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
   thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
   next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock

@@ -1482,6 +1482,9 @@ final class ChatMessageCell: UICollectionViewCell {
 
     private func showCountdown(_ message: ChatMessage, layout: ChatRowLayout, fonts: ChatFonts, own: Bool) {
         let c = coverShows ? nil : message.countdown
+        // Covered (a Hide here or from another phone): nothing of an answer's flight stays outside
+        // the cover, from this configure on (Codex r3).
+        if coverShows { cancelFlights() }
         countdown = c
         guard let c, let line = layout.countdownLine else {
             if hasCountdownViews {

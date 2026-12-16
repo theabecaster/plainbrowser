@@ -1479,6 +1479,8 @@ extension MessagesEngine {
             /// An answer (not a take-back) from the card or the notification was taken: the person
             /// knows the buttons, so the account has had the one-time moment (countdown-answers-clear).
             var teaches = false
+            /// Written in this transaction (else `markTaught` writes it after the commit).
+            var taughtHere = false
         }
 
         let txResult: TxOutcome? = try? await store.write { db -> TxOutcome in
@@ -1653,8 +1655,10 @@ extension MessagesEngine {
                     // The answer and the account's having had the one-time moment commit together:
                     // a crash between them can never leave one without the other.
                     let answers = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
-                    let teaches = try answers && !Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)
-                    if teaches { try Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db) }
+                    // Never at the answer's cost: a taught write that fails leaves the answer as it
+                    // is and is made again after the commit (`markTaught`, Codex r3).
+                    let teaches = answers && !((try? Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic)) ?? false)
+                    let taughtHere = teaches && (try? Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db)) != nil
                     if let ordinaryReactionPayload, insertResult.inserted {
                         try Self.enqueue(
                             ordinaryReactionPayload.content,
@@ -1675,7 +1679,8 @@ extension MessagesEngine {
                             enqueuedOutbox: enqueued
                         ),
                         conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID,
-                        teaches: teaches
+                        teaches: teaches,
+                        taughtHere: taughtHere
                     )
                 }
             }
@@ -1692,8 +1697,12 @@ extension MessagesEngine {
             // Written with the answer, for the account that owns the entry: the record follows (its
             // pending operation, under that session) and the cards drop the first-time headline.
             if txResult.teaches, let sessionKey, scope?.key == sessionKey {
-                _ = Self.$bound.withValue(sessionKey) { Task { await self.syncSettings() } }
-                await noteTaughtCards()
+                if txResult.taughtHere {
+                    _ = Self.$bound.withValue(sessionKey) { Task { await self.syncSettings() } }
+                    await noteTaughtCards()
+                } else {
+                    await markTaught(FixedChoices.messagesCountdownIntroTopic)
+                }
             }
         }
         return txResult.drainOutcome

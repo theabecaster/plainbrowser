@@ -32,10 +32,10 @@ extension WebViewPool {
           const finish = (value) => { if (!settled) { settled = true; done(value); } };
           // Bounded: the caller asks again, so nothing waits on a page that never draws.
           setTimeout(() => finish(false), limit);
-          const framesThen = () => requestAnimationFrame(() => requestAnimationFrame(() => finish(true)));
+          const framesThen = () => requestAnimationFrame(() => requestAnimationFrame(() => finish('drawn')));
           try {
             const observer = new PerformanceObserver((list) => {
-              if (list.getEntriesByName('first-contentful-paint').length) { observer.disconnect(); finish(true); }
+              if (list.getEntriesByName('first-contentful-paint').length) { observer.disconnect(); finish('contentful'); }
             });
             observer.observe({ type: 'paint', buffered: true });
           } catch (e) {}
@@ -56,7 +56,7 @@ extension WebViewPool {
             return false;
           };
           const check = () => {
-            if (settled) return;
+            if (settled || contentfulOnly) return;
             if (drawn()) { framesThen(); return; }
             setTimeout(check, 50);
           };
@@ -68,7 +68,10 @@ extension WebViewPool {
     /// `paintProbeLimitMs`), and answers false when the tab has no web view, its document is not
     /// the committed one yet, or it is replaced meanwhile, so the caller asks again. A PDF has no
     /// document to ask: it has drawn once its load ends.
-    public func firstPaint(in tab: Tab) async -> Bool {
+    ///
+    /// `contentfulOnly`: only the browser's own first contentful paint counts (text, a picture),
+    /// for a picture of the page to keep (`LaunchSaveRules`): a laid-out body is not enough there.
+    public func firstPaint(in tab: Tab, contentfulOnly: Bool = false, limitMs: Int = paintProbeLimitMs) async -> Bool {
         guard let webView = existingWebView(for: tab), let committed = tab.url else { return false }
         if tab.isPDF { return !tab.isLoading }
         let started = tab.navigationCount
@@ -77,10 +80,13 @@ extension WebViewPool {
         do {
             let value = try await webView.callAsyncJavaScript(
                 Self.firstPaintSource,
-                arguments: ["expected": expected?.url?.absoluteString ?? committed.absoluteString, "limit": Self.paintProbeLimitMs],
+                arguments: [
+                    "expected": expected?.url?.absoluteString ?? committed.absoluteString, "limit": limitMs,
+                    "contentfulOnly": contentfulOnly,
+                ],
                 in: nil, contentWorld: Self.paintWorld
             )
-            return (value as? Bool) == true && tab.navigationCount == started
+            return value is String && tab.navigationCount == started
         } catch {
             return false
         }

@@ -541,7 +541,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
               // A known window that never left a hint gets no other window's page.
               windowID == nil || hint.windowID == windowID else { return .search }
         let opening = LaunchRules.opening(hint: hint, now: options.now)
-        return LaunchPlan(opening: opening, hint: hint, picture: memory.startDecodingPicture(for: hint))
+        // A hint with no picture (its page had not painted when it was left): the paper, no decode.
+        return LaunchPlan(opening: opening, hint: hint, picture: hint.picture.isEmpty ? nil : memory.startDecodingPicture(for: hint))
     }
 
     /// The window the user is in takes App Intents' commands.

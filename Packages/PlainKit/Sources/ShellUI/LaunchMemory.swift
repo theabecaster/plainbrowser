@@ -100,6 +100,29 @@ public final class LaunchMemory {
         }
     }
 
+    /// The page on screen has not painted yet (a picture is still held over it): what this
+    /// window remembered stays, its picture and its hint, and only the time it left moves on. A
+    /// snapshot now would be of the unpainted page (fix-relaunch-white: a second leave during a
+    /// slow load lost the picture for the next launch). A pending older save still lands.
+    func keep(leftAt: Date) {
+        guard var hint else { return }
+        hint.leftAt = leftAt
+        publish(hint)
+    }
+
+    /// The page on screen has no picture yet (it has not painted, and the one remembered is of
+    /// another tab or address): its hint with no picture, so the next launch shows the paper under
+    /// its bar, never the white of the unpainted page or another page's picture. The window's
+    /// older pictures go.
+    func saveHintOnly(_ hint: LaunchHint, generation: Int) {
+        guard generation == self.generation else { return }
+        var hint = hint
+        hint.picture = ""
+        publish(hint)
+        let window = hint.windowID, directory = directory
+        enqueue { await Self.deletePictures(of: window, in: directory, keeping: nil) }
+    }
+
     /// The window shows no page (or one Plain keeps no picture of): its next launch opens to
     /// search.
     func clear() {
@@ -280,6 +303,9 @@ nonisolated enum LaunchChoices {
     /// the app is leaving, nothing waits on the picture, and the work runs in `BackgroundWork`. A
     /// busy page (or a loaded phone) still gets its picture.
     static let snapshotTimeout: Duration = .seconds(2)
+    /// How long the leave asks the page whether it has painted before picturing it: a painted
+    /// page answers at once (its paint is buffered); one still loading is not pictured.
+    static let paintAskMs = 300
     /// Invisible loss at this size for a picture that shows briefly; about 150 to 300 KB.
     static let jpegQuality: CGFloat = 0.75
 }

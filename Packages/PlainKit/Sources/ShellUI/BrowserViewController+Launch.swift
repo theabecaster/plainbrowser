@@ -349,15 +349,47 @@ extension BrowserViewController {
             canGoForward: tab.canGoForward, others: session.tabs.otherTabCount(besides: tab.id),
             notSecure: tab.security == .notSecure || tab.security == .certificateBypassed
         )
-        // The picture is taken now, while the page is still in the window, and written off the
-        // main thread; the system gives the write time to finish in the background (and ends it
-        // exactly once, on time or when the time runs out).
+        let remembered = memory.hint
+        let same = remembered.map { $0.tabID == tab.id && $0.url == url && !$0.picture.isEmpty } ?? false
+        // A remembered picture still stands for the page (the launch's, or a post's card): it stays
+        // the one remembered, never the pale version or a snapshot of the page under it.
+        let holdUp = launchUI.cover != nil || !launchUI.postHolds.isEmpty
         let generation = memory.beginSave()
         let work = BackgroundWork.begin("Plain.launchPicture")
         #if DEBUG
         LaunchDiagnostics.startSave()
-        LaunchDiagnostics.noteSave("snapshot work=\(work == nil ? "none" : "held")")
+        LaunchDiagnostics.noteSave("work=\(work == nil ? "none" : "held") hold=\(holdUp ? "up" : "no") same=\(same)")
         #endif
+        Task { [weak self] in
+            // A picture only of a page that has painted (its first contentful paint, asked of the
+            // page as it is now; a paint before the ask counts).
+            let painted = holdUp ? false : await self?.session.pool.firstPaint(in: tab, contentfulOnly: true, limitMs: LaunchChoices.paintAskMs) ?? false
+            let choice = LaunchSaveRules.choose(shows: true, painted: painted, holdUp: holdUp, sameAsRemembered: same)
+            #if DEBUG
+            LaunchDiagnostics.noteSave("painted=\(painted) choice=\(choice)")
+            #endif
+            switch choice {
+            case .snapshot:
+                self?.saveLaunchPicture(of: tab, hint: hint, generation: generation, in: memory, work: work)
+            case .keep:
+                memory.keep(leftAt: hint.leftAt)
+                work?.end()
+            case .hintOnly:
+                memory.saveHintOnly(hint, generation: generation)
+                await memory.waitForWrites()
+                work?.end()
+            case .clear:
+                memory.clear()
+                work?.end()
+            }
+        }
+    }
+
+    /// The painted page's picture, for the next launch's first frame.
+    private func saveLaunchPicture(of tab: Tab, hint: LaunchHint, generation: Int, in memory: LaunchMemory, work: BackgroundWork?) {
+        // The picture is taken now, while the page is still in the window, and written off the
+        // main thread; the system gives the write time to finish in the background (and ends it
+        // exactly once, on time or when the time runs out).
         session.pool.snapshot(of: tab, width: webContainer.bounds.width, timeout: LaunchChoices.snapshotTimeout) {
             [weak self] image in
             #if DEBUG

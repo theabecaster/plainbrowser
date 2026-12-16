@@ -131,7 +131,10 @@ final class PictureHold {
         // Bounded (`WebViewPool.paintProbeLimitMs`); the hold is not kept alive by it.
         Task { @MainActor [weak self, weak tab] in
             guard let tab else { return }
-            let painted = await pool.firstPaint(in: tab)
+            // While it loads, only the browser's own first contentful paint counts: a parsed body
+            // with a ground colour can still be unpainted (b93: a snapshot then was white). Once
+            // the load has ended, a laid-out body counts too (a page with no text or picture).
+            let painted = await pool.firstPaint(in: tab, contentfulOnly: tab.isLoading)
             guard let self, !self.ended, tab.navigationCount == navigation else { return }
             if painted {
                 self.paintedNavigation = navigation

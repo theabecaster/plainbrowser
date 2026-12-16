@@ -505,33 +505,40 @@ struct BrowseForMeLines: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        status
-            .font(.subheadline)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 360, minHeight: 22)
-            .padding(.top, 12)
-            .entrance(3)
-        if model.browseForMe == .ready {
-            // Where summaries run now: the gesture that gets one from any article. The status
-            // line's type and quiet ink, one step after it; it fades in when the model gets ready.
-            HStack(spacing: 6) {
-                Image(systemName: "hand.pinch")
-                    .accessibilityHidden(true)
-                Text("Pinch in on a page to summarize it.")
-            }
-            .font(.subheadline)
-            .opacity(0.72)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 360)
-            .padding(.top, 6)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introPinchHint")
-            .transition(.opacity)
-            .entrance(4)
-            .onAppear { IntroTaught.markPinch() }
+        let ready = model.browseForMe == .ready
+        // Both lines keep their room in every state, the longest status line's included: the
+        // step's height never changes as it turns ready, so nothing above it moves (and the
+        // step keeps the same one of its two layouts).
+        ZStack {
+            Text("Written on this device, with every source cited.")
+                .hidden()
+                .accessibilityHidden(true)
+            status
         }
+        .font(.subheadline)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 360, minHeight: 22)
+        .padding(.top, 12)
+        .entrance(3)
+        // Where summaries run now: the gesture that gets one from any article. The status line's
+        // type and quiet ink, one step after it; it fades in when the model gets ready.
+        HStack(spacing: 6) {
+            Image(systemName: "hand.pinch")
+                .accessibilityHidden(true)
+            Text("Pinch in on a page to summarize it.")
+        }
+        .font(.subheadline)
+        .opacity(ready ? 0.72 : 0)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 360)
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityHidden(!ready)
+        .accessibilityIdentifier(ready ? "introPinchHint" : "")
+        .entrance(4)
+        .onChange(of: ready, initial: true) { if ready { IntroTaught.markPinch() } }
     }
 
     @ViewBuilder private var status: some View {

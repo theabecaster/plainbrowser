@@ -22,7 +22,7 @@ final class CountdownTests: XCTestCase {
         let capsule = app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch
         XCTAssertTrue(capsule.waitFor(timeout: 10), "Ana's countdown offers In")
         XCTAssertTrue(bubble(saying: "Squads in 10", and: "minutes left", in: app).exists, "Ana's countdown counts")
-        XCTAssertTrue(bubble(saying: "I'm on", and: "Ana Reyes and Leo Park in", in: app).exists, "the user's countdown names who is in")
+        XCTAssertTrue(bubble(saying: "I'm on", and: "Ana Reyes: In, Leo Park: In", in: app).exists, "the user's countdown names who is in")
         pause(1)
         shot("countdown-group")
         capsule.tap()

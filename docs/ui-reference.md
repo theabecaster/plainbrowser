@@ -717,11 +717,10 @@ comparison: docs/research/chat-gallery-design.md.
   at zero (one pulse, a cross-fade under Reduce Motion); the quiet record after 15 minutes.
 - **Answers are one tap:** In, Late, Can't as capsules under someone else's countdown; the message
   menu and the notification have the same three.
-- **An answer shows once, in words** (fix-seen-face-twice, 2026-12-15): a DM says "Gab is in" or
-  "You're late" in Read's place, no face; a group puts each answer's word before its faces ("In",
-  "Late", "Can't"), so they never read as "seen". Only while it runs and at "Now": then the record
-  ("Ended 9:20 PM · Ana, Leo in"), or "Cancelled" or "Replaced" alone. The Answers menu opens
-  from the line or the faces.
+- **An answer is a reaction** (answers-as-reactions, owner 2026-12-15): 👍 In, ⏳ Late, 👎 Can't on
+  the bubble, the same chips as any reaction; reacting with one of them is the vote. Nothing under
+  the bubble but the capsules (unanswered) and the seen faces, which mean only "seen". The record
+  ("Ended 9:20 PM · Ana, Leo in") is the result once it ends.
 - **The sender's options live on the message:** +5 Min, Cancel Countdown, and from zero Nudge, which
   only fills the composer with mentions. Nothing is sent by itself; no nag, no hint.
 - **The Lock Screen card and the expanded island say who** (owner, 2026-12-15): the ring holds

@@ -115,32 +115,4 @@ final class CountdownCapsule: UIButton {
     }
 }
 
-/// One answer face: the person's picture. The word before the faces says the answer
-/// (`ChatRowLayout.answerTexts`), so a face here never reads as a seen face (fix-seen-face-twice).
-final class CountdownFaceView: UIView {
-    let avatar = ChatAvatarView()
-    private(set) var person: UUID?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addSubview(avatar)
-        isUserInteractionEnabled = false
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: CountdownFaceView, _) in
-            view.avatar.layer.borderColor = Palette.background.resolvedColor(with: view.traitCollection).cgColor
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(_ person: ChatPerson, side: CGFloat) {
-        self.person = person.id
-        avatar.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        avatar.layer.cornerRadius = side / 2
-        // A ring of the paper between overlapping faces, as the seen faces have.
-        avatar.layer.borderWidth = 1.5
-        avatar.layer.borderColor = Palette.background.resolvedColor(with: traitCollection).cgColor
-        avatar.show(person)
-    }
-}
 #endif

@@ -1545,7 +1545,7 @@
     "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
    },
    "body": {
-    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and the answers show under it: each answer's word with the pictures of who gave it, or in a one-to-one chat words such as \"Ana is in\".\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.",
+    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and their answer shows on the message as a reaction: a thumbs up for In, an hourglass for Late, a thumbs down for Can't. Reacting with one of those does the same.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.",
     "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
    },
    "changed": []
@@ -9758,6 +9758,18 @@
      "kind": "Fixed",
      "article": "countdown",
      "text": "A new countdown sent after the last one reached zero takes over its Lock Screen card, so one card shows, not two."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "An answer shows as a reaction on the message: thumbs up for In, hourglass for Late, thumbs down for Can't."
     }
    ]
   }

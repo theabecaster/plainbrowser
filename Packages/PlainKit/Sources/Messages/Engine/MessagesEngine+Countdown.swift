@@ -407,10 +407,12 @@ extension MessagesEngine {
                 for e in try Row.fetchAll(
                     db,
                     sql: """
-                        SELECT account, client_id, kind, answer, seq, at, author_device FROM countdown_event
-                        WHERE conversation_id = ? AND target_sender = ? AND target_client = ? AND seq IS NOT NULL AND at IS NOT NULL
+                        SELECT e.account, e.client_id, e.kind, e.answer, e.seq, e.at, e.author_device,
+                          (SELECT r.emoji FROM reaction r WHERE r.client_id = e.client_id AND r.message_id = ?) AS reaction_emoji
+                        FROM countdown_event e
+                        WHERE e.conversation_id = ? AND e.target_sender = ? AND e.target_client = ? AND e.seq IS NOT NULL AND e.at IS NOT NULL
                         """,
-                    arguments: [conversationRow, sender.uuidString, client.bytes]
+                    arguments: [messageID, conversationRow, sender.uuidString, client.bytes]
                 ) {
                     guard let account = ID16(uuidString: e["account"]), let kind = StoredCountdownEvent(rawValue: e["kind"]) else { continue }
                     let eventSeq = UInt64(e["seq"] as Int64)
@@ -423,7 +425,13 @@ extension MessagesEngine {
                     let k: CountdownTimeline.Kind = switch kind {
                     case .extend: .extend
                     case .cancel: .cancel
-                    case .reaction: .reaction((e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:)))
+                    // A plain 👍, ⏳ or 👎 stored before plain reactions counted (no `answer` in its
+                    // row) counts by the emoji its reaction row still holds, so every phone of this
+                    // build folds it the same (answers-as-reactions).
+                    case .reaction: .reaction(
+                        (e["answer"] as String?).flatMap(CountdownAnswer.init(rawValue:))
+                            ?? (e["reaction_emoji"] as String?).flatMap { emoji in CountdownAnswer.allCases.first { $0.emoji == emoji } }
+                    )
                     }
                     if kind == .reaction {
                         storedEventSeqs.insert(eventSeq)
@@ -1550,7 +1558,7 @@ extension MessagesEngine {
                     return TxOutcome(drainOutcome: .blockedWaitingForRead(entryLc: entry.lc), conversationServerID: nil)
                 case .cut:
                     return TxOutcome(drainOutcome: .ownershipMismatch, conversationServerID: nil)
-                case .tap(let action, let clearStop, let markRowAnsweredNothing):
+                case .tap(var action, let clearStop, let markRowAnsweredNothing):
                     var outboxPayload: CountdownActionOutboxPayload? = nil
                     var ordinaryReactionPayload: CountdownActionOutboxPayload? = nil
                     if !action.unread, action.sentState == .queued, let target = lookup {
@@ -1563,6 +1571,9 @@ extension MessagesEngine {
                             nowMs: now,
                             in: db
                         )
+                        // Nothing to send (the same reaction again): stored as ignored, never
+                        // left queued with no outbox (Codex on 1e04f0139).
+                        if outboxPayload == nil, tap.plainReaction != nil { action.sentState = .ignored }
                     } else if let plain = tap.plainReaction,
                               !action.unread,
                               action.sentState == .ignored,

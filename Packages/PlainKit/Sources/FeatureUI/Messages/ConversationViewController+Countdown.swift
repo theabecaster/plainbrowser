@@ -90,21 +90,6 @@ extension ConversationViewController {
         return items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)]
     }
 
-    /// Answers (a tap on the faces): the names by answer; a recipient changes theirs there.
-    func answersMenuItems(for message: ChatMessage) -> [UIMenuElement] {
-        guard let c = message.countdown else { return [] }
-        Signposts.signposter.emitEvent(Signposts.messagesSeenList, "countdown")
-        var sections: [UIMenuElement] = []
-        for answer in CountdownAnswer.allCases {
-            let people = c.answers.filter { $0.answer == answer }
-            guard !people.isEmpty else { continue }
-            let rows = people.map { UIAction(title: $0.person.name, subtitle: $0.person.handleLine) { _ in } }
-            sections.append(UIMenu(title: CountdownWording.answer(answer), options: .displayInline, children: rows))
-        }
-        sections += countdownMenuItems(for: message).filter { _ in !c.isMine }
-        return sections
-    }
-
     /// VoiceOver's countdown actions (§14 A2).
     func countdownAccessibilityActions(for message: ChatMessage) -> [UIAccessibilityCustomAction] {
         guard let c = message.countdown, !message.isCovered else { return [] }
@@ -125,7 +110,7 @@ extension ConversationViewController {
         if !c.answers.isEmpty, c.isRunning(at: now) || c.isNow(at: now) {
             // Answers' menu to VoiceOver: the names by answer, said.
             // The others by name, then the user's own: never an empty announcement.
-            let spoken = ([CountdownWording.answersSpoken(c)] + [c.myAnswer.map(CountdownWording.yourAnswer)].compactMap { $0 })
+            let spoken = ([CountdownWording.answersByName(c)] + [c.myAnswer.map(CountdownWording.yourAnswer)].compactMap { $0 })
                 .filter { !$0.isEmpty }.joined(separator: ", ")
             if !spoken.isEmpty {
                 add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: spoken) }

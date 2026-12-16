@@ -2420,7 +2420,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if team != nil { teamNoticeWillDisplay(cell) }
         // A row a glide's copy flies to, scrolled in mid-glide: its answer face waits too.
-        if let glide = activeSeenGlide, let cell = cell as? ChatMessageCell { glide.adopt(cell) }
         if let cell = cell as? ChatMessageCell { remeasureIfCountdownMovedOn(cell) }
         guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
               !transferWatch.ids.contains(id) else { return }
@@ -2506,10 +2505,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             // A countdown scrolled onto the screen starts the ticker again.
             if countdownTicker == nil, let countdown = cell.countdown { startCountdownTickerIfNeeded(for: countdown) }
-            cell.answersMenu = { [weak self, weak cell] in
-                guard let self, let message = cell?.message else { return [] }
-                return self.answersMenuItems(for: message)
-            }
             cell.accessibilityActionsProvider = { [weak self, weak cell] in
                 guard let self, let cell, let message = cell.message else { return [] }
                 return self.accessibilityActions(for: message, links: cell.links)
@@ -4183,6 +4178,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func react(_ emoji: String, to message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
+        // On someone else's countdown that runs, 👍, ⏳ and 👎 are the vote (owner, 2026-12-15:
+        // "a reaction of the message can also count as a vote"): sent as the answer, so it counts
+        // at once everywhere; the same one again takes the vote back.
+        if let c = message.countdown, !c.isMine, c.isRunning(at: Date()),
+           let answer = CountdownAnswer.allCases.first(where: { $0.emoji == emoji }) {
+            answerCountdown(c.myAnswer == answer ? nil : answer, on: message)
+            return
+        }
         model.toggleReaction(emoji, on: message.id, in: conversationID)
     }
 
@@ -4285,7 +4288,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // The countdown's own actions come first; the menu's copies of them are not said twice.
         let countdownNames = Set(out.map(\.name))
+        // On someone else's countdown that runs, 👍, ⏳ and 👎 are the answers, said by name above.
+        let answerReacts: Set<String> = if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+            Set(CountdownAnswer.allCases.map { "chat.react.\($0.emoji)" })
+        } else {
+            []
+        }
         for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
+            if let id = action.accessibilityIdentifier, answerReacts.contains(id) { continue }
             var name = action.title
             if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)

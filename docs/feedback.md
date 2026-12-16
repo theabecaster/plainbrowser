@@ -11,6 +11,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
   and ends after it; no background time means no lock, and the work waits for the next wake
   (docs/decisions.md, "No file lock across a suspension").
+- **"I don't like reusing the read receipts thing for showing [who answered] in a countdown. I
+  liked the emojis only, like a reaction of the message can also count as a vote" (owner,
+  2026-12-15 23:37):** on branch `answers-as-reactions`: answers are the message's 👍/⏳/👎
+  reactions; the faces mean only "seen" (docs/decisions.md, "Answers are reactions").
 - **"lean more into the style of the address bar I like the outline and would like the color
   gradient to apply to the countdown matching the users chosen icon style" (owner, TestFlight,
   2026-12-15):** on branch `countdown-card-colors`. The Live Activity gets the focus rim's outline

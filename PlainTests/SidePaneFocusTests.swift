@@ -1,4 +1,5 @@
 import BrowserCore
+import FeatureUI
 @testable import Plain
 @testable import ShellUI
 @testable import Storage
@@ -53,5 +54,20 @@ final class SidePaneFocusTests: XCTestCase {
         defer { control.removeFromSuperview() }
         browser.sidePaneTookFocus(control)
         XCTAssertFalse(browser.isEditingAddress, "focus in the pane closed the search sheet")
+
+        // VoiceOver's own activation of a pane control (no touch, no focus move): the control's
+        // announcement closes the sheet through the browser's observer.
+        browser.beginAddressEditing()
+        XCTAssertTrue(browser.isEditingAddress, "the search sheet is up again")
+        NotificationCenter.default.post(name: .plainActivatesWithoutTouch, object: control)
+        XCTAssertFalse(browser.isEditingAddress, "an activation in the pane closed the search sheet")
+
+        // One outside the pane leaves it open.
+        browser.beginAddressEditing()
+        let outside = UIButton(type: .system)
+        browser.view.addSubview(outside)
+        defer { outside.removeFromSuperview() }
+        NotificationCenter.default.post(name: .plainActivatesWithoutTouch, object: outside)
+        XCTAssertTrue(browser.isEditingAddress)
     }
 }

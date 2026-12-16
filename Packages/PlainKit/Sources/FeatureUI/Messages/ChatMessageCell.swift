@@ -1323,6 +1323,7 @@ final class ChatMessageCell: UICollectionViewCell {
     var onActivateCover: (() -> Bool)?
 
     override func accessibilityActivate() -> Bool {
+        ActivationWithoutTouch.announce(self)
         if message?.isCovered == true, let onActivateCover, onActivateCover() { return true }
         return super.accessibilityActivate()
     }

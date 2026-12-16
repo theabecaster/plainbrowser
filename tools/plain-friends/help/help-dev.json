@@ -10034,6 +10034,18 @@
      "text": "Sending in a long chat is quicker again."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A chat whose only message is gone keeps the time it was started in your list."
+    }
+   ]
   }
  ]
 }

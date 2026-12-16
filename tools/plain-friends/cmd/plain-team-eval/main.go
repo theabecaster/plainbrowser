@@ -114,6 +114,7 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
+	questionLife := fs.Duration("question-life", QuestionLife, "a question's expiry after its send, as the app gives it (5s: apps before b91)")
 	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
 	cases := fs.String("cases", defaultCases, "case files: a folder of *.jsonl or one file")
@@ -200,6 +201,11 @@ func run(ctx context.Context, args []string, e env) int {
 		fmt.Fprintf(e.stderr, "plain-team-eval: "+format+"\n", a...)
 		return exitUsage
 	}
+	if *questionLife < time.Second || *questionLife > 30*time.Second {
+		return fail("-question-life %v is not an app's expiry", *questionLife)
+	}
+	QuestionLife = *questionLife
+	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
 	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
 	if (*fresh || *record || *recordSmoke) && *resume != "" {

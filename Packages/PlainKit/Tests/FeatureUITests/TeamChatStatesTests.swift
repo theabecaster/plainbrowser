@@ -1,0 +1,155 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import Testing
+@testable import FeatureUI
+
+/// The help chat between two states (lead, 2026-12-16): trust known at the first frame, a question
+/// asked before it is known waits and then goes the normal way, no network and a failing cloud
+/// answer on the phone at once, an empty chat shows the welcome's place as loading.
+@MainActor
+struct TeamChatStatesTests {
+    /// A transport whose stored trust and offer, network and cloud answers the test sets.
+    final class Stored: TeamChatTransport {
+        var trusted = true
+        var known = true
+        var offline = false
+        var provider: String? = "fixture"
+        var sent: [[String: Any]] = []
+        var onAnswer: (@MainActor (TeamAnswer) -> Void)?
+        /// The first read of the trust waits until `release()` (the store not read yet).
+        var holds = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func release() {
+            holds = false
+            let waiting = waiters
+            waiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+
+        func isTrusted() async -> Bool {
+            if holds { await withCheckedContinuation { waiters.append($0) } }
+            known = true
+            return trusted
+        }
+        func assistOffer() async -> TeamAssistOffer? { TeamAssistOffer(assist: provider == nil ? "articles" : "on", provider: provider) }
+        func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
+            guard stillWanted() else { throw CancellationError() }
+            sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
+            return clientID ?? UUID().uuidString.lowercased()
+        }
+        func states(_ ids: [String]) async -> [String: TeamSendState] { [:] }
+        func trustNow() -> Bool? { known ? trusted : nil }
+        func cachedOffer() -> TeamAssistOffer?? { known ? .some(TeamAssistOffer(assist: "on", provider: provider)) : nil }
+        func isOffline() -> Bool { offline }
+        func kinds() -> [String] { sent.compactMap { $0["t"] as? String } }
+    }
+
+    private func chat(_ transport: Stored, consent: TeamConsent? = nil, health: TeamCloudHealth = TeamCloudHealth()) -> TeamChat {
+        TeamChat(
+            conversation: UUID(), transport: transport,
+            facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, consent: consent, cloudHealth: health, helpData: { TeamChatTests.data() }
+        )
+    }
+
+    private func yes() -> TeamConsent {
+        TeamConsent(provider: "fixture", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
+    }
+
+    private func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("never: \(what)", sourceLocation: sourceLocation)
+                return
+            }
+            // The poll's interval: never a guess at how long a step takes.
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    // MARK: Trust at the first frame
+
+    @Test func aStoredRightKeyIsKnownBeforeTheFirstFrame() {
+        let chat = chat(Stored())
+        #expect(chat.trustKnown)
+        #expect(chat.isTrusted)
+    }
+
+    @Test func aStoredWrongKeyIsKnownBeforeTheFirstFrame() {
+        let transport = Stored()
+        transport.trusted = false
+        let chat = chat(transport)
+        #expect(chat.trustKnown)
+        #expect(!chat.isTrusted)
+    }
+
+    @Test func anUnknownTrustIsNotGuessed() {
+        let transport = Stored()
+        transport.known = false
+        transport.holds = true
+        let chat = chat(transport)
+        #expect(!chat.trustKnown)
+        #expect(!chat.isTrusted)
+        transport.release()
+    }
+
+    // MARK: A question in the first moment
+
+    @Test func aQuestionAskedBeforeTheTrustIsKnownWaitsThenShowsTheConsentCard() async {
+        let transport = Stored()
+        transport.known = false
+        transport.holds = true
+        let chat = chat(transport)
+        chat.ask("why does a site look different in reader view than on my laptop")
+        // While the trust is read: the typing dots, no answer of any kind yet.
+        await until("the dots while it waits") { chat.isWriting }
+        #expect(!chat.entries.contains { $0.role == .assistant })
+        transport.release()
+        await until("the consent card, as the normal way goes") { chat.entries.contains { $0.consent != nil } }
+        #expect(!chat.entries.contains { $0.role == .assistant && $0.consent == nil }, "never the phone's answer instead")
+    }
+
+    // MARK: No network, a failing cloud
+
+    @Test func offlineThePhoneAnswersAtOnceAndNothingIsQueued() async {
+        let transport = Stored()
+        transport.offline = true
+        let chat = chat(transport, consent: yes())
+        chat.ask("can I save my card")
+        await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        #expect(!transport.kinds().contains("team_q"), "no question queued for later")
+        #expect(!chat.isWriting, "no dots")
+    }
+
+    @Test func twoCloudFailuresInTenMinutesAnswerOnThePhoneUntilOneWorks() async {
+        let health = TeamCloudHealth()
+        health.noteFailure(at: Date().addingTimeInterval(-120))
+        health.noteFailure()
+        #expect(health.isFailing())
+        let transport = Stored()
+        let chat = chat(transport, consent: yes(), health: health)
+        chat.ask("can I save my card")
+        await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        #expect(!transport.kinds().contains("team_q"))
+        health.noteSuccess()
+        #expect(!health.isFailing())
+    }
+
+    @Test func oneFailureOrOldFailuresDoNotSkipTheCloud() {
+        let health = TeamCloudHealth()
+        health.noteFailure()
+        #expect(!health.isFailing(), "one is a slow moment")
+        health.noteFailure(at: Date().addingTimeInterval(-11 * 60))
+        #expect(!health.isFailing(), "older than the window")
+    }
+
+    // MARK: An empty chat
+
+    @Test func anEmptyChatShowsTheWelcomesPlaceAsLoading() async {
+        let chat = chat(Stored())
+        await until("the welcome's place shows as loading") { chat.awaitsWelcome }
+    }
+}

@@ -187,6 +187,19 @@ public protocol TeamChatTransport: AnyObject {
     func states(_ ids: [String]) async -> [String: TeamSendState]
     /// Called with each AI answer that arrives.
     var onAnswer: (@MainActor (TeamAnswer) -> Void)? { get set }
+    /// Whether Plain Team's key is the shipped one, from what this phone already stored: known
+    /// before the chat's first frame (nil: not known yet).
+    func trustNow() -> Bool?
+    /// The cloud's offer as last read (outer nil: never read in this run).
+    func cachedOffer() -> TeamAssistOffer??
+    /// No network now: an AI question would only wait, so the phone answers.
+    func isOffline() -> Bool
+}
+
+extension TeamChatTransport {
+    public func trustNow() -> Bool? { nil }
+    public func cachedOffer() -> TeamAssistOffer?? { nil }
+    public func isOffline() -> Bool { false }
 }
 
 /// Facts about this build and device that a report and a question carry (§9.2). A report carries
@@ -250,8 +263,15 @@ public final class TeamChat {
     public internal(set) var entries: [TeamEntry] = []
     /// A cloud answer is being written: the real typing dots show (§2.4).
     public private(set) var isWriting = false
+    /// Opened with nothing in it yet: the welcome may still be on its way, so its place shows as
+    /// loading for `teamWelcomeWait` (a chat got back from New Message after a delete gets no
+    /// welcome: then the wait ends and the chat is simply empty).
+    public private(set) var awaitsWelcome = false
     /// Plain Team's key is the shipped one; false: "Plain Team can't be reached safely."
     public private(set) var isTrusted = false
+    /// Whether `isTrusted` is known yet. Known at the first frame from what the phone stored
+    /// (`TeamChatTransport.trustNow`); a question asked before it is known waits for it.
+    public private(set) var trustKnown = false
     /// Cloud answers run for this person now (they said yes, the server allows it).
     public private(set) var answersWithAI = false
     /// The provider the server offers now, when cloud answers can run.
@@ -273,6 +293,8 @@ public final class TeamChat {
     #endif
 
     @ObservationIgnored private let transport: any TeamChatTransport
+    /// How the cloud did lately, shared by the app's chats (`MessagesServiceModel`).
+    @ObservationIgnored private let cloudHealth: TeamCloudHealth
     @ObservationIgnored private var facts: TeamDeviceFacts
     /// The exact model a device card shows ("iPhone 17 Pro"), read once.
     @ObservationIgnored private let model: String
@@ -292,6 +314,11 @@ public final class TeamChat {
     /// go gives back its own place, never another's.
     @ObservationIgnored private var reserved: [String: Date] = [:]
     @ObservationIgnored private var lastAssistCheck: Date?
+    /// The chat's first read of the trust and the offer: a question asked before it ends waits
+    /// for it (at most `teamCloudAnswerWait`), so it goes the normal way, never silently another.
+    @ObservationIgnored private var firstRefresh: Task<Void, Never>?
+    /// The offer is known (read in this run, by this chat or an earlier one).
+    @ObservationIgnored private var offerKnown = false
     /// The log on disk has been read: nothing is written before, so nothing is lost (asks that
     /// come first wait for it).
     @ObservationIgnored private var loaded: Task<Void, Never>?
@@ -320,8 +347,10 @@ public final class TeamChat {
     ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
                 logStore: TeamLogStore = TeamLogStore(), logAfter: Task<Void, Never>? = nil, entries: [TeamEntry] = [], consent: TeamConsent? = nil,
-                model: String = TeamDeviceModels.current(), helpData: @escaping @Sendable () -> Data?) {
+                model: String = TeamDeviceModels.current(), cloudHealth: TeamCloudHealth = TeamCloudHealth(),
+                helpData: @escaping @Sendable () -> Data?) {
         self.conversation = conversation
+        self.cloudHealth = cloudHealth
         self.transport = transport
         self.facts = facts
         self.model = model
@@ -331,6 +360,16 @@ public final class TeamChat {
         self.entries = entries
         self.consent = consent
         transport.onAnswer = { [weak self] answer in self?.received(answer) }
+        // Known before the first frame, from what this phone stored: nothing pops in (lead,
+        // 2026-12-16). The cloud's offer as last read in this run, too.
+        if let trusted = transport.trustNow() {
+            isTrusted = trusted
+            trustKnown = true
+        }
+        if let offer = transport.cachedOffer() {
+            provider = isTrusted ? offer?.provider : nil
+            offerKnown = true
+        }
         // The account's turn now, not when the open runs: a chat made before a sign-out never
         // opens the next account's log (job 20).
         let account = logStore.account
@@ -367,10 +406,18 @@ public final class TeamChat {
             mergeNotice(log)
         }
         isLoaded = true
+        if entries.isEmpty {
+            awaitsWelcome = true
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(FixedChoices.teamWelcomeWait))
+                self?.awaitsWelcome = false
+            }
+        }
         // A notice shown while the log was read is kept with it.
         if !entries.isEmpty || notice > (log?.notice ?? 0) { save() }
-        // The network checks run beside the chat: an ask never waits for them.
-        Task { await self.refresh(force: true) }
+        // The network checks run beside the chat; a question asked before the first one ends
+        // waits for it (`waitForFirstRefresh`).
+        firstRefresh = Task { await self.refresh(force: true) }
         // Questions the app ended before answering (mid-wait, or after the consent card's answer):
         // answered from the phone now. Not those on a card still waiting for its answer.
         if let log {
@@ -406,6 +453,7 @@ public final class TeamChat {
         trustRead = nil
         lastTrustCheck = Date()
         if trusted != isTrusted { isTrusted = trusted }
+        if !trustKnown { trustKnown = true }
         if !trusted { answersWithAI = false }
         return trusted
     }
@@ -426,6 +474,7 @@ public final class TeamChat {
             // so a new provider asks again. The policy the card links names the processor.
             let offer = await transport.assistOffer()
             provider = offer?.provider
+            offerKnown = true
         }
         reconcileCards()
         answersWithAI = aiAnswersOn
@@ -481,6 +530,9 @@ public final class TeamChat {
         append(asked)
         Task {
             await loaded?.value
+            // Asked before the trust and the offer are known: it waits for them (with the typing
+            // dots), then goes the normal way, consent card and reading notice included.
+            await waitForFirstRefresh()
             markLoggable(asker)
             let decision = await decide(text)
             let lang = HelpText.language(of: text)
@@ -523,6 +575,22 @@ public final class TeamChat {
             answerLocally(text, decision: decision, lang: lang, asker: asker)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
         }
+    }
+
+    /// Waits until the trust and the offer are known, at most `teamCloudAnswerWait`, with the
+    /// typing dots meanwhile. Known already (the usual case): returns at once.
+    private func waitForFirstRefresh() async {
+        guard !(trustKnown && offerKnown), let firstRefresh else { return }
+        isWriting = true
+        let deadline = Task { try? await Task.sleep(for: FixedChoices.teamCloudAnswerWait) }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await firstRefresh.value }
+            group.addTask { await deadline.value }
+            await group.next()
+            group.cancelAll()
+        }
+        deadline.cancel()
+        isWriting = !waiting.isEmpty
     }
 
     private func decide(_ text: String) async -> HelpDecision {
@@ -619,6 +687,15 @@ public final class TeamChat {
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
             return
         }
+        // No network: never queued for later (an answer after it comes back is of no use). The
+        // cloud failed twice lately: it is down. Either way the phone's answer now, no dots.
+        if transport.isOffline() || cloudHealth.isFailing() {
+            settle(asker)
+            append(fallback)
+            logShown(fallback, for: asker, asked: nil)
+            Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
+            return
+        }
         let id = UUID().uuidString.lowercased()
         let generation = consentGeneration
         // One deadline from here (or from the tap that let it go): preparing and queueing the
@@ -630,6 +707,7 @@ public final class TeamChat {
             guard !Task.isCancelled, let self else { return }
             // No answer in time (slow, down, over a cap, kill switch): the phone's answer, with
             // no error line (§2.4). A later answer to this id is dropped.
+            if self.waiting[id] != nil { self.cloudHealth.noteFailure() }
             self.giveUp(id)
         }
         waiting[id] = CloudWait(question: text, asker: asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
@@ -672,6 +750,7 @@ public final class TeamChat {
         if answer.kind == TeamAnswer.deviceKind, wait.afterDevice || answer.reason == nil { return giveUp(answer.inReplyTo) }
         waiting[answer.inReplyTo] = nil
         wait.deadline.cancel()
+        cloudHealth.noteSuccess()
         isWriting = !waiting.isEmpty
         if answer.kind == TeamAnswer.deviceKind, let reason = answer.reason {
             // The card's words are the app's own fixed line for the reason, never the server's
@@ -1195,6 +1274,27 @@ public final class TeamChat {
         // file through the engine's erase owed (`MessagesService.eraseTeamHelpIfOwed`).
         if let logURL { Task { [logStore, lease] in await logStore.release(logURL, lease: lease) } }
     }
+}
+
+/// How cloud answers did lately (lead, 2026-12-16): when the last ones ran out of time, two
+/// within ten minutes, the phone answers at once until one works again. One for the app's chats;
+/// each chat its own where nothing shares one (fixtures, tests).
+@MainActor
+public final class TeamCloudHealth {
+    private var failures: [Date] = []
+
+    public init() {}
+
+    public func isFailing(now: Date = Date()) -> Bool {
+        let recent = failures.filter { now.timeIntervalSince($0) < FixedChoices.teamCloudFailingWindow }
+        return recent.count >= FixedChoices.teamCloudFailuresToSkip
+    }
+
+    public func noteFailure(at date: Date = Date()) {
+        failures = Array((failures + [date]).suffix(FixedChoices.teamCloudFailuresToSkip))
+    }
+
+    public func noteSuccess() { failures = [] }
 }
 
 /// The help log on disk: this phone only (§10.1).

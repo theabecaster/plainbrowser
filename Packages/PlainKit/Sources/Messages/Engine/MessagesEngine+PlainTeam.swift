@@ -81,6 +81,13 @@ extension MessagesEngine {
 
     /// The provider cloud answers use when the server lets them run (`team_assist`, §8.6), else
     /// nil. A missing field, an old server or no answer means nil: layer 2 is never on by accident.
+    /// Whether `body` is a `team_q` whose `expires` (Unix seconds) has passed.
+    nonisolated static func isExpiredTeamQuestion(_ body: Data, nowSeconds: UInt64) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any], object["t"] as? String == "team_q",
+              let expires = (object["expires"] as? NSNumber)?.int64Value else { return false }
+        return Int64(nowSeconds) >= expires
+    }
+
     func teamAssist() async -> TeamAssistOffer? {
         guard let token else { return nil }
         let status: AuthWire.Status? = try? await api.call("GET", "/v1/account/status", token: token)

@@ -590,7 +590,9 @@ final class TeamReportCard: UIView {
         state.font = fonts.cardAuthor
         state.frame = metrics.buttons
         state.textAlignment = value == .sent ? .natural : trailing(in: self)
-        state.text = value == .sending ? TeamWording.sending : value == .sent ? TeamWording.sent : nil
+        // On its way it says nothing, as any message on its way (the chat's own line says when
+        // there is no network): "Sent" once taken (lead, 2026-12-16).
+        state.text = value == .sent ? TeamWording.sent : nil
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in
             edit.alpha = ready ? 1 : 0
@@ -605,7 +607,7 @@ final class TeamReportCard: UIView {
         edit.isEnabled = ready
         send.isEnabled = ready
         accessibilityElements = ready ? [title, subject, words, device, footer, edit, send]
-            : value == .sent ? [title, subject, state] : [title, subject, words, device, footer, state]
+            : value == .sent ? [title, subject, state] : [title, subject, words, device, footer]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

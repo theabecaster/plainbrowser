@@ -38,8 +38,25 @@ extension MessagesService {
     /// Where each of `clientIDs` stands; an id this device does not know is missing.
     public func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { await backend.teamSendStates(clientIDs) }
 
-    /// The cloud provider while the server lets cloud answers run (§8.6), else nil.
-    public func teamAssist() async -> TeamAssistOffer? { await backend.teamAssist() }
+    /// The cloud provider while the server lets cloud answers run (§8.6), else nil. Kept as the
+    /// last read, for the next chat's first frame.
+    public func teamAssist() async -> TeamAssistOffer? {
+        let offer = await backend.teamAssist()
+        lastTeamAssist = .some(offer)
+        return offer
+    }
+
+    /// Reads Plain Team's pinned key from the store and keeps whether it is the shipped one
+    /// (`plainTeamTrust`). `list`: the conversations about to show; nothing to read while none of
+    /// them is Plain Team's.
+    func refreshPlainTeamTrust(then list: [ConversationSummary]) {
+        guard let anchor = plainTeamAnchor, list.contains(where: { $0.kind == .dm && $0.peer.map { isPlainTeam($0.id) } == true }) else { return }
+        Task {
+            guard let pinned = await backend.plainTeamAccountKey() else { return }
+            let trusted = !anchor.accountKey.isEmpty && pinned == anchor.accountKey
+            if plainTeamTrust != trusted { plainTeamTrust = trusted }
+        }
+    }
 
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
     public func teamHelpLogURL(account: String) -> URL? {

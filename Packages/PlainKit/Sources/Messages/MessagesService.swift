@@ -112,6 +112,12 @@ public final class MessagesService {
     @ObservationIgnored let backend: any MessagesBackend
     /// Plain Team's account and key on this server (`FixedChoices.plainTeam`); nil: none.
     @ObservationIgnored public var plainTeamAnchor: FixedChoices.PlainTeamAnchor?
+    /// Whether Plain Team's key as this phone pinned it is the shipped one: read from the store
+    /// whenever the conversations change, so a chat knows it before its first frame (nil: not
+    /// known yet, no key pinned or no Plain Team on this server).
+    public internal(set) var plainTeamTrust: Bool?
+    /// The cloud's offer as last read in this run (outer nil: not read yet).
+    @ObservationIgnored public internal(set) var lastTeamAssist: TeamAssistOffer??
     /// Where Plain Team's help log lives on this phone: inside Messages' own folder, so signing
     /// out or deleting the account erases it with everything else (design §10.1).
     @ObservationIgnored public var teamHelpDirectory: URL?
@@ -218,6 +224,8 @@ public final class MessagesService {
             if connection != state { connection = state }
         case .conversations(let list):
             listGeneration += 1
+            // The trust first: a Plain Team row shows only once it is known (`MessagesServiceModel`).
+            refreshPlainTeamTrust(then: list)
             if conversations != list { conversations = list }
             // A muted conversation keeps its own count in the list but raises no badge
             // (notifications §5: muted rows do not count), except a mention of this account or

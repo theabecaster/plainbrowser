@@ -9,46 +9,66 @@ import Testing
 /// at expiry the lock is let go in time; and no `flock` call exists outside `SharedFileLock`.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct SharedFileLockTests {
     /// Records each assertion for locks under `root` (others go to the real port, so suites running
-    /// beside this one are untouched) and checks, at begin and at end, that the file is not locked.
+    /// beside this one are untouched) and checks, at begin and at end, that no lock file under
+    /// `root` is locked (the assertion starts before any lock and ends after every one is let go).
     final class RecordingPort: SharedLockAssertionPort, @unchecked Sendable {
         let root: String
-        let real = ProcessInfoAssertionPort()
         private let mutex = NSLock()
         private var _events: [String] = []
         private var _onExpire: [@Sendable () -> Void] = []
-        var refuse = false
+        private var _refuse = false
+        var refuse: Bool {
+            get { mutex.withLock { _refuse } }
+            set { mutex.withLock { _refuse = newValue } }
+        }
+        let hub: AssertionHub
+        private final class Box: @unchecked Sendable { weak var port: RecordingPort? }
 
-        init(root: URL) { self.root = root.resolvingSymlinksInPath().path }
+        init(root: URL) {
+            self.root = root.resolvingSymlinksInPath().path
+            let box = Box()
+            hub = AssertionHub { name, onExpire in box.port?.begin(name: name, onExpire: onExpire) }
+            box.port = self
+        }
 
         var events: [String] { mutex.withLock { _events } }
         var expiries: [@Sendable () -> Void] { mutex.withLock { _onExpire } }
 
-        func begin(name: String, fd: Int32, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)? {
-            guard let path = Self.path(of: fd), path.hasPrefix(root) else {
-                return real.begin(name: name, fd: fd, onExpire: onExpire)
-            }
-            let free = Self.isFree(path)
+        func port(for fd: Int32) -> any SharedLockAssertionPort {
+            guard let path = Self.path(of: fd), path.hasPrefix(root) else { return ProcessInfoAssertionPort.shared }
+            return self
+        }
+
+        func begin(name: String, onExpire: @escaping @Sendable () -> Void) -> (any SharedLockAssertion)? {
             if refuse {
                 mutex.withLock { _events.append("refused") }
                 return nil
             }
+            let free = allFree()
             mutex.withLock {
                 _events.append(free ? "begin" : "begin-while-locked")
                 _onExpire.append(onExpire)
             }
-            return Assertion(port: self, path: path)
+            return Assertion(port: self)
         }
 
-        func ended(path: String) {
-            let free = Self.isFree(path)
+        func ended() {
+            let free = allFree()
             mutex.withLock { _events.append(free ? "end" : "end-while-locked") }
         }
 
         final class Assertion: SharedLockAssertion, @unchecked Sendable {
             let port: RecordingPort
-            let path: String
-            init(port: RecordingPort, path: String) { self.port = port; self.path = path }
-            func end() { port.ended(path: path) }
+            init(port: RecordingPort) { self.port = port }
+            func end() { port.ended() }
+        }
+
+        func allFree() -> Bool {
+            guard let walker = FileManager.default.enumerator(atPath: root) else { return true }
+            for case let name as String in walker where name.hasSuffix(".lock") {
+                if !Self.isFree(root + "/" + name) { return false }
+            }
+            return true
         }
 
         static func path(of fd: Int32) -> String? {
@@ -61,7 +81,7 @@ import Testing
         /// in one process too).
         static func isFree(_ path: String) -> Bool {
             let fd = open(path, O_RDWR | O_CLOEXEC)
-            guard fd >= 0 else { return false }
+            guard fd >= 0 else { return true }
             defer { close(fd) }
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return false }
             _ = flock(fd, LOCK_UN)
@@ -331,6 +351,108 @@ import Testing
         let ran = SharedFileLock.withLock(fd: fd, reason: "test", wait: .seconds(1)) { !RecordingPort.isFree(path) }
         #expect(ran == true)
         #expect(RecordingPort.isFree(path))
+    }
+
+    // MARK: One shared assertion
+
+    /// 200 holds at once (each on its own file) share one assertion: one begin, one end, and no
+    /// thread parked per hold (the f9 starvation the per-hold assertion caused).
+    @Test func manyConcurrentHoldsShareOneAssertion() async throws {
+        let dir = try tempDir("many")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        let fds: [Int32] = (0..<200).map { open(dir.appending(path: "f\($0).lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600) }
+        defer { for fd in fds { close(fd) } }
+        try #require(fds.allSatisfy { $0 >= 0 })
+        let first = try await SharedFileLock.withAssertionPort(port) { () async throws -> SharedFileLock.Hold in
+            // One hold open first, so every other joins the running assertion.
+            let first = try #require(SharedFileLock.begin(fd: fds[0], reason: "test"))
+            await withTaskGroup(of: Bool.self) { group in
+                for fd in fds.dropFirst() {
+                    group.addTask {
+                        await Task.detached {
+                            guard let hold = SharedFileLock.begin(fd: fd, reason: "test") else { return false }
+                            defer { hold.release() }
+                            return hold.tryLock() == .locked
+                        }.value
+                    }
+                }
+                for await ok in group { #expect(ok) }
+            }
+            return first
+        }
+        first.release()
+        #expect(port.events.filter { $0.hasPrefix("begin") }.count == 1, "\(port.events.count) events")
+        #expect(port.events.filter { $0.hasPrefix("end") }.count == 1)
+        expectBalanced(port.events)
+    }
+
+    /// The last release against a new join, over and over: every assertion that began ends once,
+    /// never while a lock is held, and every hold got its lock.
+    @Test func lastReleaseAgainstJoin() async throws {
+        let dir = try tempDir("race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        let fds: [Int32] = (0..<8).map { open(dir.appending(path: "r\($0).lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600) }
+        defer { for fd in fds { close(fd) } }
+        await SharedFileLock.withAssertionPort(port) {
+            await withTaskGroup(of: Void.self) { group in
+                for fd in fds {
+                    group.addTask {
+                        await Task.detached {
+                            for _ in 0..<200 {
+                                guard let hold = SharedFileLock.begin(fd: fd, reason: "test") else { continue }
+                                #expect(hold.tryLock() == .locked)
+                                hold.release()
+                            }
+                        }.value
+                    }
+                }
+            }
+        }
+        expectBalanced(port.events)
+    }
+
+    /// Expiry against a join and a release after expiry: holds of the expired assertion lose
+    /// their lock and take no new one; a hold begun after it gets a fresh assertion that works;
+    /// an old hold's late release does not end the new one; with no time left, a begin is refused.
+    @Test func expiryJoinsAndReleases() async throws {
+        let dir = try tempDir("expiry-race")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appending(path: "a.lock").path, b = dir.appending(path: "b.lock").path
+        let fdA = open(a, O_RDWR | O_CREAT | O_CLOEXEC, 0o600), fdB = open(b, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        defer { close(fdA); close(fdB) }
+        let port = RecordingPort(root: dir)
+        try await SharedFileLock.withAssertionPort(port) {
+            let old = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            #expect(old.tryLock() == .locked)
+            let waiting = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))  // joined, not locked
+            let expire = try #require(port.expiries.last)
+            await Task.detached { expire() }.value
+            #expect(old.lostLock)
+            #expect(RecordingPort.isFree(a))
+            #expect(waiting.tryLock() == .expired)
+            // A fresh assertion for a new hold, while the expired one's holds are still open.
+            let fresh = try #require(SharedFileLock.begin(fd: fdB, reason: "test"))
+            #expect(fresh.tryLock() == .locked)
+            old.release()
+            waiting.release()
+            #expect(!RecordingPort.isFree(b))
+            // The expired assertion ended with its last hold; the fresh one still runs.
+            #expect(port.events.filter { $0.hasPrefix("end") }.count == 1)
+            fresh.release()
+            #expect(RecordingPort.isFree(b))
+            // Refusal while another assertion has expired.
+            let next = try #require(SharedFileLock.begin(fd: fdA, reason: "test"))
+            let expireNext = try #require(port.expiries.last)
+            await Task.detached { expireNext() }.value
+            port.refuse = true
+            #expect(SharedFileLock.begin(fd: fdB, reason: "test") == nil)
+            next.release()
+        }
+        #expect(port.events.filter { $0 == "begin" }.count == 3, "\(port.events)")
+        #expect(port.events.contains("refused"))
+        #expect(!port.events.contains("end-while-locked"))
     }
 
     // MARK: Source check

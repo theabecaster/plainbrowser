@@ -238,7 +238,7 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
 #if DEBUG
 /// What the last save and this launch's picture did, for the UI tests that count lost pictures
 /// (fix-relaunch-white): the save's steps in the isolated defaults, read at the next launch.
-enum LaunchDiagnostics {
+nonisolated enum LaunchDiagnostics {
     static let saveKey = "plain.launch.debug.save"
 
     static func ms(_ d: Duration) -> Int {

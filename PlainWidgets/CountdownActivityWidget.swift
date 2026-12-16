@@ -396,7 +396,7 @@ struct CountdownRing: View {
 
     var body: some View {
         let end = state.wallEnd(for: record)
-        let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
+        let start = state.ringStart(for: record)
         let dark = scheme == .dark
         let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
         // A stale or dimmed card's ring steps back (an inactive graphic); not under Increase Contrast.

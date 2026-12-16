@@ -747,7 +747,7 @@ if [[ $host == linux ]]; then
   while true; do
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && PLAIN_ON_LINUX=1 /usr/bin/lockf -s -t 0 -k $qtmp/plain-linux.lock /bin/sh -c "$inner" inner linux "$src" "$lane" $queued "$cmd" $ran linux ); r=$?
+    ( cd "$src" && PLAIN_ON_LINUX=1 PLAIN_LANE=$lane /usr/bin/lockf -s -t 0 -k $qtmp/plain-linux.lock /bin/sh -c "$inner" inner linux "$src" "$lane" $queued "$cmd" $ran linux ); r=$?
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; exit 75; fi
     rm -f $ran.rc
     [[ $r -ne 75 ]] && exit $r

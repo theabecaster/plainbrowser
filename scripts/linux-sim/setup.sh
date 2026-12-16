@@ -86,20 +86,25 @@ ssh $L 'nice -n 15 timeout 7200 plain-linux-sim/bin/x86sim aot update >/dev/null
 # Tests read their fixtures by #filePath: /Users/<the test Mac's user>/plain-lanes/<lane>/... The
 # lane's sources are mirrored to ~/plain-lanes/<lane> on the box, and inside every phone that path
 # leads there through this link in Darling's base image (the lower layer of every phone).
-mac_user=$(ssh $mac 'id -un')
-say "the /Users/$mac_user link in Darling's base image"
-ssh $L bash -s -- $X86SIM_VERSION $mac_user <<'EOF'
+# Every test Mac may build a job's products, so each one's user gets the link.
+mac_users=()
+for pair in ${=PLAIN_BUILD_HOSTS}; do mac_users+=($(ssh ${pair#*=} 'id -un')); done
+say "the /Users/<user> links in Darling's base image (${(u)mac_users})"
+ssh $L bash -s -- $X86SIM_VERSION ${(u)mac_users} <<'EOF'
 set -euo pipefail
-B=$HOME/plain-linux-sim/data/app/$1/darling/libexec/darling
+v=$1; shift
+B=$HOME/plain-linux-sim/data/app/$v/darling/libexec/darling
 [ -d "$B" ] || $HOME/plain-linux-sim/bin/x86sim aot setup check >/dev/null 2>&1 || true
 [ -d "$B" ] || { echo "no Darling base image at $B"; exit 1; }
 mkdir -p "$B/Users"
-[ -L "$B/Users/$2" ] || ln -s "/Volumes/SystemRoot$HOME" "$B/Users/$2"
+for u in "$@"; do [ -L "$B/Users/$u" ] || ln -s "/Volumes/SystemRoot$HOME" "$B/Users/$u"; done
 EOF
 
 say "check"
-ssh $L 'plain-linux-sim/bin/x86sim aot setup check 2>&1 | grep -E "^(ok|warn|fail)"'
-if ssh $L 'ss -ltnup 2>/dev/null | grep -E "x86sim|darling" | grep -v -E "127\.0\.0\.1|\[::1\]"'; then
+ssh $L 'plain-linux-sim/bin/x86sim aot setup check >/tmp/plain-linux-check.$$ 2>&1; grep -E "^(ok|warn|fail)" /tmp/plain-linux-check.$$; ! grep -q "^fail" /tmp/plain-linux-check.$$; r=$?; rm -f /tmp/plain-linux-check.$$; exit $r' \
+  || { say "x86sim's setup check failed"; exit 1; }
+# Nothing of x86sim's may listen beyond 127.0.0.1 (jobs check again with the phones up).
+if ssh $L 'ss -ltnupH 2>/dev/null | grep -E "x86sim|darling|mtlvk" | grep -v -E " 127\.0\.0\.1:"'; then
   say "a listener beyond 127.0.0.1: stop and fix before any job"; exit 1
 fi
 say "done. Phones are made by the first job (linux-1 .. linux-$POOL) and stop after 30 idle minutes."

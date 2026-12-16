@@ -16,6 +16,9 @@ mac PlainUITests/AppLinkTests
 mac PlainTests/SidePaneSlideTests
 # A memory budget: x86sim's processes use more memory than a Mac's (25.2 MB, budget 24 MB).
 mac PlainTests/ShareSheetTests/testACrowdOfPhotosStaysLight
+# Haptics: under x86sim a haptics test drove a phone's darlingserver to 9.4 GB in minutes (OOM,
+# 2026-12-16), and the package haptics tests crashed their process once in 3 runs.
+mac PlainUITests/HapticsTests
 # Speed and cost: never measured on the box.
 mac PlainUITests/PerfTests
 mac PlainUITests/PlainProofUITests

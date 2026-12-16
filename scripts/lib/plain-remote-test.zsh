@@ -910,13 +910,22 @@ test_linux() {
   check "it ran with PLAIN_ON_LINUX=1 and the box's host" eval "[[ \"\$(cat $T/env.x1)\" == '1 fakelinux' ]]"
   go x2
   check "then the second runs" wait_for "finished x2 && [[ \$(rc_of x2) == 0 ]]" 40
+  check "each ran exactly once" eval "[[ \$(ran_count x1)\$(ran_count x2) == 11 ]]"
+  # The command's own 75 comes back as 75 and the job does not run again.
+  print 75 >$T/exit.x4; go x4
+  job x4 linux
+  check "a command's own exit 75 passes through" wait_for "finished x4 && [[ \$(rc_of x4) == 75 ]]" 40
+  check "and it ran once" eval "[[ \$(ran_count x4) == 1 ]]"
   : >$T/down.fakelinux
   go x3
-  job x3 linux PRE="echo \"\${PLAIN_ON_LINUX:-none}\" >$T/env.x3"
+  local t3=$EPOCHSECONDS
+  job x3 linux PLAIN_ON_LINUX=1 PRE="echo \"\${PLAIN_ON_LINUX:-none} \${PWD:t}\" >$T/env.x3"
   check "a job for an away box ends" wait_for "finished x3 && [[ \$(rc_of x3) == 0 ]]" 60
+  check "it went to the test Mac within 30 s" eval "(( EPOCHSECONDS - t3 < 30 ))"
   check "it says the box is away" grep -q "Linux box is away" $T/out.x3
   check "it ran on the fallback test Mac" grep -q "mac1 slot" $T/out.x3
-  check "without PLAIN_ON_LINUX" eval "[[ \"\$(cat $T/env.x3)\" == none ]]"
+  check "without PLAIN_ON_LINUX, even when the caller had it" eval "[[ \"\$(cut -d' ' -f1 $T/env.x3)\" == none ]]"
+  check "in the same lane" grep -q "x3" $T/hosts/fake1/home/plain-lanes/.queue.log
   rm -f $T/down.fakelinux
   unset PLAIN_LINUX_HOST PLAIN_LINUX_FALLBACK
 }

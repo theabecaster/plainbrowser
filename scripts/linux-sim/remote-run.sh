@@ -12,10 +12,11 @@
 #   (scripts/linux-sim/tests.txt) as "linux <id>" / "mac <id>".
 #
 # Prints, one per line, for the caller to parse:
-#   RESULT pass|fail|skip|notrun <id> <seconds>   a test that was meant to run here
+#   RESULT pass|fail|skip|notrun <id> <seconds>   every test that was meant to run here, by id
 #   MAC <id>                                     a test or class that must run on a Mac instead
 #   NOTE <text>                                  for the job's log
-# Exit 0 when the run itself worked (whatever the tests did); 3 when the box could not run it.
+#   END                                          last line, only when everything above is complete
+# The caller trusts nothing without END. Exit 0 with END; 3 when the box could not run the job.
 set -uo pipefail
 lane=$1 plan=$2 jobfile=$3
 R=$HOME/plain-linux-sim
@@ -24,49 +25,41 @@ P=$R/products/$lane
 pool=${PLAIN_LINUX_PHONES:-6}
 idle=${PLAIN_LINUX_IDLE:-1800}
 say() { echo "NOTE $*"; }
+fail() { say "$*"; exit 3; }
 
-# One job at a time on the box. The lock also tells the idle reaper (below) a job runs.
+# One job at a time on the box. The lock also tells the idle reaper a job runs.
 exec 8>"$R/job.lock"
-flock -n 8 || { say "another job holds the Linux box"; exit 3; }
+flock -n 8 || fail "another job holds the Linux box"
 touch "$R/last-job"
+# Whatever way this ends, the phones stop after $idle seconds with no job. The reaper must not
+# inherit this job's lock (fd 8), or it would hold the box for $idle seconds.
+reaper() {
+  touch "$R/last-job"
+  setsid nohup bash -c '
+    sleep "$1"
+    exec 8>"$2/job.lock"; flock -n 8 || exit 0
+    [ $(( $(date +%s) - $(stat -c %Y "$2/last-job") )) -ge "$1" ] || exit 0
+    for p in $("$2/bin/x86sim" aot sim status 2>/dev/null | awk "/^linux-[0-9]+ .*running/ {print \$1}"); do
+      "$2/bin/x86sim" stop "$p" >/dev/null 2>&1
+    done' idle-reaper "$idle" "$R" </dev/null >/dev/null 2>&1 8>&- &
+}
+trap reaper EXIT
 
 xr=$(ls "$P"/Plain_"$plan"_iphonesimulator*-arm64.xctestrun 2>/dev/null | head -1)
-[ -n "$xr" ] || { say "no $plan xctestrun in $P"; exit 3; }
-out=$R/runs/$lane/$(date +%Y%m%d-%H%M%S)
+[ -n "$xr" ] || fail "no $plan xctestrun in $P"
+out=$R/runs/$lane/$(date +%Y%m%d-%H%M%S)-$$
 mkdir -p "$out"
 cp "$jobfile" "$out/job.txt"
 
-# The pool: phones linux-1 .. linux-N (iPhone 17), made the first time from linux-1's saved boot.
-# Every job restarts each phone, so no state and no memory growth carries from one job to the next
-# (a phone kept up for over an hour of tests reached its 12 GB cap, 2026-12-16).
-phones=()
-for i in $(seq 1 "$pool"); do phones+=("linux-$i"); done
-for p in "${phones[@]}"; do
-  [ -d "$R/data/var/device-a64-$p" ] || $X device create --model "iPhone 17" "$p" >/dev/null 2>&1 8>&- \
-    || { say "could not make phone $p"; exit 3; }
-done
-t0=$(date +%s)
-for p in "${phones[@]}"; do
-  ( if $X aot sim status 2>/dev/null | awk -v p="$p" '$1 == p && /running/ {f=1} END {exit !f}'; then
-      $X restart "$p" >/dev/null 2>&1
-    else
-      $X start "$p" --wait 300 >/dev/null 2>&1
-    fi
-    timeout 900 $X --phone "$p" wait home 800 >/dev/null 2>&1 || echo "$p" >>"$out/boot-failed" ) 8>&- &
-done
-wait
-booted=()
-for p in "${phones[@]}"; do grep -qx "$p" "$out/boot-failed" 2>/dev/null || booted+=("$p"); done
-say "pool: ${#booted[@]} of ${#phones[@]} phones at their home screen in $(( $(date +%s) - t0 )) s"
-[ ${#booted[@]} -gt 0 ] || { say "no phone booted"; exit 3; }
-
-# The units to run: the caller's --only ids, else the plan's own list (an .xctestrun with
-# OnlyTestIdentifiers), else every class of each target (listed by x86sim on the first phone).
-python3 - "$xr" "$out" "$X" "${booted[0]}" <<'PY' || { say "could not list the tests"; exit 3; }
-import json, plistlib, subprocess, sys, os
-xr, out, X, phone = sys.argv[1:5]
-job = [l.split(None, 1) for l in open(os.path.join(out, 'job.txt')) if l.strip() and not l.startswith('#')]
-only = [v.strip() for k, v in job if k == 'only']
+# The candidate units: the caller's --only ids, else the plan's own list (OnlyTestIdentifiers),
+# else whole targets. Which may run here: a "mac" line wins over a "linux" line; a unit with
+# neither runs on a Mac (a class runs here only after it gave the Mac's result 3 of 3 times).
+python3 - "$xr" "$out" <<'PY' || fail "could not read the plan"
+import os, plistlib, sys
+xr, out = sys.argv[1:3]
+job = [l.split('#', 1)[0].split() for l in open(os.path.join(out, 'job.txt'))]
+job = [j for j in job if len(j) == 2]
+only = [v for k, v in job if k == 'only']
 units = []
 if only:
     units = only
@@ -75,65 +68,127 @@ else:
     for c in p.get('TestConfigurations', []):
         for t in c['TestTargets']:
             ids = t.get('OnlyTestIdentifiers') or []
-            if ids:
-                units += [t['BlueprintName'] + '/' + i for i in ids]
-                continue
-            lst = os.path.join(out, 'list-' + t['BlueprintName'] + '.json')
-            subprocess.run([X, 'test', phone, '--xctestrun', xr, '--only-testing', t['BlueprintName'],
-                            '--enumerate-tests', '--enumeration-format', 'json', '--enumeration-style', 'flat',
-                            '--enumeration-output', lst, '--out', os.path.join(out, 'list-' + t['BlueprintName'])],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900)
-            names = set()
-            def walk(o):
-                if isinstance(o, dict):
-                    for k, v in o.items():
-                        if k in ('enabledTests', 'tests') and isinstance(v, list):
-                            for x in v:
-                                i = x.get('identifier') if isinstance(x, dict) else x
-                                if isinstance(i, str) and '/' in i:
-                                    names.add(i.split('/')[0])
-                        walk(v)
-                elif isinstance(o, list):
-                    for v in o: walk(v)
-            walk(json.load(open(lst)))
-            if not names:
-                raise SystemExit('no tests listed for ' + t['BlueprintName'])
-            units += [t['BlueprintName'] + '/' + n for n in sorted(names)]
-open(os.path.join(out, 'units.txt'), 'w').write('\n'.join(units) + '\n')
+            units += [t['BlueprintName'] + '/' + i for i in ids] if ids else [t['BlueprintName']]
+# Overlapping selections (a class and one of its tests) are one unit: the wider one.
+units = sorted(set(units))
+units = [u for u in units if not any(u.startswith(v + '/') for v in units if v != u)]
+open(os.path.join(out, 'units.txt'), 'w').write(''.join(u + '\n' for u in units))
 PY
 
-# Which units may run here: a "mac" line in the list wins over a "linux" line; a unit with neither
-# runs on a Mac (a class runs here only after it gave the Mac's result 3 of 3 times).
-python3 - "$out" <<'PY'
+# Phones: linux-1 .. linux-N (iPhone 17). Each job restarts every phone, so no state and no memory
+# growth carries over (a phone kept up for over an hour of tests reached its 12 GB cap,
+# 2026-12-16). A phone counts only when its restart or start succeeded and it reached home.
+boot_pool() {
+  local p t0=$(date +%s)
+  for i in $(seq 1 "$pool"); do
+    p=linux-$i
+    [ -d "$R/data/var/device-a64-$p" ] || $X device create --model "iPhone 17" "$p" >/dev/null 2>&1 8>&- \
+      || fail "could not make phone $p"
+  done
+  for i in $(seq 1 "$pool"); do
+    p=linux-$i
+    ( if $X aot sim status 2>/dev/null | awk -v p="$p" '$1 == p && /running/ {f=1} END {exit !f}'; then
+        $X restart "$p" >/dev/null 2>&1
+      else
+        $X start "$p" --wait 300 >/dev/null 2>&1
+      fi || exit 1
+      timeout 900 $X --phone "$p" wait home 800 >/dev/null 2>&1 || exit 1
+      echo "$p" >>"$out/booted" ) 8>&- &
+  done
+  wait
+  [ -s "$out/booted" ] || fail "no phone booted"
+  mapfile -t booted < <(sort -V "$out/booted")
+  say "pool: ${#booted[@]} of $pool phones at their home screen in $(( $(date +%s) - t0 )) s"
+}
+
+# Only boot when some unit may run here.
+if ! python3 - "$out" <<'PY'
+import os, sys
+out = sys.argv[1]
+job = [l.split('#', 1)[0].split() for l in open(os.path.join(out, 'job.txt'))]
+lin = [v for k, v in (j for j in job if len(j) == 2) if k == 'linux']
+units = [l.strip() for l in open(os.path.join(out, 'units.txt')) if l.strip()]
+sys.exit(0 if any(u == e or u.startswith(e + '/') or e.startswith(u + '/') for u in units for e in lin) else 1)
+PY
+then
+  while read -r u; do [ -n "$u" ] && echo "MAC $u"; done <"$out/units.txt"
+  say "nothing here may run on Linux (scripts/linux-sim/tests.txt)"
+  echo END
+  exit 0
+fi
+boot_pool
+
+# The expected tests, one by one: every test of each target a unit names, listed by x86sim on the
+# first phone. Results are checked against this list, so a class whose phone stopped after one
+# test never counts as run.
+python3 - "$xr" "$out" "$X" "${booted[0]}" <<'PY' || fail "could not list the tests"
+import json, os, subprocess, sys
+xr, out, X, phone = sys.argv[1:5]
+units = [l.strip() for l in open(os.path.join(out, 'units.txt')) if l.strip()]
+ids = set()
+for target in sorted({u.split('/')[0] for u in units}):
+    lst = os.path.join(out, 'list-' + target + '.json')
+    subprocess.run([X, 'test', phone, '--xctestrun', xr, '--only-testing', target, '--enumerate-tests',
+                    '--enumeration-format', 'json', '--enumeration-style', 'flat', '--enumeration-output', lst,
+                    '--out', os.path.join(out, 'list-' + target)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900, check=True)
+    found = set()
+    def walk(o):
+        if isinstance(o, dict):
+            if isinstance(o.get('enabledTests'), list):
+                for x in o['enabledTests']:
+                    i = x.get('identifier') if isinstance(x, dict) else x
+                    if isinstance(i, str) and i:
+                        found.add(target + '/' + i.replace('()', ''))
+            for v in o.values(): walk(v)
+        elif isinstance(o, list):
+            for v in o: walk(v)
+    walk(json.load(open(lst)))
+    if not found:
+        raise SystemExit('no tests listed for ' + target)
+    ids |= found
+open(os.path.join(out, 'expected-all.txt'), 'w').write(''.join(i + '\n' for i in sorted(ids)))
+PY
+
+# Split: what runs here (classes or tests) and what goes to a Mac; the tests expected here.
+python3 - "$out" <<'PY' || fail "could not split the tests"
 import os, sys
 out = sys.argv[1]
 job = [l.split('#', 1)[0].split() for l in open(os.path.join(out, 'job.txt'))]
 job = [j for j in job if len(j) == 2]
 lin = [v for k, v in job if k == 'linux']; mac = [v for k, v in job if k == 'mac']
 skip = [v for k, v in job if k == 'skip']
-def under(u, e): return u == e or u.startswith(e + '/') or e.startswith(u + '/')
-here, there = [], []
-for u in (l.strip() for l in open(os.path.join(out, 'units.txt'))):
-    if not u or any(u == s or u.startswith(s + '/') for s in skip): continue
-    m = [e for e in mac if under(u, e)]
-    if any(u == e or u.startswith(e + '/') for e in m) or not any(u == e or u.startswith(e + '/') for e in lin):
-        there.append(u)             # all of it to a Mac
+units = [l.strip() for l in open(os.path.join(out, 'units.txt')) if l.strip()]
+alltests = [l.strip() for l in open(os.path.join(out, 'expected-all.txt')) if l.strip()]
+def within(i, e): return i == e or i.startswith(e + '/')
+here_tests, mac_tests = [], []
+for t in alltests:
+    if not any(within(t, u) for u in units) or any(within(t, s) for s in skip):
+        continue
+    if any(within(t, e) for e in mac) or not any(within(t, e) for e in lin):
+        mac_tests.append(t)
     else:
-        here.append(u)
-        there += [e for e in m if e.startswith(u + '/')]   # a Mac-only test inside a class run here
-skips = sorted(set(s for s in skip) | set(e for e in there if any(e.startswith(h + '/') for h in here)))
-open(os.path.join(out, 'here.txt'), 'w').write(''.join(u + '\n' for u in here))
-open(os.path.join(out, 'skips.txt'), 'w').write(''.join(u + '\n' for u in skips))
-for u in sorted(set(there)): print('MAC', u)
+        here_tests.append(t)
+# Run here by class (fewer, larger selections), skipping inside a class what must not run here.
+here_classes = sorted({'/'.join(t.split('/')[:2]) for t in here_tests})
+skips = sorted({t for t in mac_tests if '/'.join(t.split('/')[:2]) in here_classes} |
+               {s for s in skip if any(within(s, c) or within(c, s) for c in here_classes)})
+open(os.path.join(out, 'here.txt'), 'w').write(''.join(c + '\n' for c in here_classes))
+open(os.path.join(out, 'expected.txt'), 'w').write(''.join(t + '\n' for t in here_tests))
+open(os.path.join(out, 'skips.txt'), 'w').write(''.join(s + '\n' for s in skips))
+# To the Mac: whole classes where no test of the class runs here, else the single tests.
+for c in sorted({'/'.join(t.split('/')[:2]) for t in mac_tests}):
+    if c in here_classes:
+        for t in mac_tests:
+            if t.startswith(c + '/'): print('MAC', t)
+    else:
+        print('MAC', c)
 PY
 
 mapfile -t here <"$out/here.txt"
-[ ${#here[@]} -gt 0 ] || { say "nothing here may run on Linux"; exit 0; }
 skipargs=(); while read -r s; do [ -n "$s" ] && skipargs+=(--skip-testing "$s"); done <"$out/skips.txt"
-
-# Deal the units over the booted phones, round robin.
 n=${#booted[@]}
-pids=()
+t0=$(date +%s)
 for k in $(seq 0 $((n - 1))); do
   args=()
   for j in $(seq "$k" "$n" $(( ${#here[@]} - 1 ))); do args+=(--only-testing "${here[$j]}"); done
@@ -142,40 +197,39 @@ for k in $(seq 0 $((n - 1))); do
       --test-timeouts-enabled YES --default-test-execution-time-allowance 120 \
       --maximum-test-execution-time-allowance 300 --out "$out/p$k" >"$out/p$k.log" 2>&1
     echo "$?" >"$out/p$k.rc" ) 8>&- &
-  pids+=($!)
 done
-wait "${pids[@]}"
-say "ran on ${#pids[@]} phones in $(( $(date +%s) - t0 )) s"
+wait
+say "ran ${#here[@]} classes on $n phones in $(( $(date +%s) - t0 )) s"
 
-# Every test meant to run here, by result. A unit with no result (a phone that stopped, a runner
-# that never started) is "notrun": the caller sends it to a Mac, never counts it as passed.
-python3 - "$out" "$n" <<'PY'
+# Every expected test by result. A phone whose run did not end normally (exit other than 0 or 1,
+# no readable results, a target x86sim marked incomplete) counts none of its results; a test with
+# no result is "notrun". The caller sends notrun and fail to a Mac and never counts them green.
+python3 - "$out" "$n" <<'PY' >"$out/results.txt" || fail "could not read the results"
 import json, os, sys
 out, n = sys.argv[1], int(sys.argv[2])
-here = [l.strip() for l in open(os.path.join(out, 'here.txt')) if l.strip()]
-seen = set()
+expected = [l.strip() for l in open(os.path.join(out, 'expected.txt')) if l.strip()]
+got = {}
+order = {'pass': 0, 'skip': 1, 'fail': 3}
 for k in range(n):
-    f = os.path.join(out, 'p%d' % k, 'results.json')
-    if not os.path.exists(f): continue
-    for t in json.load(open(f)).get('targets', []):
+    rcf, f = os.path.join(out, 'p%d.rc' % k), os.path.join(out, 'p%d' % k, 'results.json')
+    if not os.path.exists(rcf): continue
+    try:
+        rc = int(open(rcf).read().strip())
+        d = json.load(open(f))
+    except Exception:
+        continue
+    if rc not in (0, 1) or any(t.get('incomplete') or t.get('result') == 'incomplete' for t in d.get('targets', [])):
+        continue
+    for t in d.get('targets', []):
         for x in t.get('tests', []):
             i = t['name'] + '/' + (x.get('identifier') or x['name']).replace('()', '')
             r = {'passed': 'pass', 'failed': 'fail', 'skipped': 'skip', 'expected_failure': 'pass'}.get(x['result'], 'fail')
-            seen.add(i)
-            print('RESULT', r, i, round(x.get('duration') or 0, 1))
-for u in here:
-    if not any(s == u or s.startswith(u + '/') for s in seen):
-        print('RESULT notrun', u, 0)
+            if order[r] >= order.get(got.get(i, ('pass', 0))[0], 0) or i not in got:
+                got[i] = (r, round(x.get('duration') or 0, 1))
+for i in expected:
+    r, s = got.get(i, ('notrun', 0))
+    print('RESULT', r, i, s)
 PY
-
-# Phones stay up for the next job; they go when no job used the box for $idle seconds. The reaper
-# must not inherit this job's lock (fd 8), or it would hold the box for $idle seconds.
-touch "$R/last-job"
-setsid nohup bash -c '
-  sleep "$1"
-  exec 8>"$2/job.lock"; flock -n 8 || exit 0
-  [ $(( $(date +%s) - $(stat -c %Y "$2/last-job") )) -ge "$1" ] || exit 0
-  for p in $("$2/bin/x86sim" aot sim status 2>/dev/null | awk "/^linux-[0-9]+ .*running/ {print \$1}"); do
-    "$2/bin/x86sim" stop "$p" >/dev/null 2>&1
-  done' idle-reaper "$idle" "$R" </dev/null >/dev/null 2>&1 8>&- &
+cat "$out/results.txt"
+echo END
 exit 0

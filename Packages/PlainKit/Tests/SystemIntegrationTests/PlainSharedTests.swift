@@ -156,3 +156,36 @@ import Testing
         #expect(received == [.newTab, .search("a"), .showTabs])
     }
 }
+
+/// The countdown card's ring start (owner's ring finding, 2026-12-15): a card the server started
+/// with no record yet starts at its first stamp, not ten minutes before the end.
+@Suite struct CountdownRingStartTests {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    let end = 1_000_000.0 + 300
+
+    @Test func aStampBeforeTheEndAndNowIsTheStart() {
+        let state = CountdownActivityAttributes.ContentState(e: end, z: 0, w: 1_000_000 - 60)
+        #expect(state.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: 1_000_000 - 60))
+    }
+
+    @Test func aStampAfterTheEndOrNowIsNotTheStart() {
+        let after = CountdownActivityAttributes.ContentState(e: end, z: 0, w: Int64(end) + 5)
+        #expect(after.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: end - 600))
+        // A card Plain started: its stamp lies ahead of now on purpose.
+        let ahead = CountdownActivityAttributes.ContentState(e: end, z: 0, w: 1_000_000 + 59)
+        #expect(ahead.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: end - 600))
+    }
+
+    @Test func noStampIsTenMinutesBeforeTheEnd() {
+        let state = CountdownActivityAttributes.ContentState(e: end, z: 0, w: nil)
+        #expect(state.ringStart(for: nil, now: now) == Date(timeIntervalSince1970: end - 600))
+    }
+
+    @Test func aRecordAlwaysWins() {
+        let state = CountdownActivityAttributes.ContentState(e: end, z: 0, w: 1_000_000 - 60)
+        let record = CountdownActivityRecord(
+            key: "k", conversationID: "c", messageID: "m", label: nil, sender: nil, start: 1_000_000 - 120, canAnswer: false, answer: nil
+        )
+        #expect(state.ringStart(for: record, now: now) == Date(timeIntervalSince1970: 1_000_000 - 120))
+    }
+}

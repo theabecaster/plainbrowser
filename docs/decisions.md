@@ -18447,6 +18447,19 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
   flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
   styles. Pictures and the blind test: build/countdown-answers-clear-proof/.
 
+## The address field stays out under a surface that covers the bar (2026-12-16, fix-hold-keyboard)
+
+- **Found while chasing a keyboard over a held message's menu** (that keyboard turned out to be the test Macs'
+  simulators only; a real phone shows none). A late launch step (the restore's
+  fallback search) could still begin address editing under the full-screen Messages a notification or a link had
+  opened: a field out of sight with the keyboard.
+- **Rule:** while the full-screen Messages, the post viewer over it, or a presentation other than an alert or a
+  popover covers the bar, the field never takes the keyboard (`addressBarIsCovered`, checked in
+  `beginAddressEditing`, `restoreLaunchSearchFocus` and the return after time away), and the browser's `present`
+  ends the address editing first when the presentation covers the bar (`coversTheBar`). Show Tabs with no cards
+  focuses the field only once Messages has given the page its room. Beside the page (the side pane) nothing changes.
+- **Guard:** `CoveredBarKeyboardTests`.
+
 ## A card's picture is tried again in the run (owner, 2026-12-16, fix-card-picture-retry)
 
 A link card whose picture failed to arrive kept its stand-in until Plain started again: one try per

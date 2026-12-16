@@ -81,7 +81,11 @@ enum ChatGalleryTestSupportTypes {
                 visit = current
             }
         }
-        func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+        /// The Hide Media each `galleryNoteChanges` carried, in delivery order.
+        var notedHidesMedia: [Bool] = []
+        func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia notedHides: Bool) {
+            notedHidesMedia.append(notedHides)
+            let hidesMedia = notedHides
             for id in removed {
                 notedByID.removeValue(forKey: id)
                 galleryHidden.removeValue(forKey: id)

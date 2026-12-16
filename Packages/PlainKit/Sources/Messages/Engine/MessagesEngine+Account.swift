@@ -572,6 +572,8 @@ extension MessagesEngine {
             if sameAccount, let oldStore = old.store {
                 new.store = SessionStore(base: oldStore.base)
             }
+            // The same account keeps its pins' order across the new session.
+            if sameAccount { new.lastGalleryPinMs = old.lastGalleryPinMs }
         }
         Self.$bound.withValue(newSession.key) {
             saveSession()
@@ -1410,7 +1412,7 @@ extension MessagesEngine {
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
-        lastGalleryPinMs = 0
+        s.lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
             s.trust[account] = pin

@@ -103,6 +103,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// One swipe from a tab toward a neighbour, kept while the page settles so a finger can grab it.
     private final class Swipe {
         let current: Tab
+        /// The pane container the swipe moves, taken at its start: the focused pane's. A switch
+        /// that lands in a split moves the focus, so `webContainer` names another pane by the
+        /// end, and this one must still come back to rest.
+        let page: UIView
         let interval: OSSignpostIntervalState
         /// From the finger lifting until the page settles (`tab.swipeSettle`): the part the app owns.
         var settleInterval: OSSignpostIntervalState?
@@ -126,8 +130,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         var holdsEnd = false
         #endif
 
-        init(current: Tab) {
+        init(current: Tab, page: UIView) {
             self.current = current
+            self.page = page
             // Exclusive: one swipe at a time, and XCTOSSignpostMetric (perf gate) matches it.
             interval = Signposts.signposter.beginInterval(Signposts.tabSwipe)
         }
@@ -564,8 +569,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             // it (the New Tab card, or nothing) the page is rubber-banded while a finger holds it,
             // so the spot on screen is turned back into the finger travel that shows it there.
             let shown = driver.stop()
-            if swipe.neighbour == nil, let browser {
-                startOffset = travel(showing: shown, width: browser.webContainer.bounds.width)
+            if swipe.neighbour == nil {
+                startOffset = travel(showing: shown, width: swipe.page.bounds.width)
             } else {
                 startOffset = shown
             }
@@ -581,15 +586,15 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             return
         }
         startOffset = 0
-        let swipe = Swipe(current: current)
+        let swipe = Swipe(current: current, page: browser.webContainer)
         swipe.preview.clipsToBounds = true
         Paper.apply(to: swipe.preview)
-        swipe.preview.bounds = browser.webContainer.bounds
-        swipe.preview.center = browser.webContainer.center
+        swipe.preview.bounds = swipe.page.bounds
+        swipe.preview.center = swipe.page.center
         // Hidden until the finger picks a side (`apply`): over the page and untransformed, the
         // empty preview would blank it for the frame or two before the first move arrives.
         swipe.preview.isHidden = true
-        browser.pageClip.insertSubview(swipe.preview, aboveSubview: browser.webContainer)
+        browser.pageClip.insertSubview(swipe.preview, aboveSubview: swipe.page)
         self.swipe = swipe
         reportSwitching()
         Haptic.threshold.prepare(in: browser.view)
@@ -614,7 +619,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// beside it: half the width toward a neighbour, `newTabSwipeThreshold` for the New Tab card.
     /// nil with nothing beside it.
     private func latchValue(_ swipe: Swipe, browser: BrowserViewController) -> CGFloat? {
-        let width = browser.webContainer.bounds.width
+        let width = swipe.page.bounds.width
         let shown = displayed(swipe.offset, swipe: swipe, width: width)
         if swipe.neighbour != nil {
             swipe.latch.threshold = width / 2
@@ -646,9 +651,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func apply(_ swipe: Swipe, browser: BrowserViewController) {
-        let width = browser.webContainer.bounds.width
+        let width = swipe.page.bounds.width
         let shown = displayed(swipe.offset, swipe: swipe, width: width)
-        browser.webContainer.transform = CGAffineTransform(translationX: direction * shown, y: 0)
+        swipe.page.transform = CGAffineTransform(translationX: direction * shown, y: 0)
         let previewX = direction * (shown + CGFloat(swipe.side) * width)
         swipe.preview.transform = CGAffineTransform(translationX: previewX, y: 0)
         swipe.preview.isHidden = swipe.side == 0 || (swipe.neighbour == nil && !swipe.isNewTabCard)
@@ -664,8 +669,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         let id = side > 0 ? neighbours.next : neighbours.previous
         // From bounds and center: the page container is already moved by a transform here.
         swipe.preview.transform = .identity
-        swipe.preview.bounds = browser.webContainer.bounds
-        swipe.preview.center = browser.webContainer.center
+        swipe.preview.bounds = swipe.page.bounds
+        swipe.preview.center = swipe.page.center
         if let id {
             let tab = browser.session.tabs.tab(id)
             swipe.neighbour = tab
@@ -706,7 +711,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// finger let go opens a tab.
     private func release(velocity: CGFloat, ended: Bool = true) {
         guard let swipe, let browser else { return }
-        let width = browser.webContainer.bounds.width
+        let width = swipe.page.bounds.width
         // Where a flick would carry the page with UIScrollView's normal deceleration.
         let rate = UIScrollView.DecelerationRate.normal.rawValue
         let projected = swipe.offset + velocity / 1000 * rate / (1 - rate)
@@ -735,7 +740,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     /// Springs the page to `target` (0 back, ±width onto the neighbour or card), from where it is.
     private func settle(to target: CGFloat, velocity: CGFloat) {
         guard let swipe, let browser else { return }
-        let width = browser.webContainer.bounds.width
+        let width = swipe.page.bounds.width
         swipe.target = target
         // The rubber band is undone first, so the spring runs in on-screen points.
         if swipe.neighbour == nil { swipe.offset = displayed(swipe.offset, swipe: swipe, width: width) }
@@ -751,7 +756,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             swipe.offset = value
             if isCard {
                 // 1:1 now: the card follows the spring, not the band.
-                browser.webContainer.transform = CGAffineTransform(translationX: direction * value, y: 0)
+                swipe.page.transform = CGAffineTransform(translationX: direction * value, y: 0)
                 swipe.preview.transform = CGAffineTransform(translationX: direction * (value + width), y: 0)
                 browser.pill.slideHost(progress: direction * value / max(width, 1))
             } else {
@@ -854,7 +859,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         } else {
             browser.pill.endHostSlide()
         }
-        browser.webContainer.transform = .identity
+        swipe.page.transform = .identity
         swipe.preview.removeFromSuperview()
     }
 
@@ -912,7 +917,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             return
         }
         apply(swipe, browser: browser)
-        settle(to: -CGFloat(side) * browser.webContainer.bounds.width, velocity: 0)
+        settle(to: -CGFloat(side) * swipe.page.bounds.width, velocity: 0)
     }
 
     /// The next queued press, once the slide before it has handed over (the next run of the main

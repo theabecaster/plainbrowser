@@ -14740,6 +14740,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
     lane's. Whether Full Width (or a split half under the pane) should end when the user picks
     a tab or types an address is an owner question, filed with the lead (2026-12-10).
+    The owner's answer, the same day: "Show the page". Built 2026-12-16 (lane ui-followups,
+    branch `ui-show-the-page`): every pick the user makes goes through `showPicked` (show, then
+    `givePageItsRoom(.requestedTab)`), and the address field's submit asks the same, so the page
+    comes into view under Full Width and a split's half under the pane closes the pane. What
+    changes by itself (a tab closed, the switcher's Close All, a sync, the gallery leaving on its
+    own) keeps `show` alone.
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
@@ -14889,7 +14895,9 @@ removed with Clear History and Data." and "Known trackers Plain stopped from loa
 page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
 or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
 Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
-dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
+dimmed and must say why; superseded 2026-12-16 by the lead's design read: on a screen too narrow
+for a tab list the row is left out and the line goes, since a control that cannot act there does
+not earn its place, docs/state-rules.md); the custom engine's "%s" line (needed to fill the field); Import's
 "Save it in Files, then choose it below." (a step); Import's destination line when the pages go
 somewhere other than this window's list ("Into Work."); About's license line.
 
@@ -16821,10 +16829,16 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   `message_on_conversation_sort` index; every bump writes the result to `last_activity_at`, which
   `conversation_on_list` orders. Nothing is computed per scroll. A late older message, a replay
   and a restore of 1,000 messages give the same time. Equal times order by the row's id, newest
-  first. An empty conversation keeps the time it was made here.
+  first. An empty conversation takes the time it was made here (`created_at`), also when its
+  only message was deleted for me or its only send taken back.
 - **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
   `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
   the store's open, before the list reads anything: no move on screen. Idempotent.
+- **The empty chat's hole (2026-12-16, ship-gaps-2).** m15's rule fell back to the row's own
+  stored time when no message was left, and that was the gone message's: a chat whose only
+  message was deleted for me, or whose only send was taken back, stayed above chats with newer
+  messages. The fallback is `created_at` now; migration `m25.empty-chat-list-time` reads every
+  list time again once (`ListTimeUpgradeTests`, on a store written by TestFlight tf/2612161112).
 - **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
   take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
   actions out, the rows keep their places and move once their hands are off (a resting finger

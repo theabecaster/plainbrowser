@@ -281,7 +281,7 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.tab(id)
         let focusBefore = session.tabs.focusedPane
-        show(tab)
+        showPicked(tab)
         if session.tabs.focusedPane != focusBefore { updatePaneLooks() }
         collapseFloatingSidebar()
     }
@@ -334,7 +334,7 @@ extension BrowserViewController {
         collapseFloatingSidebar()
         if isEditingAddress { endAddressEditing() }
         if let id = session.tabs.mostRecent(private: toPrivate) {
-            show(session.tabs.tab(id))
+            showPicked(session.tabs.tab(id))
         } else {
             openNewTab(private: toPrivate)
         }

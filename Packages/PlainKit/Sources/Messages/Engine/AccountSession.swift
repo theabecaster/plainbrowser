@@ -463,6 +463,8 @@ final class AccountSession {
     /// sign-out, account switch, or reset) so opening envelopes avoids per-envelope Keychain XPC.
     var prekeyCache: [ID16: PrekeyPrivate] = [:]
     var lastSettings: [String: Any]?
+    /// The newest gallery pin time this session gave (`MessagesEngine.nextGalleryPinMs`).
+    var lastGalleryPinMs: UInt64 = 0
     /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
     /// account, key and pinned key.
     var trustReconciled: Set<String> = []

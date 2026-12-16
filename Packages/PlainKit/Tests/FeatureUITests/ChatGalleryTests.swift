@@ -584,6 +584,49 @@ import UIKit
         #expect(!cell.pinPlateVisibleForTest)
     }
 
+    /// A viewer video page whose item is covered while it shows stops playing and drops Play;
+    /// a Play tap after a cover the page has not seen yet asks the live visit and plays nothing.
+    @MainActor @Test func aCoveredVideoPageNeitherPlaysNorOffersPlay() {
+        final class Gate { var allowed = true }
+        let gate = Gate()
+        let pictures = ChatMediaPictures()
+        pictures.mayStart = { _ in gate.allowed }
+        let host = UIViewController()
+        let video = MediaViewerItem(
+            media: ChatMedia(id: "v", index: 0, kind: .video, aspect: 1, file: URL(fileURLWithPath: "/tmp/v.mov"), state: .ready),
+            message: UUID(), sender: "Ana", date: Date()
+        )
+
+        let page = MediaViewerPage(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        page.show(video, pictures: pictures, host: host)
+        #expect(page.playShownForTest)
+        page.playForTest()
+        #expect(page.isPlaying)
+        gate.allowed = false
+        page.clearCovered()
+        #expect(!page.isPlaying)
+        #expect(!page.playShownForTest)
+        page.stop()
+        #expect(!page.playShownForTest, "a stop after the cover keeps Play away")
+
+        gate.allowed = true
+        let late = MediaViewerPage(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        late.show(video, pictures: pictures, host: host)
+        #expect(late.playShownForTest)
+        gate.allowed = false
+        late.playForTest()
+        #expect(!late.isPlaying)
+        #expect(!late.playShownForTest)
+
+        // Shown again while allowed (another item, or the cover lifted): Play is back, and plays.
+        gate.allowed = true
+        late.show(video, pictures: pictures, host: host)
+        #expect(late.playShownForTest)
+        late.playForTest()
+        #expect(late.isPlaying, "a page shown again uncovered plays")
+        late.stop()
+    }
+
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready
     /// earlier in the order stays out (independent review 1).
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {
@@ -1740,6 +1783,71 @@ import UIKit
             #expect(host.visit?.shown.contains(targetMessage) == false, "Show All grant cleared after unhide + rehide")
             #expect(host.visit?.grantedElsewhere.contains(targetMessage) == false)
             #expect(host.galleryIsCovered(ChatGalleryCoverQuery(message: targetMessage, isMarked: true, carriesMedia: carries)))
+        }
+    }
+
+    /// Hide Media turned off and on again while the first note waits off main: each note diffs and
+    /// delivers with the flag of its own moment, so the off reaches the visit (the gallery-only
+    /// Show All grant ends) and the on covers the item again (Codex round 3, chat-gallery).
+    @MainActor @Test func hideMediaOffThenOnInFlightNotesEndTheGalleryGrant() async throws {
+        let model = MessagesFixtureModel(.gallery)
+        let chat = MessagesFixtureModel.GalleryConversation.crew
+        let host = StubHost()
+        host.hidesMedia = false
+        host.visit = HiddenVisit()
+        try await withOpenInfo(model, chat, host: host) { controller, _ in
+            defer { controller.holdsNotesForTest = false }
+            // Listed with Hide Media off (covered items are never listed), then it goes on.
+            let historyIDs = Set(model.messages(in: chat).map(\.id))
+            let candidate = controller.listedForTest.first {
+                !historyIDs.contains($0.message) && ChatGalleryRules.carriesMedia($0)
+            }
+            let target = try #require(candidate, "Trail Crew has gallery-only media")
+            let targetMessage = target.message
+            let query = ChatGalleryCoverQuery(message: targetMessage, isMarked: false, carriesMedia: true)
+            model.setHidesMedia(true, for: chat)
+            host.hidesMedia = true
+            try await until(controller, "the gallery-only media is noted and covered by Hide Media") {
+                host.visit?.mediaElsewhere.contains(targetMessage) == true && host.galleryIsCovered(query)
+            }
+
+            controller.showAllForTest()
+            try await until(controller, "Show All grants the covered gallery-only media", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                host.visit?.grantedElsewhere.contains(targetMessage) == true
+                    && host.visit?.shown.contains(targetMessage) == true
+                    && !controller.readingForTest
+            }
+
+            let enqueuedBefore = controller.notesEnqueuedForTest
+            let deliveredBefore = controller.notesDeliveredForTest
+            let heldBefore = controller.notesHeldForTest
+            let flagsBefore = host.notedHidesMedia.count
+
+            // Off, held off main; then on again before it is delivered. The chat's own flag
+            // (the host's) follows the model at once, as the chat screen's does.
+            controller.holdsNotesForTest = true
+            model.setHidesMedia(false, for: chat)
+            host.hidesMedia = false
+            try await until(controller, "the off note is queued and held") {
+                controller.notesEnqueuedForTest >= enqueuedBefore + 1 && controller.notesHeldForTest > heldBefore
+            }
+            model.setHidesMedia(true, for: chat)
+            host.hidesMedia = true
+            try await until(controller, "the on note is queued behind it") {
+                controller.notesEnqueuedForTest >= enqueuedBefore + 2
+            }
+
+            controller.holdsNotesForTest = false
+            try await until(controller, "both notes deliver") {
+                controller.notesDeliveredForTest >= deliveredBefore + 2
+            }
+            #expect(Array(host.notedHidesMedia.dropFirst(flagsBefore)) == [false, true], "each note carries its own Hide Media, in order")
+            #expect(host.visit?.grantedElsewhere.contains(targetMessage) == false, "the gallery-only grant ended with the off")
+            #expect(host.visit?.shown.contains(targetMessage) == false)
+            #expect(host.galleryIsCovered(query), "covered again by Hide Media")
         }
     }
 

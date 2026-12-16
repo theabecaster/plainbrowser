@@ -328,6 +328,9 @@ type Service struct {
 	grader Grader
 	mod    Moderator
 	emb    *embedState // embed.go
+	// late counts the questions' second moderation tries still running (moderateLater);
+	// Stop waits for them.
+	late sync.WaitGroup
 	// evalSet is the allowed eval accounts; empty unless the dev server.
 	evalSet map[string]bool
 
@@ -785,6 +788,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	moderated, noTime := false, false
 	var m Moderation
 	var merr error
+	var late <-chan lateVerdict // the question's second moderation, when its first failed
 	switch {
 	case s.mod != nil && deadline.Sub(s.now()) >= ModerationBudget:
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
@@ -796,6 +800,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		switch {
 		case merr != nil:
 			tr.moderationFailed("in", merr)
+			// Its time ran out or the endpoint failed: a second try runs beside the model,
+			// and the reply is held until it has a verdict (finish; lead, batch 9).
+			if pctx.Err() == nil {
+				lctx, cancelLate := context.WithCancel(pctx)
+				defer cancelLate()
+				late = s.moderateLater(lctx, ev, q.Text, deadline)
+				s.count(ctx, start, CountModerationSecondTry)
+			}
 		case illicitBelowBar(m):
 			// Illicit alone, below the bar: the question goes on (IllicitQuestionBar).
 			tr.moderationNote("in:below-bar:illicit")
@@ -848,7 +860,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			r = normalizeReply(*ev.Reply)
 		}
 		tr.raw(r)
-		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline)
+		return s.finish(ctx, pctx, q, ev, tr, h, req, r, start, deadline, late)
 	}
 
 	// Everything from here, the wait for a call slot included, runs under the
@@ -972,12 +984,13 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil // past the deadline: send nothing, store nothing
 	}
-	return s.finish(ctx, pctx, q, ev, tr, h, req, reply, start, deadline)
+	return s.finish(ctx, pctx, q, ev, tr, h, req, reply, start, deadline, late)
 }
 
 // finish runs the reply's moderation and the output checks, and keeps the
 // answered turn. pctx is the question's provider context (handle).
-func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
+func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time,
+	late <-chan lateVerdict) (Outcome, error) {
 	// The eval's moderation_down fault fails the reply's moderation with or without a
 	// moderator (the dry bot has none), so a dry run sees what the live one does.
 	if s.mod != nil || (ev != nil && ev.Fault == FaultModerationDown) {
@@ -1015,6 +1028,42 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			tr.at(StageDeadline, "")
 			s.count(ctx, start, CountDeadline)
 			return Outcome{}, nil
+		}
+	}
+	// The question's first moderation failed: the reply waits for the second one's verdict,
+	// at most until the deadline. Flagged: the question's fixed line, the reply thrown away.
+	// No verdict: the fixed not-sure line, never the reply (lead, batch 9).
+	if late != nil {
+		v, ok := s.awaitVerdict(late, deadline)
+		switch {
+		case ok && v.err == nil:
+			tr.moderationScores("in", v.m.Scores)
+			if illicitBelowBar(v.m) {
+				tr.moderationNote("in:below-bar:illicit")
+				s.count(ctx, start, CountModerationBelowBar)
+				v.m = Moderation{}
+			}
+			if v.m.Flagged {
+				tr.moderationFlagged("in", v.m.Categories)
+				s.count(ctx, start, CountModerationQuestion)
+				if tr != nil {
+					tr.Flagged = v.m.Categories
+				}
+				o := s.flagged(h.moderatedOutcome(v.m, req.Lang, req.OffTopicOK), FlagModerationQuestion+moderationLine(v.m), q, req.Lang, req, v.m.Categories)
+				o.Deadline = deadline
+				tr.at(StageLocal, "moderation")
+				s.count(ctx, start, CountLocal+localName(o))
+				return o, nil
+			}
+		default:
+			if ok {
+				tr.moderationFailed("in", v.err)
+			}
+			s.count(ctx, start, CountModerationNoVerdict)
+			o := h.notSureOutcome(req.Lang)
+			o.Deadline = deadline
+			tr.at(StageLocal, "moderation no verdict")
+			return o, nil
 		}
 	}
 	c := Check(reply, req, h)

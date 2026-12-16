@@ -539,12 +539,14 @@ func TestModeration(t *testing.T) {
 		{"flagged reply", func(t string) (Moderation, error) {
 			return Moderation{Flagged: strings.Contains(t, "Favorites."), Categories: []string{"violence"}}, nil
 		}, false, "", 1, StageChecks, CountModerationReply},
-		{"question moderation down goes on", func(t string) (Moderation, error) {
+		// Both tries of the question's moderation fail: the model ran beside the second, but
+		// its reply is never sent unjudged; the not-sure line goes (lead, batch 9).
+		{"question moderation down: not sure", func(t string) (Moderation, error) {
 			if strings.Contains(t, "favorites") {
 				return Moderation{}, errDown
 			}
 			return Moderation{}, nil
-		}, true, KindAnswer, 1, StageSent, CountModerationError},
+		}, true, KindUnknown, 1, StageLocal, CountModerationNoVerdict},
 		{"reply moderation down fails closed", func(t string) (Moderation, error) {
 			if strings.Contains(t, "Favorites.") {
 				return Moderation{}, errDown
@@ -573,7 +575,7 @@ func TestModeration(t *testing.T) {
 			// Each call that did not pass, by kind; a failed reply moderation is tried once more.
 			want := map[string]string{
 				"self-harm question": "in:flagged:self-harm", "other flagged question": "in:flagged:sexual",
-				"flagged reply": "out:flagged:violence", "question moderation down goes on": "in:error",
+				"flagged reply": "out:flagged:violence", "question moderation down: not sure": "in:error,in:error",
 				"reply moderation down fails closed": "out:error,out:error",
 			}[tc.name]
 			if got := strings.Join(out.Trace.ModerationFailed, ","); got != want {

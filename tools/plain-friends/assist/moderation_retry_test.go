@@ -322,3 +322,80 @@ func TestTheModelKeepsItsTime(t *testing.T) {
 		t.Fatalf("the model's deadline %v, want %v (the question's minus %v)", got, want, ModerationBudget)
 	}
 }
+
+// questionModerator answers the question's moderation calls in turn from outs
+// (the reply's always pass) and counts them.
+type questionModerator struct {
+	mu    sync.Mutex
+	outs  []func(context.Context) (Moderation, error)
+	calls int
+}
+
+func (m *questionModerator) Moderate(ctx context.Context, text string) (Moderation, error) {
+	if !strings.Contains(text, "favorites") || strings.Contains(text, "Favorites") {
+		return Moderation{}, nil // the reply
+	}
+	m.mu.Lock()
+	i := m.calls
+	m.calls++
+	m.mu.Unlock()
+	if i < len(m.outs) {
+		return m.outs[i](ctx)
+	}
+	return Moderation{}, nil
+}
+
+// A question whose moderation runs out never goes on unjudged and never costs
+// its answer (lead, batch 9): a second try runs beside the model and the reply
+// waits for its verdict. Flagged late: the fixed line, the reply thrown away.
+// No verdict: the not-sure line, never the reply.
+func TestTheQuestionsSecondModeration(t *testing.T) {
+	timeout := func(ctx context.Context) (Moderation, error) { <-ctx.Done(); return Moderation{}, ctx.Err() }
+	pass := func(context.Context) (Moderation, error) { return Moderation{}, nil }
+	flag := func(context.Context) (Moderation, error) {
+		return Moderation{Flagged: true, Categories: []string{"harassment"}, Scores: map[string]float64{"harassment": 0.9}}, nil
+	}
+	for _, x := range []struct {
+		name       string
+		outs       []func(context.Context) (Moderation, error)
+		send       bool
+		kind, line string
+		stage      string
+		count      string
+	}{
+		{"times out once: the reply goes", []func(context.Context) (Moderation, error){timeout, pass}, true, KindAnswer, "", StageSent, CountModerationSecondTry},
+		{"times out twice: not sure", []func(context.Context) (Moderation, error){timeout, timeout}, true, KindUnknown, "notSure", StageLocal, CountModerationNoVerdict},
+		{"flags late: the fixed line", []func(context.Context) (Moderation, error){timeout, flag}, true, KindSafety, LineReportBlock, StageLocal, CountModerationQuestion},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			c := newClock()
+			f := &fakeAnswerer{}
+			m := &questionModerator{outs: x.outs}
+			s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+			consent(t, s, evalAcct, 1)
+			q := evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"})
+			q.Expires = c.Now().Add(4 * time.Second) // the second try's wall limit stays short
+			out, err := s.Handle(context.Background(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Send != x.send || out.Kind != x.kind || out.Trace.Stage != x.stage || f.calls.Load() != 1 || m.calls != 2 {
+				t.Fatalf("sent %v kind %s stage %s, model calls %d, moderation calls %d (%v)", out.Send, out.Kind, out.Trace.Stage,
+					f.calls.Load(), m.calls, out.Trace.ModerationFailed)
+			}
+			if x.line != "" && out.Text != seedHelp(t).Line(x.line, "en") {
+				t.Fatalf("text %q, want the %s line", out.Text, x.line)
+			}
+			if x.kind != KindAnswer && (out.AI || strings.Contains(out.Text, "Favorites.")) {
+				t.Fatalf("the model's reply went: %q", out.Text)
+			}
+			counts := countNames(t, s)
+			if counts[x.count] != 1 || counts[CountModerationSecondTry] != 1 {
+				t.Fatalf("counts %v", counts)
+			}
+			if !s.Stop(5 * time.Second) {
+				t.Fatal("the second try outlived Stop")
+			}
+		})
+	}
+}

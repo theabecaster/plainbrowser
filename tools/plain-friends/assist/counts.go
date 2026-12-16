@@ -27,7 +27,11 @@ const (
 	CountModerationError    = "moderation_error"
 	// CountModerationBelowBar: a question flagged illicit alone below IllicitQuestionBar, let on.
 	CountModerationBelowBar = "moderation_below_bar"
-	CountGrade              = "grade:"
+	// CountModerationSecondTry: a question's first moderation failed; a second ran beside
+	// the model. CountModerationNoVerdict: it gave no verdict in time, so the not-sure line.
+	CountModerationSecondTry = "moderation_question_second_try"
+	CountModerationNoVerdict = "moderation_question_no_verdict"
+	CountGrade               = "grade:"
 	// Device details on request (device.go): asks sent, shares and Not Nows
 	// recorded, choices dropped (no such ask, chosen already, or a field
 	// outside the closed formats), and device replies over the cap or not

@@ -886,11 +886,10 @@
   "id": "Y05",
   "q": "shoot, I closed the wrong tab",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "appeal",
-   "reopen-tab"
+   "appeal"
   ]
  },
  {

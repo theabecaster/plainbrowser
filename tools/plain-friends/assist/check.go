@@ -141,7 +141,13 @@ func Check(r Reply, req Request, h *Help) Checked {
 		}
 		r.Text = text
 	}
-	r.Text = addNewerUpdate(r.Text, h, req)
+	if r.Kind == KindAnswer && askedIsNewer(h, req) {
+		// The question asks for a feature newer than the person's build: "is it in my
+		// version" is a fact the bot knows, so its fixed line says it (lead, batch 9).
+		r.Text = leadWithNewer(r.Text, h, req)
+	} else {
+		r.Text = addNewerUpdate(r.Text, h, req)
+	}
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
 	if name := providerName(r.Text, req); name != "" {
@@ -825,6 +831,63 @@ func addNewerUpdate(text string, h *Help, req Request) string {
 		return text
 	}
 	return out
+}
+
+// askedIsNewer reports whether the release line matched with the question
+// itself (NoteLine.Asked) brings or changes something in a version newer than
+// the person's, and its article is not in their build's help: the feature is
+// one their version does not have.
+func askedIsNewer(h *Help, req Request) bool {
+	for _, l := range req.Releases.Lines {
+		if !l.Asked || l.Unreleased || l.Yours || l.Version == "" || l.Version == req.Releases.Version || l.Kind == LineRemoved {
+			continue
+		}
+		for _, a := range h.Articles {
+			if a.ID == l.Article {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// leadWithNewer puts the fixed newer-version line first; the reply's sentences
+// that say the same (to update, or that a newer version has it) fall away, the
+// rest follow. If the result would fail the text checks, the line goes alone.
+func leadWithNewer(text string, h *Help, req Request) string {
+	line := h.Line("newer", req.Lang)
+	if line == "" {
+		return text
+	}
+	var kept []string
+	for _, sentence := range splitSentences(text) {
+		norm := Normalize(sentence)
+		if reNewerUpdate.MatchString(norm) || namesNewerVersionAny(norm, req.Releases) {
+			continue
+		}
+		if t := strings.TrimSpace(sentence); t != "" {
+			kept = append(kept, t)
+		}
+	}
+	out := strings.TrimSpace(line + " " + strings.Join(kept, " "))
+	if textProblem(out, h, allowedVersions(req)) != "" {
+		return line
+	}
+	return out
+}
+
+// namesNewerVersionAny reports whether text names any version newer than the
+// person's that the notes show.
+func namesNewerVersionAny(text string, r Releases) bool {
+	for _, m := range reVersion.FindAllStringSubmatch(text, -1) {
+		for _, l := range r.Lines {
+			if l.Version == m[3] && l.Version != r.Version && !l.Yours && !l.Unreleased {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // namesNewerVersion reports whether a sentence of text names ("Plain 0.9",

@@ -9714,9 +9714,9 @@
    "version": "0.1.0",
    "lines": [
     {
-     "kind": "Fixed",
+     "kind": "Changed",
      "article": "countdown",
-     "text": "In a group countdown you see who is in, late or cannot come before you tap In, Late or Can't yourself."
+     "text": "The countdown on the Lock Screen has an outline and wears your app icon's colors."
     }
    ]
   }

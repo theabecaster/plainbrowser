@@ -18,7 +18,13 @@ final class ReactionsCardCaptureTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@ AND label CONTAINS %@", "Okay even if it is", "👍 3")
         ).firstMatch
-        XCTAssertTrue(row.waitFor(timeout: 20), "Noor's message with three 👍")
+        // Further up on a tall screen's history (the iPad, the Duo's inner screen): scrolled to.
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        for _ in 0..<6 where !row.waitFor(timeout: 3) {
+            history.swipeDown(velocity: .slow)
+            pause(0.8)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Noor's message with three 👍")
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
         // Read now: while the card shows it is all VoiceOver and the tests reach.
         let rowFrame = row.frame
@@ -55,8 +61,13 @@ final class ReactionsCardCaptureTests: XCTestCase {
         // shows, it is all VoiceOver and the tests see, so the point is the window's).
         let screen = app.windows.firstMatch.frame
         let shown = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.frame)
-        let cardMid = shown.isEmpty ? screen.midY : (shown.map(\.minY).min()! + shown.map(\.maxY).max()!) / 2
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: cardMid < screen.midY ? 0.88 : 0.15)).tap()
+        // Above the card where there is room under the header, else below it.
+        let top = shown.map(\.minY).min() ?? screen.midY, bottom = shown.map(\.maxY).max() ?? screen.midY
+        let y = top - 40 > screen.minY + 140 ? top - 40 : min(bottom + 40, screen.maxY - 40)
+        // In the conversation's own column (on an iPad or the Duo's inner screen it is a pane beside
+        // the page, and the card belongs to the conversation, as the quick reactions do).
+        let x = shown.isEmpty ? screen.midX : (shown.map(\.minX).min()! + shown.map(\.maxX).max()!) / 2
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 

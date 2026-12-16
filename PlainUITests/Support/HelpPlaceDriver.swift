@@ -71,14 +71,16 @@ struct HelpPlaceDriver {
     ///   pulse (`-PlainHelpPlaceHold`); 0 plays at once.
     /// `timeout` bounds the whole launch: the app's hook waits up to 30 s for the page, 20 s for
     /// the place to apply and 10 s for Messages to settle before it opens the place.
-    func open(_ id: String, timeout: TimeInterval = 75, speed: Double? = nil, hold: Double = 0) -> (XCUIApplication, XCUIElement?) {
+    /// - Parameter fullWidth: on a wide screen, Messages takes the whole width first; false
+    ///   leaves it beside the page (or the start screen, its search still open with no page).
+    func open(_ id: String, timeout: TimeInterval = 75, speed: Double? = nil, hold: Double = 0, fullWidth: Bool = true) -> (XCUIApplication, XCUIElement?) {
         let app = XCUIApplication.introSeen()
         let (pages, extra) = setup(for: id)
         let place = Self.placeID(id)
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainPassport", "installed", "-PlainHelpPlace", place] + extra
         // Wide: Messages starts at the whole width, so the checks below see the page places
         // narrow it and every other place keep it (the app ends "not full width" if it could not).
-        if wide { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
+        if wide, fullWidth { app.launchArguments.append("-PlainHelpPlaceFullWidth") }
         if reduceMotion { app.launchArguments.append("-PlainReduceMotion") }
         // Slowed: the mark lasts long enough to be seen in a screenshot.
         if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
@@ -174,8 +176,8 @@ struct HelpPlaceDriver {
     /// an element with an identifier (a sheet's tile, a menu's item, a header button), that
     /// element is on screen and can take a tap.
     /// - Parameter then: more checks on the app once the mark has played.
-    func expectMarked(_ id: String, then: ((XCUIApplication) -> Void)? = nil, file: StaticString = #filePath, line: UInt = #line) {
-        let (app, probe) = open(id)
+    func expectMarked(_ id: String, fullWidth: Bool = true, then: ((XCUIApplication) -> Void)? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        let (app, probe) = open(id, fullWidth: fullWidth)
         defer { app.terminate() }
         defer { if probe != nil { then?(app) } }
         let outcome = app.descendants(matching: .any)["helpPlace.outcome"].firstMatch
@@ -193,7 +195,9 @@ struct HelpPlaceDriver {
         XCTAssertTrue(ended == "marked" || ended == "shown", "\(id): ended \(ended ?? "nil")", file: file, line: line)
         if wide {
             let pane = outcome.label
-            if Self.isOnThePage(Self.placeID(id)) {
+            if !fullWidth {
+                XCTAssertEqual(pane, "messages", "\(id): Messages stayed beside", file: file, line: line)
+            } else if Self.isOnThePage(Self.placeID(id)) {
                 XCTAssertEqual(pane, "messages", "\(id): Messages narrowed from the whole width to beside the page", file: file, line: line)
             } else {
                 XCTAssertEqual(pane, "messages-full", "\(id): Messages kept the whole width", file: file, line: line)

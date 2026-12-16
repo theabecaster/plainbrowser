@@ -894,12 +894,25 @@ extension BrowserViewController: HelpPlaceOpening {
             // `-PlainHelpPlaceFullWidth`: Messages takes the whole width first (its Full Width
             // button's way), so a wide test sees the page places narrow it and the others keep it.
             if arguments.contains("-PlainHelpPlaceFullWidth") {
+                // With no page asked for, the launch's search is still open, and the divider
+                // never moves while it is (`sidePaneDividerMayAct`): the search closes first, as
+                // a person closes it before giving Messages the whole width. The places themselves
+                // close it on their own (`clearSheetsForPlace`): the wide tests without this
+                // argument open them with it up.
+                if self.isEditingAddress { self.endAddressEditing() }
+                await self.waitForTests(seconds: 10, step: "divider") { controller in
+                    guard controller.sidePaneDividerMayAct, let window = messages.view.window else { return false }
+                    return Self.isStill(messages.view, in: window)
+                }
                 if !self.sidePaneUI.takesOver { _ = self.toggleSidePaneTakeOver(cause: .user) }
                 await self.waitForTests(seconds: 10) { controller in
                     guard controller.sidePaneUI.takesOver, let window = messages.view.window else { return false }
                     return Self.isStill(messages.view, in: window)
                 }
-                guard self.sidePaneUI.takesOver else { return self.noteOutcomeForTests("not full width") }
+                guard self.sidePaneUI.takesOver else {
+                    let why = "editing \(self.isEditingAddress), divider \(self.duo.layout?.sidePaneDivider != nil), up \(self.presentedViewController != nil), gallery \(self.isShowingGallery)"
+                    return self.noteOutcomeForTests("not full width", detail: why)
+                }
             }
             guard let opener = messages.helpPlaces else { return self.noteOutcomeForTests("no opener") }
             Self.traceHelpPlace("open")

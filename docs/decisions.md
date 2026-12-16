@@ -18053,6 +18053,14 @@ is what shows until the pictures for exactly this card are ready.
   the tap or the release (the binding); none while it moves, none for the sheen. The card keeps its
   own hit shape: under the renderer the live faces are clear, and SwiftUI does not hit-test clear
   views.
+- **The first frame of a turn** is drawn in the touch's handler and shown with the main thread's
+  transaction, at the angle of the next refresh, so a turn shows as soon as a SwiftUI change made
+  there would (32 ms on the simulator, as before); the render thread draws the rest. The display
+  link wakes at touch-down. A code that would be renewed is issued at touch-down too
+  (`PassportHomeModel.prepareCodeForShow`), so the turn finds it ready.
+- **A new code re-evaluates the card only.** The card reads the code itself (`codeOf`), not the
+  Passport's list around it: every new code had evaluated the whole list again (a 100 ms frame in a
+  Debug build at the first view of the back and at each renewal, on dev too).
 - **Fallback.** Without Metal, before the pictures are ready, after a key change until the new ones
   are, and under Reduce Motion, the live card turns as before (`rotation3DEffect`), the known path
   that needs nothing made ahead. A turn never changes method in the middle: pictures that arrive

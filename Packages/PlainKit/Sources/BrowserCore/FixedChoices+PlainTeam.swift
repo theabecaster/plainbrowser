@@ -28,8 +28,8 @@ extension FixedChoices {
         if let anchor = debugPlainTeam(for: server) { return anchor }
         #endif
         switch server {
-        case .dev: nil
-        case .prod: nil
+        case .dev: return nil
+        case .prod: return nil
         }
     }
 

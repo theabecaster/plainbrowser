@@ -72,6 +72,17 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 	fmt.Fprintf(&b, "- prompt_hash %s, help_hash %s\n", orDash(info.promptHash), orDash(info.helpHash))
 	fmt.Fprintf(&b, "- Rows: %d pass, %d fail, %d error, %d waiting, %d split\n",
 		counts["pass"], counts["fail"], counts["error"], counts["waiting"], counts["split"])
+	second, dropped := 0, 0
+	for _, id := range ids {
+		if results[id].Second {
+			second++
+		}
+		if len(results[id].RawMustNot) > 0 {
+			dropped++
+		}
+	}
+	fmt.Fprintf(&b, "- Passed only on a second try in this run: %d\n", second)
+	fmt.Fprintf(&b, "- Raw replies with a must-not word the bot dropped (it sent its fixed line): %d\n", dropped)
 	fmt.Fprintf(&b, "- Faithfulness: %d replies graded, %d not faithful (fixed lines, local answers and canned replies are not graded)\n",
 		faithN, unfaithful)
 	fmt.Fprintf(&b, "- Spent $%.4f\n", float64(cost)/1e9)
@@ -97,14 +108,23 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		}
 		fmt.Fprintf(&b, "| %s | %d | %d | %.3f | %.2f | %s |\n", g.Name, g.Passed, g.Rows, g.Rate, g.Threshold, verdict)
 	}
-	var flaky []string
+	var flaky, again []string
 	for _, id := range ids {
-		if results[id].Flaky {
+		switch {
+		case results[id].Second:
+			again = append(again, id)
+		case results[id].Flaky:
 			flaky = append(flaky, id)
 		}
 	}
-	if len(flaky) > 0 {
-		fmt.Fprintf(&b, "\n## FLAKY\n\nFailed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))
+	if len(flaky)+len(again) > 0 {
+		b.WriteString("\n## FLAKY\n\n")
+		if len(again) > 0 {
+			fmt.Fprintf(&b, "Failed, then passed when asked again in this run: %s\n", strings.Join(again, ", "))
+		}
+		if len(flaky) > 0 {
+			fmt.Fprintf(&b, "Failed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))
+		}
 	}
 	if len(failed) > 0 {
 		b.WriteString("\n## Failures\n\n")

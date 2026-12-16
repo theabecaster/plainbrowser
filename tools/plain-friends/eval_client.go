@@ -177,7 +177,7 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 			if l.Op != "send" {
 				continue
 			}
-			if _, _, err := f.sendMessage(ctx, dm, l.Body, nil); err != nil {
+			if err := evalSend(ctx, f, dm, l.Body, enc); err != nil {
 				enc.Encode(evalwire.Line{Op: "error", Error: "send: " + err.Error()})
 			}
 		case <-tick.C:
@@ -195,4 +195,23 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 			}
 		}
 	}
+}
+
+
+// evalSend sends one body to Plain Team. A 429 (the eval account keeps a
+// person's message limit, 30 a minute) is reported to the runner as a
+// refusal with the server's wait: the runner sends that body again after it
+// with a fresh deadline, so a refused send never loses a row (cmd/plain-team-eval).
+func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *json.Encoder) error {
+	_, _, err := f.sendMessage(ctx, dm, body, nil)
+	var ae *api.Error
+	if err != nil && errors.As(err, &ae) && ae.Status == 429 {
+		wait := ae.RetryAfter
+		if wait <= 0 {
+			wait = 5 * time.Second
+		}
+		enc.Encode(evalwire.Line{Op: "refused", Body: body, RetryAfterMS: wait.Milliseconds(), Error: "send: 429 " + ae.Code})
+		return nil
+	}
+	return err
 }

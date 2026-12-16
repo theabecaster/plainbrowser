@@ -18245,6 +18245,13 @@ and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
   icon (the owner asked for the icon's); a setting (the
   card follows the icon by itself); the gradient on the island's keyline (the edge is the
   system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
+- **The island's time is one color (2026-12-16, fix-island-time-frozen):** a timer text styled
+  with a gradient is drawn by iOS as a still picture: from b84 to b88 the island's time showed the
+  time left at its last render while the ring ran (test iPhone: 1:59 shown with 1:40 left; builds
+  before the gradient ticked, 1:40 to 1:21 in 19 s). The time is now the icon's ring stop nearest
+  the island's leading edge that reads 4.5:1 on black, else the next (`CountdownCardTheme.islandTime`);
+  the ring and the outline keep the gradient. `CountdownCardThemeTests` fails on any timer text in
+  `PlainWidgets` under a gradient, mask or drawing/compositing group.
 
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 

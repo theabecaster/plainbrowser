@@ -29,8 +29,32 @@ extension FixedChoices {
         #endif
         switch server {
         case .dev: return nil
-        case .prod: return nil
+        case .prod: return prodPlainTeam
         }
+    }
+
+    /// Production's `@plain.team` (lead, 2026-12-16: Plain Team launches with production's
+    /// account). Both values are public: the account's id and its account public key. Empty until
+    /// the account is made; then exactly these two lines change, and `PlainTeamAnchorTests` checks
+    /// both are set and well-formed.
+    static let prodPlainTeamAccountID = ""
+    static let prodPlainTeamAccountKey = ""
+
+    /// Production's anchor once both values are set, else none (no account is Plain Team).
+    static var prodPlainTeam: PlainTeamAnchor? {
+        prodPlainTeamAccountID.isEmpty || prodPlainTeamAccountKey.isEmpty
+            ? nil : PlainTeamAnchor(accountID: prodPlainTeamAccountID, accountKey: prodPlainTeamAccountKey)
+    }
+
+    /// Whether an anchor is well-formed: a lowercase UUID, and an Ed25519 public key in base64url
+    /// without padding (43 characters, 32 bytes).
+    public static func isWellFormed(_ anchor: PlainTeamAnchor) -> Bool {
+        guard UUID(uuidString: anchor.accountID) != nil, anchor.accountID == anchor.accountID.lowercased() else { return false }
+        let key = anchor.accountKey
+        guard key.count == 43, key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return false }
+        var base64 = key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += "="
+        return Data(base64Encoded: base64)?.count == 32
     }
 
     #if DEBUG

@@ -638,8 +638,9 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		return 1
 	}
 	err = f.run(ctx)
-	stop() // every loop's context ends here, whatever ended the run
-	return teamExit(err, ctx.Err() != nil, t, logger)
+	signaled := ctx.Err() != nil // read before stop() ends the context itself
+	stop()                       // every loop's context ends here, whatever ended the run
+	return teamExit(err, signaled, t, logger)
 }
 
 // teamStopWait is how long a stop waits for an answer or a mail under way
@@ -656,7 +657,7 @@ func teamExit(err error, signaled bool, t *Team, logger *log.Logger) int {
 	case errors.Is(err, errHalted):
 		logger.Print("stopped: halted after a server database restore; run plain-team new-device (docs/messages-prod-deploy.md)")
 		return 2
-	case !signaled:
+	case !signaled || (err != nil && !errors.Is(err, context.Canceled)):
 		logger.Print("stopped: ", err)
 		return 1
 	}
@@ -666,6 +667,22 @@ func teamExit(err error, signaled bool, t *Team, logger *log.Logger) int {
 	// closes when runTeam returns, and Litestream ships the last of it.
 	if !t.stopWorkers(teamStopWait) {
 		logger.Print("stopped by a signal, but work did not end within ", teamStopWait)
+		return 1
+	}
+	if st, ok := t.ai.(AssistStopper); ok && !st.Stop(teamStopWait) {
+		logger.Print("stopped by a signal, but the assistant's own work did not end within ", teamStopWait)
+		return 1
+	}
+	// A worker's failed save that came after the receive loop's last look: a
+	// real failure, never a clean stop.
+	select {
+	case ferr := <-t.fatalCh:
+		logger.Print("stopped by a signal after a failure: ", ferr)
+		return 1
+	default:
+	}
+	if fatal.isStopping() {
+		logger.Print("stopped by a signal during a fatal stop")
 		return 1
 	}
 	logger.Print("stopped by a signal: work ended, the state closes")

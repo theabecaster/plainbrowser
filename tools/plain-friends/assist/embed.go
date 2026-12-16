@@ -504,6 +504,37 @@ type embedState struct {
 
 	buildMu sync.Mutex // one build at a time
 	wg      sync.WaitGroup
+
+	// stop ends a build under way at the process's stop (Stop); stopped
+	// keeps new ones from starting.
+	stopCtx context.Context
+	stop    context.CancelFunc
+	stopped bool
+}
+
+// Stop ends what the service runs on its own (a cold article-vector build)
+// and waits, at most timeout, for it: its spend is settled before the state
+// closes. False when it did not end in time.
+func (s *Service) Stop(timeout time.Duration) bool {
+	e := s.emb
+	if e == nil {
+		return true
+	}
+	e.mu.Lock()
+	e.stopped = true
+	e.mu.Unlock()
+	e.stop()
+	done := make(chan struct{})
+	go func() {
+		e.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // setupEmbed picks the embedder: a test's, or OpenAI's with the answer key.
@@ -511,6 +542,7 @@ type embedState struct {
 func (s *Service) setupEmbed() {
 	s.cfg.Retrieval = ParseRetrieval(s.cfg.Retrieval)
 	s.emb = &embedState{ready: map[string]*embedIndex{}, failed: map[string]time.Time{}}
+	s.emb.stopCtx, s.emb.stop = context.WithCancel(context.Background())
 	switch {
 	case s.cfg.Embedder != nil:
 		s.emb.e = s.cfg.Embedder
@@ -533,14 +565,14 @@ func (s *Service) index(h *Help) *embedIndex {
 	if ix := e.ready[h.Hash]; ix != nil {
 		return ix
 	}
-	if at, ok := e.failed[h.Hash]; e.building || (ok && s.now().Sub(at) < embedRetry) {
+	if at, ok := e.failed[h.Hash]; e.building || e.stopped || (ok && s.now().Sub(at) < embedRetry) {
 		return nil
 	}
 	e.building = true
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), embedBuildTimeout)
+		ctx, cancel := context.WithTimeout(e.stopCtx, embedBuildTimeout)
 		defer cancel()
 		err := s.WarmRetrieval(ctx, h)
 		e.mu.Lock()

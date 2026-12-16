@@ -87,6 +87,40 @@ func TestAStopDuringAnAnswerEndsZeroAndWritesNoHalfAnswer(t *testing.T) {
 	if n := fx.count(`SELECT count(*) FROM outbox WHERE kind = 'answer'`); n != 0 {
 		t.Fatalf("%d answers written by a stopped call", n)
 	}
+	if n := fx.count(`SELECT count(*) FROM questions WHERE state = 'asking'`); n != 1 {
+		t.Fatalf("the stopped question was changed (%d still asking)", n)
+	}
+}
+
+// A call that answers just as the stop comes writes nothing either.
+type lateAI struct {
+	fakeAI
+	b *blocking
+}
+
+func (a *lateAI) Handle(ctx context.Context, q AssistQuestion) (AssistOutcome, error) {
+	a.b.enter(ctx)
+	return AssistOutcome{Send: true, Kind: "answer", Text: "late"}, nil
+}
+
+func TestAnAnswerThatComesAsTheStopDoesIsNotWritten(t *testing.T) {
+	fx := newTeamFixture(t)
+	b := newBlocking()
+	fx.team.ai = &lateAI{b: b}
+	p := fx.fs.person()
+	fx.deliver(p, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
+	ctx, cancel := context.WithCancel(fx.ctx)
+	if err := fx.team.startWorkers(ctx, fx.f); err != nil {
+		t.Fatal(err)
+	}
+	b.wait(t, "the answer")
+	cancel()
+	if code := teamExit(nil, true, fx.team, quiet); code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	if n := fx.count(`SELECT count(*) FROM outbox WHERE kind = 'answer'`); n != 0 {
+		t.Fatal("a late answer was written after the stop")
+	}
 }
 
 func TestAStopDuringAMailEndsZeroAndTheMailGoesAfterTheRestart(t *testing.T) {
@@ -136,6 +170,18 @@ func TestOtherEndsKeepTheirCodes(t *testing.T) {
 	}
 	if code := teamExit(errors.New("stream"), false, fx.team, quiet); code != 1 {
 		t.Fatalf("a failure: %d", code)
+	}
+	// A failure that came with the signal is still a failure.
+	if code := teamExit(errors.New("stream"), true, fx.team, quiet); code != 1 {
+		t.Fatalf("a failure at the stop: %d", code)
+	}
+	if code := teamExit(context.Canceled, true, fx.team, quiet); code != 0 {
+		t.Fatalf("the run's own cancel at the stop: %d", code)
+	}
+	// A worker's failed save the receive loop did not see: not a clean stop.
+	fx.team.fatal(errors.New("disk full"))
+	if code := teamExit(nil, true, fx.team, quiet); code != 1 {
+		t.Fatalf("a failed save at the stop: %d", code)
 	}
 	// Work that does not end in time: not a clean stop.
 	wait := teamStopWait

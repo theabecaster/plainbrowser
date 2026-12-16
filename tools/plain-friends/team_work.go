@@ -125,6 +125,12 @@ type AssistAuthorizer interface {
 
 // AssistMaintainer is optional: the assistant's upkeep (its retention),
 // run at start and hourly whether or not questions come.
+// AssistStopper is optional: the assistant's own work (a cold article-vector
+// build) ends at the process's stop, its spend settled, within timeout.
+type AssistStopper interface {
+	Stop(timeout time.Duration) bool
+}
+
 type AssistMaintainer interface {
 	Maintain(ctx context.Context) error
 }
@@ -193,6 +199,13 @@ func (t *Team) answerOne(ctx context.Context) bool {
 	actx, cancel := context.WithTimeout(ctx, q.Expires.Sub(t.now()))
 	out, err := t.ai.Handle(actx, q)
 	cancel()
+	// The process is stopping: whatever the call brought, nothing is written
+	// now. The question stays as it was; the next start drops it ('asking',
+	// startWorkers), its few seconds long gone, and the phone has answered
+	// from its own help.
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
 		t.log.Printf("team_q %s: no answer", q.ID) // the assistant's error text stays out of the log
 	}

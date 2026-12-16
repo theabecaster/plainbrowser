@@ -180,11 +180,18 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line)
     }
 
-    /// A tap on the dimmed conversation, clear of the lifted message and its menu.
+    /// A tap on the dimmed conversation, clear of the menu: the system places the menu above or
+    /// below the message, so the tap goes where no item is (a tap at a fixed place once fell on
+    /// Reply, which opened the keyboard and moved the row).
     private func closeMenu(in app: XCUIApplication) {
-        let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
+        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'"))
+        let any = items.firstMatch
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        for dy in [0.12, 0.3, 0.2] where any.exists {
+        let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
+        let place = history.frame
+        for dy in [0.04, 0.96, 0.5, 0.2, 0.8] where any.exists {
+            let point = CGPoint(x: place.minX + place.width * 0.5, y: place.minY + place.height * dy)
+            guard menu.isNull || !menu.contains(point) else { continue }
             history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
             _ = any.waitForAbsence(timeout: 3)
         }

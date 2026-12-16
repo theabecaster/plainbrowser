@@ -70,6 +70,35 @@ struct SearchSheetPaneTapTests {
         #expect(watcher.gestureRecognizer(watcher, shouldRecognizeSimultaneouslyWith: other))
     }
 
+    /// A touch on a control waits for its lift to close the search (the control then acts on
+    /// the same lift, where the finger left it); a touch on anything else closes it at once.
+    @Test func aControlTouchClosesTheSearchAtTheLift() {
+        let watcher = SidePaneTouchWatcher(target: nil, action: nil)
+        var nonText = 0, lifts = 0
+        watcher.shouldTrack = { true }
+        watcher.onNonTextBegin = { nonText += 1 }
+        watcher.onControlLift = { lifts += 1 }
+        let button = UIButton()
+        let label = UILabel()
+        button.addSubview(label)
+
+        #expect(watcher.began(on: [label]), "a touch inside a control is tracked to its lift")
+        #expect(nonText == 0, "nothing closes at the touch-down")
+        #expect(SidePaneTouchWatcher.isControl(label))
+        #expect(!SidePaneTouchWatcher.isControl(UIView()))
+
+        let disabled = UIButton()
+        disabled.isEnabled = false
+        #expect(!SidePaneTouchWatcher.isControl(disabled), "a disabled control acts on nothing")
+
+        let plain = SidePaneTouchWatcher(target: nil, action: nil)
+        var plainNonText = 0
+        plain.shouldTrack = { true }
+        plain.onNonTextBegin = { plainNonText += 1 }
+        #expect(!plain.began(on: [UIView()]), "a touch on a plain view closes at once")
+        #expect(plainNonText == 1)
+    }
+
     @Test func textInputClassificationMatchesEditableTextViewsAndFields() {
         let editableTextView = UITextView()
         let textViewChild = UIView()

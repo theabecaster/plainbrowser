@@ -119,7 +119,12 @@ public final class PassportHomeModel {
         let now = ContinuousClock.now
         let fingerprint = service.codeFingerprint
         // A flip to the front and back keeps the number while it is live.
-        let isLive = codeIssued.map { now - $0 < .seconds(FixedChoices.metCodeLife) } ?? false
+        var isLive = codeIssued.map { now - $0 < .seconds(FixedChoices.metCodeLife) } ?? false
+        #if DEBUG
+        // The card's lane measures the first turn's wait for a code (`PassportFlipTests`): a new
+        // code each time the back comes up.
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") { isLive = false }
+        #endif
         if force || !isLive || code?.handle != handle || code?.k != fingerprint {
             // The number travels only beside the fingerprint; without keys the code is the handle.
             let n = fingerprint == nil ? nil : await service.makeCodeNonce()

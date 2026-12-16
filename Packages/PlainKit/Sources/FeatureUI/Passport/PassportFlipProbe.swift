@@ -37,8 +37,8 @@ final class PassportFlipProbe {
     @ObservationIgnored private var bodiesAtStart = 0
     /// Added to the turn's line (how long it held for the back's code).
     @ObservationIgnored var extra = ""
-    /// Where the card's pictures stand (made, failed and why), for the probe's lines.
-    @ObservationIgnored var cardState = "none"
+    /// Where the card's pictures stand (made, failed and why), for the probe's lines and its label.
+    var cardState = "none"
     @ObservationIgnored private var framesAtStart = 0
     @ObservationIgnored private var windowEnd: Task<Void, Never>?
 
@@ -268,7 +268,7 @@ struct PassportFlipProbeLabel: View {
     var body: some View {
         Color.clear.frame(width: 1, height: 1)
             .accessibilityElement()
-            .accessibilityLabel(probe.summary.isEmpty ? "none" : probe.summary)
+            .accessibilityLabel((probe.summary.isEmpty ? "" : probe.summary + "\n") + "STATE card=\(probe.cardState)")
             .accessibilityIdentifier("flipProbe")
     }
 }

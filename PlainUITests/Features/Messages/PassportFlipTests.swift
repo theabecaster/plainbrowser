@@ -28,10 +28,26 @@ final class PassportFlipTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { (card.value as? String) == face }, why)
     }
 
-    private func printProbe(_ app: XCUIApplication) {
+    @discardableResult
+    private func printProbe(_ app: XCUIApplication) -> [String] {
         let probe = app.descendants(matching: .any)["flipProbe"].firstMatch
-        guard probe.waitFor(timeout: 3) else { return }
-        for line in probe.label.split(separator: "\n") { print("FLIPPROBE \(line)") }
+        guard probe.waitFor(timeout: 3) else { return [] }
+        let lines = probe.label.split(separator: "\n").map(String.init)
+        for line in lines { print("FLIPPROBE \(line)") }
+        return lines
+    }
+
+    /// The new card, not dev's: the renderer drew every turn the probe measured (`cardFrames`
+    /// above 0) and the card is drawn by it now (`STATE card=drawn`).
+    private func assertTheRendererDrew(_ app: XCUIApplication, turns: Int = 1, file: StaticString = #filePath, line: UInt = #line) {
+        let lines = printProbe(app)
+        XCTAssertTrue(lines.contains("STATE card=drawn"), "the card is not drawn by its renderer: \(lines.last ?? "no probe")", file: file, line: line)
+        let measured = lines.filter { $0.contains("kind=tap") || $0.contains("kind=drag") }
+        XCTAssertGreaterThanOrEqual(measured.count, turns, "turns measured", file: file, line: line)
+        for turn in measured {
+            let frames = turn.components(separatedBy: "cardFrames=").last.flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+            XCTAssertGreaterThan(frames, 0, "a turn the renderer did not draw (the fallback): \(turn)", file: file, line: line)
+        }
     }
 
     /// A sideways drag across most of the card, slow enough not to be a flick.
@@ -43,20 +59,34 @@ final class PassportFlipTests: XCTestCase {
 
     func testTapAndDragTurnTheCard() {
         let (app, card) = launch(["-PlainFlipProbe"])
-        attachMainScreen("flip-front")
+        attachMainScreen("renderer-flip-front")
         card.tap()
         // The turn on its way, as fast as shots come.
-        for i in 0..<3 { attachMainScreen("flip-turning-\(i)") }
+        for i in 0..<3 { attachMainScreen("renderer-flip-turning-\(i)") }
         waitForFace(card, "Code", "a tap did not turn the card to the code")
         pause(1)
-        attachMainScreen("flip-back")
+        attachMainScreen("renderer-flip-back")
         card.tap()
         waitForFace(card, "Front", "a tap did not turn the card back")
         drag(card, rightward: true)
         waitForFace(card, "Code", "a drag to the right did not turn the card")
         drag(card, rightward: false)
         waitForFace(card, "Front", "a drag to the left did not turn the card back")
-        printProbe(app)
+        assertTheRendererDrew(app, turns: 4)
+    }
+
+    /// The fallback, on purpose: with the renderer off (`-PlainCardLive`) dev's live card turns, and
+    /// the probe says no turn was the renderer's.
+    func testTheLiveCardTurnsWhenTheRendererIsOff() {
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCardLive"])
+        pause(1)
+        card.tap()
+        waitForFace(card, "Code", "the live card did not turn to the code")
+        card.tap()
+        waitForFace(card, "Front", "the live card did not turn back")
+        let turns = printProbe(app).filter { $0.contains("kind=tap") }
+        XCTAssertEqual(turns.count, 2)
+        for turn in turns { XCTAssertTrue(turn.contains("cardFrames=0"), "the renderer drew a live turn: \(turn)") }
     }
 
     /// The Passport opening, then the phone turning in the hand, then lying still
@@ -106,12 +136,13 @@ final class PassportFlipTests: XCTestCase {
     /// For the lead's eye: the drawn card held at 30, 60, 90, 120 and 150 degrees
     /// (`-PlainCardAngles`, Debug), one shot each.
     func testCaptureHeldAngles() {
-        let (_, card) = launch(["-PlainCardAngles", "30,60,90,120,150"])
-        _ = card
-        // The pictures come in 0.6 s after the opening, the angles 1.5 s after that, 1 s apart.
-        pause(0.6)
+        let (app, _) = launch(["-PlainFlipProbe", "-PlainCardAngles", "30,60,90,120,150"])
+        // The angles start 1.5 s after the pictures are in, 1 s apart: the shots fall mid-second.
+        let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 10) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
+        pause(2)
         for angle in [30, 60, 90, 120, 150] {
-            attachMainScreen("angle-\(angle)")
+            attachMainScreen("renderer-angle-\(angle)")
             pause(1)
         }
     }
@@ -121,9 +152,12 @@ final class PassportFlipTests: XCTestCase {
     func testCaptureLiveBesideDrawn() {
         for tilt in ["0,0", "0.45,-0.3"] {
             for live in [true, false] {
-                let (app, _) = launch(["-PlainTiltFixed", tilt] + (live ? ["-PlainCardLive"] : []))
-                pause(1.5)
-                attachMainScreen("rest-\(live ? "live" : "drawn")-tilt-\(tilt)")
+                let (app, _) = launch(["-PlainFlipProbe", "-PlainTiltFixed", tilt] + (live ? ["-PlainCardLive"] : []))
+                let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+                let want = live ? "STATE card=live" : "STATE card=drawn"
+                XCTAssertTrue(waitUntil(timeout: 10) { state.label.contains(want) }, "not the \(live ? "live" : "renderer") path: \(state.label)")
+                pause(1)
+                attachMainScreen("rest-\(live ? "live" : "renderer")-tilt-\(tilt.replacingOccurrences(of: ".", with: "p"))")
                 app.terminate()
             }
         }
@@ -201,22 +235,26 @@ final class PassportFlipTests: XCTestCase {
     }
 
     /// The first tap of an opening waits for the back's code just short of edge-on: how long, over
-    /// ten fresh openings (`codeHeldMs` in the probe's lines).
+    /// ten turns to the back with a new code each (`codeHeldMs` in the probe's lines).
     func testTheFirstTapsWaitForTheCode() {
+        // One opening, a new code each time the back comes up (`-PlainCodeEachTime`), so each turn
+        // to the back is a first one.
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCodeEachTime"])
+        pause(1)
         for _ in 0..<10 {
-            let (app, card) = launch(["-PlainFlipProbe"])
-            pause(1)
             card.tap()
-            waitForFace(card, "Code", "a tap did not turn the card to the code")
-            printProbe(app)
-            app.terminate()
+            pause(0.9)
+            card.tap()
+            pause(0.9)
         }
+        waitForFace(card, "Front", "the card did not land on its front")
+        assertTheRendererDrew(app, turns: 20)
     }
 
     /// The code late (a slow phone, or issuing it fails for a while): the turn waits 0.4 s, then
     /// shows the back as dev does without its code, and the code comes in when it is there.
     func testALateCodeComesInAfterTheTurn() {
-        let (_, card) = launch(["-PlainCardCodeDelay", "1.5"])
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCardCodeDelay", "1.5"])
         pause(1)
         card.tap()
         pause(0.8)
@@ -228,6 +266,7 @@ final class PassportFlipTests: XCTestCase {
         attachMainScreen("late-code-after")
         XCTAssertTrue(Self.hasCode(shown, in: card.frame), "the code did not come in")
         waitForFace(card, "Code", "the card is not on its back")
+        assertTheRendererDrew(app)
     }
 
     /// Whether the middle of the card holds the code's dark modules.

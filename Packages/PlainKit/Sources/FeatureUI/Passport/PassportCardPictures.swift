@@ -322,8 +322,8 @@ enum PassportCardPictures {
 }
 
 /// The card's pictures: one entry, made ahead, kept for the next opening while they still show
-/// exactly that card (the key), and given back on a memory warning or when the app goes to the
-/// background.
+/// exactly that card (the key), given back on a memory warning, and in the background when no
+/// Passport is open.
 @MainActor
 final class PassportCardArtCache {
     static let shared = PassportCardArtCache()
@@ -334,14 +334,19 @@ final class PassportCardArtCache {
     private var background: NSObjectProtocol?
 
     private init() {
-        for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
-            let o = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated {
-                    PassportCardArtCache.shared.onMemoryWarning?()
-                    PassportCardArtCache.shared.empty()
-                }
+        // A memory warning: the card on screen gives its pictures back too (it shows live, and
+        // makes them again later). The background: only kept pictures of a closed Passport go; an
+        // open card keeps its own.
+        observer = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                PassportCardArtCache.shared.onMemoryWarning?()
+                PassportCardArtCache.shared.empty()
             }
-            if observer == nil { observer = o } else { background = o }
+        }
+        background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if PassportCardArtCache.shared.onMemoryWarning == nil { PassportCardArtCache.shared.empty() }
+            }
         }
     }
 

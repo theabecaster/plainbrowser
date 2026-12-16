@@ -567,8 +567,11 @@ struct PassportCard: View {
             tilt?.publishes = !drawn
         }
         .onDisappear { turn.detach() }
-        .task(id: reduceMotion ? nil : key) {
-            guard !reduceMotion else { return }
+        .task(id: reduceMotion ? nil : PassportCardTask(key: key, generation: turn.generation)) {
+            guard !reduceMotion else {
+                PassportCardTurn.live("Reduce Motion")
+                return
+            }
             turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
             await turn.prepare(key: key, environment: environmentValues, passport: environment, code: code?.webString(environment),
                                scale: displayScale)
@@ -660,6 +663,12 @@ struct PassportCard: View {
 final class PassportCardTurn {
     /// The key of the pictures the renderer has, nil while it has none.
     private(set) var artKey: Int?
+    /// Bumped when the pictures were given back (a memory warning): they are made again a little
+    /// later, and the card goes back to the renderer as it went the first time.
+    private(set) var generation = 0
+    @ObservationIgnored private var remakeAfter: CFTimeInterval?
+    /// How long after a memory warning the pictures are made again.
+    static let remakeDelay: Double = 5
     /// Exists once the kit is built (nil without Metal).
     private(set) var renderer: PaperCardRenderer?
     /// Setting the binding from a landing: `onChange` must not turn the card again.
@@ -686,6 +695,16 @@ final class PassportCardTurn {
     @ObservationIgnored private var tiltHeld = false
 
     var isDragging: Bool { dragStart != nil }
+
+    nonisolated static let log = Logger(subsystem: Signposts.subsystem, category: "passportCard")
+
+    /// The card stays live (today's view) for `reason`: logged, an event in the trace, and the
+    /// probe's lines.
+    static func live(_ reason: String) {
+        log.notice("card live: \(reason, privacy: .public)")
+        Signposts.signposter.emitEvent(Signposts.passportCardLive)
+        if PassportFlipProbe.isEnabled { PassportFlipProbe.shared.cardState = "live(\(reason.replacingOccurrences(of: " ", with: "_")))" }
+    }
 
     /// The longest a turn waits for the back's code before it shows the back without it.
     static let codeWait = 0.4
@@ -725,6 +744,7 @@ final class PassportCardTurn {
         }
         renderer?.setArt(nil)
         artKey = nil
+        PassportCardArtCache.shared.onMemoryWarning = nil
         renderer?.stop()
         renderer = nil
         tilt?.feed.sink = nil
@@ -741,9 +761,14 @@ final class PassportCardTurn {
             return
         }
         releaseOnLanding = false
+        if artKey != nil { Self.live("pictures given back (memory warning)") }
         renderer?.setArt(nil)
         PassportCardArtCache.shared.empty()
         artKey = nil
+        if attached {
+            remakeAfter = CACurrentMediaTime() + Self.remakeDelay
+            generation += 1
+        }
     }
 
     private func connectTilt() {
@@ -755,13 +780,17 @@ final class PassportCardTurn {
     func prepare(key: PassportCardArtKey, environment: EnvironmentValues, passport: PassportEnvironment,
                  code: String?, scale: CGFloat) async {
         if artKey == key.id { return }
+        if let after = remakeAfter {
+            let wait = after - CACurrentMediaTime()
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        }
         if let opened {
             let wait = Self.pictureDelay - .seconds(CACurrentMediaTime() - opened)
             if wait > .zero { try? await Task.sleep(for: wait) }
         }
         guard !Task.isCancelled, attached else { return }
         guard let kit = await PaperCardKit.load() else {
-            PassportFlipProbe.shared.cardState = "noKit(\(PaperCardKit.lastError ?? "?"))"
+            Self.live("no Metal kit: \(PaperCardKit.lastError ?? "no device")")
             return
         }
         guard !Task.isCancelled, attached else { return }
@@ -787,14 +816,17 @@ final class PassportCardTurn {
             made = await PassportCardPictures.make(key: key, environment: environment, passport: passport, kit: kit)
         }
         guard let art = made else {
-            PassportFlipProbe.shared.cardState = "noPictures(\(PassportCardPictures.lastFailure))"
+            if !Task.isCancelled { Self.live("no pictures: \(PassportCardPictures.lastFailure)") }
             return
         }
         guard !Task.isCancelled, attached, let renderer else { return }
-        PassportFlipProbe.shared.cardState = "drawn"
+        if PassportFlipProbe.isEnabled { PassportFlipProbe.shared.cardState = "drawn" }
         #if DEBUG
         // Proof captures: the live card alone, for the difference image beside the drawn one.
-        if PassportCardDebug.live { return }
+        if PassportCardDebug.live {
+            Self.live("forced (-PlainCardLive)")
+            return
+        }
         #endif
         PassportCardArtCache.shared.store(art)
         if turning {
@@ -1026,6 +1058,12 @@ enum PassportCardDebug {
     }
 }
 #endif
+
+/// What the card's pictures are made for: the key, and a new round after they were given back.
+struct PassportCardTask: Hashable {
+    var key: PassportCardArtKey
+    var generation: Int
+}
 
 /// A code's texture, from the queue that drew it to the main thread.
 nonisolated struct CodeTexture: @unchecked Sendable {

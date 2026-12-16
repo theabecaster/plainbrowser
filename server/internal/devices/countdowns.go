@@ -946,7 +946,8 @@ func handOffCountdownChannel(ctx context.Context, tx pgx.Tx, from string, candid
 			AND NOT EXISTS (SELECT 1 FROM countdown_targets t LEFT JOIN devices d ON d.device_id = t.device_id
 				WHERE t.key = $1 AND (t.sent_at IS NOT NULL OR t.outcome = 'no_answer')
 				  AND (NOT coalesce(d.activity_in_place, false) OR NOT coalesce(t.device_id = ANY($2), false)))
-			AND NOT EXISTS (SELECT 1 FROM countdown_targets WHERE key = $1 AND sent_at IS NOT NULL AND sent_at + $3::interval <= $4)`,
+			AND NOT EXISTS (SELECT 1 FROM countdown_targets WHERE key = $1 AND (sent_at IS NOT NULL OR outcome IN ('no_answer', 'sending'))
+				AND coalesce(sent_at, created_at) + $3::interval <= $4)`,
 		from, candidates, fmt.Sprintf("%d seconds", int64(countdowns.Life/time.Second)), until).Scan(&ok); err != nil {
 		return nil, fmt.Errorf("countdown hand-off check: %w", err)
 	}
@@ -2473,17 +2474,18 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	key := *j.Key
 	// The start job makes the channels: a change waits for it, so it is
 	// never sent before the channel it belongs on exists. An update of a
-	// countdown that inherited a channel, its first (the move: nothing of it
-	// was published yet; a later +5 waits as before), goes at once on the
+	// countdown that inherited a channel, its first update job (the move,
+	// through its retries too; a later +5 waits as before), goes at once on the
 	// channels there are: the moved cards must change now, not after the start job's
 	// retries for other phones (TestFlight b84; a card past zero would be
 	// dismissed at settle meanwhile). A channel the start makes later starts
 	// with the current content.
 	var starting bool
 	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL)
-		AND NOT ($2 = 'update' AND EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND inherits IS NOT NULL AND published_e IS NULL)
+		AND NOT ($2 = 'update' AND EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND inherits IS NOT NULL)
+		  AND NOT EXISTS (SELECT 1 FROM countdown_jobs u WHERE u.key = $1 AND u.kind = 'update' AND u.id < $3)
 		  AND EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND channel_id IS NOT NULL))`,
-		key, j.Kind).Scan(&starting); err != nil {
+		key, j.Kind, j.ID).Scan(&starting); err != nil {
 		return fmt.Errorf("countdown channel check start: %w", err)
 	}
 	if starting {

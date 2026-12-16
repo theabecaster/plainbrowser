@@ -48,8 +48,10 @@ public struct CountdownCardColors: Equatable, Sendable {
     /// The ring's filled part, and the compact island's ring and time: every stop at least 3:1 on
     /// its ground (a graphic that carries the time left).
     public var ring: [UInt32]
-    /// "Now" and the ring at zero: the icon's own second color, always apart from `ring`. At least
-    /// 3:1 on its ground for the Lock Screen's large "Now", 4.5:1 on the island's black.
+    /// "Now" and the ring at zero: the icon's fold, the page's curled corner (lead ruling
+    /// 2026-12-15: Now is never just another running color): coral for Dawn, Night and Paper, blue
+    /// for Coral. At least 3:1 on its ground for the Lock Screen's large "Now", 4.5:1 on the
+    /// island's black.
     public var now: UInt32
     /// The chosen answer's fill, and its words on it (at least 4.5:1 on every stop).
     public var chosen: [UInt32]
@@ -87,7 +89,7 @@ public enum CountdownCardTheme {
                 outline: [0x33DBC7, 0x2973FF],
                 // By day the mint is too pale on paper (1.6:1): a deeper teal of the same field.
                 ring: day ? [0x0E9A8A, 0x2973FF] : [0x33DBC7, 0x8DB6FF],
-                // Coral's fold, free edge, by day (Curl Coral is 2.6:1 on paper); Curl Coral by night.
+                // Now is the fold: its free edge by day (Curl Coral is 2.6:1 on paper), Curl Coral by night.
                 now: day ? 0xEC4A57 : 0xFF6E5E,
                 chosen: day ? [0x117A70, 0x2366F0] : [0x33DBC7, 0x8DB6FF],
                 chosenText: day ? CountdownCardStyle.paper : CountdownCardStyle.inkDay
@@ -103,7 +105,8 @@ public enum CountdownCardTheme {
             )
         case .coral:
             // Coral's field, peach through coral to its plum corner (the violet bloom over the
-            // coral); Now is its Lagoon fold, the one color on the icon that is not warm.
+            // coral); Now is its fold, Lagoon blue (`SplashTheme.coral`'s curl, 0xA9C8FF to 0x1F4FD8):
+            // the step that reads at AA on each ground.
             return CountdownCardColors(
                 outline: [0xFF9E80, 0xFF6E5E, 0xAC4AAB],
                 // By day peach cannot reach 3:1 on paper: the coral's deep end into plum.

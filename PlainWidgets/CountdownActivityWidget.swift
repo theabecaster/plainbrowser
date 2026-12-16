@@ -122,7 +122,7 @@ enum CountdownColors {
     }
 }
 
-private struct CountdownLockView: View {
+struct CountdownLockView: View {
     let record: CountdownActivityRecord?
     let accountTag: String?
     let state: CountdownActivityAttributes.ContentState
@@ -171,7 +171,7 @@ private struct CountdownLockView: View {
 /// when both fit on the line; the message under it, two lines at most; and on one's own, who is
 /// in, only when somebody is. Under Show Previews When Unlocked every line is private: the system
 /// shows it only while the phone is unlocked. Without the words, only what is true of every card.
-private struct CountdownTitle: View {
+struct CountdownTitle: View {
     let record: CountdownActivityRecord?
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
@@ -244,7 +244,7 @@ private struct CountdownTitle: View {
 /// The time left, counted by the system with no update; "Now" in Coral from zero (when Plain or
 /// the server said so, or once the wall-clock end passed at a redraw). Converts server-time `e`
 /// using `record?.offset` (§13.4); never reads `w`.
-private struct CountdownTime: View {
+struct CountdownTime: View {
     enum Style { case lock, expanded, compact }
 
     let record: CountdownActivityRecord?
@@ -360,7 +360,7 @@ private struct CountdownTime: View {
 /// countdown), or their initial on their wash when they have none: the chat's own picture of them.
 /// Without the words, the ring alone. Converts server-time `e` using `record?.offset` (§13.4);
 /// never reads `w`.
-private struct CountdownRing: View {
+struct CountdownRing: View {
     enum Size { case lock, expanded, compact }
 
     let record: CountdownActivityRecord?
@@ -418,7 +418,7 @@ private struct CountdownRing: View {
 
 /// The sender's photo from the card's own account's folder (`CountdownCardPhotos`), or their
 /// initial on their wash. Private under Show Previews When Unlocked, as the words.
-private struct CountdownFace: View {
+struct CountdownFace: View {
     let face: CountdownCardFace
     let accountTag: String?
     let onIsland: Bool
@@ -452,7 +452,7 @@ private struct CountdownFace: View {
     }
 }
 
-private struct CountdownButtons: View {
+struct CountdownButtons: View {
     let record: CountdownActivityRecord
     let accountTag: String?
     let onIsland: Bool
@@ -479,7 +479,7 @@ private struct CountdownButtons: View {
 /// An answer capsule. At touch-down it sinks and its fill deepens at once (owner, 2026-12-15:
 /// "the tap itself feels like nothing was pressed"), before the answer's own slower change to
 /// the chosen fill. 36 pt tall, at least 44 pt to the finger.
-private struct CountdownCapsuleStyle: ButtonStyle {
+struct CountdownCapsuleStyle: ButtonStyle {
     let chosen: Bool
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme

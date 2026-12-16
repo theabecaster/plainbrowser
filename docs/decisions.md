@@ -18055,8 +18055,11 @@ running with the new values".
   from its art (`CountdownCardTheme`, each value with its reason): Dawn Shallows Mint to Lagoon
   (the rim itself), Night its teal rim light to violet, Coral peach through coral to its plum
   corner, Paper its ink to the coral of its fold. It draws the ring's filled part (the track stays
-  a faint ink), the chosen answer's fill and the compact island's ring and time. Now is the icon's
-  second color: coral for Dawn, Night and Paper, Coral's Lagoon fold for Coral. Stale and
+  a faint ink), the chosen answer's fill and the compact island's ring and time. Now (ring and
+  word, Lock Screen and island) takes the icon's fold, the page's curled corner, so it is never
+  just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
+  the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
+  (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and
   always-on dim use a muted form (each stop 45% toward the card). The island keeps the system's
   edge: `keylineTint` in one color of the gradient.
 - **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon

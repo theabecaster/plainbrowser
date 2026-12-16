@@ -70,7 +70,7 @@ enum CountdownActivityProbe {
             )
             let verified = readback?.content.stamp == verificationStamp
             let live = await probeLiveCount(in: kit)
-            return "phase=start verified=\(verified) live=\(live) done"
+            return "phase=start verified=\(verified) live=\(live) id=\(started.id) done"
         } catch {
             let live = await probeLiveCount(in: kit)
             return "phase=start verified=false live=\(live) error=\(error.localizedDescription) done"

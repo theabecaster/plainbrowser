@@ -270,6 +270,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         #if DEBUG
         SuspendLockProbe.installIfRequested()
+        HardwareProbeWindow.attach(to: windowScene)
         #endif
         // A window a test run opened never comes back in the owner's app.
         if SceneState.isTestSession(session) {

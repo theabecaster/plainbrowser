@@ -550,6 +550,7 @@ nonisolated final class PassportTiltFeed: @unchecked Sendable {
 
     func receive(_ value: CGSize, at time: Double) {
         Self.debugSamples.add(1, ordering: .relaxed)
+        HardwareProbe.motionSamples.add(1, ordering: .relaxed)
         let (sink, publishes) = state.withLock { s -> ((@Sendable (SIMD2<Float>, Double) -> Void)?, Bool) in
             s.latest = value
             return (s.sink, s.publishes)

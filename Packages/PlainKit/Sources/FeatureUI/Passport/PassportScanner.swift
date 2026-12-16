@@ -53,6 +53,17 @@ final class ScannerCameraView: UIView {
         didSet { if viewfinder != oldValue { setNeedsLayout() } }
     }
 
+    #if DEBUG
+    /// The phone check's proof that the camera delivers (`HardwareProbe.cameraFrames`), under
+    /// `-PlainHardwareProbe` only: every frame counted on the scanner's queue.
+    private nonisolated final class FrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+        func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+            HardwareProbe.cameraFrames.add(1, ordering: .relaxed)
+        }
+    }
+    private let frameCounter = FrameCounter()
+    #endif
+
     /// The metadata delegate's state, touched only on the scanner's queue.
     private nonisolated final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
         var lastString: String?
@@ -187,6 +198,9 @@ final class ScannerCameraView: UIView {
         let output = output
         let reader = reader
         let queue = queue
+        #if DEBUG
+        let counter: FrameCounter? = HardwareProbe.isOn ? frameCounter : nil
+        #endif
         queue.async {
             session.beginConfiguration()
             session.sessionPreset = .hd1280x720
@@ -198,6 +212,14 @@ final class ScannerCameraView: UIView {
                 output.setMetadataObjectsDelegate(reader, queue: queue)
                 if output.availableMetadataObjectTypes.contains(.qr) { output.metadataObjectTypes = [.qr] }
             }
+            #if DEBUG
+            if let counter {
+                let frames = AVCaptureVideoDataOutput()
+                frames.alwaysDiscardsLateVideoFrames = true
+                frames.setSampleBufferDelegate(counter, queue: queue)
+                if session.canAddOutput(frames) { session.addOutput(frames) }
+            }
+            #endif
             session.commitConfiguration()
         }
         // The preview turns with the interface through the rotation coordinator, never the

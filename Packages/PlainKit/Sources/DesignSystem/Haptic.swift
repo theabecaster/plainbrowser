@@ -255,6 +255,7 @@ private final class WindowGenerators {
     }
 
     func fire(_ kind: Haptic, at location: CGPoint?, in window: UIWindow) {
+        HardwareProbe.hapticFires.add(1, ordering: .relaxed)
         let slot = Self.slot(kind)
         flags[slot.rawValue].fired()
         switch kind {

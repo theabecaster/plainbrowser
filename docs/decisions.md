@@ -14028,14 +14028,7 @@ research it and use the same method." The research, with dated sources and what 
   (`countdownItem` puts it in place of the confirmed one). Other reactions stay, and the same
   emoji from someone whose answer is another; taking an answer back removes the reaction. In a
   received group countdown the user has not answered, those who already answered show under the
-  capsules, in words and faces, and leave the seen strip. Once a countdown was cancelled or
-  replaced, the answer's emoji is no longer the user's reaction in the menus (answers-polish,
-  approved 2026-12-15): tapping it sends a new, real reaction, a chip for everyone while the
-  answer stays; tapping that again takes back only it; and a tap decided while the menu showed
-  the answer as the user's does nothing, never a silent withdrawal (`MessagesEngine.settledAnswerTap`,
-  only for a stored reaction the fold counted; the menu's state travels with the tap). A natural
-  end keeps the ordinary rule: the countdown runner decides it on server time, and moving that
-  decision is a change to its reducer, left for later. Nothing changes on the wire. Nothing changes on the wire: an older build of Plain
+  capsules, in words and faces, and leave the seen strip. Nothing changes on the wire: an older build of Plain
   still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
   countdowns shows the chip and the "⏱" line.
 

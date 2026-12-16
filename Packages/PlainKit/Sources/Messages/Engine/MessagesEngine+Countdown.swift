@@ -1555,7 +1555,6 @@ extension MessagesEngine {
                         ordinaryReactionPayload = try Self.buildReactionOutboxPayload(
                             answer: nil,
                             plainReaction: plain,
-                            settledRule: true,
                             clientID: actionClientID,
                             target: target,
                             ownAccount: ownAccount,
@@ -1851,31 +1850,9 @@ extension MessagesEngine {
         return nil
     }
 
-    /// A reaction tap on a countdown that was cancelled or replaced, whose stored reaction of the
-    /// user's is the answer the fold counted (answers-polish, approved 2026-12-15): the answer's
-    /// emoji is no longer the user's reaction in the menus, so the same emoji sends a new, real
-    /// reaction (`fresh`), and a removal does nothing (`keep`): the tap never withdraws the answer
-    /// silently, even when the menu was opened while it still ran. Nil: the ordinary rule. Only
-    /// for the fold's own end (cancelled, replaced), never a clock's: a natural end is decided by
-    /// the countdown runner on server time, and keeps the ordinary rule (Codex on 1e04f0139).
-    enum SettledAnswerTap { case fresh, keep }
-
-    nonisolated static func settledAnswerTap(
-        messageRow: Int64, conversationRow: Int64, me: ID16, current: String?, storedClient: Data?, tapped: String?, in db: Database
-    ) throws -> SettledAnswerTap? {
-        guard let current, let client = storedClient.flatMap({ ID16($0) }) else { return nil }
-        guard let read = try readCountdowns([messageRow], conversationRow: conversationRow, me: me.uuidString, in: db)[messageRow],
-              let state = read.state, state.terminal == .cancelled || state.terminal == .replaced,
-              state.countedClientIDs.contains(client)
-        else { return nil }
-        if tapped == nil { return .keep }
-        return tapped == current ? .fresh : nil
-    }
-
     private nonisolated static func buildReactionOutboxPayload(
         answer: CountdownAnswer?,
         plainReaction: CountdownPlainReactionPayload? = nil,
-        settledRule: Bool = false,
         clientID: ID16,
         target: CountdownOrderLookup,
         ownAccount: ID16,
@@ -1885,19 +1862,13 @@ extension MessagesEngine {
         let reactor = try db.contactID(ownAccount, nowMs: nowMs)
         let existing = try Row.fetchOne(
             db,
-            sql: "SELECT emoji, seq, client_id FROM reaction WHERE message_id = ? AND reactor_id = ?",
+            sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?",
             arguments: [target.messageRowID, reactor]
         )
         let current: String? = existing?["emoji"]
         if let plain = plainReaction {
             let one: String? = plain.remove ? nil : plain.emoji
-            // Only where the runner already sends it as an ordinary reaction (cancelled, replaced).
-            let settled = settledRule ? try settledAnswerTap(
-                messageRow: target.messageRowID, conversationRow: target.conversationRowID, me: ownAccount, current: current,
-                storedClient: existing?["client_id"], tapped: one, in: db
-            ) : nil
-            if settled == .keep { return nil }
-            guard current != one || settled == .fresh else { return nil }
+            guard current != one else { return nil }
             guard let wire = one ?? current else { return nil }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",

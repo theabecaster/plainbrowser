@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Countdown answers, two small glide leftovers (answers-polish, 2026-12-15, minor):** (a) a
+  seen face gliding into the answers row is sent on to its new place when another answer moves
+  it mid-glide (`SeenGlide.retarget`), but a retarget late in the glide can still snap at the
+  end: the first move's completion ends the glide and shows the real face. (b) Two people who
+  swap answer slots mid-glide are not seen as moved (`ChatMessageCell` compares a slot's frame,
+  not the person's place). Fix: track destinations by person and end the glide after the last
+  retarget.
 - **"group chat I see someone viewed the message twice it's after a countdown message if that
   helps" (owner, TestFlight b79/b80, 2026-12-15) and "now it shows the old read icon and the new
   one after a message" (b81):** fixed on branch `fix-seen-face-twice`, for the next TestFlight

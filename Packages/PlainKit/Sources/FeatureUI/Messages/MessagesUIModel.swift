@@ -761,10 +761,6 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
-    /// The same, decided by what the menu showed as the user's (`shownMine`) when it opened, not
-    /// by what is theirs at the tap: a countdown that ended while its menu was open (its answer
-    /// is no longer the user's reaction then) does what the menu showed (answers-polish).
-    func toggleReaction(_ emoji: String, shownMine: String?, on message: UUID, in conversation: UUID)
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
@@ -886,12 +882,6 @@ extension MessagesUIModel {
 /// Runs `apply` now and again after every change to what it read from an `@Observable` model,
 /// until `owner` goes away. One re-read per run loop turn, however many values changed.
 @MainActor
-public extension MessagesUIModel {
-    func toggleReaction(_ emoji: String, shownMine: String?, on message: UUID, in conversation: UUID) {
-        toggleReaction(emoji, on: message, in: conversation)
-    }
-}
-
 public extension MessagesUIModel {
     func holdsHidden(in conversation: UUID) -> Bool? { nil }
 }

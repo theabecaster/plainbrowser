@@ -240,7 +240,12 @@ beat=${PLAIN_REMOTE_BEAT:-5} grace=${PLAIN_REMOTE_GRACE:-600}
 [[ $beat == <1-> && $grace == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_BEAT and PLAIN_REMOTE_GRACE are whole seconds" >&2; exit 2; }
 # The heartbeat: a byte every $beat seconds while this client lives. When the client ends (even by
 # KILL) it stops within $beat seconds and the pipe closes; a write after its reader went ends it.
-beats() { local me=$$; while kill -0 $me 2>/dev/null; do print -n .; sleep $beat; done; }
+# It runs while this client is its parent or its parent's parent (it is made in the process that
+# becomes ssh, or the subshell around a local job): a client that ended (a zombie its caller has
+# not reaped too) gives its children to launchd, and a pid used again is never their parent.
+beats() { local me=$$ up; zmodload zsh/system; local mine=$sysparams[pid]
+  while up=$(ps -o ppid= -p $mine 2>/dev/null | tr -d ' ') && [[ -n $up ]] &&
+    [[ $up == $me || $(ps -o ppid= -p $up 2>/dev/null | tr -d ' ') == $me ]]; do print -n .; sleep $beat; done; }
 # This job's place in line: a ticket (an empty file) in <tmp>/plain-queue (this Mac's own slots:
 # <tmp>/plain-queue/local, a line of their own) on every host it may run on, named <class>.<arrival, epoch microseconds>.<random>.<slots>.<lane>. Class 0 is priority, 1 the rest;
 # the first three fields, compared as numbers, order every waiter the same way on every host.
@@ -409,12 +414,15 @@ rm -f "$n"; exit $r'
 put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && { [ -e "$q/.used.$1" ] || touch "$q/$1"; }'
 
 # The watchdog (perl, beside a running job; inner starts it): $1 the job's pid, also its process
-# group, $2 the grace. It reads the heartbeat on stdin and ends when the job's group is gone. When
-# stdin closes or is silent for the grace, it stops the job: TERM to the group and to every process
-# under the job (by pid, taken from ps before the TERM: some leave the group), then KILL to those
-# left after 30 s. It never stops anything else.
-dog='use strict; my ($job, $grace) = @ARGV; my $last = time; my $why = "";
-while (kill 0, -$job) {
+# group, $2 the grace. It reads the heartbeat on stdin and ends when the job and its group are gone.
+# When stdin closes or is silent for the grace, it stops the job: TERM to the group and to every
+# process under the job (some leave the group; each known by pid and start time, from ps before the
+# TERM), then KILL to those left after 30 s. It never stops anything else. A process that left the
+# job's tree before that look (its parent ended first) and its group is not found.
+dog='use strict; $SIG{PIPE} = "IGNORE"; my ($job, $grace) = @ARGV; my $last = time; my $why = "";
+# The job is there until its process and its group are both gone (it makes its group just after it
+# starts, maybe after this looks).
+while (kill(0, -$job) || kill(0, $job)) {
   my $rin = ""; vec($rin, 0, 1) = 1;
   if (select(my $r = $rin, undef, undef, 1) > 0) {
     my $k = sysread(STDIN, my $b, 4096);
@@ -424,12 +432,18 @@ while (kill 0, -$job) {
   if (time - $last >= $grace) { $why = "no word from its client for ${grace}s"; last }
 }
 exit 0 unless $why;
-my %kids; for (`ps -A -o pid=,ppid=`) { my ($p, $pp) = split; push @{$kids{$pp}}, $p if defined $pp }
+# Stopping: inner, whose job may end at the TERM, waits for this to finish instead of ending it.
+$SIG{TERM} = "IGNORE";
+# Every process under the job, with its start time: a pid used again is never signalled.
+sub procs { my %p; for (`ps -A -o pid=,ppid=,lstart=`) { my ($pid, $pp, $st) = /^\s*(\d+)\s+(\d+)\s+(.*?)\s*$/ or next; $p{$pid} = [$pp, $st] } return %p }
+my %p = procs(); my %kids; for (keys %p) { push @{$kids{$p{$_}[0]}}, $_ }
 my @t = ($job); for (my $i = 0; $i < @t; $i++) { push @t, @{$kids{$t[$i]} || []} }
+my %st = map { $_ => ($p{$_} ? $p{$_}[1] : "") } @t;
+sub left { my %n = procs(); return grep { $n{$_} && $n{$_}[1] eq $st{$_} } @t }
 print STDERR "plain-remote: $why; stopping its job\n";
-kill "TERM", -$job; kill "TERM", @t;
-for (1 .. 30) { last unless kill(0, -$job) || grep { kill 0, $_ } @t; sleep 1 }
-kill "KILL", -$job; kill "KILL", grep { kill 0, $_ } @t;
+kill "TERM", -$job; kill "TERM", left();
+for (1 .. 30) { last unless kill(0, -$job) || left(); sleep 1 }
+kill "KILL", -$job; kill "KILL", left();
 exit 1'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
@@ -506,7 +520,8 @@ if [ -n "$watch" ] && [ -n "$dog" ]; then
   perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?
-  kill "$dp" 2>/dev/null; jp="" dp=""
+  # A watchdog that is stopping the job ignores this and finishes (KILL to what is left) first.
+  kill "$dp" 2>/dev/null; wait "$dp" 2>/dev/null; jp="" dp=""
 else
   zsh -lc "$cmd"; r=$?
 fi

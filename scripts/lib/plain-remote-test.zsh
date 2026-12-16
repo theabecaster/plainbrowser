@@ -47,7 +47,7 @@ stop_all() {
   for f in $T/pid.*(N) ; do kill $(<$f) 2>/dev/null; done
   for p in $pids; do kill $p 2>/dev/null; done
   # Children the BG=1 jobs started, by their recorded pid, if a test left one running.
-  for f in $T/child.*(N) $T/cmdpid.*(N); do kill $(<$f) 2>/dev/null; done
+  for f in $T/child.*(N) $T/cmdpid.*(N); do kill -KILL $(<$f) 2>/dev/null; done
   wait 2>/dev/null
   pids=()
 }
@@ -171,12 +171,14 @@ dead_soon() { export PLAIN_REMOTE_STALE=6; }
 # "+": a+2 is lane a's second job) that logs start:<name>, waits for go.<name>, logs end:<name> and
 # exits with $T/exit.<name> (default 0). Leading QUEUE=<file> runs that copy of the queue, DIR=<dir>
 # runs it from that checkout (default $T/repo), PRE=<shell> runs that just before the exit, BG=1
-# starts a child first (its pid in child.<name>, the command's in cmdpid.<name>). Its exit status
+# starts a child first (its pid in child.<name>, the command's in cmdpid.<name>), BG=2 one that
+# ignores TERM, in a process group of its own. Its exit status
 # lands in rc.<name>, its pid in pid.<name>.
 job() {
   local name=$1 h=$2 q=$queue d=$T/repo pre=true bg=""; shift 2
   while [[ ${1:-} == (QUEUE|DIR|PRE|BG)=* ]]; do
-    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; BG=*) bg="sleep 300 & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; " ;; esac; shift
+    case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; BG=*) bg="sleep 300 & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; "
+      [[ $1 == BG=2 ]] && bg="perl -e '\$SIG{TERM} = \"IGNORE\"; setpgrp(0, 0); sleep 300' & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; " ;; esac; shift
   done
   local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
   # wait also returns (145, SIGSTOP) when the job is stopped (stopped_waiter): then its status at its end.
@@ -522,7 +524,8 @@ test_build_local() {
 
 # A client that ends while its job runs ends that job on the host, its whole process tree, and
 # frees its slot, lease and build note; the job is logged. A short silence on the connection does
-# not (the grace, here 6 s, the heartbeat every second).
+# not (the grace, here 6 s, the heartbeat every second). A child that ignores TERM, in a group of
+# its own, gets KILL 30 s later.
 job_gone() { [[ -s $T/cmdpid.$1 && -s $T/child.$1 ]] && ! kill -0 $(<$T/cmdpid.$1) 2>/dev/null && ! kill -0 $(<$T/child.$1) 2>/dev/null; }
 leases() { find $T/hosts/$1/home/plain-lanes/.leases -type f 2>/dev/null | wc -l | tr -d ' '; }
 logged() { cut -f1 $2 2>/dev/null | grep -qx $1; }
@@ -530,10 +533,10 @@ test_client_gone() {
   export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_GRACE=6 PLAIN_SIM_SLOTS="mac2=1"
   local log1=$T/hosts/fake1/home/plain-lanes/.queue.log log2=$T/hosts/fake2/home/plain-lanes/.queue.log
   # TERM to the client of a build job (it has a build note).
-  job ct mac2 BG=1 PLAIN_REMOTE_KIND=build
+  job ct mac2 BG=2 PLAIN_REMOTE_KIND=build
   check "TERM: the job runs" wait_for "started ct && [[ -s $T/child.ct && -e $T/hosts/fake2/tmp/plain-sim-2.lock.build ]]" 30
   kill -TERM $(<$T/pid.ct)
-  check "TERM: the command and its child end" wait_for "job_gone ct" 30
+  check "TERM: the command and its child (it ignores TERM, its own group) end" wait_for "job_gone ct" 50
   check "TERM: its slot is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/fake2/tmp/plain-sim-2.lock true" 30
   check "TERM: no lease, build note or ticket left; the job is logged" wait_for "[[ \$(leases fake2)\$(tickets fake2) == 00 && ! -e $T/hosts/fake2/tmp/plain-sim-2.lock.build ]] && logged ct $log2" 30
   # KILL: no trap runs in the client.
@@ -552,7 +555,8 @@ test_client_gone() {
   # A silence shorter than the grace: the job lives and ends normally.
   job cs mac1 BG=1
   check "short loss: the job runs" wait_for "started cs && [[ -s $T/child.cs ]]" 30
-  : >$T/mute.fake1; sleep 3; rm -f $T/mute.fake1; sleep 2
+  # Past the grace from the silence's start: only the heartbeat after it keeps the job.
+  : >$T/mute.fake1; sleep 3; rm -f $T/mute.fake1; sleep 5
   check "short loss: the job is still running" eval "kill -0 \$(<$T/cmdpid.cs) 2>/dev/null && ! finished cs"
   go cs
   check "short loss: it ends with 0" wait_for "finished cs && [[ \$(rc_of cs) == 0 ]]" 30

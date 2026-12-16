@@ -233,8 +233,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     Plain next runs); it is not yet shown to the owner.
 - **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
   2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
-  appropriate doc so we remember to fix it". Open until Apple grants
-  `com.apple.developer.usernotifications.filtering` (requested, pending). Then build option B of
+  appropriate doc so we remember to fix it". Closed for now: Apple refused
+  `com.apple.developer.usernotifications.filtering` (2026-12-16). Only with it, build option B of
   the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
   the notification extension drops it unless this account still answered In or Late, and residual
   R1 closes.
@@ -1205,8 +1205,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same
   batch again before the 15 s rest.
-- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
-  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** refused
+  by Apple (2026-12-16), request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". It no longer gates 1.0 (owner, 2026-12-09: "I think we can
   release now and quickly release hotfixes after"): 1.0 goes to App Review without it, and it
   ships in the first update after Apple grants it. The checklist (what to switch on, which

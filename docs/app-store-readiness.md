@@ -55,7 +55,7 @@ All read 2026-12-06.
 | `ITSAppUsesNonExemptEncryption = NO` | **Done** | Plain's encryption (Messages' E2EE, iCloud sync's) is Apple's operating system's only: `CryptoKit`, `Security`, `URLSession`; no crypto library of Plain's own and no algorithm implemented in the app. Apple's table: "Your app uses encryption limited to that within the Apple operating system: No documentation required in App Store Connect." If a crypto library is ever added, set `YES` and, for France, upload the French encryption declaration |
 | `aps-environment` | **Done** | `development` in the file; Xcode signs App Store builds with the production environment from the distribution profile (TestFlight already works) |
 | Web-browser entitlement only on the App Store bundle id | **Done** | `Plain.entitlements` (granted id) has it; `Plain.dev.entitlements` does not |
-| Notification filtering entitlement | **Watch** | Not in the entitlements while the request (N86APMPNY9) is pending; every device registers `filtering: false`, so the clear and unsend paths stay off. 1.0 ships this way (owner, 2026-12-09); the entitlement goes into the first update after the grant. Switching it on: `docs/research/messages-notifications.md` §13 |
+| Notification filtering entitlement | **OK, not used** | Refused by Apple (request N86APMPNY9, 2026-12-16). It is not in the entitlements; every device registers `filtering: false`, so the clear and unsend paths stay off. 1.0 ships this way (owner, 2026-12-09) |
 | Dev sign-in secret | **Done** | `PlainDevAuthSecret` is empty in Release; the engine only accepts it against the dev server, which a Release build without the `.dev` suffix never talks to |
 
 ## Privacy manifests

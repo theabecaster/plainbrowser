@@ -349,7 +349,7 @@ for try in 1 2 3; do
     if /usr/bin/lockf -s -t 0 -k "$k" true; then if [ $i -le "$cap" ]; then fs=$((fs + 1)); else fb=$((fb + 1)); fi; continue; fi
     [ "$cap" -lt "$all" ] || continue
     [ "$k" = "$own" ] && continue
-    bp="" bs=""; read -r bp bs <"$k.build" 2>/dev/null
+    bp="" bs=""; { read -r bp bs <"$k.build"; } 2>/dev/null
     num "$bp" && [ -n "$bs" ] && [ "$(echo $(ps -o lstart= -p "$bp" 2>/dev/null))" = "$bs" ] && continue
     sims=$((sims - 1))
   done
@@ -435,7 +435,7 @@ release() {
 }
 done_job() {
   release
-  [ -n "$build" ] && read -r bp bs <"$build" 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
+  [ -n "$build" ] && { read -r bp bs <"$build"; } 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
   end=$(date +%s); h=$label
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
@@ -689,7 +689,7 @@ sync_to() {
   (( ${synced[(Ie)$h]} )) && return 0
   # Mark the lane as in use before anything else, under the reaper's lock: a lane is never removed
   # while a job is being synced into it.
-  $sshk "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
+  $sshk "$h" "mkdir -p ~/plain-lanes/$lane ~/plain-lanes/$lane/build && /usr/bin/lockf -k -t 60 \${PLAIN_REMOTE_TMP:-/tmp}/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
   rsync -az --timeout=300 --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1

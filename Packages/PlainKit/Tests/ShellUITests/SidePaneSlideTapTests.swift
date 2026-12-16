@@ -5,12 +5,13 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// A tap on the side pane while it slides changes nothing (b91 iPad: a tap on Reader as the pane
-/// came in opened Messages). The pane is caught mid-slide, its offset fixed, and the window is
-/// asked what a touch at the place of Reader as drawn would reach.
+/// A touch on the side pane while it slides lands on what the eye sees there: the slide moves the
+/// pane by its transform frame by frame (`placeSidePaneSlide`), and hit testing follows it. A
+/// person's early tap on the drawn Reader opens Reader. (b91 iPad: a UI test's tap during the slide
+/// opened Messages because XCUITest pressed a point it had read before the pane moved on.)
 @MainActor
 @Suite(.serialized) struct SidePaneSlideTapTests {
-    @Test func aTouchMidSlideReachesNoControlAndOneAtRestReachesTheSegmentDrawn() async throws {
+    @Test func aTouchMidSlideReachesTheSegmentAsDrawn() async throws {
         let (browser, window) = try Self.makeBrowserInWindow()
         defer {
             browser.sidePaneUI.slideDriver.stop()
@@ -37,60 +38,18 @@ import UIKit
         browser.sidePaneUI.slideDriver.stop()
         browser.placeSidePaneSlide(controller, at: 120)
         window.layoutIfNeeded()
-        let reader = try #require(Self.segment(controller, .reader))
-        let drawn = reader.convert(CGPoint(x: reader.bounds.midX, y: reader.bounds.midY), to: window)
+        for section in [SidePaneSection.reader, .history] {
+            let segment = try #require(Self.segment(controller, section))
+            let drawn = segment.convert(CGPoint(x: segment.bounds.midX, y: segment.bounds.midY), to: window)
+            #expect(Self.owningSegment(of: window.hitTest(drawn, with: nil)) === segment, "\(section) as drawn mid-slide")
+        }
 
-        // Without the shield the touch goes where the eye sees it: the Reader segment as drawn
-        // (hit testing follows the slide's transform, so the b91 tap did not land by the pane's
-        // final place; XCUITest pressed the point it had read before the pane moved on).
-        browser.unshieldSidePane()
-        #expect(Self.owningSegment(of: window.hitTest(drawn, with: nil)) === reader)
-
-        // With the shield, as every slide has it: the touch reaches no control, and the section
-        // stays.
-        browser.shieldSidePane(controller)
-        let reached = window.hitTest(drawn, with: nil)
-        #expect(reached is SidePaneSlideShield)
-        #expect(Self.owningSegment(of: reached) == nil)
-        #expect(!(reached is UIControl))
-        #expect(controller.section == .find)
-
-        // At rest everything takes touches again at once.
+        // At rest, the same.
         browser.settleSidePane()
         #expect(!browser.sidePaneUI.isAnimating)
-        #expect(browser.sidePaneUI.slideShield == nil)
+        let reader = try #require(Self.segment(controller, .reader))
         let rested = reader.convert(CGPoint(x: reader.bounds.midX, y: reader.bounds.midY), to: window)
         #expect(Self.owningSegment(of: window.hitTest(rested, with: nil)) === reader)
-    }
-
-    @Test func aSlideTurnedAroundStaysShieldedUntilItsOwnEnd() async throws {
-        let (browser, window) = try Self.makeBrowserInWindow()
-        defer {
-            browser.sidePaneUI.slideDriver.stop()
-            browser.settleSidePane()
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        #expect(browser.openSidePane(.find, cause: .user))
-        browser.settleSidePane()
-        browser.closeSidePane(animated: false, cause: .user)
-
-        var caught = false
-        for _ in 0..<5 {
-            #expect(browser.openSidePane(.find, cause: .user))
-            guard browser.sidePaneUI.isAnimating else {
-                browser.closeSidePane(animated: false, cause: .user)
-                await Task.yield()
-                continue
-            }
-            // Turned around mid-way: closing from where it is.
-            #expect(browser.closeSidePane(animated: true, cause: .user))
-            if browser.sidePaneUI.isAnimating { caught = true; break }
-        }
-        try #require(caught, "an open turned into a close was caught in flight within 5 tries")
-        #expect(browser.sidePaneUI.slideShield != nil, "a turned-around slide keeps the shield")
-        browser.settleSidePane()
-        #expect(browser.sidePaneUI.slideShield == nil, "its end takes the shield away")
     }
 
     // MARK: Helpers

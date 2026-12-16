@@ -250,10 +250,6 @@ final class SidePaneUIState {
     let slideDriver = SpringDriver(spring: Motion.sidebarSettleSpring(flicked: false), restDistance: 0.5)
     /// The caller's completion for the running open or close slide, ended early if turned around.
     var slideCompletion: (() -> Void)?
-    /// Over the pane while it slides in or out: takes every touch and does nothing with it, so a
-    /// tap on a control that is still moving changes nothing (a tap on Reader as the pane came in
-    /// opened Messages). Removed in `clearSlideLane`, which every end of a slide calls.
-    var slideShield: UIView?
     /// While an opening slides, the pages' trailing constant it keeps so the page stays wide under
     /// the pane until the rest.
     var heldPanesTrailing: CGFloat?
@@ -722,23 +718,6 @@ extension BrowserViewController {
         sidePaneUI.slideLane = nil
         sidePaneUI.slideStartLayout = nil
         barRow.slideStarter = nil
-        unshieldSidePane()
-    }
-
-    /// The pane's controls take no touch while it slides: a shield over it takes them and does
-    /// nothing, so a tap neither reaches a moving control nor falls through to the page under the
-    /// pane. From the rest on (or a snap, a settle, a turn-around's end) everything works at once.
-    func shieldSidePane(_ controller: SidePaneController) {
-        guard sidePaneUI.slideShield == nil else { return }
-        let shield = SidePaneSlideShield(frame: controller.view.bounds)
-        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        controller.view.addSubview(shield)
-        sidePaneUI.slideShield = shield
-    }
-
-    func unshieldSidePane() {
-        sidePaneUI.slideShield?.removeFromSuperview()
-        sidePaneUI.slideShield = nil
     }
 
     /// Bounds for the chrome lane's slide progress: allows a bounce past the end (up to a quarter
@@ -756,10 +735,6 @@ extension BrowserViewController {
         controller.view.transform = offset == 0
             ? .identity
             : CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
-        // Content the pane puts in mid-slide (a section shown by code) stays under the shield.
-        if let shield = sidePaneUI.slideShield, controller.view.subviews.last !== shield {
-            controller.view.bringSubviewToFront(shield)
-        }
         #if DEBUG
         let transformDuration = CACurrentMediaTime() - transformStart
         var laneDuration: CFTimeInterval = 0
@@ -1006,7 +981,6 @@ extension BrowserViewController {
         // starts at the first frame drawn, and a late frame moves it on by two frames at most
         // instead of catching up by the wall clock (the pane held at 946 then jumped to 836 on
         // the Duo's inner screen under load).
-        shieldSidePane(controller)
         sidePaneUI.slideDriver.animate(
             to: target, spring: spring, fromFirstFrame: true, in: view,
             onFrame: { [weak self] offset in self?.placeSidePaneSlide(controller, at: offset) },
@@ -1308,17 +1282,3 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     }
 }
 #endif
-
-/// Takes the touches that land on the side pane while it slides, and does nothing with them
-/// (`shieldSidePane`). Clear, and silent to VoiceOver: the pane's own elements stay where they are.
-final class SidePaneSlideShield: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-}

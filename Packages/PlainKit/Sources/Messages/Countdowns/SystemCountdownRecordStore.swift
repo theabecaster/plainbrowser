@@ -552,7 +552,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        guard let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records") else { return nil }
+        let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         defer { hold.release() }
         let deadline = ContinuousClock.now + wait
         while true {

@@ -276,6 +276,7 @@ final class ChatMessageCell: UICollectionViewCell {
         return label
     }()
     private var hasCountdownIntro = false
+    private var hasAnswersGroup = false
     private lazy var answersGroup: CountdownAnswersGroup = {
         let view = CountdownAnswersGroup()
         body.addSubview(view)
@@ -787,6 +788,7 @@ final class ChatMessageCell: UICollectionViewCell {
             spokenCountdown.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
             spokenCountdown.accessibilityTraits = accessibilityTraits
             spokenCountdown.accessibilityIdentifier = accessibilityIdentifier
+            hasAnswersGroup = true
             answersGroup.isHidden = false
             answersGroup.frame = placed(answers)
             answersGroup.accessibilityLabel = CountdownWording.answersGroup(sender: message.sender.name)
@@ -795,6 +797,11 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityElements = [spokenCountdown, answersGroup]
         } else {
             accessibilityElements = nil
+            // No buttons now: the group lets go of them, or they would still be found.
+            if hasAnswersGroup {
+                answersGroup.accessibilityElements = nil
+                answersGroup.isHidden = true
+            }
         }
     }
 
@@ -1606,8 +1613,8 @@ final class ChatMessageCell: UICollectionViewCell {
     var showsCountdownIntro: Bool { hasCountdownIntro && !countdownIntro.isHidden }
 
     /// The first time: one sweep of light across the three buttons as the row comes on screen
-    /// (the conversation calls it once a visit, `willDisplay`), soft white as the address bar's
-    /// rim light; none under Reduce Motion, where the line alone says it.
+    /// (the conversation calls it once a visit, `willDisplay`), a thin band of the accent; none
+    /// under Reduce Motion, where the line alone says it.
     func playIntroSweep() {
         guard let id = message?.id, introSweptFor != id, showsCountdownIntro, !Motion.prefersCrossfade else { return }
         let shown = countdownCapsules.filter { !$0.isHidden }
@@ -1620,7 +1627,10 @@ final class ChatMessageCell: UICollectionViewCell {
             light.cornerRadius = capsule.bounds.height / 2
             light.startPoint = CGPoint(x: 0, y: 0.5)
             light.endPoint = CGPoint(x: 1, y: 0.5)
-            let glow = UIColor.white.withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.18 : 0.5).cgColor
+            // White is lost on the paper face: the light is Plain's one accent, thin (Lagoon at
+            // 18% by day, 28% by night), so it reads as a sheen passing, never as a selection.
+            let glow = Palette.accentOnPaper.resolvedColor(with: traitCollection)
+                .withAlphaComponent(traitCollection.userInterfaceStyle == .dark ? 0.28 : 0.18).cgColor
             light.colors = [UIColor.clear.cgColor, glow, UIColor.clear.cgColor]
             light.locations = [0, 0.5, 1]
             // One band of light the width of a button, crossing the row left to right: each

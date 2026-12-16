@@ -2526,6 +2526,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             cell.onOpenMention = { [weak self] mention in self?.openPerson(mention) }
             cell.onCountdownAnswer = { [weak self] message, answer in self?.answerCountdown(answer, on: message) }
+            // A row measured again with the first-time line while on screen (no new willDisplay).
+            if cell.showsCountdownIntro, collectionView.indexPathsForVisibleItems.contains(indexPath) { countdownIntroWillDisplay(cell) }
             if case .times = swipe { cell.setSwipe(reply: 0, armed: false, times: timesReveal) }
             if hiddenPicture != nil, cell.message?.id == hiddenPicture { cell.cardView.pictureView.alpha = 0 }
         }

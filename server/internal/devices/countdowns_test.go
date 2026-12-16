@@ -1418,6 +1418,9 @@ func TestCountdownPublishStamps(t *testing.T) {
 		// Advance clock well past the update's stamp and run a start for Carol:
 		// Carol must carry the update's exact (e=base+900, z=0, w=base+1).
 		e.clock.Advance(30 * time.Second)
+		// The redraw (30 s after the start) is not what this case is about: it would be skipped
+		// anyway (an update was sent since), but would count as a job of this pass.
+		e.exec(`UPDATE countdown_jobs SET done_at = $2, outcome = 'test' WHERE key = $1 AND kind = 'redraw'`, key, e.clock.Now())
 		e.exec(`UPDATE countdown_targets SET outcome = 'retry' WHERE key = $1 AND device_id = $2`, key, carol.device)
 		e.exec(`INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
 			key, e.clock.Now(), e.clock.Now().Add(time.Hour))

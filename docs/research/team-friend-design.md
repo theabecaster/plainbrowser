@@ -874,6 +874,11 @@ from plain-mod is answered "accepted" only after its commit is confirmed in the 
 
 ### 8.4 Health and alerts, to the lead by email
 
+Later (lead, 2026-12-16): a day-long look at the bot's event stream resets on dev ("stream ID …;
+CANCEL; received from peer", reconnected in about 1 s, first seen 17:59 UTC). If they come at a
+steady interval after each connect, it is the edge's idle or longest-stream limit: harmless, but
+worth naming here with its interval.
+
 - **A watchdog on the server**, from data it has, every 5 minutes: Plain Team's device holds an
   open event stream; its oldest unacknowledged queue row is under 15 minutes old; no greeting is
   still pending after 2 hours. Any of these failing for 15 minutes sends one email through the

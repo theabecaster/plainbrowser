@@ -396,6 +396,55 @@ import Testing
     /// device's model once, off the main thread; meanwhile the card has the words cut at a word,
     /// then the model's text, kept with the countdown. A message that fits is never sent to the
     /// model, and an answer too long for the card is not used.
+    /// The phone's wall clock steps 5 minutes back between two of a sender's countdowns in one
+    /// chat (the second replaces the first) and a plain message: each still leaves and is acked
+    /// with a seq, none ends failed (ui-followups, from fix-countdown-activity's open question).
+    @Test func sendsAfterTheWallClockStepsBackAreAcked() async throws {
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let anaServerTime = ServerTime(
+            continuousNs: {
+                let s = clock.sampledServerNowMs() ?? baseNowMs
+                return s >= baseNowMs ? (s - baseNowMs) * 1_000_000 : 0
+            },
+            bootSession: { clock.bootSession }
+        )
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let ana = try await makePerson("ana", server: server, now: { clock.wallNowMs() }, serverTime: anaServerTime).device
+        let ben = try await makePerson("ben", server: server).device
+        let conversationID = try await ana.engine.openConversation(withAccount: await ben.accountID)
+
+        let firstID = await sendCountdown(ana, "First", seconds: 600, in: conversationID)
+        let first = try #require(ID16(uuidString: firstID))
+        try await eventually("the first countdown is acked") { await storedMessageAck(ana, clientID: first).isAcked }
+
+        clock.jumpWall(byMs: -300_000)
+
+        let secondID = await sendCountdown(ana, "Second, after the clock stepped back", seconds: 600, in: conversationID)
+        let second = try #require(ID16(uuidString: secondID))
+        let textID = await ana.send("plain words after the step", in: conversationID)
+        let text = try #require(ID16(uuidString: textID))
+        let waitState = LastWaitState()
+        do {
+            try await eventually("both resolve") {
+                let a = await storedMessageAck(ana, clientID: second)
+                let b = await storedMessageAck(ana, clientID: text)
+                waitState.record("countdown seq=\(String(describing: a.seq)) state=\(String(describing: a.state)); text seq=\(String(describing: b.seq)) state=\(String(describing: b.state))")
+                return (a.isAcked || a.isFailed) && (b.isAcked || b.isFailed)
+            }
+        } catch {
+            Issue.record("never resolved: \(waitState.read())")
+            throw error
+        }
+        let secondAck = await storedMessageAck(ana, clientID: second)
+        let textAck = await storedMessageAck(ana, clientID: text)
+        #expect(secondAck.isAcked, "the countdown after the step is acked: \(waitState.read())")
+        #expect(textAck.isAcked, "the message after the step is acked: \(waitState.read())")
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
     @Test func longCountdownMessageIsShortenedOnceOffTheMainThread() async throws {
         let server = FakeServer()
         let model = FakeShortener(answer: "RL at 9, snacks")

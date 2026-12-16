@@ -1652,11 +1652,13 @@ final class ChatMessageCell: UICollectionViewCell {
             move.fromValue = [from - band, from, from + band].map { NSNumber(value: Double($0)) }
             move.toValue = [to - band, to, to + band].map { NSNumber(value: Double($0)) }
             move.duration = FixedChoices.messagesCountdownIntroSweepSeconds
-            move.beginTime = CACurrentMediaTime() + FixedChoices.messagesCountdownIntroSweepDelay
             move.fillMode = .backwards
             move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             light.locations = [NSNumber(value: Double(to - band)), NSNumber(value: Double(to)), NSNumber(value: Double(to + band))]
             capsule.layer.addSublayer(light)
+            // In the layer's own time (a window that runs slower, the frame strips' quarter
+            // speed, starts it as late as everything else).
+            move.beginTime = light.convertTime(CACurrentMediaTime(), from: nil) + FixedChoices.messagesCountdownIntroSweepDelay
             // Gone when the sweep ends, at whatever speed the layer runs.
             CATransaction.begin()
             CATransaction.setCompletionBlock { light.removeFromSuperlayer() }

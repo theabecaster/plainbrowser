@@ -490,29 +490,27 @@ import Testing
 
         let textID = await ana.send("waits for a usable key", in: conversationID)
         let text = try #require(ID16(uuidString: textID))
-        let seen = LastWaitState()
-        do {
-            try await eventually("tried more than once, still queued") {
-                guard let store = await ana.engine.store else { return false }
-                let row = (try? await store.base.read { db -> (Int, Int, String?)? in
-                    guard let r = try Row.fetchOne(db, sql: "SELECT attempts, state, last_error FROM outbox WHERE client_id = ?", arguments: [text.bytes])
-                    else { return nil }
-                    return ((r["attempts"] as Int?) ?? 0, (r["state"] as Int?) ?? -1, r["last_error"] as String?)
-                }) ?? nil
-                let attempts = row?.0 ?? 0
-                let state = row?.1 ?? -1
-                seen.record("attempts \(attempts) state \(state) error \(String(describing: row?.2))")
-                return attempts >= 2 && state != 3
-            }
-        } catch {
-            Issue.record("outbox row: \(seen.read())")
-            throw error
+        // The test's wall clock stands still between jumps, so each retry waits for one.
+        func outboxRow() async -> (attempts: Int, state: Int) {
+            guard let store = await ana.engine.store else { return (0, -1) }
+            let row = (try? await store.base.read { db -> (Int, Int)? in
+                guard let r = try Row.fetchOne(db, sql: "SELECT attempts, state FROM outbox WHERE client_id = ?", arguments: [text.bytes])
+                else { return nil }
+                return ((r["attempts"] as Int?) ?? 0, (r["state"] as Int?) ?? -1)
+            }) ?? nil
+            return row ?? (0, -1)
+        }
+        try await eventually("tried once and waiting") { let r = await outboxRow(); return r.attempts >= 1 && r.state != 3 }
+        // Past the outbox's 10-minute give-up, still 19 minutes slow: tried again, never failed.
+        clock.jumpWall(byMs: 660_000)
+        try await eventually("tried again past the give-up, still waiting") {
+            let r = await outboxRow(); return r.attempts >= 2 && r.state != 3
         }
         let waiting = await storedMessageAck(ana, clientID: text)
         #expect(!waiting.isFailed, "never failed for a key not usable yet")
         #expect(!waiting.isAcked)
 
-        clock.jumpWall(byMs: 1_800_000)
+        clock.jumpWall(byMs: 1_140_000)
         try await eventually("sent once the clock is right") { await storedMessageAck(ana, clientID: text).isAcked }
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)

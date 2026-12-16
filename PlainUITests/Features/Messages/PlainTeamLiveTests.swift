@@ -295,11 +295,15 @@ final class PlainTeamLiveTests: XCTestCase {
     private func open(_ app: XCUIApplication) -> Bool {
         let row = plainTeamRow(app)
         guard row.waitFor(timeout: 30) else { return false }
+        // Messages says when taps reach it (`settled`); while it still slides in, a tap is let
+        // go by design (lead, 2026-12-16), so the test waits for the app's signal, never a time.
+        let surface = app.descendants(matching: .any)["messages"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { (surface.value as? String) != "arriving" }, "Messages settled")
         row.tap()
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         if chat.waitFor(timeout: 5) { return true }
-        // Dry pass 1 lost this tap three times out of three (the row under the finger, nothing
-        // opened); pass 2's opened. A second tap, said in the run's lines, so a lost tap is seen.
+        // A tap after Messages settled must open it: a second one here is a finding, said in the
+        // run's lines (`open-retap`), and the chat must still open.
         note("open-retap", "first tap opened nothing")
         if row.exists { row.tap() }
         if chat.waitFor(timeout: 5) { return true }

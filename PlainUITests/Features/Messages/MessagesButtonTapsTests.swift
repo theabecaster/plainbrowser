@@ -211,6 +211,18 @@ final class MessagesButtonTapsTests: XCTestCase {
         XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
     }
 
+    /// Messages says when taps reach it: `arriving` while it slides in, then `settled` (the
+    /// value a UI test waits for before it taps, never a fixed wait).
+    func testMessagesSaysWhenItHasSettled() throws {
+        let app = launch([])
+        app.buttons["bar.messages"].firstMatch.tap()
+        let surface = app.descendants(matching: .any)["messages"].firstMatch
+        XCTAssertTrue(surface.waitFor(timeout: 10), "Messages")
+        let settled = NSPredicate(format: "value == 'settled'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: surface)], timeout: 5), .completed, "Messages settled")
+        app.terminate()
+    }
+
     /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came
     /// to rest: the tap still ends on Done and Messages closes (codex review, 2026-12-10: the
     /// rest took the shield away and the press with it). The presses fall inside Reduce

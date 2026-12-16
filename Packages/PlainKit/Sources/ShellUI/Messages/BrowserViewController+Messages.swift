@@ -699,7 +699,7 @@ extension BrowserViewController {
             shield.frame = surface.view.bounds
             shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             shield.isAccessibilityElement = false
-            shield.arrive()
+            shield.arrive(over: surface.view)
             surface.view.addSubview(shield)
         } else {
             shield.removeFromSuperview()
@@ -1942,10 +1942,22 @@ final class MessagesSurfaceShield: UIView {
     /// Messages is at rest: new touches pass through, and the shield goes when `pressed` ends.
     private var isLeaving = false
 
+    /// The surface it covers: its accessibility value says `arriving` while the shield takes
+    /// touches and `settled` once taps reach Messages, a signal a UI test waits for before it taps
+    /// (lead, 2026-12-16: never a lost tap and a retap, never a fixed wait).
+    private weak var covered: UIView?
+
     /// Messages arrives (again): the shield takes every touch.
-    func arrive() {
+    func arrive(over surface: UIView) {
         isLeaving = false
         lastAway = .infinity
+        covered = surface
+        surface.accessibilityValue = "arriving"
+    }
+
+    /// Taps reach Messages from now on.
+    private func settle() {
+        covered?.accessibilityValue = "settled"
     }
 
     /// How far from its place Messages was last drawn while it arrives.
@@ -1964,6 +1976,7 @@ final class MessagesSurfaceShield: UIView {
     /// Messages came to rest (or within 1 pt of it): the shield goes now, or once the press on
     /// Done lifts. Closing Messages removes it at once (`removeFromSuperview`), the press with it.
     func leave() {
+        settle()
         guard pressed != nil else { return removeFromSuperview() }
         isLeaving = true
     }
@@ -1989,6 +2002,7 @@ final class MessagesSurfaceShield: UIView {
         pressed?.done.isHighlighted = false
         pressed = nil
         isLeaving = false
+        settle()
         super.removeFromSuperview()
     }
 

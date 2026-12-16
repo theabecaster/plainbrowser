@@ -320,15 +320,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `BarScrollMotionTests/testBarFollowsTheScrollFrameByFrame` passes on dev 60977d7b3, Cmd-L reveal
   frames included (log `build/ui-followups-proof/runs/cmdl-device-dev.log`). The phone is the
   truth: closed.
-- **A send fails for good when the sender's clock is behind a new device's first prekey window
-  (OPEN, pre-existing; lane ui-followups, 2026-12-16):** with the wall clock 5 minutes back, a
-  countdown and a plain message to a friend whose device enrolled after that time both end
-  failed, `last_error` `no_devices`, never retried. `PrekeyRules.select` (MessagesCore/Prekeys.swift)
-  takes only a prekey whose window contains the sender's own clock (protocol §7 rule 3); the new
-  device's first window starts at its own now, so it is dropped and the send fails. Failing test:
-  `CountdownEffectsIntegrationTests.sendsAfterTheWallClockStepsBackAreAcked` on branch
-  `ui-clock-step-back`. Proposed: a skew allowance for a window starting just ahead, and
-  `noCurrentPrekey` retried instead of failed; awaiting the lead's ruling (protocol change).
+- **A send failed for good when the sender's clock was behind a new device's first prekey window
+  (fixed on branch `fix-prekey-skew`, lane ui-followups, 2026-12-16):** the own clock picks a
+  window first; a member left with none gets one by server time (or the own clock) with a
+  10-minute allowance (protocol §7 rule 3), and otherwise the send waits and retries, kept as
+  `prekey_wait` with its outbox row, never failed.
+- **A group waits for one member's usable prekey (open, accepted for now; lead 2026-12-16):** since
+  fix-prekey-skew, a member none of whose devices has a usable prekey (`Audience.waiting`) holds
+  the message, and the conversation's later messages queue behind it for everyone, until a fresh
+  bundle gives a window or the clock catches up (retries with backoff, never failed). Acceptable
+  for now; to revisit: skip a waiting member for later messages only where the protocol allows it
+  (and send them its missed ones once it is reachable).
 - **Countdowns: `CountdownTimeline.overCap` (closed: the cap and `overCap` are gone since e4abf9ab8, 2026-12-15; was an open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns

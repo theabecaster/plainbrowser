@@ -17,4 +17,4 @@ To see who reacted, tap the reactions under the message. Each person shows with 
 <!-- es -->
 En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.
 
-Para ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. En una cuenta regresiva la misma lista muestra quién va, quién llega tarde y quién no puede.
+Para ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede.

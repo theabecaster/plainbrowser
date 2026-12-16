@@ -90,7 +90,12 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4), .completed,
                        "the demo did not turn blocking on")
         toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, "0")
+        // The switch's value reaches the accessibility tree a moment after the touch: read too
+        // soon it is still on (probed 2026-12-16: every tap turns it, and the demo's own play
+        // never turns it back, before, during or after it).
+        let off = NSPredicate(format: "value == '0'")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: off, object: toggle)], timeout: 3), .completed,
+                       "the tap did not turn blocking off")
 
         // Without the default-browser step, the demo is the last step.
         let go = app.buttons["introLetsGo"]

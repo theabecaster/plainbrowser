@@ -302,32 +302,39 @@ final class PrivateModeTests: XCTestCase {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
         // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest
-        // there although it takes a tap: its existence is the signal.
-        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
+        // there although it takes a tap: its existence is the signal. A top bar's card too narrow
+        // for Cancel beside Messages has neither (`SearchSheetGeometry.dropdownTrailing`: the
+        // Duo's inner screen in portrait): there the card, its field focused, is the sheet.
+        let card = app.otherElements["searchCard"]
+        let field = app.textFields["searchField"]
+        let ready = NSPredicate { _, _ in
+            (grabber.exists && grabber.isHittable) || cancel.exists || (card.exists && field.exists && field.hasKeyboardFocus)
+        }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
                        "the sheet is up", file: file, line: line)
         let usesGrabber = grabber.exists && grabber.isHittable
         switch how {
-        case .grabber: (usesGrabber ? grabber : cancel).tap()
+        case .grabber:
+            // No grabber and no Cancel: a tap beside the card is that screen's close.
+            guard usesGrabber || cancel.exists else { return close(app, .outside, file: file, line: line) }
+            (usesGrabber ? grabber : cancel).tap()
         case .outside:
             // Outside the card, as SearchSheetTests: above a sheet, beside a top bar's card.
-            let card = app.otherElements["searchCard"].frame
+            let frame = card.frame
             let window = app.windows.firstMatch
-            let point = card.minY > 60
-                ? CGVector(dx: window.frame.width / 2, dy: card.minY / 2)
-                : CGVector(dx: max(8, card.minX / 2), dy: window.frame.height * 0.5)
+            let point = frame.minY > 60
+                ? CGVector(dx: window.frame.width / 2, dy: frame.minY / 2)
+                : CGVector(dx: max(8, frame.minX / 2), dy: window.frame.height * 0.5)
             window.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
         case .swipe:
             // Only a sheet swipes (a top bar's card has none); elsewhere this case is the grabber's.
             guard usesGrabber else { return close(app, .grabber, file: file, line: line) }
-            let field = app.textFields["searchField"]
             let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: 900, thenHoldForDuration: 0)
         case .key:
             guard !isWide(app) else { return close(app, .grabber, file: file, line: line) }
             app.typeKey(".", modifierFlags: .command)
         }
-        let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 4), .completed,
                        "the sheet closed (\(how))", file: file, line: line)

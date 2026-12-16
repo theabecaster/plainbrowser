@@ -84,6 +84,9 @@ final class TestServer: @unchecked Sendable {
     private var loads = 0
     /// Requests for `/long?reload=slow` so far: the first answers at once, later ones slowly.
     private var slowReloads = 0
+    /// Requests for `/launch-slow` so far: the first answers at once, later ones after 5 s (a
+    /// relaunch over a slow network, fix-relaunch-white).
+    private var slowLaunches = 0
     private var freshLoads = 0
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
@@ -170,6 +173,8 @@ final class TestServer: @unchecked Sendable {
             // `/slow` answers after a few seconds: a page that stays loading (Stop, the progress bar).
             // `/long?reload=slow` loads at once and reloads slowly: a pull to refresh keeps spinning.
             var delay: Double = path.hasPrefix("/slow") ? 8 : 0
+            // Counted in `page(for:)`, which also gives the late answer its own colour.
+            if path.hasPrefix("/launch-slow"), self.slowLaunches > 1 { delay = 5 }
             if path.contains("reload=slow") {
                 self.slowReloads += 1
                 if self.slowReloads > 1 { delay = 3 }
@@ -235,6 +240,24 @@ final class TestServer: @unchecked Sendable {
     /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
     static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
     private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
+
+    /// Sends every `/held` answer waiting `seconds` from now: the load ends while the test is busy
+    /// (a press under way).
+    /// A request not in yet is sent as it comes (looked for every 50 ms, up to 2 s).
+    func releaseHeld(after seconds: Double) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.sendHeldWhenIn(tries: 40) }
+    }
+
+    private func sendHeldWhenIn(tries: Int) {
+        guard held.isEmpty else {
+            let waiting = held.values
+            held = [:]
+            waiting.forEach { $0() }
+            return
+        }
+        guard tries > 0 else { return }
+        queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.sendHeldWhenIn(tries: tries - 1) }
+    }
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -592,6 +615,13 @@ final class TestServer: @unchecked Sendable {
                 + "<p><button \(later("history.back()"))>Back later</button></p>"))
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
+        case "/launch-slow":
+            // The first answer is the page left behind (blue, as `/launch`); a later one is the live
+            // page after a relaunch, green, so a shot tells the picture from the page.
+            slowLaunches += 1
+            let ground = slowLaunches > 1 ? "#1FA855" : "#2973FF"
+            return ("200 OK", html("Plain Launch", "<style>html,body{background:\(ground);color:#fff;min-height:100%}</style>"
+                + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
         case "/launch":
             // A page in one strong color, so a screenshot tells it from Plain's paper at a glance
             // (the launch tests: the last tab's picture must be on the very first screen).

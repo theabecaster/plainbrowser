@@ -80,15 +80,47 @@ public final class LaunchMemory {
         let directory = directory
         enqueue { [weak self] in
             let written = await Self.writeJPEG(picture, to: url)
+            #if DEBUG
+            LaunchDiagnostics.noteSave(written ? "written" : "notWritten")
+            #endif
             guard let self, written, generation == self.generation else {
+                #if DEBUG
+                LaunchDiagnostics.noteSave("dropped")
+                #endif
                 await Self.delete(url)
                 return
             }
             var hint = hint
             hint.picture = name
             self.publish(hint)
+            #if DEBUG
+            LaunchDiagnostics.noteSave("published")
+            #endif
             await Self.deletePictures(of: window, in: directory, keeping: name)
         }
+    }
+
+    /// The page on screen has not painted yet (a picture is still held over it): what this
+    /// window remembered stays, its picture and its hint, and only the time it left moves on. A
+    /// snapshot now would be of the unpainted page (fix-relaunch-white: a second leave during a
+    /// slow load lost the picture for the next launch). A pending older save still lands.
+    func keep(leftAt: Date, generation: Int) {
+        guard generation == self.generation, var hint else { return }
+        hint.leftAt = leftAt
+        publish(hint)
+    }
+
+    /// The page on screen has no picture yet (it has not painted, and the one remembered is of
+    /// another tab or address): its hint with no picture, so the next launch shows the paper under
+    /// its bar, never the white of the unpainted page or another page's picture. The window's
+    /// older pictures go.
+    func saveHintOnly(_ hint: LaunchHint, generation: Int) {
+        guard generation == self.generation else { return }
+        var hint = hint
+        hint.picture = ""
+        publish(hint)
+        let window = hint.windowID, directory = directory
+        enqueue { await Self.deletePictures(of: window, in: directory, keeping: nil) }
     }
 
     /// The window shows no page (or one Plain keeps no picture of): its next launch opens to
@@ -170,15 +202,30 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
     private var finished = false
     private var image: UIImage?
 
+    #if DEBUG
+    /// What a launch's picture did, for the UI tests (`LaunchDiagnostics`).
+    private var decodeNote = "decoding"
+    var diagnostic: String { lock.withLock { decodeNote } }
+    private let madeAt = ContinuousClock.now
+    #endif
+
     init(file: URL) {
         let interval = Signposts.signposter.beginInterval(Signposts.launchPictureDecode)
         Task.detached(priority: .userInitiated) { [self] in
+            #if DEBUG
+            let exists = FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+            let started = ContinuousClock.now
+            #endif
             // Decoded here, at the picture's own size (the page's points at 2x), so Core
             // Animation draws it without a decode on the main thread.
             let decoded = UIImage(contentsOfFile: file.path(percentEncoded: false))?.preparingForDisplay()
             lock.withLock {
                 image = decoded
                 finished = true
+                #if DEBUG
+                decodeNote = "file=\(exists ? "yes" : "no") decode=\(decoded == nil ? "none" : "ok") colour=\(LaunchDiagnostics.colour(of: decoded)) "
+                    + "start=\(LaunchDiagnostics.ms(started - madeAt))ms end=\(LaunchDiagnostics.ms(ContinuousClock.now - madeAt))ms"
+                #endif
             }
             done.signal()
             Signposts.signposter.endInterval(Signposts.launchPictureDecode, interval, "\(decoded == nil ? "none" : "decoded")")
@@ -211,6 +258,43 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
     }
 }
 
+#if DEBUG
+/// What the last save and this launch's picture did, for the UI tests that count lost pictures
+/// (fix-relaunch-white): the save's steps in the isolated defaults, read at the next launch.
+nonisolated enum LaunchDiagnostics {
+    static let saveKey = "plain.launch.debug.save"
+
+    static func ms(_ d: Duration) -> Int {
+        Int(d.components.seconds) * 1000 + Int(d.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    static func noteSave(_ step: String) {
+        let defaults = TestIsolation.defaults
+        let earlier = defaults.string(forKey: saveKey) ?? ""
+        defaults.set(earlier + step + " ", forKey: saveKey)
+    }
+
+    static func startSave() {
+        TestIsolation.defaults.set("", forKey: saveKey)
+    }
+
+    static var lastSave: String { TestIsolation.defaults.string(forKey: saveKey) ?? "" }
+
+    /// The picture's colour a third across and a tenth down (where the UI tests read the screen).
+    static func colour(of image: UIImage?) -> String {
+        guard let cg = image?.cgImage,
+              let pixel = cg.cropping(to: CGRect(x: cg.width / 3, y: cg.height / 10, width: 1, height: 1)) else { return "none" }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return "\(rgba[0]),\(rgba[1]),\(rgba[2])"
+    }
+}
+#endif
+
 /// Values for the launch picture, with their reasons. Its size is the bar swipe's full-screen
 /// preview (`WebViewPool.snapshot(of:width:)`, 2 px per point): sharp at full width for the second
 /// or so it shows, a third fewer pixels than a 3x screen to decode.
@@ -219,6 +303,9 @@ nonisolated enum LaunchChoices {
     /// the app is leaving, nothing waits on the picture, and the work runs in `BackgroundWork`. A
     /// busy page (or a loaded phone) still gets its picture.
     static let snapshotTimeout: Duration = .seconds(2)
+    /// How long the leave asks the page whether it has painted before picturing it: a painted
+    /// page answers at once (its paint is buffered); one still loading is not pictured.
+    static let paintAskMs = 300
     /// Invisible loss at this size for a picture that shows briefly; about 150 to 300 KB.
     static let jpegQuality: CGFloat = 0.75
 }

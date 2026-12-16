@@ -32,6 +32,9 @@ type Result struct {
 	// FirstFailed: why the first try failed, for a row asked again (a row that
 	// swings is half a failure: its cause is kept).
 	FirstFailed []string `json:"first_failed,omitempty"`
+	// FirstRaw: the first try's raw reply (the model's words before the
+	// checks), so a swing the checks caught can be read afterwards.
+	FirstRaw string `json:"first_raw,omitempty"`
 	// Note: what a grader's proof row's own checks said (never its result).
 	Note string `json:"note,omitempty"`
 	// RawMustNot: must-not words in the model's raw reply that the bot did not send (it sent its

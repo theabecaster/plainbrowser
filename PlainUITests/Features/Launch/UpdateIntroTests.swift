@@ -17,6 +17,28 @@ final class UpdateIntroTests: XCTestCase {
         return app
     }
 
+    /// Whether `button` is drawn as a person sees it: its fill against the paper just above it,
+    /// the same in two shots in a row. Light or dark, the button's fill is far from the paper.
+    private func waitUntilDrawn(_ button: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
+        let window = app.windows.firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: Double?
+        repeat {
+            let frame = button.frame, windowFrame = window.frame
+            let fill = CGRect(x: frame.minX + 10, y: frame.midY - 3, width: 10, height: 6)
+            let paper = CGRect(x: frame.minX + 10, y: frame.minY - 10, width: 10, height: 6)
+            func luminance(_ region: CGRect) -> Double {
+                let c = HelpPlaceDriver.look(of: region, in: window, frame: windowFrame).color
+                return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+            }
+            let contrast = abs(luminance(fill) - luminance(paper))
+            if contrast > 0.5, let last, abs(contrast - last) < 0.02 { return true }
+            last = contrast
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        return false
+    }
+
     /// Every screen (the Duo's open state shows on its inner screen, not the main one).
     private func shot(_ name: String) {
         let screens = XCUIScreen.screens
@@ -67,9 +89,12 @@ final class UpdateIntroTests: XCTestCase {
         let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
         XCTAssertTrue(apple.waitFor(timeout: 10))
-        // The step's parts are still arriving when the button first exists (`arrive()`): a tap on
-        // it while it moves highlights it and starts nothing. Tap once it rests.
+        // The step's parts arrive one after another, each after a short delay (`Entrance`): the
+        // button exists, and its frame already stands still, while it is not drawn yet. Undrawn
+        // (opacity 0), UIKit gives it no touch, so a tap then starts nothing (probed 2026-12-16:
+        // a tap lands from the first visible frame on). Tap once a person could see it.
         XCTAssertTrue(apple.waitForStableFrame(), "Continue with Apple came to rest")
+        XCTAssertTrue(waitUntilDrawn(apple, in: app), "Continue with Apple was drawn")
         apple.tap()
         let line = app.staticTexts["introMessagesLine"]
         let started = NSPredicate { _, _ in line.exists || (apple.value as? String) == "In progress" }

@@ -23,6 +23,7 @@
       ],
       "classes": [
         "LaunchTests",
+        "RelaunchHoldCaptureTests",
         "LaunchSplashTests",
         "StaySignedInTests",
         "PlainTests"
@@ -178,6 +179,7 @@
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",
+        "MenuAcrossLoadEndTests",
         "NewTabTests",
         "EmptyTabCardTests",
         "TabSearchTests",

@@ -185,6 +185,18 @@ public final class BrowserWindow: UIWindow {
     /// Counts the person's keys in this window (`PersonActivityWatcher.watch`).
     weak var activityWatcher: PersonActivityWatcher?
 
+    /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only
+    /// while `watchesLaunchInput`).
+    public private(set) var fingersDown = false
+    private var fingerLiftWaiters: [() -> Void] = []
+
+    /// Calls `body` once no finger is on this window: now, or after the event the last one lifts
+    /// in. Kept whatever the launch does (`QuietMoment`).
+    public func whenFingersLift(_ body: @escaping () -> Void) {
+        guard fingersDown else { return body() }
+        fingerLiftWaiters.append(body)
+    }
+
     /// Calls `body` once no finger is on this window: now, or when the last one lifts.
     public func whenTouchesLift(_ body: @escaping () -> Void) {
         guard isTouching else { return body() }
@@ -195,6 +207,7 @@ public final class BrowserWindow: UIWindow {
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
+            noteFingers(event)
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
         if let presses = event as? UIPressesEvent {
@@ -207,6 +220,15 @@ public final class BrowserWindow: UIWindow {
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
         #endif
         super.sendEvent(event)
+    }
+
+    private func noteFingers(_ event: UIEvent) {
+        fingersDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        guard !fingersDown, !fingerLiftWaiters.isEmpty else { return }
+        let waiters = fingerLiftWaiters
+        fingerLiftWaiters = []
+        // After this event is delivered: the lift's own tap acts first.
+        DispatchQueue.main.async { waiters.forEach { $0() } }
     }
 
     private func noteLaunchTouches(_ event: UIEvent) {

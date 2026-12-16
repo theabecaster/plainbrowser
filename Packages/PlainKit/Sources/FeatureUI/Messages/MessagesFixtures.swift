@@ -1812,11 +1812,8 @@ extension MessagesFixtureModel {
             : ChatTeamMark(byline: .notVerified, isLocal: false)
         var messages = [welcome]
         if !trusted {
-            // An automatic line keeps its label whatever the trust; the chat starts and ends with
-            // the app's changed-key notice (as `MessagesServiceModel.untrustedNotice`).
-            var first = ChatMessage(id: Self.id(1312), kind: .keyChange, sender: team, isOwn: false, text: "", date: at(60 * 24 + 1))
-            first.keyChange = ChatKeyChange(isPending: false, isQuiet: true, reason: HelpLine.cantReach.fallback)
-            messages.insert(first, at: 0)
+            // An automatic line keeps its label whatever the trust; the chat ends with the app's
+            // changed-key notice (as `MessagesServiceModel.untrustedNotice`).
             var automatic = ChatMessage(id: Self.id(1310), sender: team, isOwn: false, text: "Plain 1.2 is out: Reader got faster.", date: at(30))
             automatic.team = ChatTeamMark(byline: .automatic, isLocal: false)
             messages.append(automatic)

@@ -177,7 +177,7 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 			if l.Op != "send" {
 				continue
 			}
-			if _, _, err := f.sendMessage(ctx, dm, l.Body, nil); err != nil {
+			if err := evalSend(ctx, f, dm, l.Body, enc); err != nil {
 				enc.Encode(evalwire.Line{Op: "error", Error: "send: " + err.Error()})
 			}
 		case <-tick.C:
@@ -195,4 +195,37 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 			}
 		}
 	}
+}
+
+// evalQuestionLife is a question's deadline from its send, as the app gives
+// one (the runner's QuestionLife).
+const evalQuestionLife = 6 * time.Second
+
+// evalSend sends one body to Plain Team. A 429 (the eval account keeps a
+// person's message limit, 30 a minute) is reported to the runner as a
+// refusal with the server's wait: the runner sends that body again after it
+// with a fresh deadline, so a refused send never loses a row (cmd/plain-team-eval).
+func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *json.Encoder) error {
+	// A question's deadline runs from the moment it goes, not from when the
+	// runner wrote it (a poll or an earlier send may have taken a while).
+	var m map[string]any
+	if json.Unmarshal(body, &m) == nil {
+		if _, ok := m["expires"]; ok {
+			m["expires"] = time.Now().Add(evalQuestionLife).Unix()
+			if fresh, err := json.Marshal(m); err == nil {
+				body = fresh
+			}
+		}
+	}
+	_, _, err := f.sendMessage(ctx, dm, body, nil)
+	var ae *api.Error
+	if err != nil && errors.As(err, &ae) && ae.Status == 429 {
+		wait := ae.RetryAfter
+		if wait <= 0 {
+			wait = 5 * time.Second
+		}
+		enc.Encode(evalwire.Line{Op: "refused", Body: body, RetryAfterMS: wait.Milliseconds(), Error: "send: 429 " + ae.Code})
+		return nil
+	}
+	return err
 }

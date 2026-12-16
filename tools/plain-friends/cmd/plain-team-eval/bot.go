@@ -131,12 +131,29 @@ type liveBot struct {
 
 	mu      sync.Mutex
 	waiters map[string]chan json.RawMessage
+	refused map[string]chan time.Duration
 	done    chan struct{}
 	err     error
+
+	sendMu   sync.Mutex
+	lastSend time.Time
 }
 
-// ReplyWait is how long the runner waits for a trace or a grade.
+// ReplyWait is how long the runner waits for a trace or a grade, from the
+// send the server took.
 var ReplyWait = 60 * time.Second
+
+// SendGap paces the runner's sends: the eval account keeps a person's limit
+// of 30 messages a minute (the server's bundle_message rate), so one send
+// every 2.5 s (24 a minute) leaves room for the client's own. A send the
+// server refuses anyway is sent again after its Retry-After (SendTries in all).
+var (
+	SendGap   = 2500 * time.Millisecond
+	SendTries = 4
+)
+
+// QuestionLife is a question's deadline from its send, as the app gives one.
+const QuestionLife = 6 * time.Second
 
 func startLive(ctx context.Context, client []string, dir string, build int64, stderr io.Writer) (*liveBot, error) {
 	cmd := exec.CommandContext(ctx, client[0], client[1:]...)
@@ -153,7 +170,8 @@ func startLive(ctx context.Context, client []string, dir string, build int64, st
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	b := &liveBot{cmd: cmd, in: in, build: build, waiters: map[string]chan json.RawMessage{}, done: make(chan struct{})}
+	b := &liveBot{cmd: cmd, in: in, build: build, waiters: map[string]chan json.RawMessage{}, refused: map[string]chan time.Duration{},
+		done: make(chan struct{})}
 	ready := make(chan int64, 1)
 	go func() {
 		defer close(b.done)
@@ -164,27 +182,11 @@ func startLive(ctx context.Context, client []string, dir string, build int64, st
 			if json.Unmarshal(sc.Bytes(), &l) != nil {
 				continue
 			}
-			switch l.Op {
-			case "ready":
+			if l.Op == "ready" {
 				ready <- l.Epoch
-			case "recv":
-				var head struct {
-					T         string `json:"t"`
-					InReplyTo string `json:"in_reply_to"`
-				}
-				json.Unmarshal(l.Body, &head)
-				if head.T != "team_eval" && head.T != "team_eval_grade_r" {
-					continue // team_a: the trace carries the answer
-				}
-				b.mu.Lock()
-				if w := b.waiters[head.InReplyTo]; w != nil {
-					w <- l.Body
-					delete(b.waiters, head.InReplyTo)
-				}
-				b.mu.Unlock()
-			case "error":
-				fmt.Fprintln(stderr, "eval client:", l.Error)
+				continue
 			}
+			b.handle(l, stderr)
 		}
 		b.mu.Lock()
 		b.err = errors.New("the eval client stopped")
@@ -207,31 +209,69 @@ func startLive(ctx context.Context, client []string, dir string, build int64, st
 
 func (b *liveBot) exchange(ctx context.Context, id string, body map[string]any) (json.RawMessage, error) {
 	w := make(chan json.RawMessage, 1)
+	refused := make(chan time.Duration, SendTries)
 	b.mu.Lock()
 	if b.err != nil {
 		b.mu.Unlock()
 		return nil, b.err
 	}
-	b.waiters[id] = w
-	line, _ := json.Marshal(evalwire.Line{Op: "send", Body: mustJSON(body)})
-	_, err := b.in.Write(append(line, '\n'))
+	b.waiters[id], b.refused[id] = w, refused
 	b.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	select {
-	case r := <-w:
-		return r, nil
-	case <-b.done:
-		return nil, errors.New("the eval client stopped")
-	case <-time.After(ReplyWait):
+	defer func() {
 		b.mu.Lock()
 		delete(b.waiters, id)
+		delete(b.refused, id)
 		b.mu.Unlock()
-		return nil, errors.New("no reply from Plain Team in time")
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	}()
+	for try := 1; ; try++ {
+		if err := b.send(ctx, body); err != nil {
+			return nil, err
+		}
+		select {
+		case r := <-w:
+			return r, nil
+		case wait := <-refused:
+			// The server's 429: never a lost row. Wait as it says, then send the same question
+			// again with a fresh deadline (a question past its deadline is dropped unanswered).
+			if try >= SendTries {
+				return nil, fmt.Errorf("the server refused the send %d times (429)", try)
+			}
+			select {
+			case <-time.After(max(wait, time.Second)):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		case <-b.done:
+			return nil, errors.New("the eval client stopped")
+		case <-time.After(ReplyWait):
+			return nil, errors.New("no reply from Plain Team in time")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+}
+
+// send writes one body to the client, at most one every SendGap.
+func (b *liveBot) send(ctx context.Context, body map[string]any) error {
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if wait := SendGap - time.Since(b.lastSend); wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	b.lastSend = time.Now()
+	// A question's deadline runs from its send, not from the wait for its turn.
+	if _, ok := body["expires"]; ok {
+		body["expires"] = time.Now().Add(QuestionLife).Unix()
+	}
+	line, _ := json.Marshal(evalwire.Line{Op: "send", Body: mustJSON(body)})
+	// sendMu alone orders the writes: never b.mu, which the reader needs to
+	// hand a reply over while a write waits for the client (Codex fix1 r1).
+	_, err := b.in.Write(append(line, '\n'))
+	return err
 }
 
 func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
@@ -242,7 +282,7 @@ func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	}
 	// "can" as the app sends it: this build can show the device card.
 	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": build, "lang": q.Lang,
-		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(6 * time.Second).Unix(), "eval": evalObject(q),
+		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(QuestionLife).Unix(), "eval": evalObject(q),
 		"can": []string{"device-rows"}}
 	raw, err := b.exchange(ctx, id, body)
 	if err != nil {
@@ -506,4 +546,38 @@ func mustJSON(v any) json.RawMessage {
 		panic(err)
 	}
 	return b
+}
+
+// handle is one line from the eval client: a reply for a waiting exchange, a
+// refused send (429) for it, or the client's error.
+func (b *liveBot) handle(l evalwire.Line, stderr io.Writer) {
+	switch l.Op {
+	case "recv":
+		var head struct {
+			T         string `json:"t"`
+			InReplyTo string `json:"in_reply_to"`
+		}
+		json.Unmarshal(l.Body, &head)
+		if head.T != "team_eval" && head.T != "team_eval_grade_r" {
+			return // team_a: the trace carries the answer
+		}
+		b.mu.Lock()
+		if w := b.waiters[head.InReplyTo]; w != nil {
+			w <- l.Body
+			delete(b.waiters, head.InReplyTo)
+		}
+		b.mu.Unlock()
+	case "refused":
+		var head struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(l.Body, &head)
+		b.mu.Lock()
+		if r := b.refused[head.ID]; r != nil {
+			r <- time.Duration(l.RetryAfterMS) * time.Millisecond
+		}
+		b.mu.Unlock()
+	case "error":
+		fmt.Fprintln(stderr, "eval client:", l.Error)
+	}
 }

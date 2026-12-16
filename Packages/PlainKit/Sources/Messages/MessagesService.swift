@@ -240,9 +240,14 @@ public final class MessagesService {
         case .profile:
             refreshProfile()
         case .photos(let files):
+            let changed = ProfilePhotos.shared.files != files
             ProfilePhotos.shared.set(files)
+            // A countdown card shows its sender's photo: a new one redraws it.
+            if changed, let runner = countdownEffects { Task { await runner.schedulePass() } }
         case .photo(let id, let file):
+            let changed = ProfilePhotos.shared.file(for: id) != file
             ProfilePhotos.shared.put(file, for: id)
+            if changed, let runner = countdownEffects { Task { await runner.schedulePass() } }
         case .unsentCount(let count):
             if unsentCount != count { unsentCount = count }
         case .codeFingerprint(let value):

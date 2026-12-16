@@ -9,7 +9,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also first in More; where the bar has a +, tap it.
+Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.
 
 Typing an address over a page opens it in the same tab.
 

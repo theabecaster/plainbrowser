@@ -739,18 +739,6 @@ func twoPaths(part string, h *Help) bool {
 	return len(cands) > 0 && h.hasName(cands[len(cands)-1])
 }
 
-// reClause parts a sentence into clauses: commas, semicolons and the words
-// that join two steps or two answers.
-var reClause = regexp.MustCompile(`(?i)\s*(?:[,;]|\band\b|\bthen\b|\by\b|\bluego\b)\s*`)
-
-// upperFirst capitalises a clause that now starts its sentence.
-func upperFirst(s string) string {
-	for i, r := range s {
-		return strings.ToUpper(string(r)) + s[i+len(string(r)):]
-	}
-	return s
-}
-
 // reNewerUpdate is a reply's word for updating Plain, English or Spanish.
 var reNewerUpdate = regexp.MustCompile(`(?i)\b(update|updating|actualiza|actualízala|actualizar|actualizarla)\b`)
 
@@ -770,24 +758,30 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 	if name == "" || !newerNames(req.Releases, name) {
 		return "", false
 	}
-	// Only the clause that names it goes: a sentence may also answer a second
-	// question ("..., and the search engine is in Settings › Search Engine").
+	// The whole sentence that names it goes (never a clause: losing one can flip
+	// what the rest means). A sentence that also names another control or path
+	// answers something else too: nothing is cut then, the reply stops.
 	lower := strings.ToLower(name)
 	var kept []string
 	for _, sentence := range splitSentences(text) {
-		if !strings.Contains(strings.ToLower(Normalize(sentence)), lower) {
+		norm := Normalize(sentence)
+		if !strings.Contains(strings.ToLower(norm), lower) {
 			kept = append(kept, strings.TrimSpace(sentence))
 			continue
 		}
-		var clauses []string
-		for _, c := range reClause.Split(strings.TrimSpace(sentence), -1) {
-			c = strings.Trim(strings.TrimSpace(c), ".!?")
-			if c != "" && !strings.Contains(strings.ToLower(Normalize(c)), lower) {
-				clauses = append(clauses, c)
+		// The names its newer note itself uses (the path to it: More › Teleport) are
+		// part of that path; any other known name is a second answer.
+		inNote := newerNoteNames(req.Releases, name)
+		others := false
+		h.addNamesFrom(norm, func(n string) {
+			k := nameKey(n)
+			if inNote[k] || commonWord(k) || strings.Contains(k, nameKey(name)) || !h.hasName(n) {
+				return
 			}
-		}
-		if len(clauses) > 0 {
-			kept = append(kept, upperFirst(strings.Join(clauses, ", "))+".")
+			others = true
+		})
+		if others {
+			return "", false
 		}
 	}
 	rest := strings.TrimSpace(strings.Join(kept, " "))
@@ -807,17 +801,49 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 	return rest, true
 }
 
-// newerNames reports whether a release-note line of a version newer than the
-// person's (shipped, not theirs) names the control or place.
+// newerNames reports whether a release-note line that brings or renames
+// something in a version newer than the person's (shipped, not theirs; never
+// a Removed line) names exactly this control or place.
 func newerNames(r Releases, name string) bool {
-	n := strings.ToLower(name)
+	want := nameKey(name)
 	for _, l := range r.Lines {
-		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
 			continue
 		}
-		if strings.Contains(strings.ToLower(Normalize(l.Text)), n) {
+		found := false
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) { found = found || nameKey(n) == want })
+		if found {
 			return true
 		}
+	}
+	return false
+}
+
+// newerNoteNames is every name the newer notes that name this control use.
+func newerNoteNames(r Releases, name string) map[string]bool {
+	out := map[string]bool{}
+	want := nameKey(name)
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
+			continue
+		}
+		names := map[string]bool{}
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) { names[nameKey(n)] = true })
+		if names[want] {
+			for k := range names {
+				out[k] = true
+			}
+		}
+	}
+	return out
+}
+
+// commonWord is a capitalised word that starts a sentence or names Plain
+// itself, never a control of its own here.
+func commonWord(k string) bool {
+	switch k {
+	case "plain", "update", "app store", "testflight", "the", "it", "then", "open", "tap":
+		return true
 	}
 	return false
 }

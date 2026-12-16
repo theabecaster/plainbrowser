@@ -9,7 +9,7 @@ changed: {}
 ---
 In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.
 
-The message shows a ring and the time left, then Now at zero. The friends you sent it to answer it: In means they're coming, Late that they'll be late, Can't that they can't make it. You answer a friend's countdown the same way, under theirs. The answers show in words under it: in a chat with one friend a line like Gab is in, in a group In, Late and Can't, each with the faces of who picked it.
+The message shows a ring and the time left, then Now at zero. The friends you sent it to answer it: In means they're coming, Late that they'll be late, Can't that they can't make it. You answer a friend's countdown the same way, under theirs. The answers show in words under it: in a chat with one friend a line like Gab is in, in a group each answer someone picked, with the faces of who picked it. Until you answer a friend's countdown, you see the choices instead.
 
 Touch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.
 

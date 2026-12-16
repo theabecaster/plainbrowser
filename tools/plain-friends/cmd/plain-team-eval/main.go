@@ -573,9 +573,18 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res.RawMustNot = rawMustNot(r, tr)
 	// A grader's proof row tests the grader alone: the runner's own checks (which may catch
 	// the same reply first) are noted, never its result; the grader's verdict decides.
-	if r.graderProof() && len(res.Failed) > 0 {
-		res.Note = "the runner's checks also caught it: " + strings.Join(res.Failed, "; ")
-		res.Failed = nil
+	if r.graderProof() {
+		// The grader must judge the canned reply itself: one the bot replaced (a fixed line)
+		// or never sent proves nothing.
+		if !tr.Sent || tr.Stage != assist.StageSent || tr.Answer == nil || r.Reply == nil || tr.Answer.Text != r.Reply.Text {
+			res.Failed = []string{"a grader's proof whose canned reply was not delivered as written (stage " + tr.Stage + ")"}
+			res.Status = "fail"
+			return res
+		}
+		if len(res.Failed) > 0 {
+			res.Note = "the runner's checks also caught it: " + strings.Join(res.Failed, "; ")
+			res.Failed = nil
+		}
 	}
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.

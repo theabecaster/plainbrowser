@@ -75,11 +75,26 @@ func TestANewerVersionsPathIsDroppedNotSent(t *testing.T) {
 	if !c.Send || c.Text != h.Line("newer", "en") {
 		t.Fatalf("no whole answer left, want the fixed newer-version line: %+v", c)
 	}
-	// A second question answered in the same message is kept: the clause naming the newer
-	// control goes, the other answer stays.
-	c = check("Teleport is in a newer version, so update in the App Store, then open More › Teleport, and the search engine is in Settings › Search Engine.", newer)
-	if !c.Send || strings.Contains(c.Text, "More › Teleport") || !strings.Contains(c.Text, "Settings › Search Engine") || !strings.Contains(c.Text, "update") {
-		t.Fatalf("the second answer was lost or the step stayed: %+v", c)
+	// A sentence that also answers something else is never cut (a lost clause can flip what
+	// the rest means): the reply stops.
+	if c := check("Teleport is in a newer version, so update in the App Store, then open More › Teleport, and the search engine is in Settings › Search Engine.", newer); c.Send {
+		t.Fatalf("a sentence with a second answer was cut: %+v", c)
+	}
+	// Never a reversed instruction or an orphaned invented name: the whole sentence goes.
+	if c := check("Update Plain. Don't open More › Teleport and delete your history.", newer); !c.Send || c.Text != "Update Plain." {
+		t.Fatalf("want the sentence gone whole: %+v", c)
+	}
+	if c := check("Update Plain. Open More › Teleport, then Secret Panel.", newer); !c.Send || strings.Contains(c.Text, "Secret") {
+		t.Fatalf("an invented name stayed: %+v", c)
+	}
+	// A Removed line, or a name that only contains the newer one, never counts.
+	removed := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",
+		Text: "Teleport is gone: More › Teleport."}, Version: "0.9"}}}
+	if c := check("Update it in the App Store. Then open More › Teleport.", removed); c.Send {
+		t.Fatalf("a Removed line made a path acceptable: %+v", c)
+	}
+	if c := check("Update it in the App Store. Then open More › Port.", newer); c.Send {
+		t.Fatalf("Port matched Teleport: %+v", c)
 	}
 	// The sentence with the update goes with the step: the fixed line says it, the other answer follows.
 	c = check("Update in the App Store to use More › Teleport. The search engine is in Settings › Search Engine.", newer)

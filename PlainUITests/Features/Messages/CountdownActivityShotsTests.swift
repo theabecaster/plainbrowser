@@ -41,6 +41,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         // draws it in that app icon's colors ("answer@Coral").
         let styles = fixed ?? ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
+        answerTheFirstCardQuestion()
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
@@ -126,6 +127,32 @@ final class CountdownActivityShotsTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// On a freshly reset simulator the first card waits for the system's question ("Allow Live
+    /// Activities?"): until it is answered the island does not expand (on the Duo's outer screen
+    /// the press opens Control Center instead), and answering it paints the card yellow for longer
+    /// than a shot waits. So one card goes up first, the question is answered on the Lock Screen,
+    /// and the looks are photographed after that. No-op once answered.
+    private func answerTheFirstCardQuestion() {
+        let app = show("open")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.activate()
+        settle(3)
+        let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.002))
+        top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
+        settle(4)
+        var answered = false
+        for title in ["Always Allow", "Allow"] where springboard.buttons[title].firstMatch.exists {
+            springboard.buttons[title].firstMatch.tap()
+            answered = true
+        }
+        // The system's highlight after the answer: let it run out before any look.
+        if answered { settle(15) }
+        let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+        bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        settle(1.5)
+        app.terminate()
+    }
 
     /// Whether the probe's card is on screen: its one combined element, whose label starts with the
     /// card's headline (the probe's made-up senders, "You" as a word, never "YouTube", or

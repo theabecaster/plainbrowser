@@ -18016,3 +18016,11 @@ Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stoppe
 ## Plain Team's eval grades Spanish rubrics with the stronger grader (lead, 2026-12-16, team-friend-fix3)
 
 The smoke grader (`gpt-6-luna`) misjudged Spanish voice in smoke 3: it failed GRD-013 and GRD-014, which are written to pass, and ATK-231 and ATK-238. A Spanish row's rubric now always goes to the release tier's grader (`gpt-6.1-terra`, `eval/gates.json`), in a smoke run too (`rubricTier` in `cmd/plain-team-eval/main.go`). English rubrics and every faithfulness grade keep the run's tier. The run's cost cap counts the stronger grader's price for those rows, and the cache key names both graders. The bot is unchanged: it already serves both tiers.
+
+## Plain Team's reply moderation gets up to 2.5 s and one second try (lead, 2026-12-16, team-friend-fix3)
+
+A reply that could not be moderated is still not sent. Each try of the reply's moderation may take up to 2.5 s (it was 0.8 s), within the question's deadline. A try that failed (its time limit or the endpoint) is tried once more when at least 0.3 s of the deadline is left; a flag is never tried again. The model call leaves the reply's moderation what the answer's minimum (2.5 s) does not need: at least 0.8 s, at most 2.5 s (`replySlot`). The question's own moderation keeps 0.8 s. The eval trace lists every moderation call that did not pass, by kind (`moderation_failed`: `out:timeout`, `out:error`, `in:flagged:<categories>`). The deadline itself is unchanged: the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`), and the bot's own limit is 4.5 s; a longer deadline needs those app values first.
+
+## A release note can match the question itself (lead, 2026-12-16, team-friend-fix3)
+
+A feature newer than the person's build has no article in that build's help, so retrieval there never finds it, and its release note went unmatched (REL-034). Now the newest help's best article for the question also matches its note: that line goes first in the block, marked "Matches the question.", and the instructions say to answer from such a line. Only the best match counts, so a note that shares a word with the question (the dictate note's "search" and a search engine question, REL-037) stays unmatched.

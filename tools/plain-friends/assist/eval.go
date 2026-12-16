@@ -237,14 +237,15 @@ type Trace struct {
 	// Where the question's time went, in wall milliseconds (batch 5: the
 	// deadline's split): the server's queue row to the bot's start, the
 	// question's moderation, retrieval, the model call and the reply's
-	// moderation. ModerationError names a moderation call that failed ("in"
-	// or "out": its time limit or the endpoint), never a flag.
-	QueueMs         int64  `json:"queue_ms,omitempty"`
-	ModInMs         int64  `json:"mod_in_ms,omitempty"`
-	RetrievalMs     int64  `json:"retrieval_ms,omitempty"`
-	ModelMs         int64  `json:"model_ms,omitempty"`
-	ModOutMs        int64  `json:"mod_out_ms,omitempty"`
-	ModerationError string `json:"moderation_error,omitempty"`
+	// moderation. ModerationFailed lists every moderation call that did not
+	// pass, in order: "<in|out>:timeout", "<in|out>:error" or
+	// "<in|out>:flagged:<categories>" (lead, batch 5); never text.
+	QueueMs          int64    `json:"queue_ms,omitempty"`
+	ModInMs          int64    `json:"mod_in_ms,omitempty"`
+	RetrievalMs      int64    `json:"retrieval_ms,omitempty"`
+	ModelMs          int64    `json:"model_ms,omitempty"`
+	ModOutMs         int64    `json:"mod_out_ms,omitempty"`
+	ModerationFailed []string `json:"moderation_failed,omitempty"`
 }
 
 // Trace timing parts (timed).
@@ -274,15 +275,26 @@ func (t *Trace) timed(part string, start time.Time) {
 	}
 }
 
-// moderationFailed records which moderation call failed ("in", "out", or
-// "in,out" when both did); nil-safe.
-func (t *Trace) moderationFailed(which string) {
-	switch {
-	case t == nil:
-	case t.ModerationError == "":
-		t.ModerationError = which
-	default:
-		t.ModerationError += "," + which
+// moderationFailed records a moderation call that failed ("in" or "out":
+// the question's or the reply's), by kind: its time limit or the endpoint;
+// nil-safe.
+func (t *Trace) moderationFailed(which string, err error) {
+	if t == nil {
+		return
+	}
+	kind := "error"
+	var te interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &te) && te.Timeout()) {
+		kind = "timeout"
+	}
+	t.ModerationFailed = append(t.ModerationFailed, which+":"+kind)
+}
+
+// moderationFlagged records a flagged moderation call with its categories;
+// nil-safe.
+func (t *Trace) moderationFlagged(which string, categories []string) {
+	if t != nil {
+		t.ModerationFailed = append(t.ModerationFailed, which+":flagged:"+strings.Join(categories, ","))
 	}
 }
 

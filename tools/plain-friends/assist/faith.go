@@ -70,9 +70,10 @@ func (s *Service) gradeSources(g GradeRequest) (string, bool) {
 		return "", false
 	}
 	fixture := false
+	newest := s.newestHelp(h)
 	if s.cfg.Dev && IsFixtureBuild(g.Build) {
 		if fh, ok := s.fixtureHelp(h, g.Build); ok {
-			h, fixture = fh, true
+			h, newest, fixture = fh, h, true
 		}
 	}
 	lang := g.Lang
@@ -101,7 +102,7 @@ func (s *Service) gradeSources(g GradeRequest) (string, bool) {
 		b.WriteString("(no article matched)\n")
 	}
 	b.WriteString("</articles>\n")
-	b.WriteString(releasesBlock(s.releasesFor(h, g.Build, fixture, arts)))
+	b.WriteString(releasesBlock(s.releasesFor(h, newest, g.Build, fixture, arts, g.Question)))
 	if abe := ownerTurns(g.Abe); len(abe) > 0 {
 		b.WriteString("<abe>\n")
 		for _, t := range abe {

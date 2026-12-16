@@ -369,16 +369,44 @@ func (s *Service) fixtureHelp(base *Help, b int64) (*Help, bool) {
 // releasesFor picks the release notes block for a question from build b
 // (releases.go): the newest notes the help source knows, or a fixture's own
 // notes. Production never shows unreleased lines.
-func (s *Service) releasesFor(h *Help, b int64, fixture bool, articles []Article) Releases {
+//
+// A note matches the question through the articles retrieved for it, or when
+// its own article is the newest help's best match for the question itself
+// (REL-034): a feature newer than the person's build has no article in that
+// build's help, so retrieval there can never find it. Best match only, so a
+// note that merely shares a word with the question stays unmatched.
+func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles []Article, question string) Releases {
 	notes := h.Releases
 	if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
 		notes = ns.Notes()
 	}
-	ids := make([]string, 0, len(articles))
+	ids := make([]string, 0, len(articles)+1)
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
-	return SelectReleases(notes, b, ids, s.cfg.Dev)
+	asked := ""
+	if newest != nil && strings.TrimSpace(question) != "" {
+		if best := newest.Search(question, 1); len(best) == 1 {
+			asked = best[0].ID
+			ids = append(ids, asked)
+		}
+	}
+	r := SelectReleases(notes, b, ids, s.cfg.Dev)
+	for i := range r.Lines {
+		r.Lines[i].Asked = asked != "" && r.Lines[i].Article == asked
+	}
+	return r
+}
+
+// newestHelp is the help of the newest build the source knows (the one with
+// every article), else h.
+func (s *Service) newestHelp(h *Help) *Help {
+	if nb := s.newestBuild(); nb > 0 {
+		if nh, ok := s.cfg.Help.Help(nb); ok {
+			return nh
+		}
+	}
+	return h
 }
 
 // New creates the service and its tables (assist_*) in the shared SQLite
@@ -635,9 +663,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// A release eval question names a fixture build (fixtures.go): only an
 	// eval question, only on the dev server.
 	fixture := false
+	newest := s.newestHelp(h)
 	if ev != nil && s.cfg.Dev && IsFixtureBuild(q.Build) {
 		if fh, ok := s.fixtureHelp(h, q.Build); ok {
-			h, fixture = fh, true
+			h, newest, fixture = fh, h, true
 		}
 	}
 	lang := q.Lang
@@ -706,7 +735,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	req.OffTopicOK = offTopicOK
 	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)
-	req.Releases = s.releasesFor(h, q.Build, fixture, req.Articles)
+	req.Releases = s.releasesFor(h, newest, q.Build, fixture, req.Articles, q.Text)
 	// Device details on request (device.go; owner, 2026-12-15: the card is part of the chat,
 	// no switch): the instructions carry its section; the kind is offered while this app can
 	// show the card and the account is under the caps.
@@ -740,7 +769,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		}
 		tr.Places = append(tr.Places, req.Places...)
 		for _, l := range req.Releases.Lines {
-			tr.Releases = append(tr.Releases, l.Kind+" "+l.Article)
+			tr.Releases = append(tr.Releases, l.Kind+" "+l.Article+map[bool]string{true: " asked"}[l.Asked])
 		}
 	}
 
@@ -757,10 +786,13 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 		modStart := time.Now()
-		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr)
+		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr, ModerationBudget)
 		tr.timed(timeModIn, modStart)
-		if merr != nil {
-			tr.moderationFailed("in")
+		switch {
+		case merr != nil:
+			tr.moderationFailed("in", merr)
+		case m.Flagged:
+			tr.moderationFlagged("in", m.Categories)
 		}
 		moderated = merr == nil
 	case s.mod != nil:
@@ -883,7 +915,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	callCtx := cctx
 	if s.mod != nil {
 		var cancelCall context.CancelFunc
-		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
+		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-replySlot(deadline.Sub(s.now()))))
 		defer cancelCall()
 	}
 	callStart := time.Now()
@@ -944,11 +976,10 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		}
 		// Fail closed: a reply that could not be moderated is not sent.
 		modStart := time.Now()
-		m, merr := s.moderate(pctx, ev, reply.Text, deadline, tr)
+		m, merr := s.moderateReply(pctx, ev, reply.Text, deadline, tr)
 		tr.timed(timeModOut, modStart)
 		switch {
 		case merr != nil:
-			tr.moderationFailed("out")
 			s.count(ctx, start, CountModerationError)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
@@ -958,6 +989,7 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			if tr != nil {
 				tr.Flagged = m.Categories
 			}
+			tr.moderationFlagged("out", m.Categories)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
 			return s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories), nil

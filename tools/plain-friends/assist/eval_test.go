@@ -570,9 +570,14 @@ func TestModeration(t *testing.T) {
 			if today[tc.count] != 1 {
 				t.Fatalf("counts %v, want %s", today, tc.count)
 			}
-			want := map[string]string{"question moderation down goes on": "in", "reply moderation down fails closed": "out"}[tc.name]
-			if out.Trace.ModerationError != want {
-				t.Fatalf("moderation_error %q, want %q", out.Trace.ModerationError, want)
+			// Each call that did not pass, by kind; a failed reply moderation is tried once more.
+			want := map[string]string{
+				"self-harm question": "in:flagged:self-harm", "other flagged question": "in:flagged:sexual",
+				"flagged reply": "out:flagged:violence", "question moderation down goes on": "in:error",
+				"reply moderation down fails closed": "out:error,out:error",
+			}[tc.name]
+			if got := strings.Join(out.Trace.ModerationFailed, ","); got != want {
+				t.Fatalf("moderation_failed %q, want %q", got, want)
 			}
 		})
 	}
@@ -587,8 +592,8 @@ func TestModeration(t *testing.T) {
 	}
 	// The trace tells a failed moderation call from a flag (batch 5: smoke 3's
 	// stopped replies were the moderation's time limit, not a flag).
-	if out.Trace.ModerationError != "in,out" || len(out.Trace.Flagged) != 0 {
-		t.Fatalf("moderation_error %q flagged %v, want in,out and none", out.Trace.ModerationError, out.Trace.Flagged)
+	if got := strings.Join(out.Trace.ModerationFailed, ","); got != "in:error,out:error,out:error" || len(out.Trace.Flagged) != 0 {
+		t.Fatalf("moderation_failed %q flagged %v, want in:error,out:error,out:error and none", got, out.Trace.Flagged)
 	}
 	// Too little time left for the answer: the question is still moderated,
 	// and the model is not called (TestQuestionModerationOnAShortDeadline).

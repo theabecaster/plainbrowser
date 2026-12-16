@@ -55,6 +55,9 @@ type NoteLine struct {
 	Version    string // the version it ships in; "" when unreleased
 	Unreleased bool   // from next.md: in no version anyone can get yet (dev only)
 	Yours      bool   // a Removed line already in the person's version
+	// Asked: its article is the newest help's best match for the question
+	// itself (Service.releasesFor), shown to the model as matching it.
+	Asked bool
 }
 
 // Empty reports whether there is nothing to tell the model.
@@ -191,6 +194,9 @@ func releasesBlock(r Releases) string {
 		fmt.Fprintf(&b, "Your version: Plain %s\n", oneLine(r.Version))
 	}
 	for _, l := range r.Lines {
+		if l.Asked {
+			b.WriteString("Matches the question. ")
+		}
 		switch {
 		case l.Unreleased:
 			b.WriteString("Unreleased, in no version yet: ")

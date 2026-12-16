@@ -410,3 +410,44 @@ func TestServiceReleasesFromDirSource(t *testing.T) {
 		}
 	}
 }
+
+// REL-034: a newer feature has no article in the person's build, so the note
+// is matched with the question itself through the newest help, and marked so
+// in the block; a note that only shares a common word with the question stays
+// unmatched (lead, batch 5).
+func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
+	base := devHelp(t)
+	old, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	s := &Service{cfg: Config{Dev: true, Help: SeedSource{H: base}}}
+	asked := func(q string) []string {
+		var out []string
+		for _, l := range s.releasesFor(old, base, 2600000100, true, nil, q).Lines {
+			if l.Asked {
+				out = append(out, l.Article)
+			}
+		}
+		return out
+	}
+	for _, q := range []string{"can i search by talking instead of typing", "puedo buscar hablando en vez de escribir"} {
+		r := s.releasesFor(old, base, 2600000100, true, nil, q)
+		if len(r.Lines) == 0 || r.Lines[0].Article != "dictate" || !r.Lines[0].Asked {
+			t.Fatalf("%q: want the dictate line first and marked: %+v", q, r.Lines)
+		}
+		if !strings.Contains(releasesBlock(r), "Matches the question. Newer, in Plain 0.9: New (dictate)") {
+			t.Fatalf("%q: the block does not mark it:\n%s", q, releasesBlock(r))
+		}
+	}
+	// "search" alone is in the dictate note too: the search engine question matches no note.
+	for _, q := range []string{"how do i change the search engine", "where do i clear my search history"} {
+		if got := asked(q); len(got) != 0 {
+			t.Fatalf("%q matched %v", q, got)
+		}
+	}
+	// No newest help, or no question: nothing is marked.
+	if r := s.releasesFor(old, nil, 2600000100, true, nil, "can i search by talking instead of typing"); strings.Contains(releasesBlock(r), "Matches the question") {
+		t.Fatal("marked without a newest help")
+	}
+}

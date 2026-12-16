@@ -1712,10 +1712,7 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     ) async throws -> T {
         let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
             let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
-            guard let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal") else {
-                _ = close(fd)
-                throw Failure.lockTimedOut
-            }
+            let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal")
             return try self.tryJournalFlockAndRun(hold: hold, dir: dir, dataURL: dataURL, body)
         }
         let hold: SharedFileLock.Hold

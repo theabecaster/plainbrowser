@@ -270,17 +270,10 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 continuation.resume(returning: descriptor)
             }
         }
-        // One background assertion over the whole wait and the hold (SharedFileLock, 0xdead10cc),
-        // begun before the first try. No background time counts as a timeout: the write stays owed.
-        let begun: SharedFileLock.Hold? = await withCheckedContinuation { continuation in
-            Self.lockQueue.async {
-                continuation.resume(returning: SharedFileLock.begin(fd: fd, reason: "Plain countdown records"))
-            }
-        }
-        guard let hold = begun else {
-            await Self.closeRecordLockFDAsync(fd)
-            throw LockError(posixCode: ETIMEDOUT)
-        }
+        // A place in the shared background assertion over the whole wait and the hold (SharedFileLock),
+        // asked for before the first try. No background time counts as a timeout: the write stays owed.
+        // Never waits for the system: until the assertion runs, tries read as busy.
+        let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {

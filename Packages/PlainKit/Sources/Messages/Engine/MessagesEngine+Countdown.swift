@@ -3068,9 +3068,9 @@ public enum CountdownChoices {
     /// Polling interval between nonblocking `flock(LOCK_EX | LOCK_NB)` attempts so lock waiters
     /// yield cooperatively instead of pinning a cooperative-pool or GCD thread (F9).
     public static let fileLockPollIntervalMs: UInt64 = 10
-    /// How long `SharedFileLock` waits for the system to start a background assertion before it
-    /// counts the assertion as refused and takes no lock. The start is a dispatch hop, well under
-    /// a millisecond; a second means the system is not giving time.
+    /// How long a one-shot `SharedFileLock.tryLock` polls for a background assertion that is still
+    /// starting before it answers busy (a start is never a refusal). The start is a dispatch hop,
+    /// well under a millisecond; a second is far past any healthy start.
     public static let sharedLockAssertionStartMs: UInt64 = 1_000
     /// When a lock holder's background time runs out, how long it has to let go by itself before
     /// `SharedFileLock` drops the lock for it. Holds are milliseconds; iOS calls the expiry a few

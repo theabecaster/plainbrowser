@@ -501,16 +501,20 @@ import Testing
             return row ?? (0, -1)
         }
         try await eventually("tried once and waiting") { let r = await outboxRow(); return r.attempts >= 1 && r.state != 3 }
-        // Past the outbox's 10-minute give-up, still 19 minutes slow: tried again, never failed.
-        clock.jumpWall(byMs: 660_000)
-        try await eventually("tried again past the give-up, still waiting") {
-            let r = await outboxRow(); return r.attempts >= 2 && r.state != 3
+        // Past the outbox's 10-minute give-up and its whole ladder of tries (six), still 19
+        // minutes slow: tried each time, never failed.
+        clock.jumpWall(byMs: 600_000)
+        for step in 2...8 {
+            clock.jumpWall(byMs: 31_000)
+            try await eventually("try \(step), still waiting") {
+                let r = await outboxRow(); return r.attempts >= step && r.state != 3
+            }
         }
         let waiting = await storedMessageAck(ana, clientID: text)
         #expect(!waiting.isFailed, "never failed for a key not usable yet")
         #expect(!waiting.isAcked)
 
-        clock.jumpWall(byMs: 1_140_000)
+        clock.jumpWall(byMs: 1_200_000)
         try await eventually("sent once the clock is right") { await storedMessageAck(ana, clientID: text).isAcked }
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)

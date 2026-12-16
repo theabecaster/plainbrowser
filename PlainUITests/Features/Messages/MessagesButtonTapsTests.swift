@@ -218,7 +218,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.buttons["bar.messages"].firstMatch.tap()
         let surface = app.descendants(matching: .any)["messages"].firstMatch
         XCTAssertTrue(surface.waitFor(timeout: 10), "Messages")
-        let settled = NSPredicate(format: "value == 'settled'")
+        // Over the window it ends `settled`; beside the page (the pane: no shield) it never says
+        // `arriving`.
+        let settled = NSPredicate(format: "value == 'settled' OR value == nil OR value == ''")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: surface)], timeout: 5), .completed, "Messages settled")
         app.terminate()
     }

@@ -766,10 +766,11 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		movable := true
 		if len(replaced) == 0 {
 			// A card past zero moves only well before its phones dismiss it at
-			// settle, judged by the clock now: this bundle may have waited on
-			// the conversation's lock.
+			// settle, judged by the clock now (this bundle may have waited on
+			// the conversation's lock), with room for the move's update to wait
+			// out the start job's retries (up to about 7 minutes) beside it.
 			if err := tx.QueryRow(ctx, `SELECT ends_at > $2 FROM countdowns WHERE key = $1`,
-				nearest[0], s.now().Add(-countdowns.Settle+time.Minute)).Scan(&movable); err != nil {
+				nearest[0], s.now().Add(-countdowns.Settle+8*time.Minute)).Scan(&movable); err != nil {
 				return nil, "", err
 			}
 		}

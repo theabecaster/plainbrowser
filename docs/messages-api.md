@@ -142,7 +142,8 @@ The rules around it, all server-side:
   Fresh (identity replace), a new device and `plain-server team backfill` never make a second
   one. A ban, a block either way or Delete Account cancels a pending greeting in its own
   transaction and turns its queued `team_greet` rows `void`; a block before any greeting leaves a
-  cancelled one, so an unblock or a backfill never greets. The first identity takes the account
+  cancelled one, so an unblock or a backfill never greets; a ban does the same (source `ban`,
+  migration 0049), and a block or ban cancels an expired greeting as it does a pending one. The first identity takes the account
   row and its guard first, the order a ban takes them, so the two never cross. The greeting is
   done when the server stores a message bundle in that DM from Plain Team, or from the person
   (they wrote first: the bot answers instead, and the queued row is voided). One still pending an

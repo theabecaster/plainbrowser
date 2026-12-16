@@ -41,6 +41,34 @@ func TestTeamFirstIdentityKeepsBlocksAndReview(t *testing.T) {
 	if e.friendsWithTeam(team, bob) || e.greets(td, bob) != 0 {
 		t.Fatal("a cancelled greeting was made again")
 	}
+	// A review account (made before Plain Team, its review flag set) is not
+	// befriended at its first identity.
+	var rev *person
+	var rtok string
+	e.beforeTeam(team, func() { rev, _, rtok = e.signUp("rev") })
+	e.exec(`INSERT INTO email_identities (account_id, email, created_at, verified_at, review) VALUES ($1, 'rev@plainbrowser.com', $2, $2, true)`,
+		rev.account, e.clock.Now())
+	rev.first(rtok)
+	if e.friendsWithTeam(team, rev) || e.greets(td, rev) != 0 {
+		t.Fatal("a review account was befriended")
+	}
+	// Banned before any greeting, then unbanned: never befriended or greeted.
+	var cal *person
+	var cpk *passkey
+	e.beforeTeam(team, func() { cal, cpk, _ = e.signUp("cal") })
+	e.mustOps("ban", cal.account.String(), "--rule", "4", "--reason", "account")
+	if st, _ := e.greeting(cal); st != "cancelled" {
+		t.Fatalf("a ban before any greeting left %q", st)
+	}
+	e.mustOps("unban", cal.account.String())
+	e.clock.Advance(2 * time.Minute)
+	tok, r := e.passkeySignIn(cpk)
+	e.want(r, 200, "")
+	cal.first(tok)
+	e.run("team_backfill")
+	if e.friendsWithTeam(team, cal) || e.greets(td, cal) != 0 {
+		t.Fatal("an unbanned account was greeted")
+	}
 }
 
 // A greeting armed again is queued once, with two server replicas running
@@ -139,6 +167,27 @@ func TestTeamBlockAndBanStayFinal(t *testing.T) {
 	for _, p := range []*person{ana, ben, cat} {
 		if st, _ := e.greeting(p); st != "cancelled" || e.greets(td, p) != 0 {
 			t.Fatalf("%s: %q rows %d", p.account, st, e.greets(td, p))
+		}
+	}
+	// Starting expired: a block then an unblock, and a ban then an unban,
+	// end the greeting for good too.
+	dan, _, dtok := e.signUp("dan")
+	dd := dan.first(dtok)
+	eve, _, etok := e.signUp("eve")
+	eve.first(etok)
+	e.exec(`UPDATE team_greetings SET state = 'expired', tries = 3 WHERE account_id = ANY($1)`, []any{dan.account, eve.account})
+	e.want(e.call("PUT", "/v1/blocks/"+team.account.String(), dd.token, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/blocks/"+team.account.String(), dd.token, nil), 204, "")
+	e.mustOps("ban", eve.account.String(), "--rule", "4", "--reason", "account")
+	e.mustOps("unban", eve.account.String())
+	for i := 0; i < 3; i++ {
+		e.clock.Advance(25 * time.Hour)
+		e.run("team_greetings")
+		e.run("team_backfill")
+	}
+	for _, p := range []*person{dan, eve} {
+		if st, _ := e.greeting(p); st != "cancelled" || e.greets(td, p) != 0 { // the cancel voids the queued row
+			t.Fatalf("%s after expired: %q rows %d", p.account, st, e.greets(td, p))
 		}
 	}
 }

@@ -259,7 +259,8 @@ final class PassportFlipTests: XCTestCase {
     /// The code late (a slow phone, or issuing it fails for a while): the turn waits 0.4 s, then
     /// shows the back as dev does without its code, and the code comes in when it is there.
     func testALateCodeComesInAfterTheTurn() {
-        let (app, card) = launch(["-PlainFlipProbe", "-PlainCardCodeDelay", "1.5"])
+        // A new code issued by the tap (`-PlainCodeEachTime`), drawn 1.5 s late.
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCodeEachTime", "-PlainCardCodeDelay", "1.5"])
         pause(1)
         card.tap()
         pause(0.8)

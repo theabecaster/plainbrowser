@@ -423,6 +423,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
                 if on, self.link == nil, self.wanted.load(ordering: .relaxed), !self.suspended.load(ordering: .relaxed) {
                     let link = CAMetalDisplayLink(metalLayer: self.layer)
                     link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                    // A finger's turn shows on the next refresh, not the one after.
+                    link.preferredFrameLatency = 1
                     link.delegate = self
                     link.isPaused = !self.read(\.dirty)
                     link.add(to: .current, forMode: .default)

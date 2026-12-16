@@ -467,13 +467,8 @@ public struct MessagesSessionEndMark: Equatable, Sendable {
         let fd = open(files.sessionEndMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        let deadline = ContinuousClock.now + wait
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
-            usleep(10_000)
-        }
-        defer { flock(fd, LOCK_UN) }
-        return body()
+        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
+        return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
     /// Long enough for the other process's one small write, short enough that a frozen holder
@@ -573,13 +568,8 @@ public struct MessagesSignOutMark: Equatable, Sendable {
         let fd = open(files.signOutMark.path + ".lock", O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        let deadline = ContinuousClock.now + wait
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return nil }
-            usleep(10_000)
-        }
-        defer { flock(fd, LOCK_UN) }
-        return body()
+        // Under a background assertion (SharedFileLock, 0xdead10cc): no time, no lock (nil).
+        return SharedFileLock.withLock(fd: fd, reason: "Plain Messages mark", wait: wait, body)
     }
 
     static let lockWait: Duration = .milliseconds(300)

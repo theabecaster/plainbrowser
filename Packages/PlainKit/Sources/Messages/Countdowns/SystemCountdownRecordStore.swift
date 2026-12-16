@@ -46,6 +46,17 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         var records: [String: CountdownRecordContent]
     }
 
+    private nonisolated let owedThumbnails = OwedThumbnails()
+
+    /// Thumbnails found missing under the record lock, made after it is let go.
+    private final class OwedThumbnails: @unchecked Sendable {
+        struct Item: Sendable { let source: String; let accountTag: String; let photoID: String; let file: URL }
+        private let mutex = NSLock()
+        private var items: [Item] = []
+        func add(_ item: Item) { mutex.withLock { items.append(item) } }
+        func drain() -> [Item] { mutex.withLock { defer { items = [] }; return items } }
+    }
+
     private static let lockQueue = DispatchQueue(
         label: "plain.countdown.record-lock",
         qos: .utility,
@@ -231,7 +242,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     private func acquireRecordLockFD(
         at targetLockURL: URL,
         deadline: ContinuousClock.Instant
-    ) async throws -> Int32 {
+    ) async throws -> SharedFileLock.Hold {
         try Task.checkCancellation()
         let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
             Self.lockQueue.async {
@@ -259,48 +270,66 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 continuation.resume(returning: descriptor)
             }
         }
+        // One background assertion over the whole wait and the hold (SharedFileLock, 0xdead10cc),
+        // begun before the first try. No background time counts as a timeout: the write stays owed.
+        let begun: SharedFileLock.Hold? = await withCheckedContinuation { continuation in
+            Self.lockQueue.async {
+                continuation.resume(returning: SharedFileLock.begin(fd: fd, reason: "Plain countdown records"))
+            }
+        }
+        guard let hold = begun else {
+            await Self.closeRecordLockFDAsync(fd)
+            throw LockError(posixCode: ETIMEDOUT)
+        }
         let pollInterval = Duration.milliseconds(Int64(clamping: CountdownChoices.fileLockPollIntervalMs))
         while true {
             if Task.isCancelled {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.releaseRecordLockAsync(hold)
                 throw CancellationError()
             }
-            let code: Int32 = await withCheckedContinuation { continuation in
-                Self.lockQueue.async {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                        continuation.resume(returning: 0)
-                    } else {
-                        continuation.resume(returning: errno)
-                    }
-                }
+            let attempt: SharedFileLock.Try = await withCheckedContinuation { continuation in
+                Self.lockQueue.async { continuation.resume(returning: hold.tryLock()) }
             }
-            if code == 0 {
-                return fd
-            }
-            if code == EINTR { continue }
-            guard code == EWOULDBLOCK || code == EAGAIN else {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+            switch attempt {
+            case .locked:
+                return hold
+            case .busy:
+                break
+            case .expired:
+                await Self.releaseRecordLockAsync(hold)
+                throw LockError(posixCode: ETIMEDOUT)
+            case .failed(let code):
+                await Self.releaseRecordLockAsync(hold)
                 throw LockError(posixCode: code)
             }
             let remaining = ContinuousClock.now.duration(to: deadline)
             if remaining <= .zero {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.releaseRecordLockAsync(hold)
                 throw LockError(posixCode: ETIMEDOUT)
             }
             do {
                 try await Task.sleep(for: min(remaining, pollInterval))
             } catch {
-                await Self.releaseRecordLockFDAsync(fd, unlock: false)
+                await Self.releaseRecordLockAsync(hold)
                 throw error
             }
         }
     }
 
-    private nonisolated static func releaseRecordLockFDAsync(_ fd: Int32, unlock: Bool) async {
+    private nonisolated static func closeRecordLockFDAsync(_ fd: Int32) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             Self.lockQueue.async {
-                if unlock { _ = flock(fd, LOCK_UN) }
                 _ = close(fd)
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated static func releaseRecordLockAsync(_ hold: SharedFileLock.Hold) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Self.lockQueue.async {
+                hold.release()
+                _ = close(hold.fd)
                 continuation.resume()
             }
         }
@@ -336,13 +365,26 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     private func withHeldRecordLock<T>(
         _ body: () async throws -> T
     ) async throws -> T {
+        let result: Result<T, any Error>
+        do {
+            result = .success(try await withHeldRecordLockOnce(body))
+        } catch {
+            result = .failure(error)
+        }
+        await publishOwedThumbnails()
+        return try result.get()
+    }
+
+    private func withHeldRecordLockOnce<T>(
+        _ body: () async throws -> T
+    ) async throws -> T {
         let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: currentLockTimeoutMs))
         try await acquireLockGate(deadline: deadline)
         defer { releaseLockGate() }
         guard let targetLockURL = lockURL else {
             return try await body()
         }
-        let fd = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
+        let hold = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
         #endif
@@ -362,7 +404,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #if DEBUG
         CountdownLockOrder.recordRelease(.record)
         #endif
-        await Self.releaseRecordLockFDAsync(fd, unlock: true)
+        await Self.releaseRecordLockAsync(hold)
         return try result.get()
     }
 
@@ -726,7 +768,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// The card photos become exactly the ones `records` name: a missing thumbnail is made from
     /// its source photo, and every other one leaves (a person's new photo has a new id, so the
     /// old thumbnail goes with the record that named it). Under the record lock, off the main
-    /// thread. A thumbnail that cannot be made is left out: the card then shows the initial.
+    /// thread; the thumbnails themselves are made after it is let go (`publishOwedThumbnails`). A thumbnail that cannot be made is left out: the card then shows the initial.
     private nonisolated func syncPhotos(_ records: [String: CountdownRecordContent]) {
         guard let photosURL else { return }
         var keep = Set<CountdownCardPhotoName>()
@@ -737,9 +779,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
             // Only the photo the record names: the bytes read now must still be that photo (a
             // person's or one's own photo file can change after the id was taken).
-            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source,
-               let bytes = try? Data(contentsOf: URL(fileURLWithPath: source)), Crypto.sha256(bytes).hex == photo.id {
-                CountdownCardThumbnail.write(bytes, to: file)
+            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source {
+                owedThumbnails.add(OwedThumbnails.Item(source: source, accountTag: content.accountTag, photoID: photo.id, file: file))
             }
         }
         prunePhotos(keeping: keep)
@@ -759,6 +800,45 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         } else {
             try? fm.createDirectory(at: photosURL, withIntermediateDirectories: true)
             try? Data().write(to: owed)
+        }
+    }
+
+    /// Makes the thumbnails `syncPhotos` found missing: decoded and encoded with no lock held (a
+    /// hold stays short), then published under the record lock only while a record still names the
+    /// photo (a sign-out's clean-up in between keeps its photos gone). One that cannot be made is
+    /// left out: the card shows the initial.
+    private func publishOwedThumbnails() async {
+        let owed = owedThumbnails.drain()
+        guard !owed.isEmpty else { return }
+        let made: [(OwedThumbnails.Item, Data)] = (try? await Self.runOnLockQueue {
+            owed.compactMap { item -> (OwedThumbnails.Item, Data)? in
+                guard !FileManager.default.fileExists(atPath: item.file.path),
+                      let bytes = try? Data(contentsOf: URL(fileURLWithPath: item.source)),
+                      // Only the photo the record names: the bytes read now must still be that photo.
+                      Crypto.sha256(bytes).hex == item.photoID,
+                      let data = CountdownCardThumbnail.make(from: bytes)
+                else { return nil }
+                return (item, data)
+            }
+        }) ?? []
+        guard !made.isEmpty else { return }
+        let baseRev = lastRevCounter
+        _ = try? await withHeldRecordLockOnce {
+            try await Self.runOnLockQueue {
+                let records = self.readAllLocked(baseRev: baseRev).records
+                for (item, data) in made {
+                    let named = records.values.contains {
+                        $0.words == .full && $0.accountTag == item.accountTag && $0.face?.photo?.id == item.photoID
+                    }
+                    guard named, !FileManager.default.fileExists(atPath: item.file.path) else { continue }
+                    try? FileManager.default.createDirectory(at: item.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    #if os(iOS)
+                    try? data.write(to: item.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    #else
+                    try? data.write(to: item.file, options: [.atomic])
+                    #endif
+                }
+            }
         }
     }
 

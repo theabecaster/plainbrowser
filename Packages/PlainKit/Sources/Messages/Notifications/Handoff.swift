@@ -558,22 +558,23 @@ public struct HandoffStore: Sendable {
 
     /// An exclusive `flock`, taken without waiting (protocol §14 "Handoff records" rule 1). The
     /// kernel releases it when the holder dies.
+    /// Held under a background assertion (`SharedFileLock`, 0xdead10cc): no background time, no lock.
     struct Lock: Sendable {
-        let fd: Int32
+        let hold: SharedFileLock.Hold
 
         init?(_ url: URL) {
             let fd = Darwin.open(url.path, O_RDWR)
             guard fd >= 0 else { return nil }
-            guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            guard case .locked(let hold) = SharedFileLock.tryLock(fd: fd, reason: "Plain share handoff") else {
                 close(fd)
                 return nil
             }
-            self.fd = fd
+            self.hold = hold
         }
 
         func release() {
-            flock(fd, LOCK_UN)
-            close(fd)
+            hold.release()
+            close(hold.fd)
         }
     }
 }

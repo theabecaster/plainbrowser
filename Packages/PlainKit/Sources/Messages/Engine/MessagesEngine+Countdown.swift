@@ -637,7 +637,9 @@ extension MessagesEngine {
         }
         let order: [CountdownAnswer] = [.going, .late, .out]
         let answers = state.answers.compactMap { account, answer -> MessageCountdown.Answer? in
-            guard let person = people[account.uuidString] else { return nil }
+            guard var person = people[account.uuidString] else { return nil }
+            // This account's own answer is said apart on screen ("Your answer"), never by name.
+            person.isMe = person.isMe || account.uuidString.caseInsensitiveCompare(me) == .orderedSame
             return .init(person: person, answer: answer)
         }.sorted {
             let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!
@@ -3090,6 +3092,14 @@ public enum CountdownChoices {
     /// Polling interval between nonblocking `flock(LOCK_EX | LOCK_NB)` attempts so lock waiters
     /// yield cooperatively instead of pinning a cooperative-pool or GCD thread (F9).
     public static let fileLockPollIntervalMs: UInt64 = 10
+    /// How long `SharedFileLock` waits for the system to start a background assertion before it
+    /// counts the assertion as refused and takes no lock. The start is a dispatch hop, well under
+    /// a millisecond; a second means the system is not giving time.
+    public static let sharedLockAssertionStartMs: UInt64 = 1_000
+    /// When a lock holder's background time runs out, how long it has to let go by itself before
+    /// `SharedFileLock` drops the lock for it. Holds are milliseconds; iOS calls the expiry a few
+    /// seconds before it suspends, so half a second leaves the rest as margin (0xdead10cc).
+    public static let sharedLockExpiryGraceMs: UInt64 = 500
     /// Maximum time an ordinary runner effect op (`CountdownEffectsRunner.executeWork` `.begin`)
     /// waits for `CountdownEffectLock` before deferring the key for retry (F9). Ordinary ops run
     /// off the main thread on the background serial pass loop (urgent user-facing stops and Hide

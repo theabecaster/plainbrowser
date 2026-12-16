@@ -704,9 +704,13 @@ extension MessagesEngine {
                 items[items.count - 1].isHidden = state != .unsent && hiddenMarks.contains(client.uuidString)
                 if state != .unsent { items[items.count - 1].countdownChange = changes[rowID] }
                 if state != .unsent, let read = countdowns[rowID] {
-                    items[items.count - 1].countdown = Self.countdownItem(
+                    let countdown = Self.countdownItem(
                         read, me: me, now: serverNow, sampledNow: sampledNow, wall: wall, people: countdownPeople, members: countdownMembers
                     )
+                    items[items.count - 1].countdown = countdown
+                    if let countdown {
+                        items[items.count - 1].reactions = Self.withoutAnswers(items[items.count - 1].reactions, of: countdown, me: me)
+                    }
                 }
                 if !isMe, let team = (r["team"] as String?).flatMap({ try? JSONDecoder().decode(TeamMark.self, from: Data($0.utf8)) }) {
                     items[items.count - 1].team = team
@@ -764,6 +768,32 @@ extension MessagesEngine {
             return (items, hasEarlier, latest, newestPage)
         }
         return page ?? ([], false, 0, nil)
+    }
+
+    /// A countdown's reactions without the ones that are its answers (fix-seen-face-twice, rule 3):
+    /// an answer goes out as a reaction with its emoji (👍 for In), which older builds show as a
+    /// chip; the screen shows the answer once, in words, so a person's reaction whose emoji is
+    /// their answer's leaves their chip. Other reactions stay, and the same emoji from someone
+    /// whose answer is another, or who has none. By the answers, not the stored `answer` column,
+    /// so a reaction restored from the history log (which has no column) counts the same.
+    nonisolated static func withoutAnswers(_ reactions: [MessageItem.Reaction], of countdown: MessageCountdown, me: String) -> [MessageItem.Reaction] {
+        guard !reactions.isEmpty else { return reactions }
+        var emojiOf: [String: String] = [:]
+        for a in countdown.answers { emojiOf[a.person.accountID.lowercased()] = a.answer.emoji }
+        // The user's own, from the tap on, before its answer is folded in.
+        if !countdown.isMine, let mine = countdown.myAnswer { emojiOf[me.lowercased()] = mine.emoji }
+        guard !emojiOf.isEmpty else { return reactions }
+        return reactions.compactMap { reaction in
+            var r = reaction
+            r.senders = reaction.senders.filter { emojiOf[$0.lowercased()] != reaction.emoji }
+            guard r.senders.count != reaction.senders.count else { return reaction }
+            // `includesMe` stays as stored: the reaction menus still know the user's emoji, so a
+            // tap toggles what is stored. Left with nobody, it stays as a count of 0 for that alone
+            // (no chip: `ChatMeasurer` draws counts above 0).
+            guard !r.senders.isEmpty || reaction.includesMe else { return nil }
+            r.count = r.senders.count
+            return r
+        }
     }
 
     /// Puts each member's face under the last message in `places` (ascending `seq`) at or before

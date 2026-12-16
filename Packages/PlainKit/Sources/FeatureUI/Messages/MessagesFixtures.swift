@@ -92,6 +92,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// with a caption and a link card, running and settled, a cancelled one, a replaced one
         /// and a hidden one. For holding each of them (`CountdownHoldTests`).
         case countdownKinds
+        /// Who has read a countdown (fix-seen-face-twice): the countdown world with seen faces in
+        /// Game night (everyone who answered the user's countdown read on to Ana's, whose
+        /// capsules still show), and Games, a group of three: the user's own running countdown
+        /// with Leo's In and a reaction, read by Leo and Sam. Opening Games plays Sam answering
+        /// In a moment later (`playCountdownSeen`).
+        case countdownSeen
         /// A message arriving (the list's order): the standard world; once a conversation has
         /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
         /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
@@ -298,7 +304,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
         if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted || scenario == .teamDevice { buildTeam(scenario) }
-        if scenario == .countdown || scenario == .countdownKinds { buildCountdowns(kinds: scenario == .countdownKinds) }
+        if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { buildCountdowns(kinds: scenario == .countdownKinds) }
+        if scenario == .countdownSeen { buildCountdownSeen() }
         if scenario == .arrival {
             // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
             // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
@@ -359,6 +366,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if visible { markRead(conversation) }
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
+        if visible, countdownSeenPlays, conversation == Conversation.games, countdownSeenPlay == nil { playCountdownSeen() }
         if visible, mentionPlays, conversation == Conversation.runClub, mentionPlay == nil { playMention() }
         if !visible, arrivalPlays, arrivalPlay == nil { playArrival() }
         if conversation == Conversation.longGroup, windows[conversation] != nil {
@@ -741,7 +749,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
             c.myAnswer = answer
             c.answers.removeAll { $0.person.id == me.id }
-            if let answer { c.answers.append(.init(person: me, answer: answer)) }
+            if let answer { c.answers.append(.init(person: me, answer: answer, isMe: true)) }
             c.answers.sort { (CountdownAnswer.allCases.firstIndex(of: $0.answer)!, $0.person.name) < (CountdownAnswer.allCases.firstIndex(of: $1.answer)!, $1.person.name) }
             m.countdown = c
         }
@@ -871,6 +879,103 @@ public final class MessagesFixtureModel: MessagesUIModel {
             leoHistory.append(message(leo, "On in 1 min", ago: 40, countdown: leoCountdown))
             history[Conversation.leo] = leoHistory
             refreshSummary(Conversation.leo)
+        }
+    }
+
+    // MARK: Who has read a countdown (the `countdownSeen` scenario)
+
+    @ObservationIgnored private var countdownSeenPlays = false
+    @ObservationIgnored private var countdownSeenPlay: Task<Void, Never>?
+
+    private func buildCountdownSeen() {
+        countdownSeenPlays = true
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let ana = people["ana"], let leo = people["leo"], let sam = people["sam"], let mia = people["mia"],
+              let squads = history[Conversation.gameNight]?.last(where: { $0.sender.id == ana.id })
+        else { return }
+        // Leo, Sam and Mia answered the user's countdown and read on to Ana's; Ana's capsules
+        // still show (the user has not answered), so Leo's In there is not shown as a face.
+        change(squads.id, in: Conversation.gameNight) { $0.seenBy = [leo, mia, sam] }
+
+        let real = Date()
+        let start = real.addingTimeInterval(-70)
+        var games = ChatMessage(id: Self.id(9501), sender: me, isOwn: true, text: "Games?", date: start, delivery: .read)
+        games.countdown = ChatCountdown(
+            key: "games", phase: .running, start: start, end: start.addingTimeInterval(3600), answers: [.init(person: leo, answer: .going)], isMine: true
+        )
+        // Leo's 👍 is his In, shown in words, not as a chip (`MessagesEngine.withoutAnswers`).
+        games.seenBy = [leo, sam]
+        // A cancelled one before it: "Cancelled" alone, no answers.
+        var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
+        pizza.countdown = ChatCountdown(
+            key: "pizza", phase: .cancelled, start: start.addingTimeInterval(-900), end: start.addingTimeInterval(-300),
+            answers: [.init(person: sam, answer: .going)], isMine: true
+        )
+        add(Conversation.games, title: "Games", people: [leo, sam], group: true, messages: [
+            pizza,
+            ChatMessage(id: Self.id(9500), sender: sam, isOwn: false, text: "Free after 9", date: start.addingTimeInterval(-300)),
+            games,
+        ])
+        // DMs: the user's own countdowns, each answered once (In, Late, Can't), and a cancelled
+        // one, as the owner's (fix-seen-face-twice).
+        func own(_ id: Int, _ text: String, ago: TimeInterval, phase: ChatCountdown.Phase = .running, _ answer: ChatCountdown.Answer) -> ChatMessage {
+            let at = real.addingTimeInterval(-ago)
+            var m = ChatMessage(id: Self.id(id), sender: me, isOwn: true, text: text, date: at, delivery: .read)
+            m.countdown = ChatCountdown(
+                key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
+            )
+            // No chip: the answer's own reaction (what older builds show) is the answer, shown
+            // once in words (`MessagesEngine.withoutAnswers`).
+            return m
+        }
+        if let dad = people["ramon"] {
+            history[Conversation.ana, default: []] += [
+                own(9510, "I'm home", ago: 1500, phase: .cancelled, .init(person: ana, answer: .going)),
+                own(9511, "Dinner at 8?", ago: 60, .init(person: ana, answer: .going)),
+            ]
+            history[Conversation.mia, default: []].append(own(9512, "Leaving now", ago: 50, .init(person: mia, answer: .late)))
+            history[Conversation.dad, default: []].append(own(9513, "Call at 7?", ago: 40, .init(person: dad, answer: .out)))
+            for conversation in [Conversation.ana, Conversation.mia, Conversation.dad] { refreshSummary(conversation) }
+        }
+        // Received ones the user answered: Noor's DM ("You're in"), and a group of six whose
+        // countdown is Ivy's (the user In among others; Noor only saw it).
+        if let ivy = people["ivy"], let noor = people["noor"] {
+            func theirs(_ id: Int, from: ChatPerson, _ text: String, ago: TimeInterval, answers: [ChatCountdown.Answer], mine: CountdownAnswer) -> ChatMessage {
+                let at = real.addingTimeInterval(-ago)
+                var m = ChatMessage(id: Self.id(id), sender: from, isOwn: false, text: text, date: at)
+                m.countdown = ChatCountdown(key: "r-\(id)", phase: .running, start: at, end: at.addingTimeInterval(1800), answers: answers, myAnswer: mine, isMine: false)
+                return m
+            }
+            add(Conversation.noorDM, title: noor.name, people: [noor], messages: [
+                theirs(9520, from: noor, "Lunch?", ago: 45, answers: [.init(person: me, answer: .going, isMe: true)], mine: .going),
+            ])
+            var board = theirs(9521, from: ivy, "Board games at mine", ago: 30, answers: [
+                .init(person: ana, answer: .going), .init(person: leo, answer: .going), .init(person: me, answer: .going, isMe: true),
+                .init(person: sam, answer: .late), .init(person: mia, answer: .out),
+            ], mine: .going)
+            board.seenBy = [ana, leo, noor]
+            add(Conversation.boardGames, title: "Board games", people: [ivy, ana, leo, sam, mia, noor], group: true, messages: [board])
+        }
+        conversations.sort { $0.date > $1.date }
+    }
+
+    /// Games, from the moment it is opened: Sam answers In (his face goes from the seen row to
+    /// the answers row), then Leo answers Late instead of In.
+    private func playCountdownSeen() {
+        let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let leo = people["leo"], let sam = people["sam"] else { return }
+        let games = Self.id(9501)
+        let steps: [(Double, @MainActor () -> Void)] = [
+            (3, { self.change(games, in: Conversation.games) { $0.countdown?.answers.append(.init(person: sam, answer: .going)) } }),
+            (6, { self.change(games, in: Conversation.games) { $0.countdown?.answers = [.init(person: sam, answer: .going), .init(person: leo, answer: .late)] } }),
+        ]
+        countdownSeenPlay = Task { [weak self] in
+            let start = ContinuousClock.now
+            for (at, step) in steps {
+                try? await Task.sleep(until: start + .seconds(at))
+                guard self != nil, !Task.isCancelled else { return }
+                step()
+            }
         }
     }
 
@@ -1603,6 +1708,11 @@ extension MessagesFixtureModel {
         public static let plainTeam = MessagesFixtureModel.id(114)
         /// The countdown scenario's group.
         public static let gameNight = MessagesFixtureModel.id(113)
+        /// The countdownSeen scenario's group of three.
+        public static let games = MessagesFixtureModel.id(118)
+        /// The countdownSeen scenario's DM with Noor and its group of six.
+        public static let noorDM = MessagesFixtureModel.id(119)
+        public static let boardGames = MessagesFixtureModel.id(120)
     }
 
     public func team(in conversation: UUID) -> TeamChat? { conversation == Conversation.plainTeam ? teamChat : nil }

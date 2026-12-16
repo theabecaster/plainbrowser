@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -395,5 +396,37 @@ func TestAnswerHashDuplicateMembers(t *testing.T) {
 	d := []byte(`{"articles":[{"id":"a","title":"A"}],"lines":{"y":"2"},"releases":[{"build":2}]}`)
 	if assist.AnswerHashOf(c) != assist.AnswerHashOf(d) {
 		t.Fatal("a release change moved the answer hash")
+	}
+}
+
+// public-key prints the anchor's public key from the seed, the same key the
+// bot signs with, and never the seed.
+func TestTeamPublicKey(t *testing.T) {
+	g := newGateFixture(t)
+	var out, errb bytes.Buffer
+	if code := teamMain([]string{"public-key", "--json"}, &out, &errb, g.getenv); code != 0 {
+		t.Fatalf("exit %d %s", code, errb.String())
+	}
+	var m map[string]string
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	seed, _ := parseSeed("x", g.env["PLAIN_TEAM_ACCOUNT_KEY_SEED"])
+	st := &State{AccountKeySeed: seed}
+	want := base64.RawURLEncoding.EncodeToString(st.accountKey().Public().(ed25519.PublicKey))
+	if m["account_key"] != want || m["account_id"] != strings.ToLower(g.env["PLAIN_TEAM_ACCOUNT_ID"]) {
+		t.Fatalf("got %v, want key %s", m, want)
+	}
+	if strings.Contains(out.String(), g.env["PLAIN_TEAM_ACCOUNT_KEY_SEED"]) || strings.Contains(out.String(), base64.RawURLEncoding.EncodeToString(seed)) {
+		t.Fatal("the seed was printed")
+	}
+	out.Reset()
+	teamMain([]string{"public-key"}, &out, &errb, g.getenv)
+	if !strings.Contains(out.String(), "account_key "+want) {
+		t.Fatalf("text: %q", out.String())
+	}
+	delete(g.env, "PLAIN_TEAM_ACCOUNT_KEY_SEED")
+	if code := teamMain([]string{"public-key"}, &out, &errb, g.getenv); code != 2 {
+		t.Fatalf("no seed: %d", code)
 	}
 }

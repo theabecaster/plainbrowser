@@ -49,6 +49,7 @@ import MediaPlayer
         #endif
     }
 
+    #if os(iOS)
     /// A remote command's handler, made outside the main actor: MediaPlayer does not promise the
     /// main thread, and a handler written in this main-actor class would trap anywhere else.
     nonisolated static func remoteHandler<Event>(_ answer: @escaping @Sendable (Event) -> ListenRemoteCommand?,
@@ -61,7 +62,6 @@ import MediaPlayer
         }
     }
 
-    #if os(iOS)
     private func connect() {
         guard !isConnected else { return }
         isConnected = true

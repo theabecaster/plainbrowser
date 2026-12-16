@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import MediaPlayer
 import Synchronization
@@ -22,3 +23,4 @@ import Testing
         #expect(got.withLock { $0 } == [.play])
     }
 }
+#endif

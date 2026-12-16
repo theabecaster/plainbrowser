@@ -134,6 +134,18 @@ does not exist.
   reached all its tests is collected first, then the failed ones run once more, together. A
   `swift test` run cut short (a crash) fails without the second try. On the simulator, tests a
   crash or a stopped runner kept the first run from reaching are named and join the second try.
+- A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
+  hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
+  `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the
+  summary with its signature, keeps the `.ips` in `build/test`, and names the tests it took with no
+  second try; the run fails (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`).
+- `check.sh --merge` also runs the view-free probe in ShellUITests' process
+  (`scripts/lib/view-free-probe.m`, `PLAIN_VIEW_PROBE=1`): every UIView freed off the main thread
+  or while Core Animation commits is logged as a `VIEWPROBE` line with its class and stack, and a
+  CRASH prints the last eight. Built into `build/test` at run time; never in the app or its build
+  products, and inert in every other test process. It names the freed view the next time
+  ShellUITests dies in `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]` (four times, 2026-12-11
+  to 12-16, test only: no TestFlight or device report has it).
   The second try asks each test by its own id (a Swift Testing function keeps its parentheses,
   even one named `test...()`). Every test it did not pass is named, failed or not run; one it
   did not run is never counted as passed. The retry checks test by test, so a plan has one

@@ -74,6 +74,7 @@ summary=build/test/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
+crashes=$ROOT/scripts/lib/test_crashes.py
 
 # Discovers every *CostTests suite or class under Packages/PlainKit/Tests/<Target>/, printing
 # "<Target>/<Suite>" per line. Used by both package phases so cost suites run isolated after the rest.
@@ -282,9 +283,18 @@ fi
 # failures, and its summary lines. The xcodebuild args come last, without the result bundle.
 run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
-  local rc=0 counts fails again out=
+  local rc=0 counts fails again out= crashed=0 began=$(date +%s)
   rm -rf $bundle ${bundle:r}-rerun.xcresult
   xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  # A test process that died is a CRASH, never a FLAKY test: xcodebuild restarts it and the tests
+  # it took read as failures that may pass alone (2026-12-16: ShellUITests' death hid behind eight
+  # test names). Named with its report's signature and the view-free probe's last lines; the .ips
+  # is kept in build/test; the tests it took are named below, with no second try.
+  if out=$(python3 $crashes report --since $began --root $ROOT --keep $ROOT/build/test --log $log --label "$label"); then
+    crashed=1
+    failed=1
+    print -r -- "$out" | tee -a $summary
+  fi
   if (( rc == 124 )); then
     failed=1
     note "FAIL $label: xcodebuild wrote nothing for $xcb_idle s and was stopped ($log)"
@@ -359,7 +369,7 @@ run_tests() {
     fi
     return
   fi
-  if (( ! retry )); then
+  if (( ! retry || crashed )); then
     failed=1
     if (( ${#fails} || ${#missing} )); then
       note "FAIL $label: $f failed${missing:+, ${#missing} not reached}, $p passed ($bundle)"
@@ -515,7 +525,20 @@ if [[ $pkg_ios != none ]]; then
     done
   fi
   # The package builds into its own derived data: its scheme is not the app's.
-  pkg_cmd=(zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild
+  # The view-free probe (scripts/lib/view-free-probe.m), for check.sh --merge's runs only: built
+  # here into build/test, injected into the package tests' processes, on only in ShellUITests'.
+  probe_env=()
+  if [[ ${PLAIN_VIEW_PROBE:-} == 1 ]]; then
+    probe=$ROOT/build/test/view-free-probe.dylib
+    if xcrun clang -target arm64-apple-ios27.2-simulator -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+        -dynamiclib -framework UIKit -framework Foundation -o $probe $ROOT/scripts/lib/view-free-probe.m; then
+      probe_env=(env TEST_RUNNER_DYLD_INSERT_LIBRARIES=$probe)
+    else
+      failed=1
+      note "FAIL the view-free probe did not build (scripts/lib/view-free-probe.m)"
+    fi
+  fi
+  pkg_cmd=($probe_env zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild
     -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg${PLAIN_SANITIZER:+-$PLAIN_SANITIZER} $timeouts
     ${PLAIN_SANITIZER:+-enable${(C)PLAIN_SANITIZER}Sanitizer} ${PLAIN_SANITIZER:+YES} test)
   if (( run_pkg_main )); then

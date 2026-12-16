@@ -123,6 +123,8 @@ pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2
 echo "pane gate lint: $(( $(date +%s) - pane_lint_start )) s"
 python3 scripts/lib/pane_gate_lint_test.py || exit 2
+# A package test process that died is named CRASH, never FLAKY (scripts/lib/test_crashes.py).
+python3 scripts/lib/test_crashes_test.py >/dev/null || { python3 scripts/lib/test_crashes_test.py; exit 2; }
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,
@@ -203,6 +205,10 @@ if [[ -n ${PLAIN_SIM_RESET:-} ]]; then
   }
   sim_reset_env="PLAIN_SIM_RESET=$PLAIN_SIM_RESET "
 fi
+# --merge only: the view-free probe in the package tests' ShellUITests process (scripts/test.sh,
+# scripts/lib/view-free-probe.m): a UIView freed off the main thread or during a commit, named.
+view_probe_env=""
+(( tier == 2 )) && view_probe_env="PLAIN_VIEW_PROBE=1 "
 xcb_idle_env=""
 if [[ -n ${PLAIN_XCODEBUILD_IDLE:-} ]]; then
   if [[ ! $PLAIN_XCODEBUILD_IDLE =~ '^[1-9][0-9]*$' ]] || (( PLAIN_XCODEBUILD_IDLE <= 300 )); then
@@ -221,7 +227,7 @@ fi
 cmd="print -r -- \"plain-check tree \$($tree_cmd)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
-  cmd+="; ${sim_reset_env}${xcb_idle_env}scripts/test.sh ${(j: :)args} || rc=1"
+  cmd+="; ${sim_reset_env}${xcb_idle_env}${view_probe_env}scripts/test.sh ${(j: :)args} || rc=1"
 done
 cmd+='; exit $rc'
 # The job's kind for the queue: build when no run starts a simulator (macOS package tests only),
@@ -326,7 +332,7 @@ if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
 fi
 
 print
-[[ -f $out/summary.txt ]] && grep -E '^(FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
+[[ -f $out/summary.txt ]] && grep -E '^(CRASH|FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
 if (( ! rc )); then

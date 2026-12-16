@@ -18109,7 +18109,9 @@ moved or ended that card.
   rules: the running one replaced, else the latest past zero (the phone keeps that one for the
   move). A card past zero is moved only with 8 minutes left before settle by the clock at the
   hand-off, and only when no later start of the sender came after it. The move's update goes at
-  once on the inherited channel, never after the start job's retries for other phones; otherwise it ends as below. The hand-off also drops its zero, update and
+  once on the inherited channel, never after the start job's retries for other phones (a later +5
+  waits for the start as before). No card is moved, after a replace either, that would not outlive
+  the new countdown's longest end and settle (a Live Activity lives 8 hours from its start); otherwise it ends as below. The hand-off also drops its zero, update and
   redraw jobs. A start job's outcome and the end below are written in one transaction.
   A card not handed ends once every device that may hold it shows the new countdown: at once when
   they all got the moved card, else once APNs accepted the new countdown's push-to-start for each
@@ -18117,6 +18119,9 @@ moved or ended that card.
   stored). No answer is no proof of the new card, while a holder of the old one with no answer, or
   still sending, counts as a holder. A device
   the new one does not reach keeps the old card to its own end. Their state stays. No migration.
+- **Accepted:** when a moved card's countdown also starts fresh cards on other phones after the
+  move, its one redraw (30 s after the first card showed it) can come right after a late fresh
+  start, before that phone wrote the words; the card shows them at Plain's next pass.
 - **Accepted:** the server hands a card over before the new countdown's update is sent. If the
   sender cancels or unsends the new one in that window (the worker's latency, well under a
   second), the moved card ends with it. The old countdown was already over.

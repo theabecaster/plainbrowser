@@ -1055,6 +1055,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
                     orderState: orderState
                 )
                 foldsByKey[read.key]?.shortLabel = shortLabel
+                if foldState == .replaced { foldsByKey[read.key]?.replacedByKey = read.replacedByKey }
             }
 
             // Void countdowns (stored while conversation was a request; §1.2): exposed with

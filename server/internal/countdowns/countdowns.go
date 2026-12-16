@@ -223,6 +223,10 @@ type state struct {
 	E int64 `json:"e"` // the end, Unix seconds (server time)
 	Z int   `json:"z"` // 0: running, 1: zero was reached ("Now"); always present
 	W int64 `json:"w"` // publisher's stamp, whole Unix seconds; equals aps.timestamp
+	// K is the countdown the card shows when the channel was handed to it by a
+	// sender's replace (owner, 2026-12-15): set on every push of a countdown
+	// that inherited a channel, absent otherwise. Phones before b77 ignore it.
+	K string `json:"k,omitempty"`
 }
 
 type startAttributes struct {
@@ -290,8 +294,12 @@ func StartPayload(key, tag string, end time.Time, zero bool, w int64, channel st
 // {"e": end, "z": 0|1, "w": w}, "stale-date" the end. No alert (§5.3).
 // Per docs/research/chat-timer-plan.md §13.4 and §13.5, w is the publisher's
 // monotonic content stamp and aps.timestamp equals w.
-func UpdatePayload(end time.Time, zero bool, w int64) []byte {
-	s := state{E: end.Unix(), W: w}
+//
+// shown is the countdown key for "k": non-empty only for a countdown that
+// inherited a replaced one's channel, so its cards started for the old key
+// show this one.
+func UpdatePayload(end time.Time, zero bool, w int64, shown string) []byte {
+	s := state{E: end.Unix(), W: w, K: shown}
 	if zero {
 		s.Z = 1
 	}
@@ -307,9 +315,9 @@ func UpdatePayload(end time.Time, zero bool, w int64) []byte {
 // in the past"). No alert. Per docs/research/chat-timer-plan.md §13.4 and
 // §13.5, w is the publisher's monotonic content stamp and aps.timestamp
 // equals w.
-func EndPayload(now, end time.Time, zero bool, w int64) []byte {
+func EndPayload(now, end time.Time, zero bool, w int64, shown string) []byte {
 	dismissal := now.Unix()
-	s := state{E: end.Unix(), W: w}
+	s := state{E: end.Unix(), W: w, K: shown}
 	if zero {
 		s.Z = 1
 	}

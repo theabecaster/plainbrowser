@@ -132,8 +132,9 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         // Never ask the system for a second card of the same countdown: reuse the live one.
         // `Activity.activities` lags new requests, so a pass that missed the card used to start
         // another, and another, until ActivityKit's request budget ran out.
-        let existing = handlesByID.values.first { $0.isLive && $0.attributes.c == request.key && $0.attributes.a == request.accountTag }
-            ?? system.listed().first { $0.isLive && $0.attributes.c == request.key && $0.attributes.a == request.accountTag }
+        // A card moved in place to this countdown by a replace counts as its card too.
+        let existing = Array(handlesByID.values).first { shows($0, request) }
+            ?? system.listed().first { shows($0, request) }
         if let existing {
             handlesByID[existing.id] = existing
             let resolved = effectiveContent(for: existing)
@@ -242,7 +243,7 @@ public actor CountdownActivityKitCore: ActivityKitLike {
             CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
         } ?? staleWallMs
         let drawn = await renderCurrentRecord(
-            for: handle.attributes.c,
+            for: snapshotState.key(for: handle.attributes),
             accountTag: handle.attributes.a,
             wallNowMs: wallNow,
             staleWallMs: effectiveStaleMs
@@ -314,6 +315,13 @@ public actor CountdownActivityKitCore: ActivityKitLike {
     }
 
     // MARK: Private Helpers
+
+    /// A live card of the request's account that shows the request's countdown now (its own, or
+    /// one moved to it in place by a replace).
+    private func shows(_ handle: any CountdownActivityHandleLike, _ request: CountdownActivityStartRequest) -> Bool {
+        handle.isLive && handle.attributes.a == request.accountTag
+            && effectiveContent(for: handle).state.key(for: handle.attributes) == request.key
+    }
 
     private func resolveHandle(for cardID: String) -> (any CountdownActivityHandleLike)? {
         if let kept = handlesByID[cardID] {

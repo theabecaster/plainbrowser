@@ -115,10 +115,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
   lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
   already sent one that's still running it simply replaces it and it's not a new activity at that
-  point just update the one we had running with the new values". This build ends the old card and
-  starts a new one. Needed: the card, widget, intents, notification service, effects runner and
-  the server channel resolve a card to its replacing countdown, with an update push in place of
-  end and start (docs/decisions.md, "Countdowns: replace your own; no caps").
+  point just update the one we had running with the new values". Built on lane
+  `countdown-replace-in-place`, for the next TestFlight once merged and its server is deployed: the
+  same card changes to the new message and time on the sender's phone and on recipients' (no end,
+  no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
+  changes the Live Activity in place").
+- **Countdown card photos and taps (Codex review of the merge of lanes `countdown-replace-in-place`
+  and `countdown-card-person`, 2026-12-15, not from the merge, not blockers):** the card photos'
+  prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
+  removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
+  card's tap opens `openChat` with no account, so after an account switch a chat both accounts
+  share opens under the other one (`CountdownActivityWidget.tapURL`, `AppMessages`). Answers are
+  already scoped by account tag.
+- **Tests: `CountdownEffectsPropertyTests` seeded walks hit their 60 s limit under a plain
+  `swift test --filter` (lane `countdown-replace-in-place`, 2026-12-15, not a blocker):** on test
+  Mac 2 the walks time out alone, on origin/dev too (d0e544000), and the cut-off walk then records a
+  MID-SETTLE or ALWAYS issue. Through `scripts/test.sh` (what `scripts/check.sh` runs) they pass.
+  Either the walks' budget or the limit needs a look before anyone reads that issue as a bug.
 - **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
   lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
   millisecond can be taken by the server and refused by the phones. Compare in whole

@@ -17939,7 +17939,8 @@ person has already set a countdown".
   one starts (a second push-to-start on recipients, counted by `DeviceStartsPerHour`). The
   owner's later ask, that the same activity change in place to the new countdown, needs the
   card, widget, intents, NSE, runner and server channel to resolve a card to its replacing
-  countdown; it is split into a follow-up build (lead, 2026-12-15).
+  countdown; it is split into a follow-up build (lead, 2026-12-15). Built next: "Countdowns: a
+  replace changes the Live Activity in place".
 - **Old builds, accepted until testers update** (lead ruling, 2026-12-15; about 10 TestFlight
   accounts, which update within a day):
   - **A sender's fifth start in an hour in one chat** (now allowed): b68 to b75 still void it.
@@ -17970,7 +17971,6 @@ person has already set a countdown".
     milliseconds, as before this lane; a change in the end's own millisecond is a sub-millisecond
     race, left for a follow-up.
 
-
 ## The device card is part of Plain Team's chat; Share sends the card's rows alone (owner, 2026-12-15, team-friend-design)
 
 **The decision.** The owner approved the device card with its three lines as written (2026-12-15). `PLAIN_TEAM_DEVICE_ASK` is gone: the bot always gives the model the device section and offers kind `device` to a build that can show the card, under the caps (`assist/device.go`: at most two asks in a day's thread, never two in a row, after Not Now one more at most and only two questions later). The prompt hash (`assist.PromptHash`) is now the prompt every question gets, device section included, so the recorded dev evals must be made again with the device rows (deploy step 4).
@@ -17978,3 +17978,68 @@ person has already set a countdown".
 **What Share sends.** Checked field by field against the approved privacy sentence ("your Plain and iOS versions, your iPhone or iPad model and your language", kept with that day's questions and sent to the provider with the question): Share sent one more field, the kind of device (`phone-small`, `phone-large`, `tablet`), which is neither a row of the card nor in the policy. It no longer goes: `TeamBodies.device` sends version, build, iOS, model and language; the bot reads past an older build's `device`, never keeps it and never puts it in the model's `<device>` block. The model says the screen class anyway. The build number is part of the card's version row ("Plain 1.3 (2612101200)"). Send to Abe's card still shows and sends the kind of device, as its own sentence says.
 
 **An answer that names the shared model (lead ruling, 2026-12-15, Codex r40).** An answer such as "On your iPhone 17 Pro…" repeats a detail the person shared. It is not filtered: the person tapped Share; the approved policy says the details go to the provider with the question, and that the answer shown is kept 30 days for Plain's owner; an answer that names the model is that answer. The reply moderation sees it as it sees any answer. Only a build that sends `team_q` `can: ["device-rows"]` is asked (Codex r40): an older card's Share also sent the kind of device.
+
+## Countdowns: a replace changes the Live Activity in place (owner, 2026-12-15, countdown-replace-in-place)
+
+The owner: "if you send a new message with a countdown and you had already sent one that's still
+running it simply replaces it and it's not a new activity at that point just update the one we had
+running with the new values".
+
+- **Chosen: the card points at the countdown it shows.** `ContentState` gains an optional `k`, the
+  key of the countdown the card shows now; absent means the card's own `attributes.c`. The widget's
+  record lookup (label, sender, buttons, tap), the answer intents (they take the record's key) and
+  every runner rule read `k ?? c`, so a moved card behaves as the new countdown's card everywhere.
+  `k` of the wrong shape or empty is ignored (the card shows its own countdown).
+- **Phone (sender and recipient).** When A is `replaced` by B (same sender, same account; the fold's
+  `replacedByKey`, followed to the last of several replaces read at once), A's card is not ended.
+  A local card (the sender's, or a recipient's started in the foreground): Plain moves it with one
+  update of the SAME activity (`cardRetarget`, rule `13.4.retarget`) to B's end, zero off and
+  `k = B`, written after B's record, with a fresh verification stamp; then the card's tracking (seen,
+  verified) moves from A to B. A pushed card: Plain keeps it, writes B's record, and while the card
+  still shows A, A's record shows B (B's words, tap and buttons, and B's end, which the card
+  draws in place of its own content's; the record's words follow B's hidden state; on the card
+  with the sender's person, B's face too, the same photo id, so the thumbnail lives while either
+  record names it and leaves with the last). Hiding the new countdown, blocking its sender,
+  leaving or deleting the chat redact every record that shows it, the waiting one included, in
+  one record-store step; unsend, Show Previews Never and Sign Out clear them in the same pass or
+  sweep as the new countdown's own record); the server
+  moves it (one update naming B) or ends it (its fallback). Plain never writes a pushed card's
+  stamp, so no phone stamp can rise above the server's, and a fallback end is never read as the
+  person swiping B's card away. The wait is bounded (`CountdownChoices.handoffWaitMs`, 2 minutes
+  from B's start; Plain schedules a pass for it): a card no push moved by then ends as before. Of several cards in a chain of
+  replaces read at once, the nearest to B is kept (its channel is the one a server moves). B never starts a card while it inherits one, and the core's
+  start-reuse matches the shown key, so a replace never asks the system for a card.
+- **Server.** A start that replaces the sender's own running A hands A's channels to B (rows' key,
+  A's targets that may hold the card, A's stamp floor + 1, so a chain of replaces stays above every
+  stamp the card took), drops A's zero and end jobs, and queues one `update` for B with `"k"`; B's
+  later pushes carry `"k"` too (`countdowns.inherits`). It does so only while no publisher of A is
+  in flight (A's publish lock, taken without waiting). Moved devices are not
+  started again nor counted by `DeviceStartsPerHour`; a replace loop moves one card, it never starts
+  one (a flow test counts the requests: ten replaces, one push-to-start).
+- **Fallbacks (today's end + start):**
+  - **A phone before b77 holds A's card.** Old builds ignore `k`: their card would show A's message
+    with B's time, and their app would end it as replaced. So the server hands over only when every
+    device A's start reached registered `activity_in_place` (sent by b77 on with every push
+    registration; migration 0047, `devices.activity_in_place`) and is still in B's fan-out (not
+    muted, not blocking, accepted). Otherwise A ends and B starts, for everyone in that chat. Kept
+    the column because no server-side signal tells an old build from a new one.
+  - **A's card start not finished, or a channel not made yet or already ended:** end + start.
+  - **A's start push had no answer** (APNs may have delivered it): that phone counts as holding
+    the card, so it must have registered `activity_in_place` too; it is moved, never started again.
+  - **A publisher of A is mid-call** (a +5 being sent): end + start.
+  - **The server falls back while a phone keeps A's pushed card:** A's end push ends it and B's
+    push-to-start brings B's own card; the end is not the person's swipe, so B's card stays.
+  - **A phone offline during the replace:** its pushed card gets B's update (or A's end) when it is
+    back; its app moves or ends the card at its next run, by the same rules.
+  - **A recipient whose Plain has not run since B came:** the moved card has no record for B yet,
+    so it shows "Countdown" with no buttons and a tap opens Messages, as a fresh push-to-start does,
+    until Plain writes B's record.
+- **Not chosen:** a new card for each replace (the owner's complaint); moving cards without the
+  device flag (old builds would show the wrong message); sending `"k"` on every channel push (more
+  churn in byte-identical retry payloads and purges, for nothing an old build reads).
+- **Deploy overlap:** while the previous server build still serves next to this one, a job of a
+  moved countdown that the old build runs sends no `"k"`, and the card points at the replaced
+  countdown again. Where Plain runs, A's record shows B within the wait above, so words, tap and
+  buttons stay B's, and past it Plain ends the card; where Plain does not run, the card shows the
+  replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
+  which build runs a job.

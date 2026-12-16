@@ -21,12 +21,13 @@ import WidgetKit
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
-            let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
-            CountdownLockView(record: record, accountTag: context.attributes.a, state: context.state)
+            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
+            CountdownLockView(record: record, accountTag: context.attributes.a, state: state)
                 .widgetURL(Self.tapURL(for: record))
         } dynamicIsland: { context in
-            let record = CountdownActivityRecords.record(context.attributes.c, accountTag: context.attributes.a)
-            let state = context.state
+            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
             return DynamicIsland {
                 // One row under the camera, as the Lock Screen card: ring, who and what, then the
                 // time at its full width (the regions beside the camera are too narrow for it).

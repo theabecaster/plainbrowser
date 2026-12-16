@@ -283,6 +283,17 @@ start, after the migrations, and the old build cannot start on this schema
 come back with the new build's first `reconcile_bans` run (hourly) for a live banned account; a
 deleted one's do not (docs/feedback.md). The old build's run writes none.
 
+**0047 (countdown replace in place) during the overlap.** Two added columns, constant defaults,
+no rewrite: `devices.activity_in_place boolean NOT NULL DEFAULT false` (an exclusive lock on
+`devices` for the catalog change only, its wait capped at 3 seconds and retried like 0018) and
+`countdowns.inherits text`. The old build never reads either; its push registration leaves
+`activity_in_place` at false, so devices it registers keep end + start. Order: server or app first,
+either is safe (an old server ignores the app's new field; a new server with old apps never moves
+a card), but the in-place move needs both. A replace while the old build still runs jobs can have
+it send a moved countdown's push without `"k"` (docs/decisions.md, "Countdowns: a replace changes
+the Live Activity in place", deploy overlap). Numbered after team-friend-design's 0046: if this
+lands first, it is renamed 0046.
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:

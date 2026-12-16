@@ -208,6 +208,10 @@ extension Wire {
         /// chat-timer-plan.md §5.3, §13.3): nil leaves the stored one, `.clear` sends `null`,
         /// `.set` a new one (1..64 bytes of `[A-Za-z0-9_-]`).
         public var activityTag: ActivityToken?
+        /// This build's Live Activity follows the content state's pointer `k`, so a sender's
+        /// replace may change its card in place (owner, 2026-12-15). Always true from b77; the
+        /// server treats an absent field (older builds) as false.
+        public var activityInPlace: Bool = true
 
         public enum ActivityToken: Equatable, Sendable {
             case clear
@@ -229,6 +233,7 @@ extension Wire {
         enum CodingKeys: String, CodingKey {
             case token, environment, pushSecret = "push_secret", filtering
             case activityToken = "activity_token", activityTag = "activity_tag"
+            case activityInPlace = "activity_in_place"
         }
 
         public init(from decoder: Decoder) throws {
@@ -243,6 +248,7 @@ extension Wire {
             if c.contains(.activityTag) {
                 activityTag = try c.decodeNil(forKey: .activityTag) ? .clear : .set(try c.decode(String.self, forKey: .activityTag))
             }
+            activityInPlace = try c.decodeIfPresent(Bool.self, forKey: .activityInPlace) ?? false
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -261,6 +267,7 @@ extension Wire {
             case .clear: try c.encodeNil(forKey: .activityTag)
             case .set(let tag): try c.encode(tag, forKey: .activityTag)
             }
+            try c.encode(activityInPlace, forKey: .activityInPlace)
         }
     }
 

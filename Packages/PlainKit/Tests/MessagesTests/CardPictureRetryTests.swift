@@ -109,8 +109,8 @@ import Testing
         await server.refuse("GET /v1/attachments/", times: 1, status: 429, code: "rate_limited", retryAfter: 30)
         try await sendCard(ana, conversation)
         try await eventually("Ben shows the picture after the wait", seconds: 30) { await card(ben, conversation)?.imageFile != nil }
-        let jitter = FixedChoices.messagesCardPictureRetryJitter
-        #expect(waits.all.contains { $0 >= 30 * (1 - jitter) && $0 <= 30 * (1 + jitter) }, "Retry-After waited out: \(waits.all)")
+        // The server's wait in full: jitter never shortens it.
+        #expect(waits.all.contains { $0 >= 30 && $0 <= 31 }, "Retry-After waited out: \(waits.all)")
         await stop(ana, ben)
     }
 
@@ -137,7 +137,9 @@ import Testing
         waits.holdRetries()
         try await sendCard(ana, conversation)
         try await eventually("Ben's first fetch failed", seconds: 30) { await server.count("GET /bucket/") == 1 }
+        try await eventually("its retry is armed", seconds: 30) { await ben.engine.cardImageRetriesArmed == 1 }
         try await ben.engine.signOut()
+        #expect(await ben.engine.cardImageRetriesArmed == 0, "the sign-out ended the retry")
         waits.release()
         try await Task.sleep(for: .milliseconds(600))
         #expect(await server.count("GET /bucket/") == 1, "a fetch after the sign-out")

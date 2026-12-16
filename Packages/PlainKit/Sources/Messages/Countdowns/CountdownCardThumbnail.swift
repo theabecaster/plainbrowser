@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import ImageIO
+import PlainShared
 import UniformTypeIdentifiers
 
 /// The countdown card's photo: a square thumbnail of a profile photo, no larger than the ring

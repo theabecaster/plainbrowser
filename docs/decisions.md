@@ -15664,7 +15664,10 @@ image".
   ", group" after it only when both fit (`FixedChoices.messagesCountdownCardGroupLineChars`,
   counted, not measured: a measuring layout has drawn blank cards on a device); the message under it
   in smaller type, two lines at most (the short label); on one's own, who is in as a third line only
-  when somebody is. Time and answers as before. Without the words: the ring alone and "Countdown",
+  when somebody is. Time and answers as before. The expanded island is the same row in its region
+  under the camera (the regions beside it cut "1:04:43"), the time always at the width of
+  "0:00:00", so every card's time has one size and the longest (4:15:00) is never cut (lead's
+  design read, 2026-12-15). Without the words: the ring alone and "Countdown",
   or "Your countdown" on one's own (true, and nothing private). VoiceOver reads the card's row as one
   element: name, message, who is in, time left; then the answers.
 - **The photo:** a 120 px square JPEG (`FixedChoices.messagesCountdownCardPhotoPixels`, the biggest

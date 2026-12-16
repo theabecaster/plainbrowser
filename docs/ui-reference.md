@@ -710,7 +710,8 @@ comparison: docs/research/chat-gallery-design.md.
   the sender's Plain photo (their initial on their wash without one; one's own on one's own); to its
   right the sender's name, ", group" only when both fit the line; the message under it in smaller
   type, two lines at most; on one's own, "You" and who is in, only when somebody is; the time on the
-  trailing side; the answers under it. The compact and minimal island: the ring with the photo
+  trailing side; the answers under it. The expanded island is that same row under the camera,
+  the time always at full size. The compact and minimal island: the ring with the photo
   inside (24 pt) and the time. Without the words (a hidden message, Show Previews Never): the ring
   alone and "Countdown" ("Your countdown" on one's own).
 - Wording: `CountdownWording` (FeatureUI), `CountdownWords` (notifications).

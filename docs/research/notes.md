@@ -504,4 +504,9 @@ Platform Security "WidgetKit security", read 2026-12-15) and developer forums 74
   wrote shows the sender's initial on its wash inside the 24 pt compact ring (so this phone's Show
   Previews is not Never; Always and When Unlocked cannot be told apart unlocked); a card the server
   started while Plain was closed has no record and shows the ring alone.
+- **Real path on the device (2026-12-15, 19:08 and 19:10, Debug Plain Dev signed in to its own
+  account, no probe):** a countdown sent from another account while Plain was open drew the
+  sender's name, the message and the sender's initial in the ring on the Lock Screen card (cover
+  sheet) and in the expanded island. Plain writes the record, so this is the card's normal path;
+  a card the server starts while Plain is closed still has no record (part 2).
 

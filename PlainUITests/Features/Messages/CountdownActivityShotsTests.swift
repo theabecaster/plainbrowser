@@ -84,8 +84,10 @@ final class CountdownActivityShotsTests: XCTestCase {
         shot("max-expanded")
         let whole = NSPredicate(format: "label MATCHES %@", "^(4:1[0-4]:[0-5][0-9]|4 hours?,? 1[0-4] minutes?.*)$")
         let times = springboard.staticTexts.matching(whole)
-        XCTAssertTrue(times.firstMatch.waitFor(timeout: 5), "the expanded island shows the whole time (\(springboard.staticTexts.allElementsBoundByIndex.map(\.label)))")
-        XCTAssertFalse(springboard.staticTexts.allElementsBoundByIndex.contains { $0.label.hasPrefix("4:") && $0.label.contains("…") })
+        XCTAssertTrue(times.firstMatch.waitFor(timeout: 5), "the expanded island shows the whole time (see max-expanded)")
+        // Queried, not listed: the ticking time replaces its element every second.
+        let cut = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "4:", "…")
+        XCTAssertEqual(springboard.staticTexts.matching(cut).count, 0, "a cut time in the expanded island")
         XCUIDevice.shared.press(.home)
         app.terminate()
         _ = phase("end")

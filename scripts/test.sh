@@ -516,7 +516,8 @@ if [[ $pkg_ios != none ]]; then
   fi
   # The package builds into its own derived data: its scheme is not the app's.
   pkg_cmd=(zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild
-    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test)
+    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg${PLAIN_SANITIZER:+-$PLAIN_SANITIZER} $timeouts
+    ${PLAIN_SANITIZER:+-enable${(C)PLAIN_SANITIZER}Sanitizer} ${PLAIN_SANITIZER:+YES} test)
   if (( run_pkg_main )); then
     pkg_main_label=${(j:,:)${(@)pkg_main_only#-only-testing:}}
     run_tests "package tests on $simname${pkg_main_label:+ ($pkg_main_label)}" \

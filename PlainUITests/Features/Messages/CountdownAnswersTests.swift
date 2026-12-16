@@ -66,19 +66,10 @@ final class CountdownAnswersTests: XCTestCase {
 
     /// The moment's frame strip at a quarter speed: the line, then the one sweep of light across
     /// the buttons.
+    /// In the appearance the run gives (the matrix's rows set it: 17-dark is the dark strip); the
+    /// shots never claim an appearance of their own.
     func testCaptureFirstTimeStrip() throws {
-        try strip(.light)
-    }
-
-    // Dark comes from the matrix's dark rows (simctl sets the simulator's appearance there): the
-    // device appearance set here does not reach this scene, and a "dark" strip that shows light
-    // would prove nothing.
-
-    private func strip(_ appearance: XCUIDevice.Appearance) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        XCUIDevice.shared.appearance = appearance
-        defer { XCUIDevice.shared.appearance = .light }
-        let mode = appearance == .dark ? "dark" : "light"
         let app = launch(["-PlainCountdownIntro", "-PlainAnimationSpeed", "0.25"])
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
@@ -86,7 +77,7 @@ final class CountdownAnswersTests: XCTestCase {
         let start = Date()
         var index = 0
         while Date().timeIntervalSince(start) < 6 {
-            shot(String(format: "countdown-intro-\(mode)-%02d", index))
+            shot(String(format: "countdown-intro-%02d", index))
             index += 1
         }
     }

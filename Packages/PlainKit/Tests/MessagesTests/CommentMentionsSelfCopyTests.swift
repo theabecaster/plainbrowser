@@ -243,8 +243,14 @@ import Testing
         try await ana.failWrites(.insert, on: "outbox")
         try await online(ana)
         try await eventually("the self copy arrives", seconds: 30) { await mentionCards(ana, in: dm).count == 1 }
-        // The store says nothing is owed; the scheduler is armed all the same.
-        try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
+        // The store says nothing is owed; the scheduler is armed all the same: the late take-back
+        // is held in memory, no upkeep runs, and one wait is parked for the scheduler's next run.
+        // (In full runs the upkeep the reconnect starts was still running at the tick: the ticked
+        // run then ends at once, and the running one arms a wait no tick here ever ended.)
+        try await eventually("the upkeep is armed, with the take-back owed and nothing running") {
+            let owed = await ana.engine.commentLateTakeBackOwed, running = await ana.engine.commentUpkeepRunning
+            return await ticker.armed >= 1 && ticker.parked == 1 && owed && !running
+        }
         #expect(await unsendsDone(ana, id) == 1)
         #expect(await unsentCount(ben, in: dm) == 0)
 

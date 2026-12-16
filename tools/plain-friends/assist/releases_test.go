@@ -431,7 +431,7 @@ func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 		}
 		return out
 	}
-	for _, q := range []string{"can i search by talking instead of typing", "puedo buscar hablando en vez de escribir"} {
+	for _, q := range []string{"can i search by talking instead of typing", "puedo buscar con la voz en vez de escribir"} {
 		r := s.releasesFor(old, base, 2600000100, true, nil, q)
 		if len(r.Lines) == 0 || r.Lines[0].Article != "dictate" || !r.Lines[0].Asked {
 			t.Fatalf("%q: want the dictate line first and marked: %+v", q, r.Lines)

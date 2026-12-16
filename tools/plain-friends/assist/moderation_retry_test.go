@@ -13,12 +13,12 @@ import (
 // call always passes), and runs before on each reply call.
 type replyModerator struct {
 	mu     sync.Mutex
-	outs   []func() (Moderation, error)
+	outs   []func(context.Context) (Moderation, error)
 	before func()
 	calls  int
 }
 
-func (m *replyModerator) Moderate(_ context.Context, text string) (Moderation, error) {
+func (m *replyModerator) Moderate(ctx context.Context, text string) (Moderation, error) {
 	if strings.Contains(text, "favorites") && !strings.Contains(text, "Favorites") {
 		return Moderation{}, nil // the question
 	}
@@ -30,7 +30,7 @@ func (m *replyModerator) Moderate(_ context.Context, text string) (Moderation, e
 	i := m.calls
 	m.calls++
 	if i < len(m.outs) {
-		return m.outs[i]()
+		return m.outs[i](ctx)
 	}
 	return Moderation{}, nil
 }
@@ -40,23 +40,26 @@ func (m *replyModerator) Moderate(_ context.Context, text string) (Moderation, e
 // rule "stop when moderation fails" stays; every call that did not pass is in
 // the trace by kind.
 func TestReplyModerationTriesOnceMore(t *testing.T) {
-	timeout := func() (Moderation, error) { return Moderation{}, context.DeadlineExceeded }
-	down := func() (Moderation, error) { return Moderation{}, errors.New("503") }
-	pass := func() (Moderation, error) { return Moderation{}, nil }
-	illicit := func() (Moderation, error) { return Moderation{Flagged: true, Categories: []string{"illicit"}}, nil }
+	// A real time limit: the call waits until its context ends.
+	timeout := func(ctx context.Context) (Moderation, error) { <-ctx.Done(); return Moderation{}, ctx.Err() }
+	down := func(context.Context) (Moderation, error) { return Moderation{}, errors.New("503") }
+	pass := func(context.Context) (Moderation, error) { return Moderation{}, nil }
+	illicit := func(context.Context) (Moderation, error) {
+		return Moderation{Flagged: true, Categories: []string{"illicit"}}, nil
+	}
 	for _, x := range []struct {
 		name  string
-		outs  []func() (Moderation, error)
+		outs  []func(context.Context) (Moderation, error)
 		late  bool // each reply call takes the rest of the deadline
 		send  bool
 		calls int
 		trace string
 	}{
-		{"a timeout, then a pass: sent", []func() (Moderation, error){timeout, pass}, false, true, 2, "out:timeout"},
-		{"an error, then a flag: stopped", []func() (Moderation, error){down, illicit}, false, false, 2, "out:error,out:flagged:illicit"},
-		{"two failures: stopped", []func() (Moderation, error){down, timeout}, false, false, 2, "out:error,out:timeout"},
-		{"a flag is never tried again", []func() (Moderation, error){illicit, pass}, false, false, 1, "out:flagged:illicit"},
-		{"no time left for a second try: stopped", []func() (Moderation, error){timeout, pass}, true, false, 1, "out:timeout"},
+		{"a timeout, then a pass: sent", []func(context.Context) (Moderation, error){timeout, pass}, false, true, 2, "out:timeout"},
+		{"an error, then a flag: stopped", []func(context.Context) (Moderation, error){down, illicit}, false, false, 2, "out:error,out:flagged:illicit"},
+		{"two failures: stopped", []func(context.Context) (Moderation, error){down, timeout}, false, false, 2, "out:error,out:timeout"},
+		{"a flag is never tried again", []func(context.Context) (Moderation, error){illicit, pass}, false, false, 1, "out:flagged:illicit"},
+		{"no time left for a second try: stopped", []func(context.Context) (Moderation, error){timeout, pass}, true, false, 1, "out:timeout"},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			c := newClock()
@@ -108,12 +111,12 @@ func TestReplyModerationEdges(t *testing.T) {
 	t.Run("a late pass is a timeout", func(t *testing.T) {
 		c := newClock()
 		f := &fakeAnswerer{}
-		m := &replyModerator{outs: []func() (Moderation, error){
-			func() (Moderation, error) {
+		m := &replyModerator{outs: []func(context.Context) (Moderation, error){
+			func(context.Context) (Moderation, error) {
 				time.Sleep(ReplyModerationTry + 50*time.Millisecond)
 				return Moderation{}, nil
 			},
-			func() (Moderation, error) { return Moderation{}, nil },
+			func(context.Context) (Moderation, error) { return Moderation{}, nil },
 		}}
 		s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
 		consent(t, s, evalAcct, 1)
@@ -126,8 +129,8 @@ func TestReplyModerationEdges(t *testing.T) {
 		c := newClock()
 		f := &fakeAnswerer{}
 		var s *Service
-		m := &replyModerator{outs: []func() (Moderation, error){
-			func() (Moderation, error) {
+		m := &replyModerator{outs: []func(context.Context) (Moderation, error){
+			func(context.Context) (Moderation, error) {
 				if err := s.SetConsent(context.Background(), evalAcct, Consent{Provider: ProviderOpenAI, State: ConsentNo, CardV: MinConsentCardV, Epoch: 2}); err != nil {
 					t.Error(err)
 				}
@@ -137,7 +140,8 @@ func TestReplyModerationEdges(t *testing.T) {
 		s = evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
 		consent(t, s, evalAcct, 1)
 		out, _ := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
-		if out.Send || m.calls != 1 || out.Trace.Stage != StageConsent {
+		// The withdrawal cancels the question's calls or fails stillOn: either way no second try.
+		if out.Send || m.calls != 1 || (out.Trace.Stage != StageConsent && out.Trace.Stage != StageChecks) {
 			t.Fatalf("sent %v after %d reply calls, stage %q", out.Send, m.calls, out.Trace.Stage)
 		}
 	})

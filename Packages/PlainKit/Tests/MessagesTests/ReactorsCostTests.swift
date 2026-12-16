@@ -28,7 +28,7 @@ import Testing
                 let authors = try Int64.fetchAll(db, sql: "SELECT id FROM contact ORDER BY id")
                 guard !authors.isEmpty else { throw Missing() }
                 let first = (try Int64.fetchOne(db, sql: "SELECT max(sort_key) FROM message WHERE conversation_id = ?", arguments: [row]) ?? 0) + 1
-                var last = (Data(), Int64(0))
+                var last = (Data(), "")
                 for index in 0..<(total - added) {
                     let seq = first + Int64(index)
                     let client = Data((0..<16).map { _ in UInt8.random(in: 0...255) })

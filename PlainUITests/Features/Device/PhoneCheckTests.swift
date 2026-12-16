@@ -43,11 +43,13 @@ final class PhoneCheckTests: XCTestCase {
 
     /// A countdown's Live Activity starts on the phone (its id), takes its first update, and ends.
     func testACountdownLiveActivityStartsAndEnds() throws {
+        // Whatever happens below, no probe activity is left for the next cut.
+        addTeardownBlock { @MainActor in _ = self.phase("end") }
         let started = phase("start")
         print("PHONECHECK activity \(started)")
         XCTAssertTrue(started.contains("verified=true") && started.contains("live=1"), "the activity did not start and verify: \(started)")
-        let id = started.components(separatedBy: "id=").dropFirst().first?.split(separator: " ").first ?? ""
-        XCTAssertFalse(id.isEmpty, "the activity has no id: \(started)")
+        let id = started.split(separator: " ").first { $0.hasPrefix("id=") }.map { String($0.dropFirst(3)) } ?? ""
+        XCTAssertTrue(id.count > 8 && id != "done", "the activity has no id: \(started)")
         let ended = phase("end")
         print("PHONECHECK activity-end \(ended)")
         XCTAssertTrue(ended.contains("live=0"), "the activity did not end: \(ended)")

@@ -4,8 +4,8 @@ import Synchronization
 /// What the phone's hardware answered, for the phone check before each TestFlight cut
 /// (`scripts/phone-check.sh`, docs/testing.md "The phone check"): a simulator has no motion, no
 /// haptic engine and no camera, so a test there can pass while a phone fails (b91). Each count goes
-/// up where the hardware answers; the app shows them only under Debug's `-PlainHardwareProbe`
-/// (`HardwareProbeWindow` in the app), one atomic add each otherwise.
+/// up where the hardware answers, in Debug builds only (Release never counts); the app shows them
+/// under Debug's `-PlainHardwareProbe` (`HardwareProbeWindow` in the app).
 public enum HardwareProbe {
     /// Device-motion samples delivered (the Passport card's tilt).
     public static let motionSamples = Atomic<Int>(0)

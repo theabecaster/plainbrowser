@@ -5,23 +5,47 @@
 #   fail (a crash, a check)   -> stop the upload, with the reason; the phone's reports stay in the out dir
 #   away (no phone, locked, not paired) or no verdict in time -> said loudly, and go on: a cut
 #                                never hangs on the cable
-# PLAIN_PHONE_CHECK_CMD stands in for the queue command (the self-test, scripts/lib/phone-gate-test.zsh).
+# Each cut has a token: a verdict from another run (a late one) is never read. The check runs in a
+# process group of its own, so ending it ends everything it started (the queue's client and its job).
+# PLAIN_PHONE_CHECK_CMD stands in for the queue command (the self-test, scripts/lib/phone-gate-test.zsh):
+# it gets the out dir and the token as $1 and $2.
 
-# phone_gate_start <out-dir> <lane>: starts it in the background.
+# phone_gate_start <out-dir> <lane>: starts it in the background, once per cut.
 phone_gate_start() {
+  [[ -n ${PHONE_GATE_PID:-} ]] && return 0
   PHONE_GATE_OUT=$1
   local lane=$2
   mkdir -p $PHONE_GATE_OUT
-  rm -f $PHONE_GATE_OUT/verdict
+  rm -f $PHONE_GATE_OUT/verdict $PHONE_GATE_OUT/restore
   PHONE_GATE_LOG=$PHONE_GATE_OUT/phone-check.log
+  PHONE_GATE_TOKEN=cut-$$-$RANDOM$RANDOM
   PHONE_GATE_BEGAN=$SECONDS
+  PHONE_GATE_DONE=0
+  # Its own process group (setpgrp): ending the group ends all it started.
+  local group=(perl -e 'setpgrp(0, 0); exec @ARGV')
   if [[ -n ${PLAIN_PHONE_CHECK_CMD:-} ]]; then
-    zsh -c "$PLAIN_PHONE_CHECK_CMD" phone-gate "$PHONE_GATE_OUT" > $PHONE_GATE_LOG 2>&1 &
+    $group zsh -c "$PLAIN_PHONE_CHECK_CMD" phone-gate "$PHONE_GATE_OUT" "$PHONE_GATE_TOKEN" > $PHONE_GATE_LOG 2>&1 &
   else
-    PLAIN_PRIORITY=1 PLAIN_NO_XCODEGEN=1 zsh $HOME/.claude/scripts/plain-remote.zsh device "$lane" \
-      "PLAIN_NO_XCODEGEN=1 scripts/phone-check.sh --out $PHONE_GATE_OUT" > $PHONE_GATE_LOG 2>&1 &
+    PLAIN_PRIORITY=1 PLAIN_NO_XCODEGEN=1 $group zsh $HOME/.claude/scripts/plain-remote.zsh device "$lane" \
+      "PLAIN_NO_XCODEGEN=1 scripts/phone-check.sh --out $PHONE_GATE_OUT --token $PHONE_GATE_TOKEN" > $PHONE_GATE_LOG 2>&1 &
   fi
   PHONE_GATE_PID=$!
+}
+
+# The verdict of this cut's run, without its token, or nothing.
+phone_gate_verdict() {
+  local line=""
+  [[ -s $PHONE_GATE_OUT/verdict ]] && line=$(<$PHONE_GATE_OUT/verdict)
+  [[ $line == "$PHONE_GATE_TOKEN "* ]] && print -r -- "${line#$PHONE_GATE_TOKEN }"
+}
+
+# phone_gate_stop: ends a check that has not answered (the cut died or was stopped). One that has
+# answered is left to put the normal Plain Dev back.
+phone_gate_stop() {
+  [[ -n ${PHONE_GATE_PID:-} ]] || return 0
+  [[ -n $(phone_gate_verdict) ]] && return 0
+  kill -TERM -- -$PHONE_GATE_PID 2>/dev/null || kill -TERM $PHONE_GATE_PID 2>/dev/null
+  return 0
 }
 
 # phone_gate_wait: 0 go on, 1 stop. Prints what it found; PHONE_GATE_REASON holds a stop's reason.
@@ -29,19 +53,19 @@ phone_gate_wait() {
   local max=${PLAIN_PHONE_GATE_MAX:-600} v="" rc
   PHONE_GATE_REASON=""
   while (( SECONDS - PHONE_GATE_BEGAN < max )); do
-    [[ -s $PHONE_GATE_OUT/verdict ]] && break
+    [[ -n $(phone_gate_verdict) ]] && break
     kill -0 $PHONE_GATE_PID 2>/dev/null || break
     sleep 2
   done
-  [[ -s $PHONE_GATE_OUT/verdict ]] && v=$(<$PHONE_GATE_OUT/verdict)
+  v=$(phone_gate_verdict)
   if [[ -z $v ]] && ! kill -0 $PHONE_GATE_PID 2>/dev/null; then
-    # Ended without a verdict: its exit says what it could (3: away).
-    wait $PHONE_GATE_PID; rc=$?
+    # Ended without a verdict: its exit says what it could.
+    wait $PHONE_GATE_PID 2>/dev/null; rc=$?
     v="away the phone check ended without a verdict (exit $rc; see $PHONE_GATE_LOG)"
   fi
   if [[ -z $v ]]; then
-    # Out of time: ended (the queue's client takes its job with it), and the cut goes on.
-    kill $PHONE_GATE_PID 2>/dev/null
+    # Out of time: ended with all it started, and the cut goes on.
+    phone_gate_stop
     v="away no verdict in ${max} s (the phone, the queue or the build was slow; see $PHONE_GATE_LOG)"
   fi
   case $v in

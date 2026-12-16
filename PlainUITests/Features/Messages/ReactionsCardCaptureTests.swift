@@ -30,9 +30,10 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertEqual(others.count, 2, "two others reacted: \(others)")
         XCTAssertTrue(others.allSatisfy { $0.hasSuffix(", 👍") })
         XCTAssertLessThan(mine.frame.minY, app.descendants(matching: .any).matching(identifier: "chat.reactions.row").firstMatch.frame.minY, "the user first")
-        // Above the message, never on it.
-        let lowest = ([mine] + app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex).map(\.frame.maxY).max() ?? 0
-        XCTAssertLessThanOrEqual(lowest, row.frame.minY + row.frame.height * 0.5)
+        // Above the message, or below its reactions where there is no room above: never on it.
+        let rows = [mine] + app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex
+        let top = rows.map(\.frame.minY).min() ?? 0, bottom = rows.map(\.frame.maxY).max() ?? 0
+        XCTAssertTrue(bottom <= row.frame.midY || top >= row.frame.maxY - 12, "the card clear of the message: rows \(top)...\(bottom), message \(row.frame)")
         shot("reactions-card")
 
         mine.tap()

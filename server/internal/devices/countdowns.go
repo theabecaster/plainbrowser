@@ -2224,13 +2224,14 @@ func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, ki
 		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
 		}
-		// Checked again here, under the publish lock and the row lock: any change waiting to go
-		// (whatever its due time) or sent since the start redraws the card itself, and the
+		// Checked again here, under the publish lock and the row lock: a +5 or move waiting to go
+		// (whatever its due time), or any update, zero or end sent since the start, redraws the
+		// card itself (zero and end wait as timers for every countdown, so only sent ones count), and the
 		// redraw only ever repeats the published (e, z), never content a change has not sent.
 		var changed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = $1
 			AND j.kind IN ('update', 'zero', 'end')
-			AND (j.done_at IS NULL OR (j.outcome = 'sent' AND j.done_at >= coalesce(
+			AND ((j.done_at IS NULL AND j.kind = 'update') OR (j.outcome = 'sent' AND j.done_at >= coalesce(
 				(SELECT max(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind = 'start'), j.done_at))))`,
 			row.Key).Scan(&changed); err != nil {
 			return nil, "", time.Time{}, err

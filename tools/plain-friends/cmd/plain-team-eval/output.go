@@ -11,7 +11,7 @@ import (
 
 type summaryInfo struct {
 	run, suite, tier, model, grader, promptHash, helpHash, note string
-	dry, stale, partial                                         bool
+	dry, stale, partial, invalid                                bool
 	split                                                       int
 }
 
@@ -92,6 +92,9 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 	if info.stale {
 		b.WriteString("\n**STALE**: the prompt, model or help differ from gates.json's release. Run a full release run with -record.\n")
 	}
+	if info.invalid {
+		fmt.Fprintf(&b, "\n**INVALID**: more than %d rows met a sick server (see INFRA): this run neither passes nor fails.\n", InfraLimit)
+	}
 	if info.split > 0 {
 		fmt.Fprintf(&b, "\n**Split by the ceiling**: %d rows left. Continue with `-resume %s`.\n", info.split, info.run)
 	}
@@ -131,6 +134,16 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		if len(flaky) > 0 {
 			fmt.Fprintf(&b, "Failed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))
 		}
+	}
+	var infra []string
+	for _, id := range ids {
+		if r := results[id]; len(r.Infra) == 2 && !r.Cached {
+			infra = append(infra, fmt.Sprintf("- %s: first try %s, then %s (%s)", id, r.Infra[0], r.Infra[1], r.Status))
+		}
+	}
+	if len(infra) > 0 {
+		fmt.Fprintf(&b, "\n## INFRA\n\nAsked once more after %s: the first try met a sick server (no delivery, or more than %d ms old when the bot read it).\n", InfraPause, InfraAge)
+		b.WriteString(strings.Join(infra, "\n") + "\n")
 	}
 	if len(failed) > 0 {
 		b.WriteString("\n## Failures\n\n")

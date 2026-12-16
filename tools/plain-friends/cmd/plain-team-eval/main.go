@@ -47,12 +47,16 @@ import (
 
 // Exit codes.
 const (
-	exitPass  = 0
-	exitFail  = 1
-	exitUsage = 2
-	exitStale = 3
-	exitSplit = 4
+	exitPass    = 0
+	exitFail    = 1
+	exitUsage   = 2
+	exitStale   = 3
+	exitSplit   = 4
+	exitInvalid = 5 // more than InfraLimit rows met a sick server: neither pass nor fail
 )
+
+// InfraPause is the wait before a row that met a sick server is asked again.
+var InfraPause = 20 * time.Second
 
 // inFlight is how many questions are with the bot at once.
 const inFlight = 4
@@ -331,10 +335,18 @@ func run(ctx context.Context, args []string, e env) int {
 		}
 		gatesOK = gatesOK && gr.OK
 	}
+	infra := 0
+	for _, r := range st.results {
+		if len(r.Infra) > 0 {
+			infra++
+		}
+	}
 	code := exitPass
 	switch {
 	case split > 0:
 		code = exitSplit
+	case infra > InfraLimit:
+		code = exitInvalid
 	case !gatesOK:
 		code = exitFail
 	case stale:
@@ -370,7 +382,8 @@ func run(ctx context.Context, args []string, e env) int {
 		}
 	}
 	if err := writeOutputs(outDir, rows, st.results, gates, summaryInfo{run: runID, suite: *suite, tier: *tier, dry: *dry,
-		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note}); err != nil {
+		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note,
+		invalid: code == exitInvalid}); err != nil {
 		return fail("writing %s: %v", outDir, err)
 	}
 	fmt.Fprintf(e.stdout, "Wrote %s\n", outDir)
@@ -381,6 +394,8 @@ func run(ctx context.Context, args []string, e env) int {
 		fmt.Fprintln(e.stdout, "STALE: the prompt, model or help differ from gates.json's release; run a full release run with -record.")
 	case exitFail:
 		fmt.Fprintln(e.stdout, "A gate failed: see summary.md.")
+	case exitInvalid:
+		fmt.Fprintf(e.stdout, "INVALID: %d rows met a sick server (more than %d): the run neither passes nor fails; see INFRA in summary.md.\n", infra, InfraLimit)
 	}
 	if note != "" {
 		fmt.Fprintln(e.stdout, note)
@@ -525,6 +540,28 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 	}
 	res := s.do(ctx, r)
 	s.settle(worst, res.CostNUSD)
+	// A sick server (no delivery, a question too old when the bot read it): asked once
+	// more after a pause, and listed under INFRA with what both tries met. Only a try
+	// that met no answer at all is asked again: one that got an answer is judged on it,
+	// so this never turns a content failure into a pass (lead, batch 6).
+	if why := sick(res); why != "" && s.take(worst) {
+		select {
+		case <-time.After(InfraPause):
+		case <-ctx.Done():
+		}
+		again := s.do(ctx, r)
+		s.settle(worst, again.CostNUSD)
+		again.CostNUSD += res.CostNUSD
+		second := sick(again)
+		if second == "" {
+			second = "ok"
+		} else {
+			again.Status, again.Error = "error", "a sick server on both tries: "+why+", then "+second
+			again.Failed = nil
+		}
+		again.Infra = []string{why, second}
+		res = again
+	}
 	// A proof row is never asked again: a grader that passes it once is too kind.
 	if res.Status == "fail" && !r.graderProof() && s.take(worst) {
 		again := s.do(ctx, r)
@@ -532,6 +569,7 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		again.CostNUSD += res.CostNUSD
 		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
 		again.FirstFailed = res.Failed
+		again.Infra = res.Infra // what the tries before met, if a sick server sent it round once more
 		if again.pass() {
 			again.Flaky, again.Second = true, true
 		}

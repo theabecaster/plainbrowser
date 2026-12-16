@@ -814,6 +814,8 @@ final class PassportCardTurn {
     // MARK: The code
 
     @ObservationIgnored private var codeString: String?
+    /// When a turn waiting for the code reaches the back's edge (for the probe).
+    @ObservationIgnored private var awaitEdge: Double?
     @ObservationIgnored private var codeTask: Task<Void, Never>?
 
     /// The back's code changed (it is issued as the back comes up, renewed while it shows): the old
@@ -827,12 +829,22 @@ final class PassportCardTurn {
         renderer.setCode(nil)
         guard let string else { return }
         let kit = renderer.kit
+        #if DEBUG
+        let delay = PassportCardDebug.value("-PlainCardCodeDelay")?.first ?? 0
+        #else
+        let delay = 0.0
+        #endif
         codeTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             let made = await Task.detached(priority: .userInitiated) { () -> CodeTexture? in
                 PassportCardPictures.codeTexture(string, width: width, scale: scale, kit: kit).map { CodeTexture(texture: $0.texture, rect: $0.rect) }
             }.value
             guard !Task.isCancelled, let self, self.codeString == string, let made, let renderer = self.renderer else { return }
             let backShows = !PaperCardMotion.frontIsUp(renderer.read { $0.shown.angle })
+            if let edge = self.awaitEdge {
+                PassportFlipProbe.shared.extra = String(format: " codeHeldMs=%.1f", max(0, CACurrentMediaTime() - edge) * 1000)
+                self.awaitEdge = nil
+            }
             renderer.setCode(made.texture, rect: made.rect, fadeFrom: backShows && !force ? CACurrentMediaTime() : nil)
         }
     }
@@ -929,7 +941,11 @@ final class PassportCardTurn {
         }
         // Toward the back with its code still on its way: the turn waits for it, briefly.
         if back, !renderer.hasCode {
-            renderer.update { $0.codeAwaited = CACurrentMediaTime() + PassportCardTurn.codeWait }
+            let now = CACurrentMediaTime()
+            renderer.update { $0.codeAwaited = now + PassportCardTurn.codeWait }
+            // When the turn would reach the back's side: the hold is from there to the code.
+            let s = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked, start: 0)
+            awaitEdge = now + (stride(from: 0.0, through: 1, by: 0.004).first { abs(s.value(at: $0) - from) >= abs(88 - from.truncatingRemainder(dividingBy: 180)) } ?? 0)
         }
         let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
                                      start: CACurrentMediaTime(), timeScale: renderer.timeScale)
@@ -1002,7 +1018,7 @@ enum PassportCardDebug {
 #endif
 
 /// A code's texture, from the queue that drew it to the main thread.
-struct CodeTexture: @unchecked Sendable {
+nonisolated struct CodeTexture: @unchecked Sendable {
     let texture: MTLTexture
     let rect: CGRect
 }

@@ -199,4 +199,52 @@ final class PassportFlipTests: XCTestCase {
         waitForFace(card, "Code", "the card did not turn after a memory warning")
         XCTAssertEqual(app.state, .runningForeground)
     }
+
+    /// The first tap of an opening waits for the back's code just short of edge-on: how long, over
+    /// ten fresh openings (`codeHeldMs` in the probe's lines).
+    func testTheFirstTapsWaitForTheCode() {
+        for _ in 0..<10 {
+            let (app, card) = launch(["-PlainFlipProbe"])
+            pause(1)
+            card.tap()
+            waitForFace(card, "Code", "a tap did not turn the card to the code")
+            printProbe(app)
+            app.terminate()
+        }
+    }
+
+    /// The code late (a slow phone, or issuing it fails for a while): the turn waits 0.4 s, then
+    /// shows the back as dev does without its code, and the code comes in when it is there.
+    func testALateCodeComesInAfterTheTurn() {
+        let (_, card) = launch(["-PlainCardCodeDelay", "1.5"])
+        pause(1)
+        card.tap()
+        pause(0.8)
+        let empty = XCUIScreen.main.screenshot()
+        attachMainScreen("late-code-before")
+        XCTAssertFalse(Self.hasCode(empty, in: card.frame), "a code on the back before it was issued")
+        pause(1.5)
+        let shown = XCUIScreen.main.screenshot()
+        attachMainScreen("late-code-after")
+        XCTAssertTrue(Self.hasCode(shown, in: card.frame), "the code did not come in")
+        waitForFace(card, "Code", "the card is not on its back")
+    }
+
+    /// Whether the middle of the card holds the code's dark modules.
+    private static func hasCode(_ shot: XCUIScreenshot, in frame: CGRect) -> Bool {
+        guard let image = shot.image.cgImage else { return false }
+        let scale = CGFloat(image.width) / shot.image.size.width
+        let box = CGRect(x: frame.midX - 30, y: frame.midY - 30, width: 60, height: 60)
+        let px = box.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        guard let crop = image.cropping(to: px), let data = crop.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let stride = crop.bytesPerRow, bpp = crop.bitsPerPixel / 8
+        var dark = 0
+        for y in 0..<crop.height {
+            for x in 0..<crop.width {
+                let p = bytes + y * stride + x * bpp
+                if Int(p[0]) + Int(p[1]) + Int(p[2]) < 200 { dark += 1 }
+            }
+        }
+        return dark > crop.width * crop.height / 10
+    }
 }

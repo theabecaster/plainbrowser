@@ -35,6 +35,8 @@ final class PassportFlipProbe {
     /// The front's and the back's body evaluations, counted while measuring.
     @ObservationIgnored var bodies = 0
     @ObservationIgnored private var bodiesAtStart = 0
+    /// Added to the turn's line (how long it held for the back's code).
+    @ObservationIgnored var extra = ""
     @ObservationIgnored private var framesAtStart = 0
     @ObservationIgnored private var windowEnd: Task<Void, Never>?
 
@@ -131,7 +133,8 @@ final class PassportFlipProbe {
             + " totalMs=\(ms(frameBusy.reduce(0, +))) mainMsPerS=\(String(format: "%.2f", frameBusy.reduce(0, +) * 1000 / span))"
             + " missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
             + " bodies=\(bodies - bodiesAtStart) cardFrames=\(PaperCardRenderer.allFrames.load(ordering: .relaxed) - framesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
-        lines.append(line)
+        lines.append(line + extra)
+        extra = ""
         let text = lines.joined(separator: "\n")
         // Shown a little later, so updating the label is no part of the turn.
         Task { @MainActor in

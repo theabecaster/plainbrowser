@@ -317,3 +317,37 @@ func TestCountdownAfterZeroNewOneCancelledBeforeItsCard(t *testing.T) {
 		t.Fatal("the card past zero lost its own end")
 	}
 }
+
+// The move's update does not wait for the new countdown's start job (its
+// retries for another phone can take minutes, past the old card's settle):
+// with that start held back, the moved card still changes at once.
+func TestCountdownAfterZeroMoveDoesNotWaitForTheStart(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	e.friends(ana, ben)
+	e.friends(ana, cat)
+	e.registerActivityBuild(btok, 0x20, "production", true, true)
+	g, r := e.group(ad, ana, ben, cat)
+	e.want(r, 200, "")
+
+	pastZero(t, e, g, ana, atok)
+	// Cat's phone can show cards only from now: it needs the new one's start.
+	e.registerActivityBuild(ctok, 0x30, "production", true, true)
+	_, k2, _ := g.start(ana, atok, 1800)
+	e.exec(`UPDATE countdown_jobs SET due_at = $2 WHERE key = $1 AND kind = 'start' AND done_at IS NULL`, k2, e.clock.Now().Add(5*time.Minute))
+	updatesBefore := len(e.broadcastsOn("update"))
+	e.cdRun()
+	ups := e.broadcastsOn("update")
+	if len(ups) != updatesBefore+1 || ups[len(ups)-1]["content-state"].(map[string]any)["k"] != k2 {
+		t.Fatalf("the moved card waited for the start job: %d updates", len(ups)-updatesBefore)
+	}
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL`, k2) != 1 {
+		t.Fatal("the held start job ran")
+	}
+}

@@ -767,8 +767,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		if len(replaced) == 0 {
 			// A card past zero moves only well before its phones dismiss it at
 			// settle, judged by the clock now (this bundle may have waited on
-			// the conversation's lock), with room for the move's update to wait
-			// out the start job's retries (up to about 7 minutes) beside it.
+			// the conversation's lock), with room for the move's update and its
+			// own retries.
 			if err := tx.QueryRow(ctx, `SELECT ends_at > $2 FROM countdowns WHERE key = $1`,
 				nearest[0], s.now().Add(-countdowns.Settle+8*time.Minute)).Scan(&movable); err != nil {
 				return nil, "", err
@@ -900,8 +900,8 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		return nil, "", err
 	}
 	if len(handed) > 0 {
-		// The moved cards change to the new countdown now (after the start job,
-		// when there is one: a channel job waits for it).
+		// The moved cards change to the new countdown now (an update of a
+		// countdown that inherited a channel does not wait for its start job).
 		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'update', $2, $3)`,
 			st.Key, now, expires); err != nil {
 			return nil, "", err
@@ -2468,10 +2468,17 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	now := s.now()
 	key := *j.Key
 	// The start job makes the channels: a change waits for it, so it is
-	// never sent before the channel it belongs on exists.
+	// never sent before the channel it belongs on exists. An update of a
+	// countdown that inherited a channel goes at once on the channels there
+	// are: the moved cards must change now, not after the start job's
+	// retries for other phones (TestFlight b84; a card past zero would be
+	// dismissed at settle meanwhile). A channel the start makes later starts
+	// with the current content.
 	var starting bool
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL)`,
-		key).Scan(&starting); err != nil {
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1 AND kind = 'start' AND done_at IS NULL)
+		AND NOT ($2 = 'update' AND EXISTS (SELECT 1 FROM countdowns WHERE key = $1 AND inherits IS NOT NULL)
+		  AND EXISTS (SELECT 1 FROM countdown_channels WHERE key = $1 AND channel_id IS NOT NULL))`,
+		key, j.Kind).Scan(&starting); err != nil {
 		return fmt.Errorf("countdown channel check start: %w", err)
 	}
 	if starting {

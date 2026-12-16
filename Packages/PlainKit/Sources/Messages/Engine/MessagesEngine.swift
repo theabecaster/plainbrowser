@@ -3318,6 +3318,8 @@ actor MessagesEngine: MessagesBackend {
                 new.stored = old.stored
                 new.own = old.own
                 new.store = old.store.map { SessionStore(base: $0.base) }
+                // Same account, same store: its pins keep their order (Codex, pin clock r1).
+                new.lastGalleryPinMs = old.lastGalleryPinMs
             }
             Self.$bound.withValue(ended.key) {
                 stopLoops()

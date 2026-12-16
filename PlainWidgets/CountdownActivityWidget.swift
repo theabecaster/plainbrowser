@@ -38,21 +38,8 @@ struct CountdownActivityWidget: Widget {
                 // One row under the camera, as the Lock Screen card: ring, who and what, then the
                 // time at its full width (the regions beside the camera are too narrow for it).
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: 10) {
-                            CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
-                            CountdownTitle(record: record, onIsland: true, answerable: state.z != 1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
-                                .layoutPriority(1)
-                        }
-                        .accessibilityElement(children: .combine)
-                        if let record, record.canAnswer, state.z != 1 {
-                            CountdownButtons(record: record, accountTag: context.attributes.a, onIsland: true)
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .environment(\.countdownLook, look)
+                    CountdownExpandedView(record: record, accountTag: context.attributes.a, state: state)
+                        .environment(\.countdownLook, look)
                 }
             } compactLeading: {
                 CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
@@ -78,6 +65,34 @@ struct CountdownActivityWidget: Widget {
 
 /// What a draw knows of the card's colors: the chosen icon, and whether the card is stale (its end
 /// passed with no word from Plain or the server: the muted form).
+/// The expanded island's one row under the camera, as the Lock Screen card: ring, who and what,
+/// the time, and the answers under them. The answers never give way: when the system's height is
+/// tight the words do (the message to one line, then the headline), never a button.
+struct CountdownExpandedView: View {
+    let record: CountdownActivityRecord?
+    let accountTag: String?
+    let state: CountdownActivityAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                CountdownRing(record: record, accountTag: accountTag, state: state, onIsland: true, size: .expanded)
+                CountdownTitle(record: record, onIsland: true, answerable: state.z != 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
+                    .layoutPriority(1)
+            }
+            .accessibilityElement(children: .combine)
+            if let record, record.canAnswer, state.z != 1 {
+                CountdownButtons(record: record, accountTag: accountTag, onIsland: true)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
 struct CountdownLook: Sendable {
     var icon: CountdownCardIcon = .dawn
     var stale = false
@@ -160,6 +175,8 @@ struct CountdownLockView: View {
             .accessibilityElement(children: .combine)
             if let record, record.canAnswer, state.z != 1 {
                 CountdownButtons(record: record, accountTag: accountTag, onIsland: false)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
             }
         }
         .padding(16)
@@ -213,7 +230,9 @@ struct CountdownTitle: View {
                     .foregroundStyle(ink.opacity(quiet ? 1 : (dimmed ? 0.65 : 0.75)))
                     // One line at the accessibility sizes: the card stays under the Lock Screen's
                     // 160 pt with the answers under it.
-                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                    // One line while the first-time headline may take two: the answers keep
+                    // their room.
+                    .lineLimit(typeSize.isAccessibilitySize || intro ? 1 : 2)
                     .truncationMode(.tail)
                     .privacySensitive(sensitive)
             }

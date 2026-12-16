@@ -181,6 +181,15 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
   when every test of it the run reports ended without failing; otherwise the whole bundle goes to
   the second try.
+- A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
+  hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
+  `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the
+  summary with its signature, keeps the `.ips` in `build/test`, and names the tests it took with no
+  second try; the run fails. A report written late is waited for (20 s, when xcodebuild says a test
+  process stopped), the second try is checked too, and a check that cannot run fails the run
+  (`scripts/lib/test_crashes.py`, its self-test in `check.sh --lint`). ShellUITests' process died
+  this way four times (2026-12-11 to 12-16, `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]`
+  on a freed view; test only: no TestFlight or device report has it).
 - A run that ended cleanly but where every test asked skipped itself (a test for another kind of
   screen) reads **SKIPPED**, never PASS, and names them; it does not fail the run. A run that
   asked for tests and ran none, or fewer than its list holds, is never a pass.

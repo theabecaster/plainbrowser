@@ -15,7 +15,8 @@ final class PhoneCheckTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// A held message lifts with its haptic, and the haptic engine starts.
+    /// A held message lifts (the system plays the hold's own haptic), its Copy plays Plain's haptic,
+    /// and the haptic engine starts.
     func testAHeldMessagePlaysItsHaptic() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainHardwareProbe", "-PlainMessagesDesign", "seen", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
@@ -41,10 +42,15 @@ final class PhoneCheckTests: XCTestCase {
             _ = menu.waitFor(timeout: 3)
         }
         XCTAssertTrue(menu.exists, "the message's menu opens")
+        // Copy: Plain's own haptic (`Haptic.success`).
+        let copy = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Copy")).firstMatch
+        XCTAssertTrue(copy.waitFor(timeout: 3), "the menu's Copy")
+        copy.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { (self.probe(app)["hapticEngine"] ?? 0) > 0 }, "the haptic engine did not start: \(probe(app))")
+        XCTAssertTrue(waitUntil(timeout: 3) { (self.probe(app)["hapticFires"] ?? 0) > before }, "Copy asked for no haptic: \(probe(app))")
         let counts = probe(app)
         print("PHONECHECK hold \(counts)")
-        XCTAssertGreaterThan(counts["hapticFires"] ?? 0, before, "the hold asked for no haptic")
+        XCTAssertGreaterThan(counts["hapticFires"] ?? 0, before, "Copy asked for no haptic")
         XCTAssertEqual(app.state, .runningForeground)
     }
 

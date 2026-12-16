@@ -9685,15 +9685,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612152010,
+   "order": 2612152010,
    "version": "0.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "countdown",
      "text": "The Lock Screen and Dynamic Island card shows who sent the countdown: their photo, their name and the message."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "countdown",

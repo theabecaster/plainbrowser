@@ -140,6 +140,18 @@ public enum CountdownCardTheme {
         mix(hex, ground.color, amount)
     }
 
+    /// A muted ring stop: `mutedMix` toward the ground, but never below 3:1 on it (the ring
+    /// carries the time, alone on the minimal island); a stop already near 3:1 barely moves.
+    public static func mutedGraphic(_ hex: UInt32, on ground: CountdownCardGround) -> UInt32 {
+        var amount = mutedMix
+        while amount > 0 {
+            let muted = mix(hex, ground.color, amount)
+            if contrast(muted, ground.color) >= 3 { return muted }
+            amount -= 0.05
+        }
+        return hex
+    }
+
     /// `a` moved `t` of the way to `b`, per sRGB channel.
     public static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
         func ch(_ v: UInt32, _ s: UInt32) -> Double { Double((v >> s) & 0xFF) }

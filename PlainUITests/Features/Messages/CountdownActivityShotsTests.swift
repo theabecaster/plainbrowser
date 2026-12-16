@@ -61,10 +61,10 @@ final class CountdownActivityShotsTests: XCTestCase {
                 let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
                 springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
                 settle(1.5)
-                shot("\(name)-\(mode)-expanded")
                 // A shot without the card (a press that opened Control Center, a card not up yet)
-                // fails the test: a sheet must never pass with an empty cell.
+                // fails the test: the card is waited for first, then photographed.
                 XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-expanded")
+                shot("\(name)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)
                 settle(1)
                 // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
@@ -89,8 +89,8 @@ final class CountdownActivityShotsTests: XCTestCase {
                     top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
                     settle(5)
                 }
-                shot("\(name)-\(mode)-lock")
                 XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-lock")
+                shot("\(name)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)
@@ -131,9 +131,9 @@ final class CountdownActivityShotsTests: XCTestCase {
     /// senders, "You", or "Countdown" without the words).
     private func cardShows(in springboard: XCUIApplication) -> Bool {
         let headline = NSPredicate(
-            format: "label CONTAINS 'Ana' OR label CONTAINS 'Leo' OR label CONTAINS 'Marta' OR label BEGINSWITH 'You' OR label CONTAINS 'Countdown'"
+            format: "label BEGINSWITH 'Ana' OR label BEGINSWITH 'Leo' OR label BEGINSWITH 'Marta' OR label BEGINSWITH 'You' OR label BEGINSWITH 'Countdown' OR label BEGINSWITH 'Your countdown'"
         )
-        return springboard.descendants(matching: .any).matching(headline).firstMatch.waitFor(timeout: 3)
+        return springboard.descendants(matching: .any).matching(headline).firstMatch.waitFor(timeout: 5)
     }
 
     private func show(_ style: String) -> XCUIApplication {

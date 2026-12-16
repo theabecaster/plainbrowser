@@ -92,6 +92,17 @@ import Testing
                 }
             }
         }
+        // A muted ring (running or at zero) keeps 3:1 on every ground, the island included.
+        for icon in CountdownCardIcon.allCases {
+            for ground in CountdownCardGround.allCases {
+                let c = CountdownCardTheme.colors(icon, on: ground)
+                for stop in c.ring + [c.now] {
+                    let muted = CountdownCardTheme.mutedGraphic(stop, on: ground)
+                    #expect(CountdownCardTheme.contrast(muted, ground.color) >= 3, "muted ring \(icon) \(ground)")
+                    #expect(CountdownCardTheme.contrast(muted, ground.color) <= CountdownCardTheme.contrast(stop, ground.color))
+                }
+            }
+        }
         #expect(CountdownCardTheme.mix(0x000000, 0xFFFFFF, 0.5) == 0x808080)
     }
 

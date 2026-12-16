@@ -33,6 +33,7 @@ final class CountdownCardRenderTests: XCTestCase {
             // Stale at zero with no word yet: "Now" from the wall clock, its ring muted, its word not.
             Look(name: "stale-zero", record: record(answer: "in"), state: CountdownActivityAttributes.ContentState(e: now.timeIntervalSince1970 - 5, z: 0), stale: true),
             Look(name: "dimmed", record: record(answer: "in"), state: running, dimmed: true),
+            Look(name: "dimmed-zero", record: record(answer: "late", label: "I'm on"), state: zero, dimmed: true),
             Look(name: "hidden", record: record(answer: nil, words: false), state: running),
         ]
         for icon in CountdownCardIcon.allCases {

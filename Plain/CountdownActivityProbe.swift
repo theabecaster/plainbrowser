@@ -127,12 +127,14 @@ enum CountdownActivityProbe {
         if parts.count == 2, let folder = AppGroup.realContainerURLForProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
-            // The word that was there (or that there was none) is kept once, for `end`.
-            if !FileManager.default.fileExists(atPath: backup.path) {
-                let before = (try? Data(contentsOf: file)) ?? Data("-".utf8)
-                try? before.write(to: backup, options: .atomic)
+            // The word that was there (or that there was none) is kept once, for `end`; without a
+            // kept copy the probe changes nothing.
+            var kept = FileManager.default.fileExists(atPath: backup.path)
+            if !kept {
+                let before: Data? = FileManager.default.fileExists(atPath: file.path) ? try? Data(contentsOf: file) : Data("-".utf8)
+                if let before { kept = (try? before.write(to: backup, options: .atomic)) != nil }
             }
-            CountdownCardIconFile.write(CountdownCardIcon(storedValue: parts[1]), to: file)
+            if kept { CountdownCardIconFile.write(CountdownCardIcon(storedValue: parts[1]), to: file) }
         }
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let now = Date().timeIntervalSince1970
@@ -240,8 +242,13 @@ enum CountdownActivityProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
             if let before = try? Data(contentsOf: backup) {
-                if before == Data("-".utf8) { try? FileManager.default.removeItem(at: file) } else { try? before.write(to: file, options: .atomic) }
-                try? FileManager.default.removeItem(at: backup)
+                // The kept copy goes only once the word is back.
+                let restored: Bool = if before == Data("-".utf8) {
+                    !FileManager.default.fileExists(atPath: file.path) || (try? FileManager.default.removeItem(at: file)) != nil
+                } else {
+                    (try? before.write(to: file, options: .atomic)) != nil
+                }
+                if restored { try? FileManager.default.removeItem(at: backup) }
             }
         }
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {

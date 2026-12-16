@@ -121,6 +121,13 @@ enum CountdownColors {
     static func one(_ hex: UInt32, muted: Bool, onIsland: Bool, dark: Bool) -> Color {
         stops([hex], muted: muted, onIsland: onIsland, dark: dark)[0]
     }
+
+    /// The ring's stops, muted no further than 3:1 on the ground (the minimal island shows the
+    /// ring alone, so it still carries the time).
+    static func ringStops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool) -> [Color] {
+        let ground = ground(onIsland: onIsland, dark: dark)
+        return hexes.map { color(muted ? CountdownCardTheme.mutedGraphic($0, on: ground) : $0) }
+    }
 }
 
 struct CountdownLockView: View {
@@ -130,6 +137,7 @@ struct CountdownLockView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.countdownLook) private var look
+    @Environment(\.accessibilityReduceTransparency) private var solidGround
 
     var body: some View {
         let dark = scheme == .dark
@@ -163,7 +171,8 @@ struct CountdownLockView: View {
                 .accessibilityHidden(true)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .activityBackgroundTint(CountdownColors.paper(dark: dark).opacity(dimmed ? 0.7 : 1))
+        // Reduce Transparency: the card's ground stays solid when dimmed too.
+        .activityBackgroundTint(CountdownColors.paper(dark: dark).opacity(dimmed && !solidGround ? 0.7 : 1))
         .activitySystemActionForegroundColor(CountdownColors.ink(onIsland: false, dark: dark))
     }
 }
@@ -393,12 +402,12 @@ struct CountdownRing: View {
         // A stale or dimmed card's ring steps back (an inactive graphic); not under Increase Contrast.
         let muted = (dimmed || look.stale) && contrast != .increased
         // Increase Contrast: the ring in the chosen answer's stops, 4.5:1 or more on the ground.
-        let stops = CountdownColors.stops(contrast == .increased ? theme.chosen : theme.ring, muted: muted, onIsland: onIsland, dark: dark)
+        let stops = CountdownColors.ringStops(contrast == .increased ? theme.chosen : theme.ring, muted: muted, onIsland: onIsland, dark: dark)
         let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
         ZStack {
             if state.z == 1 || end <= Date() || start >= end {
                 Circle()
-                    .strokeBorder(CountdownColors.one(theme.now, muted: muted, onIsland: onIsland, dark: dark), lineWidth: line)
+                    .strokeBorder(CountdownColors.ringStops([theme.now], muted: muted, onIsland: onIsland, dark: dark)[0], lineWidth: line)
             } else {
                 // The track stays quiet: the card's ink, faint.
                 Circle().strokeBorder(ink.opacity(0.12), lineWidth: line)
@@ -508,10 +517,14 @@ struct CountdownCapsuleStyle: ButtonStyle {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
-            .background(Capsule().fill(fill))
             // At touch-down the chosen fill deepens away from its words (darker under paper text,
-            // lighter under ink), so the words only gain contrast while pressed.
-            .overlay(chosen && pressed ? Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) : nil)
+            // lighter under ink), behind them, so the words only gain contrast while pressed.
+            .background {
+                ZStack {
+                    Capsule().fill(fill)
+                    if chosen, pressed { Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) }
+                }
+            }
             .overlay(dimmed ? Capsule().strokeBorder(ink.opacity(0.4), lineWidth: 1) : nil)
             .contentShape(Capsule().inset(by: -4))
             .scaleEffect(pressed ? CountdownCardStyle.pressScale : 1)

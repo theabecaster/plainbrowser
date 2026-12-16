@@ -18085,15 +18085,16 @@ running with the new values".
   just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
   the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
   (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and always-on dim
-  mute the graphics (the ring 45% toward the card, the outline 25% so it stays closed, as an
-  inactive control); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
+  mute the graphics (the ring up to 45% toward the card but never below 3:1, since the minimal
+  island shows it alone; the outline 25% so it stays closed); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
   The island keeps the system's edge: `keylineTint` in one color of the gradient.
 - **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
   card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the
   island, the chosen answer's words 4.5:1 on every stop of its fill; the outline is decorative.
   Increase Contrast and Reduce Transparency both draw the second lines in full ink; Increase
-  Contrast also draws the ring in the answer's deeper stops and never mutes it. At touch-down the
-  chosen answer's fill deepens away from its words, so they only gain contrast. Checked by `CountdownCardThemeTests`.
+  Contrast also draws the ring in the answer's deeper stops and never mutes it. Under Reduce Transparency
+  a dimmed card's ground stays solid. At touch-down the
+  chosen answer's fill deepens away from its words, behind them, so they only gain contrast. Checked by `CountdownCardThemeTests`.
 - **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
   launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
   word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each card Plain started once,

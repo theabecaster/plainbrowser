@@ -335,6 +335,12 @@ a build that does not touch Messages, and it does not replace the tiers.
   process that was already there proves nothing: NOT OBSERVABLE);
   E, no crash log of Plain Dev or its extensions since the start. D and C run only when B started;
   a step whose Plain Dev cannot be confirmed terminated is a FAIL.
+- **T, TD: the time moves.** Shots of the island at +5, +15 and +25 s after B (T) and after D
+  (TD), with Plain closed; the time read off each (Vision OCR on the island's right half, ImageMagick
+  crop) must differ: a FAIL when two read the same (b84 to b88 froze it, a gradient on the timer
+  text), NOT OBSERVABLE when fewer than two can be read. The Lock Screen card and the expanded
+  island cannot be shown by a script (the phone stays unlocked, no long-press): there the source
+  check in `CountdownCardThemeTests` holds.
 - **`--after-zero`**: D comes 76 s after B's zero instead of while B runs (TestFlight b84, the
   owner's case: two cards). `B-now.png` shows B's card at Now before D; D passes only with one card,
   D's, and none for B, as above.

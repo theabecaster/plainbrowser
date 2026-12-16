@@ -419,6 +419,8 @@ final class IntroTests: XCTestCase {
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
         // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
+        // The moment of the return, for a recording's strip (`matrix.sh --record`).
+        print("intro-return-at \(Date().timeIntervalSince1970)")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
         // What a person can tap: the one button, its words changed, and Turn On gone.

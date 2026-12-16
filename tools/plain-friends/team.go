@@ -444,8 +444,8 @@ type teamDeviceBody struct {
 	Model     *string `json:"model"`
 	// Device: the kind of device, which builds before 2026-12-15 sent. Read so their Share
 	// still parses, then dropped: it is not a row of the card nor in the policy.
-	Device    *string `json:"device"`
-	Lang      *string `json:"lang"`
+	Device *string `json:"device"`
+	Lang   *string `json:"lang"`
 }
 
 // parseDevice reads a team_device body strictly: no member it does not know,

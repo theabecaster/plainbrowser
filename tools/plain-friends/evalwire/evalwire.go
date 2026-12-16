@@ -172,4 +172,7 @@ type Line struct {
 	Body  json.RawMessage `json:"body,omitempty"`
 	Epoch int64           `json:"epoch,omitempty"`
 	Error string          `json:"error,omitempty"`
+	// RetryAfterMS: on a "refused" line (the server's 429), how long to wait
+	// before sending Body again.
+	RetryAfterMS int64 `json:"retry_after_ms,omitempty"`
 }

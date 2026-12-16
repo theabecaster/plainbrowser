@@ -30,6 +30,8 @@ Rules:
      app has, by rule 3 (a Removed line's bold names are the gone controls and are not checked);
      nothing internal, by deny.txt; and an article whose `since` is a shipped build is named in
      that build's note.
+  8. The Swift parity golden file (BrowserCoreTests/Fixtures/help-eval-decisions.json) was made
+     from this help bundle, these eval rows and this help-eval.py (its .inputs.sha256).
 Also: the bundle is fresh (help-build.sh --check), lines.json has every line, and no `everyday`
 phrase sets off the safety list.
 """
@@ -715,6 +717,22 @@ def main():
             shown_checks(f"lines.json {lang}.{k}", v)
             if len(v) > ANSWER_MAX:
                 problems.append(f"rule 5: lines.json {lang}.{k} has {len(v)} characters, max {ANSWER_MAX}")
+
+    # 8. The Swift parity golden file is as new as the help: made from this bundle, these eval rows
+    # and this script (scripts/help-eval.py --dump). Re-dump only after checking that Swift and the
+    # script agree and that every changed decision is a good answer (BrowserCoreTests).
+    try:
+        with open(he.GOLDEN_INPUTS, encoding="utf-8") as f:
+            recorded = f.read().strip()
+        current = he.inputs_hash()
+    except OSError:
+        recorded, current = "", "missing"
+    if recorded != current:
+        problems.append(
+            "rule 8: Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json is older than the help "
+            "(the help bundle, docs/research/team-friend-eval.jsonl or scripts/help-eval.py changed since it was made): "
+            "run python3 -I scripts/help-eval.py --dump Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json, "
+            "read every changed decision, and run BrowserCoreTests (HelpEvalParityTests)")
 
     for a in arts:
         where = f"{a['id']}.md"

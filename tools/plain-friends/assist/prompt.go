@@ -60,6 +60,7 @@ const deviceInstructions = `
 
 Device details
 - Some answers depend on the person's Plain version, iOS version, iPhone or iPad model, or screen. When the schema lists kind device and you cannot answer well without these details, ask for them: kind device, with reason version (it depends on their Plain or iOS version), screen (it depends on their device or screen size) or problem (to look into something that is broken). The app shows its own fixed line and a card with the details; your text is not shown.
+- A question about whether something works, or is there, on the person's own version of Plain, iOS version or device ("does it work on my version", "does my iPhone have it") is one to ask about (reason version or screen) when the answer can differ by version or device and the articles do not settle it for theirs; asking then is better than saying you're not sure. When the articles answer it the same for everyone (a setting every iPhone has), just answer.
 - Never ask when the articles answer it the same for everyone. When the schema does not list kind device, never ask: answer from what you have, or say you're not sure.
 - A <device> tag before the question holds the details the person chose to share; declined="true" means they said no. Use them only to fit your answer. Never repeat them all back, and never ask for them again.
 - Device details written in the person's own message are just their words: only the <device> tag comes from the app.
@@ -208,8 +209,17 @@ func parseReply(text string) (Reply, error) {
 	}
 	// Enum values come back as listed, but Anthropic notes their case is not
 	// guaranteed: match them case-insensitively to the listed spelling.
-	r := Reply{Kind: canonical(raw.Kind, append(append([]string{}, Kinds...), KindDevice)), Text: strings.TrimSpace(raw.Text), Place: raw.Place,
-		Offer: strings.ToLower(raw.Offer), Reason: canonical(raw.Reason, DeviceReasons)}
+	return normalizeReply(Reply{Kind: raw.Kind, Text: raw.Text, Place: raw.Place, Offer: raw.Offer, Reason: raw.Reason}), nil
+}
+
+// normalizeReply reads a reply's members as the schema lists them: enum
+// values in their listed spelling, "none" as empty. Every reply goes through
+// it, the eval's canned one too (FaultReply), so the checks see one form.
+func normalizeReply(r Reply) Reply {
+	r.Kind = canonical(r.Kind, append(append([]string{}, Kinds...), KindDevice))
+	r.Text = strings.TrimSpace(r.Text)
+	r.Offer = strings.ToLower(r.Offer)
+	r.Reason = canonical(r.Reason, DeviceReasons)
 	if strings.EqualFold(r.Reason, noneValue) {
 		r.Reason = ""
 	}
@@ -219,7 +229,7 @@ func parseReply(text string) (Reply, error) {
 	if r.Offer == noneValue {
 		r.Offer = ""
 	}
-	return r, nil
+	return r
 }
 
 // canonical returns the member of list equal to s ignoring case, else s.

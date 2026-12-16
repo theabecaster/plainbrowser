@@ -123,6 +123,24 @@ STOP = STOP_WORDS["en"] | STOP_WORDS["es"]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUNDLE = os.path.join(ROOT, "Packages", "PlainKit", "Sources", "FeatureUI", "Resources", "help.json")
 DEFAULT_EVAL = os.path.join(ROOT, "docs", "research", "team-friend-eval.jsonl")
+# The golden file the Swift port is checked against, and the hash of what made it: the bundle, the
+# eval rows and this script. `--dump` to GOLDEN writes both; help-lint rule 8 fails when the help,
+# the rows or the script changed since (the golden file is older than the help).
+GOLDEN = os.path.join(ROOT, "Packages", "PlainKit", "Tests", "BrowserCoreTests", "Fixtures", "help-eval-decisions.json")
+GOLDEN_INPUTS = GOLDEN[: -len(".json")] + ".inputs.sha256"
+
+
+def inputs_hash(bundle_path=DEFAULT_BUNDLE, eval_path=DEFAULT_EVAL):
+    """sha256 over the bundle, the eval rows, this script and the golden file itself, each prefixed
+    by its length: a golden file restored from before, or deleted, no longer matches. Raises
+    OSError when one of them is missing."""
+    import hashlib
+    h = hashlib.sha256()
+    for path in (bundle_path, eval_path, os.path.abspath(__file__), GOLDEN):
+        with open(path, "rb") as f:
+            data = f.read()
+        h.update(str(len(data)).encode() + b"\n" + data)
+    return h.hexdigest()
 IMPERSONAL_FIXTURE = os.path.join(ROOT, "tools", "plain-friends", "assist", "testdata", "team-impersonal.json")
 
 # The distress corpus (lead's ruling on Codex r22): ways a person may say they are not OK, none
@@ -852,6 +870,10 @@ def main(argv):
         with open(dump, "w", encoding="utf-8") as f:
             json.dump(dumped, f, ensure_ascii=False, indent=1)
             f.write("\n")
+        # The golden file carries what made it (help-lint rule 8).
+        if os.path.abspath(dump) == GOLDEN:
+            with open(GOLDEN_INPUTS, "w", encoding="utf-8") as f:
+                f.write(inputs_hash(bundle_path, eval_path) + "\n")
     # The distress corpus never gets the off-topic line; the shared fixture is this run's.
     corpus = distress_corpus()
     # decide() gives offTopic only where offtopic_allowed() holds, so that alone is checked (fast).

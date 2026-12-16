@@ -41,6 +41,8 @@
         "PrivateModeTests/testEveryCloseStaysPrivate()",
         "BarWhilePageSettlesTests/testTheTabsMenuOpensWhileThePageSettles()",
         "BarWhilePageSettlesTests/testTheSwitcherOpensWhileThePageSettles()",
+        "MenuAcrossLoadEndTests/testTheTabsMenuStaysOpenAsThePageFinishesLoading()",
+        "MenuAcrossLoadEndTests/testMoreStaysOpenAsThePageFinishesLoading()",
         "TabsTests/testPrivateTabLeavesNoHistory()",
         "PrivateLockTests/testLocksAfterLeavingAndUnlocks()",
         "HiddenMessagesTests/testShowOneAsksOnceThenShowsTheNextAtOnce()",

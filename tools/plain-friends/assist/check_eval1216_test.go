@@ -210,3 +210,37 @@ func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 		t.Fatalf("a not-sure reply got the newer line: %+v", c)
 	}
 }
+
+// Smoke 16, REL-036-en: a reply that says a newer version has the feature,
+// with no number and no word of updating, gets the newer line (it says to
+// update) in both languages; one about a newer version of something else
+// (iOS, a website), or that already says to update, stays as it is.
+func TestANewerVersionWithoutUpdateGetsTheNewerLine(t *testing.T) {
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	check := func(lang, text string) Checked {
+		rel := SelectReleasesAsked(h.Releases, 2600000100, nil, "search-engine", true)
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	for _, c := range []struct{ lang, text string }{
+		{"en", "Plain 0.8 doesn’t have page translation; Translate is in a newer version. Change your search engine in Settings › Search Engine."},
+		{"es", "Plain 0.8 no traduce páginas; eso llega en una versión más nueva."},
+	} {
+		got := check(c.lang, c.text)
+		if !got.Send || !strings.HasPrefix(got.Text, h.Line("newer", c.lang)+" ") || !reNewerUpdate.MatchString(got.Text) {
+			t.Errorf("%s: want the newer line first: %+v", c.lang, got)
+		}
+	}
+	for _, text := range []string{
+		"Page translation needs a newer version of iOS. Change your search engine in Settings › Search Engine.",
+		"That website may need a newer version of its app. Change your search engine in Settings › Search Engine.",
+		"Plain can translate pages in a newer version; update it in the App Store. Change your search engine in Settings › Search Engine.",
+	} {
+		if got := check("en", text); !got.Send || got.Text != text {
+			t.Errorf("%q changed: %+v", text, got)
+		}
+	}
+}

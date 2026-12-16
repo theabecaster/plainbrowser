@@ -9695,6 +9695,18 @@
      "text": "The Lock Screen and Dynamic Island card shows who sent the countdown: their photo, their name and the message."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "The countdown on the Lock Screen has an outline and wears your app icon's colors."
+    }
+   ]
   }
  ]
 }

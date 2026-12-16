@@ -18043,3 +18043,31 @@ running with the new values".
   buttons stay B's, and past it Plain ends the card; where Plain does not run, the card shows the
   replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
   which build runs a job.
+
+## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
+
+- **Order:** "the new countdown live activity ui is great however if like to lean more into the
+  style of the address bar I like the outline and would like the color gradient to apply to the
+  countdown matching the users chosen icon style. apply it and use those colors through the states
+  of the live activity everything else is great". Layout, type, photo, words and buttons stay.
+- **What:** the Lock Screen card gets the address bar's focus rim as its outline (2 pt, left to
+  right, `ContainerRelativeShape`, so it follows the card's own corners). One gradient per icon,
+  from its art (`CountdownCardTheme`, each value with its reason): Dawn Shallows Mint to Lagoon
+  (the rim itself), Night its teal rim light to violet, Coral peach through coral to its plum
+  corner, Paper its ink to the coral of its fold. It draws the ring's filled part (the track stays
+  a faint ink), the chosen answer's fill and the compact island's ring and time. Now is the icon's
+  second color: coral for Dawn, Night and Paper, Coral's Lagoon fold for Coral. Stale and
+  always-on dim use a muted form (each stop 45% toward the card). The island keeps the system's
+  edge: `keylineTint` in one color of the gradient.
+- **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
+  card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the
+  island, the chosen answer's words 4.5:1 on every stop of its fill; the outline is decorative.
+  Increase Contrast draws the ring in the answer's deeper stops and the second lines in full ink,
+  as Reduce Transparency does. Checked by `CountdownCardThemeTests`.
+- **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
+  launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
+  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each live card once with its own
+  content and stamp. No push, no timer, nothing added to the card's state.
+- **Not chosen:** one gradient for every icon (the owner asked for the icon's); a setting (the
+  card follows the icon by itself); the gradient on the island's keyline (the edge is the
+  system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).

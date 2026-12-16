@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"lean more into the style of the address bar I like the outline and would like the color
+  gradient to apply to the countdown matching the users chosen icon style" (owner, TestFlight,
+  2026-12-15):** on branch `countdown-card-colors`. The Live Activity gets the focus rim's outline
+  and the chosen icon's gradient on its ring, chosen answer and island time; Now in the icon's
+  second color; muted when stale or dimmed (docs/decisions.md, "The countdown card wears the app
+  icon's colors").
 - **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
   TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
   TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the

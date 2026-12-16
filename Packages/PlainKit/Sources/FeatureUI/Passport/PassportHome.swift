@@ -76,7 +76,9 @@ public final class PassportHomeModel {
     /// run out): the card's renderer must not show the one it has (`PassportCardTurn`).
     public var codeRenewsOnShow: Bool {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") { return true }
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") {
+            return codeIssued.map { ContinuousClock.now - $0 >= .seconds(2) } ?? true
+        }
         #endif
         return codeIssued.map { ContinuousClock.now - $0 >= .seconds(FixedChoices.metCodeLife) } ?? true
     }
@@ -150,7 +152,10 @@ public final class PassportHomeModel {
         #if DEBUG
         // The card's lane measures the first turn's wait for a code (`PassportFlipTests`): a new
         // code each time the back comes up.
-        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") { isLive = false }
+        // (One issued in the last two seconds, at the touch-down of this very turn, is the new one.)
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") {
+            isLive = codeIssued.map { now - $0 < .seconds(2) } ?? false
+        }
         #endif
         if force || !isLive || code?.handle != handle || code?.k != fingerprint {
             // The number travels only beside the fingerprint; without keys the code is the handle.

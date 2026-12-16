@@ -1074,12 +1074,12 @@ extension MessagesEngine {
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
             guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil) }
             let me = try db.contactID(own.account, nowMs: now)
-            let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq, answer FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
+            let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq, client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
             let current: String? = existing?["emoji"]
             // A settled countdown's answer: its emoji again is a new, real reaction; a removal keeps it.
             let settled = try Self.settledAnswerTap(
                 messageRow: ref.rowID, conversationRow: ref.conversationRow, me: own.account, current: current,
-                storedAnswer: existing?["answer"], tapped: one, nowMs: tappedAtMs, in: db
+                storedClient: existing?["client_id"], tapped: one, in: db
             )
             if settled == .keep { return (nil, nil) }
             guard current != one || settled == .fresh else { return (nil, nil) }

@@ -45,6 +45,7 @@
         "MenuAcrossLoadEndTests/testMoreStaysOpenAsThePageFinishesLoading()",
         "MenuAcrossLoadEndTests/testTheTabsMenuStaysOpenAsTheFirstPageFinishesLoading()",
         "MenuAcrossLoadEndTests/testTheTabsMenuStaysWhenThePageFinishesDuringThePress()",
+        "MenuAcrossLoadEndTests/testTheTabsMenuGrowingAtTheLiftSurvivesTheFirstPagesBar()",
         "TabsTests/testPrivateTabLeavesNoHistory()",
         "PrivateLockTests/testLocksAfterLeavingAndUnlocks()",
         "HiddenMessagesTests/testShowOneAsksOnceThenShowsTheNextAtOnce()",

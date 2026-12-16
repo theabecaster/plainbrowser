@@ -61,6 +61,31 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         XCTAssertEqual(lost, [], "the tabs menu closed when the load ended this long into the press (s)")
     }
 
+    /// LaunchTests' case (fix-relaunch-white's recording, 2026-12-16): the first page from Start
+    /// ends while Tabs is held, so the bar's change to a page's buttons waits for the lift; the
+    /// finger lifts while the menu is still growing out of the bar. That change must not land on
+    /// the growing menu. Each round is a fresh launch on Start, a short hold (the menu still
+    /// growing at the lift) and the load's end during it.
+    func testTheTabsMenuGrowingAtTheLiftSurvivesTheFirstPagesBar() throws {
+        server = try startTestServer()
+        defer { server.releaseHeld() }
+        var lost: [String] = []
+        for (hold, after) in [(0.55, 0.2), (0.6, 0.3), (0.65, 0.4), (0.7, 0.5), (0.8, 0.3), (1.0, 0.6)] {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainUITestNoMenuDrag"]
+            app.launch()
+            XCTAssertTrue(app.waitForFirstScreen())
+            app.submit(server.address("/held?hold=\(hold)"))
+            server.releaseHeld(after: after)
+            app.openTabsMenu(holdFor: hold)
+            let item = app.buttons["menu.newTab"].firstMatch
+            app.waitForPage("Slow Page")
+            if !item.waitFor(timeout: 3) || item.waitForNonExistence(timeout: 2) { lost.append("\(hold)/\(after)") }
+            app.terminate()
+        }
+        XCTAssertEqual(lost, [], "the tabs menu was lost (hold s / load's end s into it)")
+    }
+
     private func menuStaysOpenAsTheLoadEnds(item identifier: String, fromStart: Bool = false,
                                             open: (XCUIApplication) -> Void,
                                             file: StaticString = #filePath, line: UInt = #line) throws {

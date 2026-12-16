@@ -9,7 +9,7 @@ changed: {}
 ---
 In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.
 
-The message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and the answers show under it in words, such as "Ana is in" in a one-to-one chat, or In, Late and Can't each with the faces of who answered in a group.
+The message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and the answers show under it: each answer's word with the pictures of who gave it, or in a one-to-one chat words such as "Ana is in".
 
 Touch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.
 

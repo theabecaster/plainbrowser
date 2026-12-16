@@ -1,5 +1,6 @@
 #if os(iOS)
 import Darwin
+import PerfSignposts
 import QuartzCore
 import SwiftUI
 import Synchronization
@@ -137,7 +138,7 @@ final class PassportFlipProbe {
             + " totalMs=\(ms(frameBusy.reduce(0, +))) mainMsPerS=\(String(format: "%.2f", frameBusy.reduce(0, +) * 1000 / span))"
             + " missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
             + " bodies=\(bodies - bodiesAtStart) cardFrames=\(PaperCardRenderer.allFrames.load(ordering: .relaxed) - framesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
-        lines.append(line + extra + " motion=\(PassportTiltFeed.debugSamples.load(ordering: .relaxed)) card=\(cardState)")
+        lines.append(line + extra + " motion=\(HardwareProbe.motionSamples.load(ordering: .relaxed)) card=\(cardState)")
         extra = ""
         let text = lines.joined(separator: "\n")
         // Shown a little later, so updating the label is no part of the turn.

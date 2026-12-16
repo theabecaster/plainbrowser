@@ -7412,8 +7412,6 @@ import UserNotifications
     /// recovery and Sign Out, enrolment and Start Fresh are not held by a stale flag.
     @Test(.timeLimit(.minutes(2)))
     func aTransientStoreFailureThenAMissingKeyLeavesNoWedge() async throws {
-        defer { FileRead.FaultSeam.clearAll() }
-
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory
             .appending(path: "plain-wedge-missing-key-\(UUID().uuidString)")
@@ -7429,12 +7427,13 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // The store's read fails once: standing unknown, the flag holds.
-        FileRead.FaultSeam.fail(directory.appending(path: "messages.sqlite"), count: 1)
+        // The store's open fails once: standing unknown, the flag holds. (The engine's own seam,
+        // not the shared file-read faults other suites use.)
         let restarted = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
         )
+        await restarted.engine.setStoreOpenFailuresRemaining(1)
         await restarted.engine.boot()
         #expect(await restarted.engine.storeOpenUnreadable == true)
         #expect(await restarted.engine.store == nil)

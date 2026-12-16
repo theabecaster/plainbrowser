@@ -144,7 +144,8 @@ final class PlainTeamLiveTests: XCTestCase {
         let moreForDelete = app.buttons["chat.info.more"].firstMatch
         XCTAssertTrue(moreForDelete.waitFor(timeout: 5), "Info's More")
         moreForDelete.tap()
-        let delete = app.buttons["chat.info.delete"].firstMatch
+        // A menu's item keeps its label, not its identifier.
+        let delete = app.buttons["Delete Conversation"].firstMatch
         XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
         delete.tap()
         let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
@@ -155,7 +156,10 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(plainTeamRow(app).waitForAbsence(timeout: 10), "the chat is gone")
         shot("09-deleted")
         app.buttons["messages.new"].firstMatch.tap()
-        app.typeText("plain.team")
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
+        search.tap()
+        search.typeText("plain.team")
         let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
         XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
         found.tap()

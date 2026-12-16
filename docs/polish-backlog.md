@@ -568,3 +568,11 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   298 on the Duo's outer screen; not every turn). Public API has no way to hand WebKit both at
   once; setting the insets first only moves the passing width to the other side. The place is
   kept to the point anyway (`PageTurnAnchor`).
+
+- **Passport card: the swap from the live card to the drawn one at rest** (passport-flip-mesh,
+  2026-12-16, lead accepted): p99 within 2 levels, but 0.6% of the card's pixels differ by up to
+  111-117 levels, all at the stamp's rotated rings and letters and the card's 1 px outline:
+  SwiftUI's live raster and `ImageRenderer` anti-alias rotated strokes differently (same shapes).
+  It shows once per opening, 0.6 s after it, and on a fallback. Fix if wanted: the stamp and the
+  outline from one source on both, as the mark is (`PassportMark`).
+  Proof: build/passport-flip-mesh-proof/diff-rest-tilt0-iphone17.png, diff-rest-tilt045-iphone17.png.

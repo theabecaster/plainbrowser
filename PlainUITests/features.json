@@ -718,7 +718,7 @@
         "SheetDragTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
-        "PassportDialogAnchorTests",
+        "PassportDialogAnchorTests", "PassportFlipTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",

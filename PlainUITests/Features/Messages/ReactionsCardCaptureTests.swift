@@ -1,0 +1,95 @@
+#if DEBUG
+import XCTest
+
+/// Who reacted with what (reaction-who): a tap on a message's reactions opens the reactions' card
+/// above it, the user's own row first; a tap on that row takes the reaction back and closes the
+/// card. On the made-up data: Run club's "Okay even if it is" holds 👍 from the user and two others.
+@MainActor
+final class ReactionsCardCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    func testTheReactionsCardNamesWhoAndTakesYoursBack() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@ AND label CONTAINS %@", "Okay even if it is", "👍 3")
+        ).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 20), "Noor's message with three 👍")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+
+        let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
+        XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
+        let mine = app.descendants(matching: .any)["chat.reactions.mine"].firstMatch
+        XCTAssertTrue(mine.waitFor(timeout: 3))
+        XCTAssertTrue(mine.label.hasPrefix("You, 👍"), "the user's own row: \(mine.label)")
+        let others = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(others.count, 2, "two others reacted: \(others)")
+        XCTAssertTrue(others.allSatisfy { $0.hasSuffix(", 👍") })
+        XCTAssertLessThan(mine.frame.minY, app.descendants(matching: .any).matching(identifier: "chat.reactions.row").firstMatch.frame.minY, "the user first")
+        // Above the message, never on it.
+        XCTAssertLessThanOrEqual(card.frame.maxY, row.frame.minY + row.frame.height * 0.5)
+        shot("reactions-card")
+
+        mine.tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
+        let after = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@ AND label CONTAINS %@", "Okay even if it is", "👍 2")
+        ).firstMatch
+        XCTAssertTrue(after.waitFor(timeout: 5), "the count drops to two")
+
+        // Open again: the user is no longer in it.
+        XCTAssertTrue(tapPill(of: after, until: card))
+        XCTAssertFalse(mine.exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.reactions.row").count, 2)
+        // A tap outside closes it.
+        app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 3))
+    }
+
+    /// The row is one element for VoiceOver; the pill sits on the bubble's lower edge, toward the
+    /// middle of the conversation. Taps along that edge, leading to trailing, until the card shows
+    /// (a tap on the bubble or beside it does nothing).
+    private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
+        let frame = row.frame
+        for dy in [frame.height - 10, frame.height - 6] {
+            var x: CGFloat = 60
+            while x < frame.width - 16 {
+                row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: dy)).tap()
+                if card.waitFor(timeout: 0.8) { return true }
+                x += 20
+            }
+        }
+        return false
+    }
+
+    private func open(_ title: String, in app: XCUIApplication) -> Bool {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        guard list.waitFor(timeout: 30) else { return false }
+        pause(1)
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let match = NSPredicate(format: "label BEGINSWITH %@", title)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
+        for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {
+            list.swipeUp()
+            pause(0.5)
+        }
+        if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+#endif

@@ -289,6 +289,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = SystemCountdownRecordStore(url: dir.appending(path: "countdowns.json"))
         let lockURL = try #require(store.lockURL)
+        try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let other = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         #expect(other >= 0)
         guard case let .locked(hold) = SharedFileLock.tryLock(fd: other, reason: "test holder") else {

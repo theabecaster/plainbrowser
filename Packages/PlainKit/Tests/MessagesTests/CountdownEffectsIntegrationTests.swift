@@ -490,12 +490,21 @@ import Testing
 
         let textID = await ana.send("waits for a usable key", in: conversationID)
         let text = try #require(ID16(uuidString: textID))
-        try await eventually("tried more than once, still queued") {
-            guard let store = await ana.engine.store else { return false }
-            let attempts = (try? await store.base.read { db in
-                try Int.fetchOne(db, sql: "SELECT attempts FROM outbox WHERE client_id = ? AND state != 3", arguments: [text.bytes])
-            }) ?? nil
-            return (attempts ?? 0) >= 2
+        let seen = LastWaitState()
+        do {
+            try await eventually("tried more than once, still queued") {
+                guard let store = await ana.engine.store else { return false }
+                let row = (try? await store.base.read { db in
+                    try Row.fetchOne(db, sql: "SELECT attempts, state, last_error FROM outbox WHERE client_id = ?", arguments: [text.bytes])
+                }) ?? nil
+                let attempts = (row?["attempts"] as Int?) ?? 0
+                let state = (row?["state"] as Int?) ?? -1
+                seen.record("attempts \(attempts) state \(state) error \(String(describing: row?["last_error"] as String?))")
+                return attempts >= 2 && state != 3
+            }
+        } catch {
+            Issue.record("outbox row: \(seen.read())")
+            throw error
         }
         let waiting = await storedMessageAck(ana, clientID: text)
         #expect(!waiting.isFailed, "never failed for a key not usable yet")

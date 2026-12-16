@@ -72,30 +72,35 @@ func TestCountdownReplaceUpdatesTheCardInPlace(t *testing.T) {
 		t.Fatal("the move was counted as a start")
 	}
 
-	// The old countdown's zero and settle pass: nothing reaches the moved card.
+	// The old countdown's zero and settle pass: nothing of it reaches the moved card. The one
+	// redraw of the new countdown (30 s after the move, countdown-card-closed) does, naming it.
 	e.clock.Set(at2.Add(-20*time.Second + 300*time.Second + 16*time.Minute))
 	e.cdRun()
-	if n := len(e.chanOps("broadcast")); n != 1 {
-		t.Fatalf("%d broadcasts by the old countdown's end time", n)
+	bc = e.chanOps("broadcast")
+	if len(bc) != 2 || bc[1].B.Priority != 5 || bc[1].Channel != ch {
+		t.Fatalf("%d broadcasts by the old countdown's end time, want the move and its redraw", len(bc))
+	}
+	if cs := apsOf(t, bc[1].B.Payload)["content-state"].(map[string]any); cs["k"] != k2 || cs["e"] != float64(end2.Unix()) || cs["z"] != float64(0) {
+		t.Fatalf("redraw after the move: %s", bc[1].B.Payload)
 	}
 	// The new one's zero, then its end, both naming it.
 	e.clock.Set(end2)
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 2 {
+	if len(bc) != 3 {
 		t.Fatalf("zero: %d broadcasts", len(bc))
 	}
-	if cs := apsOf(t, bc[1].B.Payload)["content-state"].(map[string]any); cs["z"] != float64(1) || cs["k"] != k2 {
-		t.Fatalf("zero: %s", bc[1].B.Payload)
+	if cs := apsOf(t, bc[2].B.Payload)["content-state"].(map[string]any); cs["z"] != float64(1) || cs["k"] != k2 {
+		t.Fatalf("zero: %s", bc[2].B.Payload)
 	}
 	e.clock.Set(end2.Add(15 * time.Minute))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 3 || apsOf(t, bc[2].B.Payload)["event"] != "end" || bc[2].Channel != ch {
+	if len(bc) != 4 || apsOf(t, bc[3].B.Payload)["event"] != "end" || bc[3].Channel != ch {
 		t.Fatalf("end: %d broadcasts", len(bc))
 	}
-	if cs := apsOf(t, bc[2].B.Payload)["content-state"].(map[string]any); cs["k"] != k2 {
-		t.Fatalf("end: %s", bc[2].B.Payload)
+	if cs := apsOf(t, bc[3].B.Payload)["content-state"].(map[string]any); cs["k"] != k2 {
+		t.Fatalf("end: %s", bc[3].B.Payload)
 	}
 }
 

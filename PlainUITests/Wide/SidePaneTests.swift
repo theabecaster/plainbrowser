@@ -68,7 +68,7 @@ final class SidePaneTests: XCTestCase {
 
         // Closing gives the page its width back.
         app.buttons["sidePane.close"].tap()
-        wait({ !pane.exists || !pane.isHittable }, "the pane closed")
+        wait({ !pane.exists }, "the pane closed")
         more(app, pick: "menu.sidePane")
         XCTAssertTrue(pane.waitFor(timeout: 3), "it opens again from More")
         app.buttons["more"].firstMatch.tap()
@@ -76,7 +76,7 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(hide.waitFor(timeout: 3))
         XCTAssertEqual(hide.label, "Hide Side Pane")
         hide.tap()
-        wait({ !pane.exists || !pane.isHittable }, "Hide Side Pane closes it")
+        wait({ !pane.exists }, "Hide Side Pane closes it")
     }
 
     func testHistoryAndFindOnPageOpenBesideThePage() throws {

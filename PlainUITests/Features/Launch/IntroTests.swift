@@ -427,6 +427,8 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
         XCTAssertTrue(go.exists && go.isHittable, "the button is there the moment the step is ready")
+        // A matrix run records the swap: the step stays a moment before the tap.
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
         go.tap()
         assertSearchFieldFocused(app)
     }

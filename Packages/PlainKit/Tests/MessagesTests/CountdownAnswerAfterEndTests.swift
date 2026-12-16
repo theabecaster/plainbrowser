@@ -117,16 +117,16 @@ import Testing
         #expect(s1)
     }
 
-    /// Finding 1: a phone clock far ahead says nothing; while the server says it runs, the
+    /// Finding 1: a phone clock ahead (past the end of a one-minute countdown) says nothing; while the server says it runs, the
     /// answer's emoji stays the answer (a removal takes it back, the same emoji does nothing).
     @Test func aPhoneClockAheadIsNotTheEnd() async throws {
         let server = FakeServer()
         let clock = TestClock()
         await server.useClock(clock)
         let ana = try await person("ana", server: server, clock: clock)
-        let ben = try await person("ben", server: server, clock: clock, phoneSkewMs: 3_600_000)
+        let ben = try await person("ben", server: server, clock: clock, phoneSkewMs: 120_000)
         let g = try await group(ana, [ben])
-        let id = await countdown(ana, seconds: 600, in: g)
+        let id = await countdown(ana, seconds: 60, in: g)
         // His phone reads the countdown by its own clock until a server sample (here, its
         // display may already say ended); the decisions below are the server's.
         try await eventually("Ben has it") { await item(ben, id, g)?.countdown != nil }

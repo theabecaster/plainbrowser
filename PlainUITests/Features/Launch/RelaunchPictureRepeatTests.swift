@@ -19,7 +19,11 @@ final class RelaunchPictureRepeatTests: XCTestCase {
         return app
     }
 
-    func testTheLastPagesPictureComesBackTenTimes() throws {
+    /// Ten rounds in two tests of five (a UI test has a 2 minute allowance).
+    func testTheLastPagesPictureComesBackRounds1To5() throws { try rounds(1...5) }
+    func testTheLastPagesPictureComesBackRounds6To10() throws { try rounds(6...10) }
+
+    private func rounds(_ numbers: ClosedRange<Int>) throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
@@ -27,7 +31,7 @@ final class RelaunchPictureRepeatTests: XCTestCase {
         field.typeText(server.address("/launch-slow") + "\n")
         app.waitForPage("Launch Page")
         var missing = 0
-        for round in 1...10 {
+        for round in numbers {
             XCUIApplication.leaveForAnotherApp()
             pause(3)
             app.terminate()
@@ -44,7 +48,7 @@ final class RelaunchPictureRepeatTests: XCTestCase {
             if !blue { missing += 1 }
             app.waitForPage("Launch Page", timeout: 15)
         }
-        print("PICTURE missing=\(missing)/10")
+        print("PICTURE missing=\(missing)/\(numbers.count) rounds \(numbers)")
         XCTAssertEqual(missing, 0, "the last page's picture is on the first frame every time")
     }
 

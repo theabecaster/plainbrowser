@@ -200,7 +200,7 @@ public nonisolated final class LaunchPicture: @unchecked Sendable {
                 image = decoded
                 finished = true
                 #if DEBUG
-                decodeNote = "file=\(exists ? "yes" : "no") decode=\(decoded == nil ? "none" : "ok") "
+                decodeNote = "file=\(exists ? "yes" : "no") decode=\(decoded == nil ? "none" : "ok") colour=\(LaunchDiagnostics.colour(of: decoded)) "
                     + "start=\(LaunchDiagnostics.ms(started - madeAt))ms end=\(LaunchDiagnostics.ms(ContinuousClock.now - madeAt))ms"
                 #endif
             }
@@ -256,6 +256,19 @@ nonisolated enum LaunchDiagnostics {
     }
 
     static var lastSave: String { TestIsolation.defaults.string(forKey: saveKey) ?? "" }
+
+    /// The picture's colour a third across and a tenth down (where the UI tests read the screen).
+    static func colour(of image: UIImage?) -> String {
+        guard let cg = image?.cgImage,
+              let pixel = cg.cropping(to: CGRect(x: cg.width / 3, y: cg.height / 10, width: 1, height: 1)) else { return "none" }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return "\(rgba[0]),\(rgba[1]),\(rgba[2])"
+    }
 }
 #endif
 

@@ -361,7 +361,7 @@ extension BrowserViewController {
         session.pool.snapshot(of: tab, width: webContainer.bounds.width, timeout: LaunchChoices.snapshotTimeout) {
             [weak self] image in
             #if DEBUG
-            LaunchDiagnostics.noteSave(image != nil ? "shot" : "noShot")
+            LaunchDiagnostics.noteSave(image != nil ? "shot colour=\(LaunchDiagnostics.colour(of: image)) hold=\(self?.launchUI.cover != nil ? "up" : "no")" : "noShot")
             #endif
             // No picture (the page did not answer, and no card thumbnail): open to search rather
             // than to a bar over bare paper.

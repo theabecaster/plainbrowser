@@ -6,7 +6,11 @@ import UIKit
 /// The people a group's composer offers after `@` (docs/research/group-mentions-design.md §3.2):
 /// one paper card above the field, a row each (avatar, name, @username), up to
 /// `FixedChoices.messagesMentionRows` before it scrolls. A tap or Return picks.
-final class ComposerMentionList: UIView, UIScrollViewDelegate {
+///
+/// A table: only the rows on screen exist, reused as it scrolls, so `@` with hundreds of friends
+/// (or an arrow that wraps to the last of them) does a screenful of work on the main thread, not
+/// a row for each person.
+final class ComposerMentionList: UIView, UITableViewDataSource {
     var onPick: (ChatPerson) -> Void = { _ in }
     /// The tallest the card may be (a share of the conversation's height, set by the composer).
     var maxHeight: CGFloat = .greatestFiniteMagnitude {
@@ -16,18 +20,16 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
     /// card's container itself (Site Comments' strip) follows, or the container clips the rows.
     var onHeight: (() -> Void)?
 
-    private let scroll = UIScrollView()
-    private let rows = UIStackView()
+    private let table = UITableView(frame: .zero, style: .plain)
+    /// Measures the first rows for the card's height (`fittedHeight`), never shown.
+    private lazy var sizingRow = MentionRow(ChatPerson(id: UUID(), name: "", handle: ""), traits: traitCollection)
     private var height: NSLayoutConstraint!
     private(set) var people: [ChatPerson] = []
-    /// The rows built, for the first people in order (`FixedChoices.messagesMentionRowsBuilt` at a
-    /// time): the rest are built as the list scrolls near its end or the arrows reach them.
-    private var built: [MentionRow] = []
     /// The row a hardware keyboard's arrows have reached (Return picks it): the first until an
     /// arrow moves it. Drawn only once an arrow was used, so a touch screen shows no highlight.
     private(set) var highlighted = 0
     private(set) var arrowsUsed = false
-    var scrollOffset: CGPoint { scroll.contentOffset }
+    var scrollOffset: CGPoint { table.contentOffset }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -40,24 +42,26 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ComposerMentionList, _) in
             view.layer.borderColor = Palette.paperHairline.resolvedColor(with: view.traitCollection).cgColor
         }
-        scroll.alwaysBounceVertical = false
-        scroll.delegate = self
-        scroll.showsVerticalScrollIndicator = true
-        rows.axis = .vertical
-        for view in [scroll, rows] { view.translatesAutoresizingMaskIntoConstraints = false }
-        addSubview(scroll)
-        scroll.addSubview(rows)
+        table.dataSource = self
+        table.register(MentionCell.self, forCellReuseIdentifier: MentionCell.reuse)
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.allowsSelection = false
+        table.alwaysBounceVertical = false
+        table.showsVerticalScrollIndicator = true
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = Metrics.tapTarget + Spacing.s * 2
+        table.contentInsetAdjustmentBehavior = .never
+        table.sectionHeaderTopPadding = 0
+        table.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(table)
         height = heightAnchor.constraint(equalToConstant: 0)
         height.priority = .required - 1
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            rows.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
-            rows.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
+            table.topAnchor.constraint(equalTo: topAnchor),
+            table.bottomAnchor.constraint(equalTo: bottomAnchor),
+            table.leadingAnchor.constraint(equalTo: leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: trailingAnchor),
             height,
         ])
         accessibilityIdentifier = "chat.mention.list"
@@ -65,7 +69,9 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
         // their old fonts both ways): the card gives its rows their fonts for the new size, then
         // measures them, in the same pass.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in
-            for row in view.built { row.setTextSize(view.traitCollection) }
+            view.sizingRow.setTextSize(view.traitCollection)
+            for case let cell as MentionCell in view.table.visibleCells { cell.row.setTextSize(view.traitCollection) }
+            view.table.reloadData()
             view.fit()
         }
     }
@@ -73,8 +79,8 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows `people`, the first highlighted. Rows already there for the same people are kept,
-    /// so typing more letters never rebuilds what stays. False when nothing changed.
+    /// Shows `people`, the first highlighted. The rows on screen are reused, so typing more
+    /// letters never builds more than a screenful. False when nothing changed.
     @discardableResult
     func show(_ people: [ChatPerson], reset: Bool = false) -> Bool {
         if people == self.people {
@@ -84,53 +90,17 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
                 highlighted = 0
                 arrowsUsed = false
                 markHighlight()
-                scroll.contentOffset = .zero
+                table.contentOffset = .zero
             }
             return false
         }
         self.people = people
-        // Diffed by id, in one pass each way: a row that stays is kept (typing more letters
-        // never rebuilds it), the others go.
-        let wanted = Set(people.prefix(FixedChoices.messagesMentionRowsBuilt).map(\.id))
-        var byID = [UUID: MentionRow]()
-        for row in built {
-            if wanted.contains(row.person.id) { byID[row.person.id] = row } else { row.removeFromSuperview() }
-        }
-        built = []
-        build(upTo: FixedChoices.messagesMentionRowsBuilt, reusing: byID)
         highlighted = 0
         arrowsUsed = false
-        markHighlight()
+        table.reloadData()
         fit()
-        scroll.contentOffset = .zero
+        table.contentOffset = .zero
         return true
-    }
-
-    /// Builds the rows for `people` up to `count` (at most all of them), in order after those
-    /// already built; `reusing` holds rows kept from the people shown before.
-    private func build(upTo count: Int, reusing byID: [UUID: MentionRow] = [:]) {
-        let end = min(count, people.count)
-        guard built.count < end else { return }
-        for index in built.count ..< end {
-            let person = people[index]
-            let row = byID[person.id] ?? MentionRow(person, traits: traitCollection)
-            row.update(person)
-            row.onTap = { [weak self] in self?.onPick(person) }
-            if rows.arrangedSubviews[safe: index] !== row {
-                row.removeFromSuperview()
-                rows.insertArrangedSubview(row, at: index)
-            }
-            built.append(row)
-        }
-        markHighlight()
-    }
-
-    /// Near the end of the rows built, the next ones are built before they come into view.
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // Only a scroll away from the top: setting the offset back to zero builds nothing.
-        guard built.count < people.count, scrollView.contentOffset.y > 0 else { return }
-        let left = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height
-        if left < scrollView.bounds.height { build(upTo: built.count + FixedChoices.messagesMentionRowsBuilt) }
     }
 
     /// The arrows of a hardware keyboard: the highlight moves and stays in view.
@@ -139,24 +109,47 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
         // The first arrow shows where Return stands before it moves anything.
         if arrowsUsed { highlighted = (highlighted + step + people.count) % people.count }
         arrowsUsed = true
-        if highlighted >= built.count {
-            build(upTo: highlighted + FixedChoices.messagesMentionRowsBuilt)
-            rows.layoutIfNeeded()
-        }
         markHighlight()
-        if let row = rows.arrangedSubviews[safe: highlighted] {
-            scroll.scrollRectToVisible(row.frame, animated: false)
-        }
+        table.layoutIfNeeded()
+        table.scrollToRow(at: IndexPath(row: highlighted, section: 0), at: .none, animated: false)
+        markHighlight()
     }
 
     var highlightedPerson: ChatPerson? { people[safe: highlighted] }
 
     private func markHighlight() {
-        for (index, row) in built.enumerated() { row.isKeyHighlighted = arrowsUsed && index == highlighted }
+        for case let cell as MentionCell in table.visibleCells {
+            cell.row.isKeyHighlighted = arrowsUsed && table.indexPath(for: cell)?.row == highlighted
+        }
+    }
+
+    // MARK: Rows
+
+    func numberOfSections(in tableView: UITableView) -> Int { 1 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { people.count }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: MentionCell.reuse, for: indexPath)
+        guard let cell = cell as? MentionCell, let person = people[safe: indexPath.row] else { return cell }
+        cell.row.setTextSize(traitCollection)
+        cell.row.update(person)
+        cell.row.onTap = { [weak self] in self?.onPick(person) }
+        cell.row.isKeyHighlighted = arrowsUsed && indexPath.row == highlighted
+        return cell
     }
 
     #if DEBUG
-    var builtRowCountForTest: Int { built.count }
+    /// The rows that exist: those on screen (and UIKit's few kept for reuse are not counted).
+    var builtRowCountForTest: Int { table.visibleCells.count }
+    /// The row views on screen, top to bottom.
+    var visibleRowsForTest: [UIView] {
+        table.indexPathsForVisibleRows?.sorted().compactMap { (table.cellForRow(at: $0) as? MentionCell)?.row } ?? []
+    }
+    /// Whether the highlighted person's row is on screen.
+    var highlightedRowIsVisibleForTest: Bool {
+        table.indexPathsForVisibleRows?.contains(IndexPath(row: highlighted, section: 0)) == true
+    }
     #endif
 
     /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
@@ -170,10 +163,15 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
     /// The card's height for its rows at `width`: up to the limit, never past `maxHeight`.
     func fittedHeight(width: CGFloat) -> CGFloat {
         // Only the rows that show are measured: a 31-person group costs four.
-        let rowHeights = rows.arrangedSubviews.prefix(FixedChoices.messagesMentionRows).map {
-            $0.systemLayoutSizeFitting(CGSize(width: width, height: 0)).height
+        let rowHeights = people.prefix(FixedChoices.messagesMentionRows).map { person -> CGFloat in
+            sizingRow.update(person)
+            return sizingRow.systemLayoutSizeFitting(
+                CGSize(width: width, height: 0),
+                withHorizontalFittingPriority: width > 0 ? .required : .fittingSizeLevel,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
         }
-        let shown = rowHeights.prefix(FixedChoices.messagesMentionRows).reduce(0, +)
+        let shown = rowHeights.reduce(0, +)
         // At least one row whole, so the card never shows half a person.
         let limit = max(rowHeights.first ?? 0, maxHeight)
         return min(shown, limit).rounded(.up)
@@ -183,6 +181,31 @@ final class ComposerMentionList: UIView, UIScrollViewDelegate {
         fit()
         super.updateConstraints()
     }
+}
+
+/// A table cell holding one `MentionRow`: the row is the control (tap, VoiceOver); the cell only
+/// places it.
+private final class MentionCell: UITableViewCell {
+    static let reuse = "mention"
+    let row = MentionRow(ChatPerson(id: UUID(), name: "", handle: ""), traits: UITraitCollection.current)
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        selectionStyle = .none
+        isAccessibilityElement = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// One person in the suggestions.

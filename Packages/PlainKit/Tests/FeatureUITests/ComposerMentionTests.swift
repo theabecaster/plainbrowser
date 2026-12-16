@@ -225,12 +225,10 @@ import DesignSystem
 
     /// Independent round 45, item 4: reopening `ComposerMentionList` from hidden resets its
     /// highlight to row 0 and scrolls to the top even when the candidate rows did not change.
-    /// `@` with hundreds of friends builds a batch of rows, not one per friend; the rest come
-    /// as the list scrolls near its end or the arrows reach them, and narrowing keeps the rows
-    /// that stay.
-    @Test func manyPeopleBuildRowsABatchAtATime() {
+    /// `@` with hundreds of friends builds the rows on screen only; the arrows, wrap-around to
+    /// the last person included, bring that person's row into view without building the rest.
+    @Test func manyPeopleBuildOnlyTheRowsOnScreen() {
         let people = (0 ..< 500).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
-        let batch = FixedChoices.messagesMentionRowsBuilt
         let list = ComposerMentionList()
         list.maxHeight = 200
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
@@ -241,35 +239,32 @@ import DesignSystem
 
         #expect(list.show(people))
         list.layoutIfNeeded()
-        #expect(list.builtRowCountForTest == batch)
+        let onScreen = list.builtRowCountForTest
+        #expect(onScreen > 0 && onScreen < 12, "a screenful of rows, not 500: \(onScreen)")
+        #expect(list.fittedHeight(width: 320) <= 200)
 
-        // The arrows reach past the rows built: the next batch is built, the highlight holds.
-        for _ in 0 ... batch + 1 { list.move(by: 1) }
-        #expect(list.highlighted == batch + 1)
-        #expect(list.highlightedPerson == people[batch + 1])
-        #expect(list.builtRowCountForTest == 2 * batch)
+        // Up from the first row wraps to the last person: in view, and still a screenful.
+        list.move(by: -1)
+        list.move(by: -1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[499])
+        #expect(list.highlightedRowIsVisibleForTest)
+        #expect(list.builtRowCountForTest < 12)
 
-        // Up from the first row wraps to the last person, who is built and reachable.
-        let wrapped = ComposerMentionList()
-        window.addSubview(wrapped)
-        wrapped.frame = list.frame
-        #expect(wrapped.show(people))
-        wrapped.move(by: -1)
-        wrapped.move(by: -1)
-        #expect(wrapped.highlightedPerson == people[499])
-        #expect(wrapped.builtRowCountForTest == people.count)
+        // Down again wraps to the first, in view.
+        list.move(by: 1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[0])
+        #expect(list.highlightedRowIsVisibleForTest)
 
-        // Narrowing to people already built keeps their rows; showing a new list starts a batch.
-        let narrowed = Array(people.prefix(3))
-        #expect(list.show(narrowed))
+        // Narrowing shows only the people left.
+        #expect(list.show(Array(people.prefix(3))))
+        list.layoutIfNeeded()
         #expect(list.builtRowCountForTest == 3)
-        #expect(list.show(people))
-        #expect(list.builtRowCountForTest == batch)
     }
 
-    /// Scrolling near the end of the rows built builds the next batch, so a finger reaches
-    /// everyone.
-    @Test func scrollingNearTheEndBuildsTheNextRows() throws {
+    /// A finger scrolling to the end reaches the last person.
+    @Test func scrollingToTheEndReachesTheLastPerson() throws {
         let people = (0 ..< 200).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
         let list = ComposerMentionList()
         list.maxHeight = 200
@@ -286,7 +281,9 @@ import DesignSystem
         let bottom = scroll.contentSize.height - scroll.bounds.height
         #expect(bottom > 0)
         scroll.contentOffset = CGPoint(x: 0, y: bottom)
-        #expect(list.builtRowCountForTest == 2 * FixedChoices.messagesMentionRowsBuilt)
+        scroll.layoutIfNeeded()
+        let last = list.visibleRowsForTest.last?.accessibilityLabel
+        #expect(last?.hasPrefix("Friend 199") == true, "the last row on screen: \(last ?? "none")")
     }
 
     @Test func reopeningWithUnchangedCandidatesResetsHighlightAndScroll() {

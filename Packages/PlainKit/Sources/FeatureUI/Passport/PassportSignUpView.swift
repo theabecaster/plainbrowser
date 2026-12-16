@@ -125,9 +125,18 @@ extension EnvironmentValues {
 
 /// A problem's words on paper: system red is 3.6:1 on the paper in light, so the light value is
 /// a step deeper (6:1). The ring and the symbol keep the system red.
-private let problemInk = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
-})
+private let problemInk = Color(uiColor: PassportInk.problem())
+
+/// Dynamic colors SwiftUI may resolve on its render thread: made outside the main actor, so the
+/// provider is never the main actor's (a main-actor provider traps there, as the tilt's motion
+/// handler did in b91).
+enum PassportInk {
+    nonisolated static func problem() -> UIColor {
+        UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+        }
+    }
+}
 
 // MARK: - Sign up
 

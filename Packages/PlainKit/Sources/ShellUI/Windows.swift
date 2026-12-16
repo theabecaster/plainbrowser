@@ -40,14 +40,18 @@ public enum Windows {
         return (url, activity.userInfo?[privateKey] as? Bool ?? false)
     }
 
+    /// The system's "no" to a window request, made outside the main actor: UIKit does not say which
+    /// thread calls it, and a handler written in this main-actor code would trap off the main thread.
+    nonisolated static func refusal(_ failed: @escaping @MainActor () -> Void) -> @Sendable (any Error) -> Void {
+        { _ in Task { @MainActor in failed() } }
+    }
+
     /// Asks the system for a new window opening `url`. `failed` runs when it says no.
     static func openNew(url: URL?, isPrivate: Bool, failed: @escaping @MainActor () -> Void) {
         Signposts.signposter.emitEvent(Signposts.windowOpen)
         var request = UISceneSessionActivationRequest(role: .windowApplication)
         request.userActivity = activity(opening: url, isPrivate: isPrivate)
-        UIApplication.shared.activateSceneSession(for: request) { _ in
-            Task { @MainActor in failed() }
-        }
+        UIApplication.shared.activateSceneSession(for: request, errorHandler: refusal(failed))
     }
 
     /// The app's other windows (connected or in the app switcher), with the window each shows, in
@@ -64,9 +68,7 @@ public enum Windows {
     /// Brings `session`'s window forward.
     static func activate(_ session: UISceneSession, failed: @escaping @MainActor () -> Void) {
         Signposts.signposter.emitEvent(Signposts.windowSwitch)
-        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: session)) { _ in
-            Task { @MainActor in failed() }
-        }
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: session), errorHandler: refusal(failed))
     }
 }
 #endif

@@ -22,7 +22,8 @@ public enum CountdownCardFiles {
     public static func isTempName(_ name: String) -> Bool {
         guard name.hasPrefix("."), let range = name.range(of: tempMarker, options: .backwards) else { return false }
         let uuid = name[range.upperBound...]
-        guard uuid.count == 36, UUID(uuidString: String(uuid)) != nil else { return false }
+        guard uuid.count == 36, UUID(uuidString: String(uuid)) != nil,
+              range.lowerBound > name.index(after: name.startIndex) else { return false }
         let base = String(name[name.index(after: name.startIndex)..<range.lowerBound])
         if base == "countdowns.json" { return true }
         guard base.hasSuffix(".jpg") else { return false }

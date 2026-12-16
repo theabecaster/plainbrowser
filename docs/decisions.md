@@ -15709,10 +15709,12 @@ is closed".
 - **Plain, woken in the background by the card's push-to-start,** starts Messages, writes the
   record from its own copy and redraws the card, in one pass bounded at 20 s; the extension's
   Darwin notification asks a running Plain to look again.
-- **Still the ring alone (part 2B):** a card drawn before any record existed. Plain redraws a
-  server-started card only at the server's own stamp, and that update is not drawn; the server's
-  redraw push (countdown-card-redraw) closes it. Rejected: Plain bumping the server's stamp
-  (§13.4: the stamps are the server's).
+- **A card drawn before any record existed (part 2B):** Plain redraws a server-started card only at
+  the server's own stamp, and that update is not drawn; the server sends one redraw, priority 10,
+  30 s after the start or an in-place move (countdown-card-redraw, migration 0048), and the card
+  draws the record then (proven on the test iPhone, docs/research/notes.md). Priority 5 was not
+  drawn within 45 s. Rejected: Plain bumping the server's stamp (§13.4: the stamps are the
+  server's).
 - **Show Previews Never while Plain is closed:** iOS tells no process; the extension redacts at
   its next push, Plain at its next run, and the drawn card changes at its next update.
 - **Reminders under Never** carry only "Countdown" (no name, group or words); a scheduled one is

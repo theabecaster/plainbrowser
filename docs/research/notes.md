@@ -555,4 +555,15 @@ account, screenshots every ~2 s, a log in the App Group's `Library/` that device
   drawn ("Set the `timestamp` ... to allow the system to always display the most recent", ActivityKit).
 - **Server start cap:** the server starts at most 6 cards an hour per device
   (`DeviceStartsPerHour`); proof runs past it get the message and no card.
+- **The server's redraw (countdown-card-redraw, dev, 2026-12-15):** a priority-5 redraw sent on time
+  (21:34:15.8, 30 s after the start) was not drawn by 21:35:00 though Plain had written the record
+  at +0.6 s: Apple delivers priority 5 "based on power considerations". At priority 10 (21:49:57
+  start, Release probe build, Plain Dev closed, When Unlocked, the extension's write held 2.5 s):
+  the card drew the ring alone at 21:50:19 and the sender's photo in the ring at 21:50:35, just
+  after the redraw (due about 21:50:27), and kept it to the end of the 4 minutes watched. The
+  redraw's content state differs from the start's only in its stamp `w`; that suffices.
+- **A Debug install's extension** (devicectl install, Plain Dev launched once and closed, one plain
+  message): the extension ran its card step with the App Group, record store, account tag and
+  session all present. A run on an app installed by `xcodebuild test-without-building` wrote no
+  log line from any process; that is the test install, not the extension.
 

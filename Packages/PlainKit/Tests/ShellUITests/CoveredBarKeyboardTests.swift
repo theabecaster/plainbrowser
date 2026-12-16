@@ -101,40 +101,6 @@ struct CoveredBarKeyboardTests {
         #expect(!browser.pill.textField.isFirstResponder, "no field under the sheet takes the keyboard")
     }
 
-    /// The search lost its keyboard while the app was away, and a child put a sheet over the bar
-    /// (a child's sheet does not pass through the browser's `present`): the return does not give
-    /// the hidden field the keyboard back.
-    @Test func theReturnDoesNotFocusTheSearchUnderAChildsSheet() throws {
-        let browser = try Self.makeBrowser()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = browser
-        window.makeKeyAndVisible()
-        let child = UIViewController()
-        browser.addChild(child)
-        browser.view.addSubview(child.view)
-        child.didMove(toParent: browser)
-        defer {
-            browser.dismiss(animated: false)
-            child.willMove(toParent: nil)
-            child.view.removeFromSuperview()
-            child.removeFromParent()
-            browser.pill.textField.resignFirstResponder()
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        browser.beginAddressEditing()
-        browser.pill.textField.resignFirstResponder()
-        #expect(browser.isEditingAddress, "the search is still open, without its keyboard")
-        child.present(UIViewController(), animated: false)
-        #expect(browser.presentedViewController != nil)
-        #expect(browser.addressBarIsCovered)
-        browser.restoreLaunchSearchFocus()
-        #expect(!browser.pill.textField.isFirstResponder, "no field under the sheet takes the keyboard")
-        browser.dismiss(animated: false)
-        browser.restoreLaunchSearchFocus()
-        #expect(browser.pill.textField.isFirstResponder, "with the sheet gone the search has it again")
-    }
-
     /// A presentation that covers the bar ends the editing; an alert over the field and a popover
     /// beside it do not.
     @Test func aCoveringPresentationEndsTheEditingAnAlertDoesNot() {

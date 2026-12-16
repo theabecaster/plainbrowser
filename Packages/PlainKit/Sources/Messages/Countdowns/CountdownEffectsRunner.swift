@@ -2052,13 +2052,17 @@ public actor CountdownEffectsRunner {
             guard var to = inputsByKey[key]?.fold?.replacedByKey else { continue }
             var visited: Set<String> = [key]
             var depth = 1
-            while !visited.contains(to), let f = inputsByKey[to]?.fold, f.state == .replaced, let next = f.replacedByKey {
+            while !visited.contains(to), let f = inputsByKey[to]?.fold, let next = f.replacedByKey {
                 visited.insert(to)
                 to = next
                 depth += 1
             }
             guard !visited.contains(to) else { continue }
             offers.append((depth, key, to))
+            // The next countdown has its own card now: this one's ends at once (TestFlight b84).
+            if let b = inputsByKey[to], !CountdownEffects.cardsForSignedInAccount(b, ctx).isEmpty {
+                inputsByKey[key]?.successorHasCard = true
+            }
         }
         for offer in offers.sorted(by: { ($0.depth, $0.from) < ($1.depth, $1.from) }) {
             guard let a = inputsByKey[offer.from], let b = inputsByKey[offer.to], b.inheritedCard == nil,

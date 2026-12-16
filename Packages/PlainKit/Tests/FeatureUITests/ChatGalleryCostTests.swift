@@ -359,6 +359,7 @@ import UIKit
             }
             let worstApplyCPU = appliesCPU.max() ?? .zero
             print("gallery 3000 list (seed \(seed)): \(bySection.count) section-by-section applies, worst \(bySection.max() ?? .zero); whole-list applies \(listApplies.filter { !$0.bySection }.map(\.cost))")
+            for (i, detail) in controller.holdDetailsForTest.enumerated() { print("gallery hold \(i) (seed \(seed)): \(detail)") }
             print("gallery 3000 gate (seed \(seed)): \(holds.count) held actions, worst hold CPU \(worstHoldCPU) (wall \(worstHold)); \(applies.count) landings (\(controller.pinMovesAppliedForTest) pin moves) over \(listed.count) items, worst landing CPU \(worstApplyCPU) (wall \(worstApply))")
             if let own = controller.deferredOpenOwnCPUForTest,
                let present = controller.deferredOpenPresentCPUForTest,
@@ -629,6 +630,7 @@ import UIKit
                 worstHoldCPU = max(worstHoldCPU, deferredOpenCPU)
             }
             let worstApplyCPU = appliesCPU.max() ?? .zero
+            for (i, detail) in controller.holdDetailsForTest.enumerated() { print("gallery hold \(i) (hide media): \(detail)") }
             print("gallery 3000 hide-media bridge: \(holdsCPU.count) holds (worst CPU \(worstHoldCPU)); \(appliesCPU.count) landings (worst CPU \(worstApplyCPU)) over \(conversation.hiddenVisit.mediaElsewhere.count) tracked media")
             if let own = controller.deferredOpenOwnCPUForTest,
                let present = controller.deferredOpenPresentCPUForTest,

@@ -379,6 +379,11 @@ func TestRound2QuestionsErasedWithAIOff(t *testing.T) {
 	if err := fx.team.startWorkers(canceled(), fx.f); err != nil {
 		t.Fatal(err)
 	}
+	// The loops it started end at once (their context is done); wait for them before the
+	// config changes under them.
+	if !fx.team.stopWorkers(5 * time.Second) {
+		t.Fatal("the workers did not end")
+	}
 	if fx.count(`SELECT count(*) FROM questions`) != 0 {
 		t.Fatal("a question's words stay with the assistant off")
 	}

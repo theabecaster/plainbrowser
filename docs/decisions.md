@@ -18510,4 +18510,3 @@ Every TestFlight cut changed `help-dev.json` (its release note), so the gate shu
 - Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
 - Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
 - The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
-||||||| 0a26392f2

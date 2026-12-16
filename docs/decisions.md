@@ -18099,10 +18099,15 @@ moved or ended that card.
   pushed card's record draws the new end with `z = 0` (`drawnState`).
 - **Server (its own branch, `fix-countdown-after-zero-server`):** the start's locked query also takes
   the sender's own countdowns in the chat that no longer run but whose end job has not run (past
-  zero, or cancelled before the end push). It hands one of them over by the replace rules, latest
-  first; the hand-off also drops its zero, update and redraw jobs. If none is handed, each one's end
-  push goes at once, but only when every device that may hold it gets the new countdown's card;
-  otherwise it keeps its own end. Their state stays. No migration.
+  zero, which the zero job marks `ended`, or cancelled before the end push). It hands one of them
+  over by the replace rules, latest first; the hand-off also drops its zero, update and redraw jobs.
+  A card not handed ends once every device that may hold it shows the new countdown: at once when
+  they all got the moved card, else right after the new countdown's push-to-start went to each of
+  them (`endLingeringAfterStart`, run by the start job while the new one still runs). A device
+  the new one does not reach keeps the old card to its own end. Their state stays. No migration.
+- **Accepted:** the server hands a card over before the new countdown's update is sent. If the
+  sender cancels or unsends the new one in that window (the worker's latency, well under a
+  second), the moved card ends with it. The old countdown was already over.
 
 | Case | Sender's phone (Plain started the card) | Recipient, Plain open or woken | Recipient, Plain closed and not woken |
 |---|---|---|---|
@@ -18116,15 +18121,16 @@ moved or ended that card.
 | A holder on a build before b77 | Not relevant (local) | Plain still applies the rules above | Server ends the old card and starts the new one for all |
 | Phone offline during the replace | Pass at next launch | Pushes arrive later (latest stamp wins); next pass applies the same rules | Same |
 | Old zero job not yet run when the new one starts | Not relevant | Hand-off drops it: no Now reaches the moved card | Same (flow test) |
-| Old zero or end job in flight (publish lock held) | Not relevant | Not moved: end at once if every holder gets the new card, else its own end | Same |
+| Old zero or end job in flight (publish lock held) | Not relevant | Not moved: ends after the new push-to-start reached every holder, else its own end | Same |
 | 6 push-to-starts an hour used on a device | Not relevant | A move is not a start and does not count. After the 2-min wait, Plain may start a local card (open, answered), then ends the old one | Server part: that device keeps the old card to its own end (never none) |
-| New one cancelled, deleted, blocked before its card shows | Old card stays its own | Old card stays its own; a waiting record goes back to the old one | Server: a cancelled new one ends its own channel (a moved card goes with it) |
+| New one cancelled, deleted, blocked before its card shows | Old card stays its own | Old card stays its own; a waiting record goes back to the old one | Server: no push-to-start, so the old card keeps its own end (a card already moved goes with the new one) |
+| An unsent countdown in the chain | Hands no card on; the chain reads through it to the next | Same | Same |
 | Ended card not dismissed | None: cards end with immediate dismissal | Same | Same |
 
 What stays wrong until the server part is live: a recipient whose Plain is closed and not woken
 keeps the old card past zero next to the new one's pushed card until the old end job (zero +
 15 min). Plain ends it at its next run. Tests: `CountdownReplaceInPlaceTests` (after zero, 6 tests)
-and `server/internal/flowtest/countdown_after_zero_flow_test.go` (6 flow tests).
+and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
 
 ## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
 

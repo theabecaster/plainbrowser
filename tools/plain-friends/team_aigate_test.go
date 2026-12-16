@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,9 +32,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 			t.Fatal(err)
 		}
 	}
-	help := []byte(`{"articles":[]}`)
-	os.WriteFile(filepath.Join(g.help, "help-dev.json"), help, 0o644)
-	g.helpHash = assist.HashBytes(help)
+	g.setHelp(t, baseHelp())
 	gates, err := os.ReadFile("eval/gates.json") // the committed bar, 0.98
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +50,51 @@ func newGateFixture(t *testing.T) *gateFixture {
 
 func (g *gateFixture) getenv(k string) string { return g.env[k] }
 
+// baseHelp is a small help-dev.json: one article, a place, a phrase group, a
+// fixed line and two builds' release notes.
+func baseHelp() map[string]any {
+	return map[string]any{
+		"build":    0,
+		"articles": []any{map[string]any{"id": "tabs", "title": "Tabs", "answer": map[string]any{"en": "Swipe up."}}},
+		"places":   []any{"tabs"},
+		"phrases":  map[string]any{"othersChats": map[string]any{"en": []any{"other people's chats"}}},
+		"lines":    map[string]any{"othersChats": map[string]any{"en": "I can't see other people's chats."}},
+		"releases": []any{
+			map[string]any{"build": 2612151950, "version": "0.1.0", "lines": []any{map[string]any{"kind": "New", "article": "tabs", "text": "Tabs."}}},
+			map[string]any{"build": 2612160849, "version": "0.1.0", "lines": []any{map[string]any{"kind": "Fixed", "article": "tabs", "text": "Swipes."}}},
+		},
+	}
+}
+
+// setHelp writes the image's help-dev.json; helpHash is its answer hash.
+func (g *gateFixture) setHelp(t *testing.T, h map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(h)
+	if err := os.WriteFile(filepath.Join(g.help, "help-dev.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.helpHash = assist.AnswerHashOf(b)
+}
+
+// notes records the given help's notes as checked at its answer hash.
+func (g *gateFixture) notes(t *testing.T, h map[string]any, builds ...int64) {
+	t.Helper()
+	b, _ := json.Marshal(h)
+	ph, err := assist.ParseHelpJSON(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := evalgate.LastNotes{AnswerHash: ph.AnswerHash, Notes: map[string]string{}, Date: "2026-12-16"}
+	for _, r := range ph.Releases {
+		for _, want := range builds {
+			if r.Build == want {
+				n.Notes[fmt.Sprint(r.Build)] = r.Hash()
+			}
+		}
+	}
+	g.writeJSON(t, evalgate.LastNotesFile, n)
+}
+
 func (g *gateFixture) writeJSON(t *testing.T, name string, v any) {
 	t.Helper()
 	b, _ := json.Marshal(v)
@@ -63,12 +107,12 @@ func (g *gateFixture) writeJSON(t *testing.T, name string, v any) {
 // this prompt, model and help.
 func (g *gateFixture) pass(t *testing.T) {
 	g.retrieval(t, "bm25", 0.98, g.helpHash)
-	g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", HelpHash: g.helpHash, Date: "2026-12-10"})
+	g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: g.helpHash, Date: "2026-12-10"})
 }
 
 func (g *gateFixture) retrieval(t *testing.T, mode string, rate float64, help string) {
 	g.writeJSON(t, evalgate.LastRetrievalFile, evalgate.LastRetrieval{Modes: map[string]evalgate.RetrievalRecord{
-		mode: {Rate: rate, Hit: int(rate*1000 + 0.5), Rows: 1000, HelpHash: help, Date: "2026-12-10"}}})
+		mode: {Rate: rate, Hit: int(rate*1000 + 0.5), Rows: 1000, AnswerHash: help, Date: "2026-12-10"}}})
 }
 
 func TestAIGate(t *testing.T) {
@@ -86,18 +130,22 @@ func TestAIGate(t *testing.T) {
 		{"stale help hash", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
 			g.retrieval(t, "bm25", 0.99, "old")
-		}, aiGateShut, "the help changed since retrieval bm25 was last measured"},
+		}, aiGateShut, "the help's articles, places or lines changed since retrieval bm25 was last measured"},
 		{"stale smoke help", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
-			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", HelpHash: "old"})
-		}, aiGateShut, "the help changed since the last passing smoke eval"},
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", AnswerHash: "old"})
+		}, aiGateShut, "the help's articles, places or lines changed since the last passing smoke eval"},
+		{"a smoke record from before the answer hash", func(t *testing.T, g *gateFixture) {
+			g.pass(t)
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: assist.PromptHash(), Model: "gpt-6-luna", HelpHash: g.helpHash})
+		}, aiGateShut, "the help's articles, places or lines changed since the last passing smoke eval"},
 		{"another model", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
 			g.env["PLAIN_TEAM_AI_MODEL"] = "gpt-6.1-terra"
 		}, aiGateShut, "the model (gpt-6.1-terra) is not the one"},
 		{"another prompt", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
-			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: "old", Model: "gpt-6-luna", HelpHash: g.helpHash})
+			g.writeJSON(t, evalgate.LastSmokeFile, evalgate.LastSmoke{PromptHash: "old", Model: "gpt-6-luna", AnswerHash: g.helpHash})
 		}, aiGateShut, "the prompt changed"},
 		{"rate under the bar", func(t *testing.T, g *gateFixture) {
 			g.pass(t)
@@ -237,5 +285,100 @@ func TestTeamStatusShowsTheGate(t *testing.T) {
 	}
 	if ai, _ := m["ai"].(map[string]any); ai["state"] != "on" {
 		t.Fatalf("assistant: %v", m["ai"])
+	}
+}
+
+// The answer hash (lead, 2026-12-16): a changed article, place, control,
+// phrase or fixed line shuts the gate exactly as before; a release note
+// alone does not, and a note is told only when last-notes.json checked that
+// very note at this answer hash.
+func TestAIGateAnswerHashAndNotes(t *testing.T) {
+	shuts := map[string]func(h map[string]any){
+		"an article": func(h map[string]any) {
+			h["articles"].([]any)[0].(map[string]any)["answer"] = map[string]any{"en": "Swipe down."}
+		},
+		"a new article": func(h map[string]any) {
+			h["articles"] = append(h["articles"].([]any), map[string]any{"id": "new", "title": "New"})
+		},
+		"a place":   func(h map[string]any) { h["places"] = []any{"tabs", "settings"} },
+		"a control": func(h map[string]any) { h["strings"] = []any{"Close All"} },
+		"a phrase": func(h map[string]any) {
+			h["phrases"].(map[string]any)["othersChats"] = map[string]any{"en": []any{"someone's chat"}}
+		},
+		"a fixed line": func(h map[string]any) { h["lines"].(map[string]any)["othersChats"] = map[string]any{"en": "No."} },
+	}
+	for name, change := range shuts {
+		t.Run(name, func(t *testing.T) {
+			g := newGateFixture(t)
+			g.pass(t)
+			h := baseHelp()
+			change(h)
+			g.setHelp(t, h)
+			if v := aiGate(g.getenv); v.State != aiGateShut || !strings.Contains(strings.Join(v.Reasons, " "), "articles, places or lines changed") {
+				t.Fatalf("%s changed: %s %v", name, v.State, v.Reasons)
+			}
+		})
+	}
+	// A note alone: the gate stays open; the new note is left out until the
+	// notes record checks it, the checked one is told.
+	g := newGateFixture(t)
+	g.pass(t)
+	g.notes(t, baseHelp(), 2612151950, 2612160849)
+	v := aiGate(g.getenv)
+	if v.State != aiGateOpen || len(v.Notes) != 2 || len(v.NotesLeftOut) != 0 {
+		t.Fatalf("both checked: %s %v %v", v.State, v.Notes, v.NotesLeftOut)
+	}
+	h := baseHelp()
+	h["releases"] = append(h["releases"].([]any), map[string]any{"build": 2612161200, "version": "0.1.0",
+		"lines": []any{map[string]any{"kind": "New", "article": "tabs", "text": "Pins."}}})
+	g.setHelp(t, h)
+	v = aiGate(g.getenv)
+	if v.State != aiGateOpen || fmt.Sprint(v.Notes) != "[2612151950 2612160849]" || fmt.Sprint(v.NotesLeftOut) != "[2612161200]" {
+		t.Fatalf("a new note: %s %v %v %v", v.State, v.Notes, v.NotesLeftOut, v.Reasons)
+	}
+	allow := v.NoteAllowed()
+	if allow == nil {
+		t.Fatal("production tells every note")
+	}
+	// A checked note whose text changed since is left out too.
+	h["releases"].([]any)[0].(map[string]any)["lines"] = []any{map[string]any{"kind": "New", "article": "tabs", "text": "Tabs, now."}}
+	g.setHelp(t, h)
+	v = aiGate(g.getenv)
+	if v.State != aiGateOpen || fmt.Sprint(v.Notes) != "[2612160849]" {
+		t.Fatalf("a changed note: %v %v", v.Notes, v.NotesLeftOut)
+	}
+	// The record made on other articles allows no note; none at all, none.
+	g.notes(t, map[string]any{"articles": []any{map[string]any{"id": "other", "title": "Other"}}, "releases": h["releases"]}, 2612160849)
+	if v = aiGate(g.getenv); v.State != aiGateOpen || len(v.Notes) != 0 || !strings.Contains(v.NotesWhy, "other articles") {
+		t.Fatalf("other articles: %v %q", v.Notes, v.NotesWhy)
+	}
+	os.Remove(filepath.Join(g.eval, evalgate.LastNotesFile))
+	if v = aiGate(g.getenv); v.State != aiGateOpen || len(v.Notes) != 0 || !strings.Contains(v.line(), "left out of answers") {
+		t.Fatalf("no notes record: %v %q", v.Notes, v.line())
+	}
+	// Dev tells every note.
+	g.env["PLAIN_TEAM_ENV"] = "dev"
+	if v = aiGate(g.getenv); v.NoteAllowed() != nil {
+		t.Fatal("dev filters notes")
+	}
+}
+
+// The help source tells only the notes the gate allows, from whichever
+// bundle holds them.
+func TestNotesFollowTheGate(t *testing.T) {
+	dir := t.TempDir()
+	h := baseHelp()
+	h["build"] = 2612160849
+	b, _ := json.Marshal(h)
+	os.WriteFile(filepath.Join(dir, "help-2612160849.json"), b, 0o644)
+	ph, _ := assist.ParseHelpJSON(b)
+	checked := ph.Releases[0]
+	src := &assist.DirSource{Dir: dir, NoteAllowed: func(build int64, hash string) bool { return build == checked.Build && hash == checked.Hash() }}
+	notes := src.Notes()
+	if len(notes) != 1 || notes[0].Build != checked.Build {
+		t.Fatalf("notes %v", notes)
+	}
+	if all := (&assist.DirSource{Dir: dir}).Notes(); len(all) != 2 {
+		t.Fatalf("no filter: %d", len(all))
 	}
 }

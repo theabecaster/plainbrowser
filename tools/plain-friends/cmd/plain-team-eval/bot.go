@@ -59,6 +59,8 @@ type Trace struct {
 	Releases     []string          `json:"releases,omitempty"`
 	HelpBuild    int64             `json:"help_build"`
 	HelpHash     string            `json:"help_hash"`
+	AnswerHash   string            `json:"answer_hash"`
+	NotesHash    string            `json:"notes_hash"`
 	PromptHash   string            `json:"prompt_hash"`
 	Provider     string            `json:"provider"`
 	Model        string            `json:"model"`

@@ -367,7 +367,8 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 			fmt.Fprintf(e.stdout, "-record: %d rows fell back to bm25: nothing recorded; run again.\n", fellBack)
 		default:
 			rec := RetrievalRecord{Rate: sum.rate(), Hit: sum.Hit, Rows: sum.Rows, ByLang: sum.ByLang, K: k, HelpHash: assist.HashBytes(helpData),
-				Run: runID, Date: e.now().UTC().Format("2006-01-02")}
+				AnswerHash: assist.AnswerHashOf(helpData),
+				Run:        runID, Date: e.now().UTC().Format("2006-01-02")}
 			if err := writeLastRetrieval(o.last, mode, rec); err != nil {
 				return fail("-record: %v", err)
 			}
@@ -487,9 +488,9 @@ func writeLastRetrieval(path, mode string, rec RetrievalRecord) error {
 // (gates.json production_retrieval) has a recorded rate at the current help,
 // at or above thresholds.retrieval. It returns "" when it passes, else why
 // production's AI would stay off. It never blocks a TestFlight build.
-func retrievalGate(g *Gates, last LastRetrieval, helpHash string) string {
+func retrievalGate(g *Gates, last LastRetrieval, answerHash string) string {
 	mode := assist.ParseRetrieval(g.ProductionRetrieval)
-	if why := evalgate.RetrievalReason(last, mode, helpHash, g.Thresholds["retrieval"]); why != "" {
+	if why := evalgate.RetrievalReason(last, mode, answerHash, g.Thresholds["retrieval"]); why != "" {
 		return "Production AI stays off: " + why
 	}
 	return ""
@@ -520,7 +521,7 @@ func runRetrievalGate(args []string, e env) int {
 		fmt.Fprintln(e.stderr, "plain-team-eval retrieval-gate:", err)
 		return exitUsage
 	}
-	if why := retrievalGate(g, last, h.HelpHash); why != "" {
+	if why := retrievalGate(g, last, h.AnswerHash); why != "" {
 		fmt.Fprintln(e.stderr, why)
 		return exitFail
 	}

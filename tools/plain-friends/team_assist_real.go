@@ -21,6 +21,7 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 	if cfg.AIOff {
 		c.Off = true // the production AI gate is shut (team_aigate.go): never call the provider
 	}
+	c.NoteAllowed = cfg.NoteAllowed // only the notes the gate's records checked
 	// The safety identifier's key, derived from the bot's secret; the secret
 	// itself never reaches the assistant.
 	c.SafetyKey = assist.DeriveSafetyKey(cfg.Secret)

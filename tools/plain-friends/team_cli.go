@@ -599,6 +599,7 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	if gate.gated() {
 		cfg.AIOff = true
 	}
+	cfg.NoteAllowed = gate.NoteAllowed()
 	logger.Print("plain-team: ", gate.line())
 	db, err := openDB(path)
 	if err != nil {

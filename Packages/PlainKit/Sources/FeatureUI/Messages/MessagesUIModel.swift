@@ -203,11 +203,16 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
     public var emoji: String
     public var count: Int
     public var isMine: Bool
+    /// Who else reacted with it, the first to react first (never the user: `isMine` says that).
+    /// Only people this account may see: nobody it blocked. Empty where it is not known (an old
+    /// fixture): the reactions' card then names only the user.
+    public var people: [ChatPerson]
 
-    public init(emoji: String, count: Int, isMine: Bool) {
+    public init(emoji: String, count: Int, isMine: Bool, people: [ChatPerson] = []) {
         self.emoji = emoji
         self.count = count
         self.isMine = isMine
+        self.people = people
     }
 }
 

@@ -1225,6 +1225,16 @@ extension MessagesEngine {
             )
         }
         guard case .success(var planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        // The server's time found no window for someone: the own clock with the allowance gets a
+        // say too (a measure taken against another clock, a recipient whose windows follow its
+        // own clock), so the server's time only ever adds a window, never takes one away.
+        if !planned.waiting.isEmpty, serverNow != nil, case .success(let byOwnClock) = AudiencePlanner.plan(
+            members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now,
+            aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
+        ), byOwnClock.waiting.count < planned.waiting.count {
+            planned = byOwnClock
+        }
         // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
         // still none, the send waits and tries later rather than leave that member out.
         if !planned.waiting.isEmpty {
@@ -1243,6 +1253,13 @@ extension MessagesEngine {
                 aheadAllowanceMs: allowance
             ) else { throw SealRefusal.cannotSend("no_keys") }
             planned = again
+            if !planned.waiting.isEmpty, serverNow != nil, case .success(let byOwnClock) = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now,
+                aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
+            ), byOwnClock.waiting.count < planned.waiting.count {
+                planned = byOwnClock
+            }
             if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
             prekeyWaitingItems.remove(item.clientID)
         }

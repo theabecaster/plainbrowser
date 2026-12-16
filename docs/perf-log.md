@@ -384,3 +384,21 @@ hidden index compares every loaded row on what hiding reads for each model chang
 (the optimistic row, sent, delivered), as the model does not say which rows changed. The rest is
 not named yet: profile the send at 3,000 (`printSendDiagnostics`) before cutting it. Any field
 added to `ChatMessage` is paid on every one of those passes.
+
+## Gallery viewer first open on the phone, 2026-12-16 (lane `gallery-hold-cost`; baseline for the end-of-work perf pass)
+
+iPhone 14 Pro, iOS 27.2, Release, Plain Dev on the gallery fixture (`-PlainMessagesDesign gallery`:
+Trail Crew, 3,000 items). A tap on the first photo tile in Info's gallery, 2 s after the gallery
+showed, 10 fresh launches (`GalleryViewerOpenPerfTests.testFirstViewerOpenFromALargeGallery`,
+`TEST_RUNNER_PLAIN_GALLERY_PERF=1`). The window measured is the tap plus 1 s.
+
+| Metric | Median (10 runs) | Spread |
+|---|---|---|
+| Hitches (count, total, ratio) | 0, 0 s, 0.000 ms/s | 0 in all 10 |
+| Viewer zoom, `messages.viewer.open` | 0.433 s | RSD 0.2% |
+| App CPU time over the window, every thread | 2.87 s | RSD 0.8% |
+| App instructions retired over the window | 17.1 billion | RSD 0.6% |
+
+No dropped frame on the first open. The cost test's viewer-tap hold reads about 15.5 ms of
+main-thread work (instructions at 4.5 a nanosecond) on a Mac with Xcode 27.2 and about 1 ms on the
+test Macs with Xcode 27.3, on the same code (3e4c3507b and dev alike): not a cost a person meets.

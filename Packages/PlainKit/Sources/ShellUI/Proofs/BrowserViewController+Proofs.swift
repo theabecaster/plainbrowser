@@ -274,7 +274,9 @@ extension BrowserViewController {
         cover.frame = webContainer.bounds
         webContainer.addSubview(cover)
         let hold = PictureHold(cover: cover, tab: tab, pool: session.pool, shownAt: .now, arrivedAt: .now)
-        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak cover, weak hold] _ in
+        launchUI.postHolds.append(hold)
+        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak cover, weak hold] _ in
+            self?.launchUI.postHolds.removeAll { $0 === hold }
             hold?.removeBacking(animated: true)
             guard let cover else { return }
             Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }

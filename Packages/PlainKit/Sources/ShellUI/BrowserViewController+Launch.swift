@@ -38,6 +38,9 @@ final class LaunchUIState {
     var coverShownAt = ContinuousClock.now
     /// What keeps the picture until the live page can take over (`PictureHold`, `LaunchHoldRules`).
     var hold: PictureHold?
+    /// A post's picture held over its new tab (opened from Messages or a proof): a navigation of
+    /// the person's ends it as it ends the launch picture.
+    var postHolds: [PictureHold] = []
     /// The handoff's signpost interval, from the session's return to the picture's going.
     var handoffInterval: OSSignpostIntervalState?
     /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
@@ -184,7 +187,10 @@ extension BrowserViewController {
         launchUI.hold = hold
         hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak hold] reason in
             guard let self, let hold, hold === self.launchUI.hold else { return }
+            let noTab = currentTab.map { session.tabs.isFallback($0.id) } ?? true
             self.dropLaunchCover(animated: true, reason: reason?.rawValue ?? "dropped")
+            // The saved session never came back: search, never a bare page with no tab behind it.
+            if reason == .neverStarted, noTab, !isEditingAddress, presentedViewController == nil { beginAddressEditing() }
         }
         launchUI.isFreshSearch = plan.opening == .searchOverLastTab
         if launchUI.isFreshSearch { Signposts.signposter.emitEvent(Signposts.freshSearch, "launch") }
@@ -253,6 +259,10 @@ extension BrowserViewController {
     /// Takes the picture away: a crossfade to the live page, or at once when the page under it is
     /// changing anyway (another tab, a drag).
     func dropLaunchCover(animated: Bool, reason: String = "dropped") {
+        // The person went somewhere: a post's picture held over its tab goes too.
+        let posts = launchUI.postHolds
+        launchUI.postHolds = []
+        posts.forEach { $0.endNow() }
         guard let cover = launchUI.cover else { return }
         launchUI.cover = nil
         if let interval = launchUI.handoffInterval {

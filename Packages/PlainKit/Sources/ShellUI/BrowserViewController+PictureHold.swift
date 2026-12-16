@@ -29,12 +29,15 @@ final class PictureHold {
     var arrivedAt: ContinuousClock.Instant?
     private var askedAt: ContinuousClock.Instant?
     private var stopsAtStart = 0
+    /// The tab's navigations when it came under the picture: one more means its load began.
+    private var navigationsAtArrival = 0
     /// The navigation whose document has painted (`WebViewPool.firstPaint`).
     private var paintedNavigation: Int?
     private var probing: Int?
     private var backing: UIView?
     private(set) var isEased = false
     private var ended = false
+    private var onEnd: End?
 
     init(cover: UIView, tab: Tab?, pool: WebViewPool, shownAt: ContinuousClock.Instant, arrivedAt: ContinuousClock.Instant?) {
         self.cover = cover
@@ -43,10 +46,15 @@ final class PictureHold {
         self.shownAt = shownAt
         self.arrivedAt = arrivedAt
         stopsAtStart = tab?.stopCount ?? 0
+        navigationsAtArrival = tab?.navigationCount ?? 0
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cover.isUserInteractionEnabled = true
+        // To VoiceOver it is the page loading, and the unpainted page beside it is not there.
+        cover.accessibilityElementsHidden = false
         cover.isAccessibilityElement = true
         cover.accessibilityLabel = String(localized: "Loading")
         cover.accessibilityTraits = [.updatesFrequently]
+        cover.accessibilityViewIsModal = true
     }
 
     /// The tab under the picture, once it is known (a launch learns it when the session is back).
@@ -55,11 +63,13 @@ final class PictureHold {
         self.tab = tab
         arrivedAt = .now
         stopsAtStart = tab.stopCount
+        navigationsAtArrival = tab.navigationCount
     }
 
     /// Runs the hold: a beat every 50 ms until the rules let the picture go or `isCurrent` says
     /// the tab under it is no longer the one on screen. `end` runs once.
     func run(isCurrent: @escaping @MainActor (Tab) -> Bool, end: @escaping End) {
+        onEnd = end
         // The loop keeps the hold (a post's picture has no other owner) until it ends.
         Task { @MainActor in
             while !self.ended {
@@ -77,17 +87,23 @@ final class PictureHold {
         let now = ContinuousClock.now
         let held = Self.seconds(now - shownAt)
         guard let tab, arrivedAt != nil else {
-            let state = LaunchHoldRules.State(held: held, restoredFor: nil, isLive: false, isLoading: false, hasPainted: false)
+            let state = LaunchHoldRules.State(held: held, restoredFor: nil, hasBegun: false, isLoading: false, hasPainted: false)
             ease(LaunchHoldRules.isEased(state))
             if case .drop(let reason) = LaunchHoldRules.step(state) { return reason }
             return nil
         }
-        // A post frame says itself when its embed is in or will not come.
-        if tab.showsPostFrame, let phase = tab.postFrame?.phase, phase != .idle, phase != .loading { return .painted }
+        // A post frame is the page while it shows: it alone says when its embed is in or will
+        // not come, never the web view under it.
+        if tab.showsPostFrame {
+            let phase = tab.postFrame?.phase
+            ease(LaunchHoldRules.isEased(LaunchHoldRules.State(held: held, restoredFor: 0, hasBegun: true, isLoading: true, hasPainted: false)))
+            return phase != nil && phase != .idle && phase != .loading ? .painted : nil
+        }
         let isLive = tab.tier == .live && pool.hasWebView(for: tab)
         probe(tab, isLive: isLive)
+        let began = tab.isLoading || tab.navigationCount != navigationsAtArrival || paintedNavigation == tab.navigationCount
         let state = LaunchHoldRules.State(
-            held: held, restoredFor: arrivedAt.map { Self.seconds(now - $0) }, isLive: isLive, isLoading: tab.isLoading,
+            held: held, restoredFor: arrivedAt.map { Self.seconds(now - $0) }, hasBegun: began, isLoading: tab.isLoading,
             hasPainted: paintedNavigation == tab.navigationCount, failed: tab.loadError != nil || tab.isAwaitingResubmit,
             stopped: tab.stopCount != stopsAtStart && !tab.isLoading, askedFor: askedAt.map { Self.seconds(now - $0) }
         )
@@ -111,10 +127,12 @@ final class PictureHold {
         let navigation = tab.navigationCount
         guard isLive, probing != navigation, paintedNavigation != navigation else { return }
         probing = navigation
+        let pool = self.pool
+        // Bounded (`WebViewPool.paintProbeLimitMs`); the hold is not kept alive by it.
         Task { @MainActor [weak self, weak tab] in
-            guard let self, let tab else { return }
-            let painted = await self.pool.firstPaint(in: tab)
-            guard tab.navigationCount == navigation else { return }
+            guard let tab else { return }
+            let painted = await pool.firstPaint(in: tab)
+            guard let self, !self.ended, tab.navigationCount == navigation else { return }
             if painted {
                 self.paintedNavigation = navigation
             } else if self.probing == navigation {
@@ -147,8 +165,7 @@ final class PictureHold {
     private func finish(_ reason: LaunchHoldRules.Reason?, _ end: End) {
         guard !ended else { return }
         ended = true
-        cover.isUserInteractionEnabled = false
-        cover.isAccessibilityElement = false
+        release()
         end(reason)
     }
 
@@ -161,10 +178,24 @@ final class PictureHold {
         Motion.animate(Motion.quick, changes: { paper.alpha = 0 }) { paper.removeFromSuperview() }
     }
 
+    /// Ends the hold now, as if the tab had gone (the person navigated): the caller's end runs.
+    func endNow() {
+        guard !ended, let onEnd else { return }
+        finish(nil, onEnd)
+    }
+
     /// Ends the hold from outside (the picture was taken away for another reason).
     func cancel() {
         ended = true
+        release()
         removeBacking(animated: true)
+    }
+
+    /// The picture no longer holds the page: touches and VoiceOver reach the page again.
+    private func release() {
+        cover.isUserInteractionEnabled = false
+        cover.isAccessibilityElement = false
+        cover.accessibilityViewIsModal = false
     }
 
     private static func seconds(_ d: Duration) -> TimeInterval {

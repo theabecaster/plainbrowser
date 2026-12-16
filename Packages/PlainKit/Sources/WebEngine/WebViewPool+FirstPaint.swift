@@ -10,6 +10,10 @@ import WebKit
 // installed on any web view, and a page can neither answer nor fake the answer (an isolated
 // content world's `callAsyncJavaScript` result never passes through the page's own scripts).
 extension WebViewPool {
+    /// One probe's longest wait: the caller asks again at its next beat, so a page that never
+    /// draws holds no promise, timer or web view for longer than this.
+    static let paintProbeLimitMs = 2000
+
     /// The world the probe runs in: apart from the page's and from the engine's other scripts.
     static let paintWorld = WKContentWorld.world(name: "PlainFirstPaint")
 
@@ -19,27 +23,37 @@ extension WebViewPool {
     /// parsed. Never resolves for a document with nothing to draw yet (the empty one before the
     /// load commits); a document replaced meanwhile makes the call fail.
     static let firstPaintSource = """
+        // Only the document the tab committed: never the empty one a web view starts with, a
+        // srcdoc, or the one before the commit (its paint is not the new page's).
+        const here = location.href.split('#')[0];
+        if (location.protocol === 'about:' || here !== expected) return false;
         return await new Promise((done) => {
           let settled = false;
-          const finish = () => { if (!settled) { settled = true; done(true); } };
-          const framesThen = () => requestAnimationFrame(() => requestAnimationFrame(finish));
+          const finish = (value) => { if (!settled) { settled = true; done(value); } };
+          // Bounded: the caller asks again, so nothing waits on a page that never draws.
+          setTimeout(() => finish(false), limit);
+          const framesThen = () => requestAnimationFrame(() => requestAnimationFrame(() => finish(true)));
           try {
             const observer = new PerformanceObserver((list) => {
-              if (list.getEntriesByName('first-contentful-paint').length) { observer.disconnect(); finish(); }
+              if (list.getEntriesByName('first-contentful-paint').length) { observer.disconnect(); finish(true); }
             });
             observer.observe({ type: 'paint', buffered: true });
           } catch (e) {}
-          const clear = (color) => color === 'transparent' || /rgba\\([^)]*,\\s*0\\)$/.test(color);
+          const area = (node) => { const r = node.getBoundingClientRect(); return r.width * r.height; };
+          // A ground of its own (not clear, not plain white) is the page's look; else something
+          // drawn: text as rendered, or a picture, a canvas, a video, an embedded frame.
+          const plain = (color) => color === 'transparent' || /rgba\\([^)]*,\\s*0\\)$/.test(color)
+            || color === 'rgb(255, 255, 255)';
           const drawn = () => {
-            // The empty document a web view starts with (or keeps before the load commits) has
-            // nothing of the page.
-            if (location.protocol === 'about:') return false;
             const body = document.body;
             if (document.readyState === 'loading' || !body) return false;
-            const coloured = !clear(getComputedStyle(document.documentElement).backgroundColor)
-              || !clear(getComputedStyle(body).backgroundColor);
-            const content = body.childElementCount > 0 || (body.textContent || '').trim().length > 0;
-            return coloured || (content && body.getBoundingClientRect().height > 0);
+            if (!plain(getComputedStyle(document.documentElement).backgroundColor)
+              || !plain(getComputedStyle(body).backgroundColor)) return true;
+            if ((body.innerText || '').trim().length > 0) return true;
+            for (const node of body.querySelectorAll('img,svg,canvas,video,picture,iframe,embed,object')) {
+              if (area(node) > 0) return true;
+            }
+            return false;
           };
           const check = () => {
             if (settled) return;
@@ -50,15 +64,21 @@ extension WebViewPool {
         });
         """
 
-    /// Whether `tab`'s current document has painted: waits for it, and answers false at once when
-    /// the tab has no web view or its document is replaced meanwhile (a commit of the next page),
-    /// so the caller asks again for the new one.
+    /// Whether `tab`'s committed document has painted: waits for it (at most
+    /// `paintProbeLimitMs`), and answers false when the tab has no web view, its document is not
+    /// the committed one yet, or it is replaced meanwhile, so the caller asks again. A PDF has no
+    /// document to ask: it has drawn once its load ends.
     public func firstPaint(in tab: Tab) async -> Bool {
-        guard let webView = existingWebView(for: tab) else { return false }
+        guard let webView = existingWebView(for: tab), let committed = tab.url else { return false }
+        if tab.isPDF { return !tab.isLoading }
         let started = tab.navigationCount
+        var expected = URLComponents(url: committed, resolvingAgainstBaseURL: false)
+        expected?.fragment = nil
         do {
             let value = try await webView.callAsyncJavaScript(
-                Self.firstPaintSource, arguments: [:], in: nil, contentWorld: Self.paintWorld
+                Self.firstPaintSource,
+                arguments: ["expected": expected?.url?.absoluteString ?? committed.absoluteString, "limit": Self.paintProbeLimitMs],
+                in: nil, contentWorld: Self.paintWorld
             )
             return (value as? Bool) == true && tab.navigationCount == started
         } catch {

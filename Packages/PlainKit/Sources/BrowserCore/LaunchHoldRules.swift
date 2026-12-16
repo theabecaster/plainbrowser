@@ -16,8 +16,9 @@ public enum LaunchHoldRules {
         /// Seconds since the tab under the picture is the one on screen (a launch: since the saved
         /// session came back); nil until then.
         public var restoredFor: TimeInterval?
-        /// The tab's web view is live (attached to a page, not discarded).
-        public var isLive: Bool
+        /// A navigation of the tab began since it came under the picture (or is running): a web
+        /// view made for it is not enough, its restore may never start.
+        public var hasBegun: Bool
         public var isLoading: Bool
         /// The current navigation has painted something (first contentful paint, or its finish
         /// and two frames).
@@ -31,12 +32,12 @@ public enum LaunchHoldRules {
         public var askedFor: TimeInterval?
 
         public init(
-            held: TimeInterval, restoredFor: TimeInterval?, isLive: Bool, isLoading: Bool, hasPainted: Bool,
+            held: TimeInterval, restoredFor: TimeInterval?, hasBegun: Bool, isLoading: Bool, hasPainted: Bool,
             failed: Bool = false, stopped: Bool = false, askedFor: TimeInterval? = nil
         ) {
             self.held = held
             self.restoredFor = restoredFor
-            self.isLive = isLive
+            self.hasBegun = hasBegun
             self.isLoading = isLoading
             self.hasPainted = hasPainted
             self.failed = failed
@@ -44,8 +45,8 @@ public enum LaunchHoldRules {
             self.askedFor = askedFor
         }
 
-        /// Nothing under the picture has begun: no live page, no load.
-        var nothingBegun: Bool { !isLive && !isLoading && !hasPainted }
+        /// Nothing under the picture has begun: no navigation, no load, no paint.
+        var nothingBegun: Bool { !hasBegun && !isLoading && !hasPainted }
     }
 
     public enum Step: Equatable, Sendable {

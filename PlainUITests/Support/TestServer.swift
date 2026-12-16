@@ -173,10 +173,8 @@ final class TestServer: @unchecked Sendable {
             // `/slow` answers after a few seconds: a page that stays loading (Stop, the progress bar).
             // `/long?reload=slow` loads at once and reloads slowly: a pull to refresh keeps spinning.
             var delay: Double = path.hasPrefix("/slow") ? 8 : 0
-            if path.hasPrefix("/launch-slow") {
-                self.slowLaunches += 1
-                if self.slowLaunches > 1 { delay = 5 }
-            }
+            // Counted in `page(for:)`, which also gives the late answer its own colour.
+            if path.hasPrefix("/launch-slow"), self.slowLaunches > 1 { delay = 5 }
             if path.contains("reload=slow") {
                 self.slowReloads += 1
                 if self.slowReloads > 1 { delay = 3 }
@@ -599,7 +597,14 @@ final class TestServer: @unchecked Sendable {
                 + "<p><button \(later("history.back()"))>Back later</button></p>"))
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
-        case "/launch", "/launch-slow":
+        case "/launch-slow":
+            // The first answer is the page left behind (blue, as `/launch`); a later one is the live
+            // page after a relaunch, green, so a shot tells the picture from the page.
+            slowLaunches += 1
+            let ground = slowLaunches > 1 ? "#1FA855" : "#2973FF"
+            return ("200 OK", html("Plain Launch", "<style>html,body{background:\(ground);color:#fff;min-height:100%}</style>"
+                + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
+        case "/launch":
             // A page in one strong color, so a screenshot tells it from Plain's paper at a glance
             // (the launch tests: the last tab's picture must be on the very first screen).
             return ("200 OK", html("Plain Launch", "<style>html,body{background:#2973FF;color:#fff;min-height:100%}</style>"

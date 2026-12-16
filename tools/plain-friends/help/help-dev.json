@@ -10046,6 +10046,38 @@
      "text": "A chat whose only message is gone keeps the time it was started in your list."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "tab-layout",
+     "text": "Settings shows Tab Layout only where a tab list fits."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A pinned chat keeps your finger while its row changes."
+    },
+    {
+     "kind": "Fixed",
+     "article": "group-mentions",
+     "text": "The @ list opens quickly in a group with many people."
+    },
+    {
+     "kind": "Fixed",
+     "article": "photos-files",
+     "text": "A video stops playing when something covers the viewer."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "Dragging the divider under the search works on the first try."
+    }
+   ]
   }
  ]
 }

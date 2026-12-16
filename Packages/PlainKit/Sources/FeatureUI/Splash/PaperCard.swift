@@ -293,6 +293,9 @@ nonisolated struct PaperCardState: Sendable {
     /// A code is on its way for the back (it is issued as the back comes up): until this time the
     /// turn waits just short of edge-on rather than show a back without it.
     var codeAwaited: Double?
+    /// A turn's spring not drawn yet: its first frame starts it where a frame after the touch
+    /// would be, however late the renderer is (nothing jumps ahead).
+    var springUndrawn = false
     /// The tilt the link was last woken for.
     var wokenTilt: SIMD2<Float> = .zero
     /// The last frame's time, to hold a spring while the code is awaited.
@@ -329,6 +332,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         var texture: MTLTexture?
         var rect: CGRect = .zero
         var fadeFrom: Double?
+        /// Counts the changes: a frame encoded with an older one is encoded again.
+        var generation = 0
     }
     private let code = Mutex(Code())
     /// The code fades in as the live back's image does.
@@ -364,6 +369,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// A turn's first frame was drawn: its target time (main thread), for the probe.
     var onFirstFrame: (@MainActor (CFTimeInterval) -> Void)?
     private let firstFramePending = Atomic(false)
+    /// The code's generation the last frame was encoded with (under `drawing`).
+    private var encodedCode = 0
     /// Frames drawn, for tests and the probe: this renderer's, and every renderer's.
     let frames = Atomic(0)
     static let allFrames = Atomic(0)
@@ -411,11 +418,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// The back's code: a picture and its place on the back (points), fading in from `fadeFrom`
     /// (nil: at once). Nil clears it. Any thread.
     func setCode(_ texture: MTLTexture?, rect: CGRect = .zero, fadeFrom: Double? = nil) {
-        // Under `drawing`: a frame being encoded with the old code is committed first, and no
-        // frame after this returns has it.
-        drawing.lock()
-        code.withLock { $0 = Code(texture: texture, rect: rect, fadeFrom: fadeFrom) }
-        drawing.unlock()
+        // Never waits for a frame being drawn (the main thread calls this in a turn): a frame
+        // encoded with the code before this one is encoded again before it is committed, so no
+        // frame committed after this returns has the old code.
+        code.withLock { $0 = Code(texture: texture, rect: rect, fadeFrom: fadeFrom, generation: $0.generation + 1) }
         update {
             $0.dirty = true
             if texture != nil { $0.codeAwaited = nil }
@@ -460,7 +466,27 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     static let wakeTilt: Float = 0.006
 
     /// The next turn's first frame is reported to `onFirstFrame`.
-    func noteTurnStart() { firstFramePending.store(true, ordering: .relaxed) }
+    func noteTurnStart() {
+        firstFramePending.store(true, ordering: .relaxed)
+        state.withLock { $0.springUndrawn = true }
+        #if DEBUG
+        lateFrames.store(Self.debugLateFrames, ordering: .relaxed)
+        #endif
+    }
+    #if DEBUG
+    /// Tests: the renderer skips this many refreshes at the start of each turn (`-PlainCardLateFrames`).
+    static let debugLateFrames: Int = {
+        let a = ProcessInfo.processInfo.arguments
+        guard let i = a.firstIndex(of: "-PlainCardLateFrames"), i + 1 < a.count else { return 0 }
+        return Int(a[i + 1]) ?? 0
+    }()
+    private let lateFrames = Atomic(0)
+    /// Tests that time a turn's first frame drawn on the main thread, and its waits (the way
+    /// before 2026-12-16).
+    static let debugWaitingFirstFrame = ProcessInfo.processInfo.arguments.contains("-PlainCardWaitingFirstFrame")
+    /// The waits of the last first frame drawn on the main thread, in ms.
+    nonisolated(unsafe) static var debugWaits = ""
+    #endif
 
     // MARK: Thread
 
@@ -590,6 +616,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         defer { drawing.unlock() }
         // Checked again under the lock: suspension and stopping take it before they return.
         guard wanted.load(ordering: .relaxed), !suspended.load(ordering: .relaxed) else { return }
+        #if DEBUG
+        if lateFrames.load(ordering: .relaxed) > 0 { lateFrames.subtract(1, ordering: .relaxed); return }
+        #endif
         let now = update.targetPresentationTimestamp
         guard let frame = frame(at: now) else {
             // Nothing new to show: stop once that has lasted.
@@ -598,7 +627,12 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             return
         }
         idleSince = nil
-        guard let cb = encode(frame, into: update.drawable.texture) else { return }
+        guard var cb = encode(frame, into: update.drawable.texture) else { return }
+        // The code changed while this was encoded (`setCode` never waits): encoded again with it.
+        if code.withLock({ $0.generation }) != encodedCode {
+            guard let again = encode(frame, into: update.drawable.texture) else { return }
+            cb = again
+        }
         cb.present(update.drawable)
         cb.commit()
         lastCommit = cb
@@ -638,6 +672,12 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             case let .rest(a): angle = a
             case let .drag(a): angle = a
             case var .spring(spring):
+                if s.springUndrawn {
+                    s.springUndrawn = false
+                    // The renderer came late to this turn: it starts one refresh in, not where the
+                    // clock has run to.
+                    if time - spring.start > 2.5 / 60 { spring.start = time - 1.0 / 60; s.drive = .spring(spring) }
+                }
                 if waiting, !PaperCardMotion.frontIsUp(spring.value(at: time)), let last = s.lastTime {
                     // The back would show without its code: the turn pauses where it is.
                     spring.start += time - last
@@ -743,7 +783,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         pass.depthAttachment.storeAction = .dontCare
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         let size = CGSize(width: CGFloat(target.width) / art.pictures.scale, height: CGFloat(target.height) / art.pictures.scale)
-        let (codeTexture, codeRect) = code.withLock { ($0.texture, $0.rect) }
+        let (codeTexture, codeRect, generation) = code.withLock { ($0.texture, $0.rect, $0.generation) }
+        encodedCode = generation
         var u = Self.uniforms(art.pictures, layerSize: size, angle: frame.angle, tilt: frame.tilt, quiet: frame.quiet,
                               grey: frame.grey, codeRect: codeRect, codeShare: frame.codeShare)
         let stride = MemoryLayout<PaperCardUniforms>.stride
@@ -788,37 +829,55 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     @MainActor
     func presentFirstFrame(ahead: Double = 0) -> Bool {
         guard art != nil, !suspended.load(ordering: .relaxed) else { return false }
-        // A layer a display link still drives gives no drawable: take none unless it is gone.
+        let t0 = CACurrentMediaTime()
         guard setLinked(false, wait: true) else {
             setLinked(true)
             return false
         }
+        let t1 = CACurrentMediaTime()
         drawing.lock()
         defer { drawing.unlock() }
+        let t2 = CACurrentMediaTime()
         layer.presentsWithTransaction = true
         state.withLock { $0.dirty = true }
         lastDrawn = nil
         guard let frame = frame(at: CACurrentMediaTime() + ahead), let drawable = layer.nextDrawable(),
               let cb = encode(frame, into: drawable.texture) else {
-            // Nothing shown here: the render thread draws the turn as before.
             layer.presentsWithTransaction = false
             state.withLock { $0.dirty = true }
             setLinked(true)
             return false
         }
+        let t3 = CACurrentMediaTime()
         cb.commit()
         cb.waitUntilScheduled()
+        let t4 = CACurrentMediaTime()
+        #if DEBUG
+        Self.debugWaits = String(format: " waitLinkMs=%.1f waitLockMs=%.1f drawableEncodeMs=%.1f waitScheduledMs=%.1f",
+                                 (t1 - t0) * 1000, (t2 - t1) * 1000, (t3 - t2) * 1000, (t4 - t3) * 1000)
+        #endif
         lastCommit = cb
         drawable.present()
         frames.add(1, ordering: .relaxed)
         Self.allFrames.add(1, ordering: .relaxed)
-        // Back to the render thread's own presents once this transaction is committed (the next
-        // turn of the main run loop).
         DispatchQueue.main.async { [self] in
             self.layer.presentsWithTransaction = false
             self.setLinked(true)
         }
         return true
+    }
+
+    /// A turn's first frame. The main thread never waits for the renderer in a turn: the display
+    /// link, running since the finger came down, draws it on the next refresh, and the card on
+    /// screen stays as it is until then (no moment with no card, nor two). False: nothing drawn here.
+    @MainActor
+    func turnFirstFrame(ahead: Double) -> Bool {
+        #if DEBUG
+        if Self.debugWaitingFirstFrame { return presentFirstFrame(ahead: ahead) }
+        #endif
+        state.withLock { $0.dirty = true }
+        wake()
+        return false
     }
 }
 

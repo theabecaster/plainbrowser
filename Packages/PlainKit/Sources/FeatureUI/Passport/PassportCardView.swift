@@ -1092,7 +1092,7 @@ final class PassportCardTurn {
                   !self.codeExpired() else { return }
             let backShows = !PaperCardMotion.frontIsUp(renderer.read { $0.shown.angle })
             if let edge = self.awaitEdge {
-                PassportFlipProbe.shared.extra = String(format: " codeHeldMs=%.1f", max(0, CACurrentMediaTime() - edge) * 1000)
+                PassportFlipProbe.shared.extra += String(format: " codeHeldMs=%.1f", max(0, CACurrentMediaTime() - edge) * 1000)
                 self.awaitEdge = nil
             }
             renderer.setCode(made.texture, rect: made.rect, fadeFrom: backShows && !force ? CACurrentMediaTime() : nil)
@@ -1136,9 +1136,12 @@ final class PassportCardTurn {
     private func firstFrameNow() {
         guard let renderer, !renderer.layer.isHidden else { return }
         CATransaction.begin()
-        let shown = renderer.presentFirstFrame(ahead: 1.0 / 60)
+        let shown = renderer.turnFirstFrame(ahead: 1.0 / 60)
         CATransaction.commit()
         if shown { PassportFlipProbe.shared.moved() }
+        #if DEBUG
+        if PaperCardRenderer.debugWaitingFirstFrame { PassportFlipProbe.shared.extra += PaperCardRenderer.debugWaits }
+        #endif
     }
 
     /// A finger is down: the display link runs, ready for the turn.

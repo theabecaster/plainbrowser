@@ -312,4 +312,54 @@ final class PassportFlipTests: XCTestCase {
         let longest = turn.components(separatedBy: "max=").dropFirst().first.flatMap { Double($0.prefix { $0 == "." || $0.isNumber }) } ?? 999
         XCTAssertLessThanOrEqual(longest, 16, "a main-thread frame over 16 ms in the first turn: \(turn)")
     }
+
+    /// The way before 2026-12-16 (`-PlainCardWaitingFirstFrame`): the first frame of the first turn
+    /// drawn on the main thread, with its waits timed (`waitLinkMs`, `waitLockMs`,
+    /// `drawableEncodeMs`, `waitScheduledMs` in the probe's line). A measure, no budget.
+    func testTheFirstFrameWaits() {
+        let (app, card) = launch(["-PlainFlipProbe", "-PlainCardWaitingFirstFrame"])
+        let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
+        pause(1)
+        card.tap()
+        waitForFace(card, "Code", "the first tap did not turn the card")
+        assertTheRendererDrew(app)
+    }
+
+    /// A renderer late to a turn by 1, 3 and 10 refreshes (`-PlainCardLateFrames`): the card stays
+    /// on screen as it was until the first frame, then turns from there; never no card.
+    func testALateRendererKeepsTheCard() {
+        for late in [1, 3, 10] {
+            let (app, card) = launch(["-PlainFlipProbe", "-PlainCardLateFrames", "\(late)"])
+            let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 15) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
+            pause(1)
+            let frame = card.frame
+            card.tap()
+            for i in 0..<3 {
+                let shot = XCUIScreen.main.screenshot()
+                attachMainScreen("late-\(late)-\(i)")
+                XCTAssertTrue(Self.showsACard(shot, in: frame), "no card on screen \(i) shots after the tap, renderer \(late) frames late")
+            }
+            waitForFace(card, "Code", "the tap did not turn the card, renderer \(late) frames late")
+            assertTheRendererDrew(app)
+        }
+    }
+
+    /// Ink in the card's place (its words, stamp, mark or code): the page there has none.
+    private static func showsACard(_ shot: XCUIScreenshot, in frame: CGRect) -> Bool {
+        guard let image = shot.image.cgImage else { return false }
+        let scale = CGFloat(image.width) / shot.image.size.width
+        let px = frame.insetBy(dx: 4, dy: 4).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        guard let crop = image.cropping(to: px), let data = crop.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let stride = crop.bytesPerRow, bpp = crop.bitsPerPixel / 8
+        var ink = 0
+        for y in Swift.stride(from: 0, to: crop.height, by: 2) {
+            for x in Swift.stride(from: 0, to: crop.width, by: 2) {
+                let p = bytes + y * stride + x * bpp
+                if Int(p[0]) + Int(p[1]) + Int(p[2]) < 300 { ink += 1 }
+            }
+        }
+        return ink > (crop.width / 2) * (crop.height / 2) / 500
+    }
 }

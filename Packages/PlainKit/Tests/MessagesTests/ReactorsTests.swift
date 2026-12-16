@@ -35,6 +35,10 @@ import Testing
         try await pair.ana.engine.setBlocked(true, accountID: ben.accountID)
         let afterBlock = await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: author)
         #expect(afterBlock.map(\.emoji) == ["❤️"])
+        // And out of the chips' count: the pill and the card agree.
+        try await eventually("the chips leave Ben out") {
+            await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"]
+        }
         await pair.stop()
     }
 

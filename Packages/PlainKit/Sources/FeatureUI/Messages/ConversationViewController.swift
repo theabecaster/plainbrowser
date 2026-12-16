@@ -4275,6 +4275,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 return true
             }
         }
+        // Who reacted: the card a tap on the pill opens.
+        if message.reactions.contains(where: { $0.count > 0 }), !message.isCovered {
+            let id = message.id
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.reactionsTitle) { [weak self] _ in
+                guard let self, let index = self.indexByMessage[id],
+                      let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
+                      let shown = cell.message, shown.id == id, let pill = cell.reactionsView, let focus = cell.focusFrame
+                else { return false }
+                self.showReactions(for: shown, pill: pill.convert(pill.bounds, to: self.view), focus: cell.convert(focus, to: self.view))
+                return true
+            })
+        }
         // Photos and files: what a tap on them does, for VoiceOver.
         if message.isOwn, message.delivery == .sending, !message.media.isEmpty || message.file != nil {
             out.append(UIAccessibilityCustomAction(name: MessagesWording.cancelUpload, image: UIImage(systemName: "xmark")) { [weak self] _ in
@@ -4834,6 +4846,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             host?.conversation(self, openLink: url)
         case .countdownAnswer(let answer):
             answerCountdown(answer, on: message)
+        case .reactions:
+            guard let pill = cell.reactionsView, let focus = cell.focusFrame else { return }
+            showReactions(for: message, pill: pill.convert(pill.bounds, to: view), focus: cell.convert(focus, to: view))
         case .mention(let mention):
             openPerson(mention)
         case .bubble, .cover, .none:

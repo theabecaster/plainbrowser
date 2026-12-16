@@ -480,7 +480,7 @@ extension MessagesEngine {
 
             var reactions = [Int64: [(emoji: String, account: String)]]()
             for r in try Row.fetchAll(
-                db, sql: "SELECT r.message_id, r.emoji, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.emoji IS NOT NULL AND r.message_id IN (\(marks)) ORDER BY r.sent_at",
+                db, sql: "SELECT r.message_id, r.emoji, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.emoji IS NOT NULL AND r.message_id IN (\(marks)) AND c.account_id NOT IN (SELECT account_id FROM block) ORDER BY r.sent_at",
                 arguments: idArguments
             ) {
                 reactions[r["message_id"], default: []].append((r["emoji"], r["account_id"]))

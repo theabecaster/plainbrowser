@@ -222,15 +222,7 @@ extension ConversationViewController {
         if c.canExtend, c.isRunning(at: now) { add(CountdownWording.addFive) { [weak self] in self?.changeCountdown(.extend, of: message) } }
         if c.canCancel, c.isRunning(at: now) { add(CountdownWording.cancel) { [weak self] in self?.changeCountdown(.cancel, of: message) } }
         if !nudgeHandles(for: message).isEmpty { add(CountdownWording.nudge) { [weak self] in self?.nudge(for: message) } }
-        if !c.answers.isEmpty, c.isRunning(at: now) || c.isNow(at: now) {
-            // Answers' menu to VoiceOver: the names by answer, said.
-            // The others by name, then the user's own: never an empty announcement.
-            let spoken = ([CountdownWording.answersByName(c)] + [c.myAnswer.map(CountdownWording.yourAnswer)].compactMap { $0 })
-                .filter { !$0.isEmpty }.joined(separator: ", ")
-            if !spoken.isEmpty {
-                add(CountdownWording.answers) { UIAccessibility.post(notification: .announcement, argument: spoken) }
-            }
-        }
+        // Who answered what: the Reactions action opens the reactions' card (reaction-who).
         return out
     }
 

@@ -21,7 +21,8 @@ final class CountdownActivityShotsTests: XCTestCase {
     private func presentations(in appearances: [XCUIDevice.Appearance]) throws {
         // A design capture (minutes of screenshots): on request only, as the other captures.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
+        // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone); "<look>@<icon>"
+        // draws it in that app icon's colors ("answer@Coral").
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         for appearance in appearances {
@@ -29,12 +30,13 @@ final class CountdownActivityShotsTests: XCTestCase {
             let mode = appearance == .dark ? "dark" : "light"
             for style in styles {
                 let app = show(style)
+                let name = style.replacingOccurrences(of: "@", with: "-")
                 // Away from Plain (its own card hides in the island while it is in front).
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 springboard.activate()
                 // The island takes the card a moment after Plain leaves.
                 settle(4)
-                shot("\(style)-\(mode)-island")
+                shot("\(name)-\(mode)-island")
                 // The expanded island: a long press on it, near the top centre.
                 // On a wide, short screen (the Duo's outer one) the island stands upright at the
                 // top right; elsewhere it lies at the top centre.
@@ -43,7 +45,7 @@ final class CountdownActivityShotsTests: XCTestCase {
                 let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
                 springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
                 settle(1.5)
-                shot("\(style)-\(mode)-expanded")
+                shot("\(name)-\(mode)-expanded")
                 XCUIDevice.shared.press(.home)
                 settle(1)
                 // The Lock Screen's card, seen in the cover sheet pulled down from the top: the
@@ -58,7 +60,7 @@ final class CountdownActivityShotsTests: XCTestCase {
                     springboard.buttons[title].firstMatch.tap()
                     settle(4)
                 }
-                shot("\(style)-\(mode)-lock")
+                shot("\(name)-\(mode)-lock")
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)
@@ -98,7 +100,7 @@ final class CountdownActivityShotsTests: XCTestCase {
     private func show(_ style: String) -> XCUIApplication {
         let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
         let text = app.staticTexts["activity.probe"].firstMatch.label
-        let cards = style == "two" ? 2 : 1
+        let cards = style.hasPrefix("two") ? 2 : 1
         XCTAssertTrue(text.contains("style=\(style) started=\(cards) live=\(cards) done"), "probe show \(style): \(text)")
         return app
     }

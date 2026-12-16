@@ -52,6 +52,9 @@ enum MessagesPushWiring {
         if let activityKit, let effectsRunner {
             CountdownActivities.install(service: service, activityKit: activityKit, runner: effectsRunner)
         }
+        // The card wears the chosen app icon's colors: the icon goes to the App Group now and at
+        // every change, and a change redraws the cards that are up.
+        CountdownCardIconSync.start(runner: effectsRunner)
     }
 }
 

@@ -776,6 +776,17 @@ public actor CountdownEffectsRunner {
         triggerPass("launch")
     }
 
+    /// The cards' look changed outside their records (the person picked another app icon, whose
+    /// colors the card wears): every live card draws once more, with its own content and stamp, as
+    /// at launch. No push, no new state.
+    public func redrawLiveCards() async {
+        guard !isStopped else { return }
+        let liveCards = await activityKit.liveActivities()
+        guard !liveCards.isEmpty else { return }
+        for card in liveCards { redrawPendingCardIDs.insert(card.id) }
+        triggerPass("look")
+    }
+
     public func handleForeground() async {
         startRefused = false
         let workLive = await facts.isCountdownWorkLive()

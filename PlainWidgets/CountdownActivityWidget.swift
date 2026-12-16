@@ -11,8 +11,11 @@ import WidgetKit
 // zero passed, and In / Late / Can't for a recipient while it runs.
 //
 // Its look (owner, 2026-12-14: "style the live activity with the premium look and feel of the
-// app"): Plain's Paper & Lagoon (`CountdownCardStyle`), paper by day and Deep Lagoon by night,
-// Lagoon for the ring, Coral only for Now. Every presentation lays out from what the system says
+// app"): Plain's paper by day and Deep Lagoon by night (`CountdownCardStyle`). Its colors (owner,
+// 2026-12-15: "lean more into the style of the address bar ... the color gradient ... matching the
+// users chosen icon style"): the chosen icon's gradient (`CountdownCardTheme`, read from the App
+// Group) as the card's outline, the ring, the chosen answer and the island's ring and time, the
+// icon's second color for Now, a muted form while stale or dimmed. Every presentation lays out from what the system says
 // it has (`isDynamicIslandLimitedInWidth`, the Lock Screen's size), never the device: on a narrow
 // island (iPhone Duo's outer screen, landscape, two activities) the time drops its hours field
 // and shrinks before it would ever be cut (docs/research/notes.md, "Live Activities on narrow
@@ -23,11 +26,14 @@ struct CountdownActivityWidget: Widget {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
             let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
+            let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             CountdownLockView(record: record, accountTag: context.attributes.a, state: state)
+                .environment(\.countdownLook, look)
                 .widgetURL(Self.tapURL(for: record))
         } dynamicIsland: { context in
             let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
+            let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             return DynamicIsland {
                 // One row under the camera, as the Lock Screen card: ring, who and what, then the
                 // time at its full width (the regions beside the camera are too narrow for it).
@@ -46,16 +52,21 @@ struct CountdownActivityWidget: Widget {
                         }
                     }
                     .padding(.horizontal, 4)
+                    .environment(\.countdownLook, look)
                 }
             } compactLeading: {
                 CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
+                    .environment(\.countdownLook, look)
             } compactTrailing: {
                 CountdownTime(record: record, state: state, onIsland: true, style: .compact)
+                    .environment(\.countdownLook, look)
             } minimal: {
                 CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
+                    .environment(\.countdownLook, look)
             }
             .widgetURL(Self.tapURL(for: record))
-            .keylineTint(CountdownColors.lagoon(onIsland: true, dark: true))
+            // The island's edge is the system's: one color of the icon's gradient, nothing drawn.
+            .keylineTint(CountdownColors.color(CountdownCardTheme.keyline(look.icon)))
         }
     }
 
@@ -65,8 +76,20 @@ struct CountdownActivityWidget: Widget {
     }
 }
 
-/// The card's colors, from `CountdownCardStyle` (Palette's values). The island is always black,
-/// so there the night ink and the light Lagoon apply in either appearance.
+/// What a draw knows of the card's colors: the chosen icon, and whether the card is stale (its end
+/// passed with no word from Plain or the server: the muted form).
+struct CountdownLook: Sendable {
+    var icon: CountdownCardIcon = .dawn
+    var stale = false
+}
+
+extension EnvironmentValues {
+    @Entry var countdownLook = CountdownLook()
+}
+
+/// The card's colors, from `CountdownCardStyle` (Palette's values) and the chosen icon's
+/// `CountdownCardTheme`. The island is always black, so there the night ink and the night forms
+/// apply in either appearance.
 enum CountdownColors {
     static func color(_ hex: UInt32, opacity: Double = 1) -> Color {
         Color(
@@ -78,8 +101,25 @@ enum CountdownColors {
 
     static func paper(dark: Bool) -> Color { color(dark ? CountdownCardStyle.night : CountdownCardStyle.paper) }
     static func ink(onIsland: Bool, dark: Bool) -> Color { color(onIsland || dark ? CountdownCardStyle.inkNight : CountdownCardStyle.inkDay) }
-    static func lagoon(onIsland: Bool, dark: Bool) -> Color { color(onIsland || dark ? CountdownCardStyle.lagoonNight : CountdownCardStyle.lagoonDay) }
-    static let coral = color(CountdownCardStyle.coral)
+
+    static func ground(onIsland: Bool, dark: Bool) -> CountdownCardGround {
+        onIsland ? .island : (dark ? .night : .day)
+    }
+
+    /// The icon's colors where this view sits.
+    static func theme(_ look: CountdownLook, onIsland: Bool, dark: Bool) -> CountdownCardColors {
+        CountdownCardTheme.colors(look.icon, on: ground(onIsland: onIsland, dark: dark))
+    }
+
+    /// Stops as colors, the muted form when `muted`.
+    static func stops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool) -> [Color] {
+        let ground = ground(onIsland: onIsland, dark: dark)
+        return hexes.map { color(muted ? CountdownCardTheme.muted($0, on: ground) : $0) }
+    }
+
+    static func one(_ hex: UInt32, muted: Bool, onIsland: Bool, dark: Bool) -> Color {
+        stops([hex], muted: muted, onIsland: onIsland, dark: dark)[0]
+    }
 }
 
 private struct CountdownLockView: View {
@@ -88,9 +128,13 @@ private struct CountdownLockView: View {
     let state: CountdownActivityAttributes.ContentState
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.countdownLook) private var look
 
     var body: some View {
         let dark = scheme == .dark
+        let outline = CountdownColors.stops(
+            CountdownColors.theme(look, onIsland: false, dark: dark).outline, muted: dimmed || look.stale, onIsland: false, dark: dark
+        )
         VStack(alignment: .leading, spacing: 12) {
             // One VoiceOver element: who, the message, who is in, then the time left; the
             // answers follow as their own buttons.
@@ -109,6 +153,13 @@ private struct CountdownLockView: View {
             }
         }
         .padding(16)
+        // The address bar's focus rim on the card's own edge: 2 pt, left to right, on the shape
+        // the system gives the card (`ContainerRelativeShape`), drawn inside it.
+        .overlay {
+            ContainerRelativeShape()
+                .strokeBorder(LinearGradient(colors: outline, startPoint: .leading, endPoint: .trailing), lineWidth: CountdownCardStyle.outlineLine)
+                .accessibilityHidden(true)
+        }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .activityBackgroundTint(CountdownColors.paper(dark: dark).opacity(dimmed ? 0.7 : 1))
         .activitySystemActionForegroundColor(CountdownColors.ink(onIsland: false, dark: dark))
@@ -126,9 +177,13 @@ private struct CountdownTitle: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let ink = CountdownColors.ink(onIsland: onIsland, dark: scheme == .dark)
+        // Reduce Transparency and Increase Contrast: the second lines in full ink.
+        let quiet = solid || contrast == .increased
         let sensitive = record?.face?.sensitive ?? false
         VStack(alignment: .leading, spacing: 1) {
             Text(headline)
@@ -140,7 +195,7 @@ private struct CountdownTitle: View {
             if let message {
                 Text(message)
                     .font(.subheadline)
-                    .foregroundStyle(ink.opacity(dimmed ? 0.65 : 0.75))
+                    .foregroundStyle(ink.opacity(quiet ? 1 : (dimmed ? 0.65 : 0.75)))
                     // One line at the accessibility sizes: the card stays under the Lock Screen's
                     // 160 pt with the answers under it.
                     .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
@@ -150,7 +205,7 @@ private struct CountdownTitle: View {
             if let going {
                 Text(going)
                     .font(.caption)
-                    .foregroundStyle(ink.opacity(dimmed ? 0.55 : 0.65))
+                    .foregroundStyle(ink.opacity(quiet ? 1 : (dimmed ? 0.55 : 0.65)))
                     .lineLimit(1)
                     .privacySensitive(sensitive)
             }
@@ -198,6 +253,20 @@ private struct CountdownTime: View {
     let style: Style
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isDynamicIslandLimitedInWidth) private var limited
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.countdownLook) private var look
+
+    /// "Now" in the icon's second color.
+    private var nowColor: Color {
+        let dark = scheme == .dark
+        return CountdownColors.one(CountdownColors.theme(look, onIsland: onIsland, dark: dark).now, muted: dimmed || look.stale, onIsland: onIsland, dark: dark)
+    }
+
+    /// The compact island's time in the icon's ring gradient.
+    private var islandGradient: LinearGradient {
+        let stops = CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: dimmed || look.stale, onIsland: true, dark: true)
+        return LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
+    }
 
     var body: some View {
         if style == .compact, limited {
@@ -214,7 +283,7 @@ private struct CountdownTime: View {
         let ink = CountdownColors.ink(onIsland: onIsland, dark: scheme == .dark)
         return Group {
             if state.z == 1 || end <= now {
-                Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+                Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else if style == .lock {
                 // Sized by a hidden template of the widest time it can show now ("0:00:00" from an
                 // hour, "00:00" below), monospaced, so the timer text never takes more.
@@ -234,7 +303,7 @@ private struct CountdownTime: View {
                     }
             } else {
                 Text(timerInterval: now...end, countsDown: true)
-                    .foregroundStyle(style == .compact ? CountdownColors.lagoon(onIsland: true, dark: true) : ink)
+                    .foregroundStyle(style == .compact ? AnyShapeStyle(islandGradient) : AnyShapeStyle(ink))
             }
         }
         .font(font)
@@ -251,15 +320,14 @@ private struct CountdownTime: View {
     private var narrow: some View {
         let now = Date()
         let end = state.wallEnd(for: record)
-        let lagoon = CountdownColors.lagoon(onIsland: true, dark: true)
         // Drawn large and scaled down to the column, so it is whole at every length. The scale is
         // chosen when the card is drawn and holds while the system ticks it; a redraw at another
         // digit count may land on another size (decisions: "Narrow islands").
         return Group {
             if state.z == 1 || end <= now {
-                Text(String(localized: "Now")).foregroundStyle(CountdownColors.coral)
+                Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else {
-                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(lagoon)
+                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(islandGradient)
             }
         }
         .font(.system(size: 17, weight: .semibold).monospacedDigit())
@@ -287,8 +355,8 @@ private struct CountdownTime: View {
     }
 }
 
-/// The ring: the share of the span gone, drawn by the system as time passes, in Lagoon on a faint
-/// mint track; a full Coral ring at Now. Inside it, the sender's photo (one's own on one's own
+/// The ring: the share of the span gone, drawn by the system as time passes, in the icon's gradient
+/// on a quiet track; a full ring in the icon's Now color at Now. Inside it, the sender's photo (one's own on one's own
 /// countdown), or their initial on their wash when they have none: the chat's own picture of them.
 /// Without the words, the ring alone. Converts server-time `e` using `record?.offset` (§13.4);
 /// never reads `w`.
@@ -302,6 +370,8 @@ private struct CountdownRing: View {
     let size: Size
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.countdownLook) private var look
 
     private var side: CGFloat {
         switch size {
@@ -316,16 +386,26 @@ private struct CountdownRing: View {
     var body: some View {
         let end = state.wallEnd(for: record)
         let start = record.map { Date(timeIntervalSince1970: $0.start) } ?? end.addingTimeInterval(-600)
-        let lagoon = CountdownColors.lagoon(onIsland: onIsland, dark: scheme == .dark)
+        let dark = scheme == .dark
+        let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
+        let muted = dimmed || look.stale
+        // Increase Contrast: the ring in the chosen answer's stops, 4.5:1 or more on the ground.
+        let stops = CountdownColors.stops(contrast == .increased ? theme.chosen : theme.ring, muted: muted, onIsland: onIsland, dark: dark)
+        let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
         ZStack {
             if state.z == 1 || end <= Date() || start >= end {
                 Circle()
-                    .strokeBorder(CountdownColors.coral.opacity(dimmed ? 0.7 : 1), lineWidth: line)
+                    .strokeBorder(CountdownColors.one(theme.now, muted: muted, onIsland: onIsland, dark: dark), lineWidth: line)
             } else {
-                Circle().strokeBorder(CountdownColors.color(CountdownCardStyle.mint, opacity: 0.18), lineWidth: line)
-                ProgressView(timerInterval: start...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
-                    .progressViewStyle(.circular)
-                    .tint(lagoon.opacity(dimmed ? 0.7 : 1))
+                // The track stays quiet: the card's ink, faint.
+                Circle().strokeBorder(ink.opacity(0.12), lineWidth: line)
+                // The system draws the share as time passes; its shape cuts the gradient.
+                AngularGradient(colors: stops + [stops[0]], center: .center, startAngle: .degrees(-90), endAngle: .degrees(270))
+                    .mask {
+                        ProgressView(timerInterval: start...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                    }
             }
             if let face = record?.face {
                 CountdownFace(face: face, accountTag: accountTag, onIsland: onIsland, side: side - 2 * (line + CountdownCardStyle.photoGap))
@@ -404,20 +484,24 @@ private struct CountdownCapsuleStyle: ButtonStyle {
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.countdownLook) private var look
 
     func makeBody(configuration: Configuration) -> some View {
         let dark = onIsland || scheme == .dark
         let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
-        let lagoon = CountdownColors.lagoon(onIsland: onIsland, dark: dark)
+        let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
         let pressed = configuration.isPressed
-        let fill: Color = chosen
-            ? lagoon.opacity(pressed ? 0.8 : 1)
-            : ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1))
+        let fill: AnyShapeStyle = chosen
+            ? AnyShapeStyle(LinearGradient(
+                // Never muted: its words stay 4.5:1 on it (the system dims the whole card).
+                colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
+                startPoint: .leading, endPoint: .trailing
+            ).opacity(pressed ? 0.8 : 1))
+            : AnyShapeStyle(ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1)))
         configuration.label
             .font(.subheadline.weight(.semibold))
-            // On Lagoon: paper text on the day Lagoon; Deep Lagoon ink on the lighter night Lagoon
-            // (paper there would read at about 1.9:1).
-            .foregroundStyle(chosen ? (dark ? CountdownColors.color(CountdownCardStyle.inkDay) : CountdownColors.paper(dark: false)) : ink)
+            // On the icon's gradient: its own text color, 4.5:1 or more on every stop.
+            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)

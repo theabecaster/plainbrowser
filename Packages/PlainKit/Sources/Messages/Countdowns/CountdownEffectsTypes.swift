@@ -57,6 +57,9 @@ public enum CountdownEffectsRule {
     /// A replaced countdown's card changed in place to the countdown that replaced it (owner,
     /// 2026-12-15), instead of an end and a start.
     public static let cardRetarget = "13.4.retarget"
+    /// A countdown past zero whose sender's next countdown in the chat has its own card: the old
+    /// card ends at once instead of at settle (TestFlight b84).
+    public static let cardSuperseded = "13.4.superseded"
     public static let firstRemoval = "13.9.firstRemoval"
     public static let cantFirstRemoval = "13.7.firstRemoval"
     public static let queueClosesStop = "13.7.queueClosesStop"
@@ -964,8 +967,11 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     /// text if this phone made one for these words, else `label` cut at a word. Nil when the
     /// label fits (owner, 2026-12-14).
     public var shortLabel: String? = nil
-    /// When `state == .replaced`: the key of the sender's later countdown that replaced it, so
-    /// this one's Live Activity changes in place to that one (owner, 2026-12-15). Nil otherwise.
+    /// The key of the sender's next countdown in this chat: the one that replaced it (`state ==
+    /// .replaced`), or one that came after it ended or was cancelled, so this one's Live Activity
+    /// changes in place to that one (owner, 2026-12-15; after zero: TestFlight b84). Nil when
+    /// none came. An unsent one keeps it so a chain reads through it, but hands no card on
+    /// (`CountdownEffects.superseded`).
     public var replacedByKey: String? = nil
     /// The sender's profile photo as the chat shows it (the signed-in account's own for one's own
     /// countdown); nil with none. Set by the facts reader from the photos the chat shows.
@@ -1141,6 +1147,12 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
     /// the server a pushed one.
     var inheritedCard: CountdownCardSnapshot? = nil
+    /// On a countdown past zero whose sender's later countdown in this chat (any of
+    /// the chain) shows a card now, one its own rules keep or one handed to it: this one's card
+    /// ends at once, not at settle, so the chat shows one card per sender (TestFlight b84). Set
+    /// only once that card is there, so a later countdown that cannot have one leaves this
+    /// card as it was.
+    var successorHasCard: Bool = false
 }
 
 /// What the countdown's effects on a phone should be now (ports model `Desired`, `Effects.swift`;

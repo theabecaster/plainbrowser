@@ -18139,6 +18139,76 @@ running with the new values".
   replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
   which build runs a job.
 
+## Countdowns: a new countdown after zero takes the old card (TestFlight b84, fix-countdown-after-zero)
+
+The owner, 2026-12-15 23:30, on b84: a countdown replaced by a new one from the same sender showed
+two Live Activities, the old one (ended) and the new one. Production's jobs show why: the new one
+came 76 s after the old one's zero. A card past zero shows Now until its end job, 15 minutes later
+(`countdowns.Settle`). Only a countdown that still ran was "replaced", so neither Plain nor the server
+moved or ended that card.
+
+- **Rule:** one chat shows at most one card per sender. The sender's next countdown in the chat takes
+  the card of their previous one, whether it was replaced while running or is past zero. A
+  cancelled one is never handed on: its card ends at the cancel (Plain ends it, and the server's
+  end push is due at once), so a phone may hold none to move (Codex round 3). Where every holder can follow, the same activity changes in
+  place. Otherwise the old card ends once the new card is there. An unsent countdown never hands
+  its card on.
+- **The chat does not change:** a countdown past zero still reads "Ended", and a cancelled one
+  "Cancelled". The fold is not touched. Only the card changes hands (`replacedByKey` now names the
+  sender's next countdown for every state; an unsent one keeps the link so a chain reads through
+  it, but never hands its card on; `CountdownEffects.superseded`).
+- **Order (lead, 2026-12-15):** the old card goes only when the new one's card is there
+  (`successorHasCard`, rule `13.4.superseded`), or when it moved in place. "There" means a card of
+  a later countdown in the chain that its own rules keep (a pushed card the server moved counts) or
+  a local card Plain is moving; never a pushed card that only waits for the server's move, since the
+  server may move another card or end that one. The end is checked again under the lock, against
+  the card still showing the old countdown. If the new one cannot
+  have a card (6 starts an hour used, Live Activities off, start refused, not answered), the old card
+  stays as before, never none. If the new one is cancelled, deleted or blocked before its card
+  shows, nothing hands over and the old card stays its own. A card that moves shows the new
+  countdown's time, words and buttons, with no Now: a local move sets zero off, and a waiting
+  pushed card's record draws the new end with `z = 0` (`drawnState`).
+- **Server (its own branch, `fix-countdown-after-zero-server`):** the start's locked query also takes
+  the sender's own countdowns in the chat that no longer run but whose end job has not run (past
+  zero, which the zero job marks `ended`). Only the nearest card is handed over, by the replace
+  rules: the running one replaced, else the latest past zero (the phone keeps that one for the
+  move). A card past zero is moved only with 8 minutes left before settle by the clock at the
+  hand-off (the move's update may wait out the start job's retries) and only when no later start of
+  the sender came after it; otherwise it ends as below. The hand-off also drops its zero, update and
+  redraw jobs. A start job's outcome and the end below are written in one transaction.
+  A card not handed ends once every device that may hold it shows the new countdown: at once when
+  they all got the moved card, else once APNs accepted the new countdown's push-to-start for each
+  of them (`endLingeringAfterStart`, run whenever the start job finishes or retries, from what it
+  stored). No answer is no proof of the new card, while a holder of the old one with no answer, or
+  still sending, counts as a holder. A device
+  the new one does not reach keeps the old card to its own end. Their state stays. No migration.
+- **Accepted:** the server hands a card over before the new countdown's update is sent. If the
+  sender cancels or unsends the new one in that window (the worker's latency, well under a
+  second), the moved card ends with it. The old countdown was already over.
+
+| Case | Sender's phone (Plain started the card) | Recipient, Plain open or woken | Recipient, Plain closed and not woken |
+|---|---|---|---|
+| Old card running (replace) | Moves in place (unchanged) | Pushed: kept for the server's move, record shows the new one; local: moves in place | Server moves it (every holder b77+) or ends it and starts the new one |
+| Old card past zero (Now) | Moves in place at the pass after the send (Plain sent it, so it runs) | Same as running. Today's server never moves it: Plain ends it once the new card's push-to-start is there | Server part: moved, or the new one started and then the old one ended. **App only: two cards until the old end job, at most 15 min after the old zero** |
+| Old card cancelled, end push not yet out | Plain ended it at the cancel; the next one starts its own | Same | The cancel's end push is due at once; the next one's push-to-start brings its own card |
+| Old card already moved here (chain A to B to C) | Followed to the last; one card moves | Nearest card kept, others end | Server floor +1 at each hand-off |
+| Old card extended (+5) | Still running: a replace | Same | Same |
+| Several replaces in a row | One card moves each time; no system request | Same | One push-to-start for the chain (flow test: ten replaces) |
+| Two senders in one group | Two cards (right: one per sender) | Two cards | Two cards; another sender's start never touches the old one's end |
+| A holder on a build before b77 | Not relevant (local) | Plain still applies the rules above | Server ends the old card and starts the new one for all |
+| Phone offline during the replace | Pass at next launch | Pushes arrive later (latest stamp wins); next pass applies the same rules | Same |
+| Old zero job not yet run when the new one starts | Not relevant | Hand-off drops it: no Now reaches the moved card | Same (flow test) |
+| Old zero or end job in flight (publish lock held) | Not relevant | Not moved: ends after the new push-to-start reached every holder, else its own end | Same |
+| 6 push-to-starts an hour used on a device | Not relevant | A move is not a start and does not count. After the 2-min wait, Plain may start a local card (open, answered), then ends the old one | Server part: that device keeps the old card to its own end (never none) |
+| New one cancelled, deleted, blocked before its card shows | Old card stays its own | Old card stays its own; a waiting record goes back to the old one | Server: no push-to-start, so the old card keeps its own end (a card already moved goes with the new one) |
+| An unsent countdown in the chain | Hands no card on; the chain reads through it to the next | Same | Same |
+| Ended card not dismissed | None: cards end with immediate dismissal | Same | Same |
+
+What stays wrong until the server part is live: a recipient whose Plain is closed and not woken
+keeps the old card past zero next to the new one's pushed card until the old end job (zero +
+15 min). Plain ends it at its next run. Tests: `CountdownReplaceInPlaceTests` (after zero, 6 tests)
+and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
+
 ## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
 
 - **Order:** "the new countdown live activity ui is great however if like to lean more into the

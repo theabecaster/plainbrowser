@@ -498,8 +498,8 @@ public enum CountdownEffects {
         from a: CountdownKeyInput, to b: CountdownKeyInput, _ ctx: CountdownPhoneContext, _ cfg: CountdownEffectsConfig
     ) -> CountdownCardSnapshot? {
         guard signedIn(ctx),
-              let fa = a.fold, fa.held, fa.state == .replaced, fa.replacedByKey != nil, a.key != b.key,
-              let fb = b.fold, fb.held, running(fb, ctx),
+              let fa = a.fold, fa.held, fa.replacedByKey != nil, a.key != b.key, superseded(fa, ctx),
+              let fb = b.fold, fb.held, running(fb, ctx), fb.startServerMs >= fa.startServerMs,
               fa.conversationID == fb.conversationID, fa.senderAccountID == fb.senderAccountID,
               !CountdownOrder.stopActive(local: a.local), !CountdownOrder.stopActive(local: b.local),
               !conversationLeft(a), !conversationLeft(b),
@@ -513,6 +513,21 @@ public enum CountdownEffects {
         let local = mine.filter { !$0.isPushed && a.local.verifiedCardIDs.contains($0.id) }.sorted { $0.id < $1.id }
         guard let card = pushed.first ?? local.first, cardKept(b, pushed: card.isPushed, ctx, cfg) else { return nil }
         return card
+    }
+
+    /// A countdown that its sender's next one in the chat may take the card of: replaced while it
+    /// ran, or past zero (its card shows Now until settle; TestFlight b84: the owner saw a second
+    /// card when the next one came 76 s after zero). Never one still running, one unsent, nor one
+    /// cancelled: its card ends at the cancel (on the phone and by the server's end push), so the
+    /// server never hands it on and neither does Plain.
+    static func superseded(_ f: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext) -> Bool {
+        switch f.state {
+        case .replaced: return true
+        case .unsent, .cancelled: return false
+        case .running:
+            guard let n = ctx.serverNowMs else { return false }
+            return n >= f.endServerMs
+        }
     }
 
     // MARK: Single-Key Decision Site (`Effects.swift`)
@@ -660,6 +675,15 @@ public enum CountdownEffects {
             let keptLocal = cardKept(input, pushed: false, ctx, cfg)
             for c in mine where !(c.isPushed ? keptPushed : keptLocal) && c.id != input.handoffCardID {
                 appendEnd(c.id, CountdownEffectsRule.cardNotKept)
+            }
+        }
+
+        // Past zero, and the sender's next countdown in this chat has its own card now: this
+        // one's card ends at once, not at settle (TestFlight b84). Only once that card
+        // is there, so a next countdown that cannot have one leaves this card as it was.
+        if input.successorHasCard, let f, f.replacedByKey != nil, superseded(f, ctx) {
+            for c in mine where c.id != input.handoffCardID {
+                appendEnd(c.id, CountdownEffectsRule.cardSuperseded)
             }
         }
 

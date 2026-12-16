@@ -21,6 +21,7 @@ import Testing
         let conversation = pair.conversation
         var added = 0
         for total in [60, 3000] {
+            let already = added
             let (client, author) = try await store.write { db -> (Data, String) in
                 guard let row = try Int64.fetchOne(db, sql: "SELECT id FROM conversation WHERE server_id = ?", arguments: [conversation]) else {
                     throw Missing()
@@ -29,7 +30,7 @@ import Testing
                 guard !authors.isEmpty else { throw Missing() }
                 let first = (try Int64.fetchOne(db, sql: "SELECT max(sort_key) FROM message WHERE conversation_id = ?", arguments: [row]) ?? 0) + 1
                 var last = (Data(), "")
-                for index in 0..<(total - added) {
+                for index in 0..<(total - already) {
                     let seq = first + Int64(index)
                     let client = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
                     let author = authors[index % authors.count]

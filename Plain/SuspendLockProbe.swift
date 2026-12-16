@@ -11,7 +11,7 @@ import UIKit
 /// (the app stays awake until the last lock is let go, then suspends: no kill). `raw`: the journal
 /// lock with no assertion, as before the fix (iOS kills the app, 0xdead10cc in its crash logs).
 /// `bench`: lock and unlock timings through `SharedFileLock` on the real assertion, written to
-/// `Documents/suspend-bench.txt`: 300 cold rounds (each after the linger has ended) and 300 warm
+/// `<App Group>/countdowns/locks/suspend-bench.txt`: 300 cold rounds (each after the linger has ended) and 300 warm
 /// ones in the foreground, then 20 of each right after the app goes to the background.
 @MainActor
 enum SuspendLockProbe {
@@ -37,9 +37,9 @@ enum SuspendLockProbe {
     }
 
     nonisolated private static func bench(label: String, rounds: Int) {
-        guard let dir = AppGroup.realContainerURLForProbe?.appending(path: "countdowns", directoryHint: .isDirectory).appending(path: "locks", directoryHint: .isDirectory),
-              let out = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appending(path: "suspend-bench.txt")
+        guard let dir = AppGroup.realContainerURLForProbe?.appending(path: "countdowns", directoryHint: .isDirectory).appending(path: "locks", directoryHint: .isDirectory)
         else { return }
+        let out = dir.appending(path: "suspend-bench.txt")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fd = open(dir.appending(path: "bench-probe.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return }

@@ -62,6 +62,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
 
     public nonisolated let url: URL?
     public nonisolated let lockURL: URL?
+    /// The card photos' folder beside the records (`CountdownCardPhotos`).
+    public nonisolated var photosURL: URL? { CountdownCardPhotos.directory(forRecordsFile: url) }
     #if DEBUG
     private nonisolated let readFileHook: @Sendable (URL) throws -> Data
     private nonisolated let writeFileHook: @Sendable (Data, URL) throws -> Void
@@ -449,7 +451,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         let newRev: Int
         do {
             newRev = try await withRecordLock {
-                try self.removeRecordsForSignOutLocked(
+                try self.removePhotosForSignOut(signOutTag: signOutTag, keepingAccountTag: keepingAccountTag)
+                return try self.removeRecordsForSignOutLocked(
                     url: url,
                     signOutTag: signOutTag,
                     keepingAccountTag: keepingAccountTag,
@@ -581,6 +584,12 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             if let end = rec.end, end.isFinite, end >= 0 {
                 records[key]?.shownEndServerMs = UInt64((end * 1_000).rounded())
             }
+            if showWords, let face = rec.face {
+                records[key]?.face = CountdownRecordFace(
+                    photo: face.photo.map { CountdownPhotoRef(id: $0) },
+                    initial: face.initial, wash: face.wash, group: face.group, sensitive: face.sensitive
+                )
+            }
         }
         return records
     }
@@ -610,6 +619,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     }
                 }
             }
+            CountdownCardPhotos.prune(in: photosURL, keeping: [])
             return
         }
         var encoded: [String: CountdownActivityRecord] = [:]
@@ -633,6 +643,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 goingNames: showWords ? content.goingNames : [],
                 isMine: content.isMine,
                 shortLabel: showWords ? content.shortLabel : nil,
+                face: showWords ? content.face.map {
+                    CountdownCardFace(photo: $0.photo?.id, initial: $0.initial, wash: $0.wash, group: $0.group, sensitive: $0.sensitive)
+                } : nil,
                 end: content.shownEndServerMs.map { Double($0) / 1_000 }
             )
         }
@@ -646,6 +659,54 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             try writeFile(data, url)
         } catch {
             throw WriteError.writeFailed
+        }
+        syncPhotos(records)
+    }
+
+    /// The card photos become exactly the ones `records` name: a missing thumbnail is made from
+    /// its source photo, and every other one leaves (a person's new photo has a new id, so the
+    /// old thumbnail goes with the record that named it). Under the record lock, off the main
+    /// thread. A thumbnail that cannot be made is left out: the card then shows the initial.
+    private nonisolated func syncPhotos(_ records: [String: CountdownRecordContent]) {
+        guard let photosURL else { return }
+        var keep = Set<CountdownCardPhotoName>()
+        for content in records.values where content.words == .full {
+            guard let photo = content.face?.photo,
+                  let file = CountdownCardPhotos.url(in: photosURL, accountTag: content.accountTag, photo: photo.id)
+            else { continue }
+            keep.insert(CountdownCardPhotoName(accountTag: content.accountTag, photo: photo.id))
+            // Only the photo the record names: the bytes read now must still be that photo (a
+            // person's or one's own photo file can change after the id was taken).
+            if !FileManager.default.fileExists(atPath: file.path), let source = photo.source,
+               let bytes = try? Data(contentsOf: URL(fileURLWithPath: source)), Crypto.sha256(bytes).hex == photo.id {
+                CountdownCardThumbnail.write(bytes, to: file)
+            }
+        }
+        CountdownCardPhotos.prune(in: photosURL, keeping: keep)
+    }
+
+    /// The card photos of the accounts a sign-out targets leave with their records; throws when
+    /// one is still there, so the sign-out's clean-up is not counted done (it is retried).
+    private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
+        guard let photosURL else { return }
+        let fm = FileManager.default
+        let tags: [String]
+        do {
+            tags = try fm.contentsOfDirectory(atPath: photosURL.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // Only a folder confirmed absent is done; any other failure is retried.
+            return
+        } catch {
+            if Self.isFileNotFoundError(error) { return }
+            throw SignOutDeleteError.readFailed
+        }
+        let keep = keepingAccountTag.flatMap { $0.isEmpty ? nil : $0 }
+        for tag in tags where CountdownEffects.matchesSignOutTarget(artifactAccountTag: tag, signOutTag: signOutTag, signedInAccountTag: keep) {
+            do {
+                try fm.removeItem(at: photosURL.appending(path: tag, directoryHint: .isDirectory))
+            } catch {
+                if !Self.isFileNotFoundError(error) { throw SignOutDeleteError.deleteFailed }
+            }
         }
     }
 

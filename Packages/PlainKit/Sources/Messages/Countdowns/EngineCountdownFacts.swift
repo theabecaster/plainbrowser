@@ -223,6 +223,14 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         let storeReadFailed = rawStoreResult == nil
         let storeResult = rawStoreResult ?? StoreReadResult()
         hooks.replaceHidden(from: storeResult.foldsByKey)
+        // Each countdown's sender photo, the one the chat shows (a group's own photo is never a
+        // person's: its key is not an account id).
+        var foldsByKey = storeResult.foldsByKey
+        for (key, fold) in foldsByKey {
+            if let file = engineCtx.photos[fold.senderAccountID.lowercased()] {
+                foldsByKey[key]?.senderPhoto = CountdownPhotoRef(id: file.id, source: file.url.path)
+            }
+        }
         if !storeResult.shortLabelRequests.isEmpty {
             await engine.requestCountdownShortLabels(storeResult.shortLabelRequests)
         }
@@ -276,7 +284,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             fullReadLc: storeResult.meta.fullReadLc,
             nextLc: resolvedNextLc,
             openConversationID: openConversationID,
-            foldsByKey: storeResult.foldsByKey,
+            foldsByKey: foldsByKey,
             localByKey: mergedLocal,
             leftKeys: storeResult.leftKeys,
             deletedKeys: storeResult.deletedKeys,
@@ -1158,6 +1166,9 @@ struct CountdownEngineContext: Sendable {
     var visibleConversationID: String?
     var sessionEpoch: Int = 0
     var accountIdentity: CountdownAccountIdentityState = .signedOut
+    /// The photos the chat shows, by account id (lowercase UUID), the signed-in account's own
+    /// included: the card's photo is the same picture (`ProfilePhotos`).
+    var photos: [String: ProfilePhotoFile] = [:]
 }
 
 extension MessagesEngine {
@@ -1184,7 +1195,8 @@ extension MessagesEngine {
             nextLc: nextLc,
             visibleConversationID: visibleConversation?.uuidString,
             sessionEpoch: currentBatchEpoch,
-            accountIdentity: identity
+            accountIdentity: identity,
+            photos: isSignedIn ? (photosPublished ?? [:]) : [:]
         )
     }
 }

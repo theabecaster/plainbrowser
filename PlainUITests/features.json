@@ -842,7 +842,8 @@
         "CountdownTests",
         "CountdownHoldTests",
         "CountdownActivityProbeTests",
-        "CountdownActivityShotsTests"
+        "CountdownActivityShotsTests",
+        "CountdownRealCardDeviceTests"
       ]
     },
     "notices": {

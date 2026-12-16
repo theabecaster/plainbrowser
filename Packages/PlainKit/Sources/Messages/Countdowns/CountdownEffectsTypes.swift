@@ -113,6 +113,9 @@ public struct CountdownRecordContent: Hashable, Sendable {
     /// The replacing countdown's end on a replaced countdown's record while its pushed card waits
     /// to be moved (`CountdownActivityRecord.end`); nil on every other record.
     public var shownEndServerMs: UInt64? = nil
+    /// Who the card is from (photo or initial, group, and whether it shows only unlocked); nil
+    /// exactly when the words are not shown.
+    public var face: CountdownRecordFace? = nil
 
     public init(
         rev: Int,
@@ -171,6 +174,41 @@ public struct CountdownRecordContent: Hashable, Sendable {
             && isMine == other.isMine
             && shortLabel == other.shortLabel
             && shownEndServerMs == other.shownEndServerMs
+            && face == other.face
+    }
+}
+
+/// A card photo's source: `id` names the photo (its SHA-256, hex, as `ProfilePhotoFile.id`) and
+/// `source` is the path of the file where this phone holds it, for the record writer to make the card's thumbnail.
+/// Equal by `id` only: a record read back from the App Group has no source, and the same photo
+/// must not look changed (that would rewrite the record on every pass).
+public struct CountdownPhotoRef: Hashable, Sendable {
+    public var id: String
+    public var source: String?
+
+    public init(id: String, source: String? = nil) {
+        self.id = id
+        self.source = source
+    }
+
+    public static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+    public func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// The record's `CountdownCardFace` before it is written: the photo with its source.
+public struct CountdownRecordFace: Hashable, Sendable {
+    public var photo: CountdownPhotoRef?
+    public var initial: String
+    public var wash: Int
+    public var group: String?
+    public var sensitive: Bool
+
+    public init(photo: CountdownPhotoRef?, initial: String, wash: Int, group: String?, sensitive: Bool) {
+        self.photo = photo
+        self.initial = initial
+        self.wash = wash
+        self.group = group
+        self.sensitive = sensitive
     }
 }
 
@@ -918,6 +956,9 @@ public struct CountdownFoldSnapshot: Hashable, Sendable {
     /// When `state == .replaced`: the key of the sender's later countdown that replaced it, so
     /// this one's Live Activity changes in place to that one (owner, 2026-12-15). Nil otherwise.
     public var replacedByKey: String? = nil
+    /// The sender's profile photo as the chat shows it (the signed-in account's own for one's own
+    /// countdown); nil with none. Set by the facts reader from the photos the chat shows.
+    public var senderPhoto: CountdownPhotoRef? = nil
 
     public init(
         key: String,
@@ -996,6 +1037,9 @@ public struct CountdownPhoneContext: Hashable, Sendable {
     public var laAuth: Bool
     /// Lock Screen preview setting (`Show Previews == .always`, §14.8 R17).
     public var showPreviewsAlways: Bool
+    /// `Show Previews == .whenAuthenticated` (iOS's default on a Face ID iPhone): the card gets
+    /// the words, marked to show only while the phone is unlocked.
+    public var showPreviewsWhenUnlocked: Bool = false
     public var startRefused: Bool
     /// Highest `lc` of a queue read attempt that finished or timed out (model `Phone.readLc`,
     /// `World.swift:790`; gates journal `.tap` draining in `Reducer.swift:160`).
@@ -1022,6 +1066,7 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         notifAuth: Bool,
         laAuth: Bool,
         showPreviewsAlways: Bool,
+        showPreviewsWhenUnlocked: Bool = false,
         startRefused: Bool,
         readLc: Int64 = -1,
         fullReadLc: Int64 = -1,
@@ -1039,6 +1084,7 @@ public struct CountdownPhoneContext: Hashable, Sendable {
         self.notifAuth = notifAuth
         self.laAuth = laAuth
         self.showPreviewsAlways = showPreviewsAlways
+        self.showPreviewsWhenUnlocked = showPreviewsWhenUnlocked
         self.startRefused = startRefused
         self.readLc = readLc
         self.fullReadLc = fullReadLc

@@ -9,8 +9,9 @@ import XCTest
 final class CountdownActivityShotsTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
-        // Five looks, four shots each: past the plan's default allowance, never a hang.
-        executionTimeAllowance = 600
+        // Nine looks, three shots each (about 20 s a look): past the plan's default allowance,
+        // never a hang.
+        executionTimeAllowance = 900
     }
 
     func testEveryPresentationLight() throws { try presentations(in: [.light]) }
@@ -22,7 +23,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         // `PLAIN_SHOTS_STYLES` narrows the looks (a device run takes "two" alone).
         let styles = ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
-            ?? ["answer", "mine", "alone", "long", "now", "two"]
+            ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
@@ -65,6 +66,30 @@ final class CountdownActivityShotsTests: XCTestCase {
             }
         }
         XCUIDevice.shared.appearance = .light
+        _ = phase("end")
+    }
+
+    /// The longest countdown (4:15:00) shows its whole time in the expanded island: the system's
+    /// text for the island holds the full "4:14:5x", never an ellipsis.
+    func testLongestTimeIsWholeInTheExpandedIsland() throws {
+        let app = show("max")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.activate()
+        settle(4)
+        let frame = springboard.frame
+        let upright = frame.width / max(frame.height, 1) > 0.6
+        let island = upright ? CGVector(dx: 0.9, dy: 0.12) : CGVector(dx: 0.5, dy: 0.03)
+        springboard.coordinate(withNormalizedOffset: island).press(forDuration: 1.2)
+        settle(1.5)
+        shot("max-expanded")
+        let whole = NSPredicate(format: "label MATCHES %@", "^(4:1[0-4]:[0-5][0-9]|4 hours?,? 1[0-4] minutes?.*)$")
+        let times = springboard.staticTexts.matching(whole)
+        XCTAssertTrue(times.firstMatch.waitFor(timeout: 5), "the expanded island shows the whole time (see max-expanded)")
+        // Queried, not listed: the ticking time replaces its element every second.
+        let cut = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "4:", "…")
+        XCTAssertEqual(springboard.staticTexts.matching(cut).count, 0, "a cut time in the expanded island")
+        XCUIDevice.shared.press(.home)
+        app.terminate()
         _ = phase("end")
     }
 

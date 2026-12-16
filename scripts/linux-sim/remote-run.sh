@@ -199,21 +199,57 @@ for t in sorted(mac_tests):
     print('MAC', t)
 PY
 
-mapfile -t here <"$out/here.txt"
-skipargs=(); while read -r s; do [ -n "$s" ] && skipargs+=(--skip-testing "$s"); done <"$out/skips.txt"
+# Each phone gets its own copy of the plan's .xctestrun with its share as OnlyTestIdentifiers and
+# what must not run as SkipTestIdentifiers: x86sim does not narrow a plan that already lists its
+# tests with --only-testing (every phone ran all of Check's UI tests, 2026-12-16).
 n=${#booted[@]}
+python3 - "$xr" "$out" "$n" <<'PY' || fail "could not write the phones' test lists"
+import os, plistlib, sys
+xr, out, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+here = [l.strip() for l in open(os.path.join(out, 'here.txt')) if l.strip()]
+skips = [l.strip() for l in open(os.path.join(out, 'skips.txt')) if l.strip()]
+base = plistlib.load(open(xr, 'rb'))
+# The plan's own spelling of each id ("Class/test()" for Swift Testing), else ours.
+spell = {}
+for c in base.get('TestConfigurations', []):
+    for t in c['TestTargets']:
+        for i in (t.get('OnlyTestIdentifiers') or []) + (t.get('SkipTestIdentifiers') or []):
+            spell[t['BlueprintName'] + '/' + i.replace('()', '')] = i
+def ids(sel, target):
+    return [spell.get(x, x.split('/', 1)[1]) for x in sel if x.split('/', 1)[0] == target and '/' in x]
+for k in range(n):
+    share = here[k::n]
+    if not share: continue
+    p = plistlib.load(open(xr, 'rb'))
+    for c in p.get('TestConfigurations', []):
+        keep = []
+        for t in c['TestTargets']:
+            name = t['BlueprintName']
+            only = ids(share, name)
+            if name in share: only = []          # a whole target: no list, everything
+            elif not only: continue              # nothing of this target on this phone
+            if only: t['OnlyTestIdentifiers'] = only
+            else: t.pop('OnlyTestIdentifiers', None)
+            sk = ids(skips, name)
+            if sk: t['SkipTestIdentifiers'] = sorted(set((t.get('SkipTestIdentifiers') or []) + sk))
+            keep.append(t)
+        c['TestTargets'] = keep
+    # Beside the original: its __TESTROOT__ paths stay right.
+    plistlib.dump(p, open(os.path.join(os.path.dirname(xr), '.linux-p%d-%s' % (k, os.path.basename(xr))), 'wb'))
+    open(os.path.join(out, 'p%d.share' % k), 'w').write(''.join(x + '\n' for x in share))
+PY
 t0=$(date +%s)
 for k in $(seq 0 $((n - 1))); do
-  args=()
-  for j in $(seq "$k" "$n" $(( ${#here[@]} - 1 ))); do args+=(--only-testing "${here[$j]}"); done
-  [ ${#args[@]} -gt 0 ] || continue
-  ( $X test "${booted[$k]}" --xctestrun "$xr" "${args[@]}" "${skipargs[@]}" \
+  pxr=$(dirname "$xr")/.linux-p$k-$(basename "$xr")
+  [ -f "$out/p$k.share" ] || continue
+  ( $X test "${booted[$k]}" --xctestrun "$pxr" \
       --test-timeouts-enabled YES --default-test-execution-time-allowance 120 \
       --maximum-test-execution-time-allowance 300 --out "$out/p$k" >"$out/p$k.log" 2>&1
     echo "$?" >"$out/p$k.rc" ) 8>&- &
 done
 wait
-say "ran ${#here[@]} classes on $n phones in $(( $(date +%s) - t0 )) s"
+rm -f "$(dirname "$xr")"/.linux-p*-"$(basename "$xr")"
+say "ran $(wc -l <"$out/here.txt") selections on $n phones in $(( $(date +%s) - t0 )) s"
 
 # Every expected test by result. A phone whose run did not end normally (exit other than 0 or 1,
 # no readable results, a target x86sim marked incomplete) counts none of its results; a test with

@@ -43,8 +43,11 @@ import DesignSystem
     ]
 
     /// A conversation's stand-in: the paper, one bubble and its reactions' pill near the bottom.
-    static func stage(width: CGFloat, height: CGFloat, own: Bool, reactions: [ChatReaction]) -> (UIView, CGRect) {
+    static func stage(
+        width: CGFloat, height: CGFloat, own: Bool, reactions: [ChatReaction], style: UIUserInterfaceStyle = .light
+    ) -> (UIView, CGRect) {
         let view = UIView(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        view.overrideUserInterfaceStyle = style
         view.backgroundColor = Palette.background
         let bubble = UILabel()
         bubble.text = "  Saturday 9am at the trailhead?  "
@@ -121,13 +124,13 @@ import DesignSystem
         let c = Self.cases[1]
         let (stage, pill) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
         let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
+        var closed = false
+        card.onDismiss = { closed = true }
         card.show(from: pill, in: stage, own: false)
         card.update(ChatReactors([ChatReaction(emoji: "😂", count: 1, isMine: false, people: [Self.p(3)])], me: Self.me, countdown: false))
-        #expect(card.reactors.rows.count == 1)
-        UIView.setAnimationsEnabled(false)
+        #expect(card.reactors.rows.count == 1 && !closed)
         card.update(ChatReactors([], me: Self.me, countdown: false))
-        UIView.setAnimationsEnabled(true)
-        #expect(card.superview == nil)
+        #expect(closed)
     }
 
     @Test func pictures() throws {
@@ -139,8 +142,7 @@ import DesignSystem
             for style in [UIUserInterfaceStyle.light, .dark] {
                 for c in Self.cases where screen == "iphone17" || c.name == "five" || c.name == "twenty" {
                     let own = c.name == "countdown"
-                    let (stage, pill) = Self.stage(width: width, height: height, own: own, reactions: c.reactions)
-                    stage.overrideUserInterfaceStyle = style
+                    let (stage, pill) = Self.stage(width: width, height: height, own: own, reactions: c.reactions, style: style)
                     let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: c.countdown))
                     card.show(from: pill, in: stage, own: own)
                     card.card.alpha = 1

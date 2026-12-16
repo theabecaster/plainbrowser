@@ -230,7 +230,7 @@ final class ChatReactionsCard: UIView {
 
     private func place(animated: Bool) {
         guard let container = superview else { return }
-        let safe = container.safeAreaLayoutGuide.layoutFrame
+        let safe = container.bounds.inset(by: container.safeAreaInsets)
         let margin = safe.width < Self.width + 2 * ChatMetrics.m ? ChatMetrics.xs : ChatMetrics.m
         let width = min(Self.width, safe.width - 2 * margin)
         let maxHeight = max(Metrics.tapTarget * 2, min(safe.height * 0.6, 460))

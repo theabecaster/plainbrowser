@@ -46,10 +46,13 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var messageLog: [UUID: MessageLog] = [:]
     private struct MessageLog {
         var revision = 0
-        var steps: [(revision: Int, changed: [UUID]?)] = []
+        /// The revision before this one, and what may have changed from it to this one.
+        var previous: Int?
+        var changed: [UUID]?
         var plain = false
-        static let kept = 16
     }
+    /// Revisions count across every conversation, so a chat reopened never repeats one.
+    @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
@@ -494,31 +497,28 @@ final class MessagesServiceModel: MessagesUIModel {
     /// A new window for `conversation`: its revision, and what may have changed since the last.
     private func noteWindow(in conversation: UUID, changed: [UUID]?) {
         var log = messageLog[conversation] ?? MessageLog()
-        log.revision += 1
-        log.steps.append((log.revision, changed))
-        if log.steps.count > MessageLog.kept { log.steps.removeFirst(log.steps.count - MessageLog.kept) }
+        nextRevision += 1
+        log.previous = log.revision == 0 ? nil : log.revision
+        log.revision = nextRevision
+        log.changed = changed
         messageLog[conversation] = log
     }
 
     func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges {
         guard let log = messageLog[conversation], log.plain, log.revision > 0 else { return MessageChanges(revision: nil, changed: nil) }
-        guard let since, since <= log.revision else { return MessageChanges(revision: log.revision, changed: nil) }
         if since == log.revision { return MessageChanges(revision: log.revision, changed: []) }
-        // Every window since, known, and still in the log.
-        let after = log.steps.filter { $0.revision > since }
-        guard after.count == log.revision - since else { return MessageChanges(revision: log.revision, changed: nil) }
-        var changed = Set<UUID>()
-        for step in after {
-            guard let ids = step.changed else { return MessageChanges(revision: log.revision, changed: nil) }
-            changed.formUnion(ids)
-        }
-        return MessageChanges(revision: log.revision, changed: changed)
+        // One window on from the caller's only: across two or more, the reuse was worked out
+        // against windows the caller never saw, and what changed by place no longer adds up
+        // (Codex on 60d2b9d46: [A…E], [D, E], [A, E, C]).
+        guard let since, since == log.previous, let changed = log.changed else { return MessageChanges(revision: log.revision, changed: nil) }
+        return MessageChanges(revision: log.revision, changed: Set(changed))
     }
 
     private func keepConverted(_ entry: Kept, for conversation: UUID) {
         var gone = [Kept]()
         for key in Array(converted.keys) where threads[key] == nil {
             if let old = converted.removeValue(forKey: key) { gone.append(old) }
+            messageLog[key] = nil
         }
         if let old = converted.updateValue(entry, forKey: conversation) { gone.append(old) }
         if !gone.isEmpty { releaseOffMain(gone) }

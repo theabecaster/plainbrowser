@@ -244,8 +244,14 @@ nonisolated struct HiddenIndex {
             changed = fromTold
             #if DEBUG
             stepsToldForTest += 1
-            if checksToldChanges, let compared = Self.changedRows(old, from: start, raw, overlap: overlap) {
-                assert(Set(compared).isSubset(of: Set(fromTold)), "the model's changed rows miss \(Set(compared).subtracting(fromTold))")
+            if checksToldChanges {
+                // The full comparison must agree that the rows stand where they stood, and find
+                // nothing the model did not name.
+                let compared = Self.changedRows(old, from: start, raw, overlap: overlap)
+                assert(compared != nil, "the told rows passed where the full comparison finds the rows moved")
+                if let compared {
+                    assert(Set(compared).isSubset(of: Set(fromTold)), "the model's changed rows miss \(Set(compared).subtracting(fromTold))")
+                }
             }
             #endif
         } else {

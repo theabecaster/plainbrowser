@@ -162,10 +162,11 @@ struct MessagesAdapterTests {
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 
-    /// A send changes a few rows, never the history (send-changed-rows): the model names what
-    /// may have changed since a revision the screen saw, the new message among them, and nothing
-    /// it reused; asked from its own revision, nothing; asked from one it no longer keeps, not
-    /// known.
+    /// A send changes a few rows, never the history (send-changed-rows). Read as the screen reads
+    /// (every turn, asking what changed since the revision it saw): each answer names the new
+    /// message when it comes, and every message it does not name is the same as before. A
+    /// revision two windows back is not known (Codex on 60d2b9d46: the reuse by place does not
+    /// add up across windows the caller never saw).
     @Test func aSendNamesOnlyTheRowsItChanged() async throws {
         let backend = PreviewBackend(signedIn: true)
         let service = MessagesService(backend: backend)
@@ -174,22 +175,38 @@ struct MessagesAdapterTests {
         let chat = try #require(model.conversations.first?.id)
         model.setVisible(true, conversation: chat)
         await until { !model.messages(in: chat).isEmpty }
-        let before = model.messages(in: chat)
-        let seen = try #require(model.messageChanges(in: chat, since: nil).revision)
+        var rows = model.messages(in: chat)
+        var seen = try #require(model.messageChanges(in: chat, since: nil).revision)
+        let first = seen
         #expect(model.messageChanges(in: chat, since: seen) == MessageChanges(revision: seen, changed: []), "nothing since its own revision")
         let sent = model.send(text: "Coming", mentions: [], card: nil, replyingTo: nil, in: chat)
-        await until { model.messages(in: chat).contains { $0.id == sent } }
-        let after = model.messages(in: chat)
-        let changes = model.messageChanges(in: chat, since: seen)
-        let changed = try #require(changes.changed, "a send in a chat with nothing ahead is known")
-        #expect(changed.contains(sent), "the new message is named")
-        #expect(changed.count < before.count, "only what changed, not the history (\(changed.count) of \(after.count))")
-        // Every message not named is the same as before.
-        let was = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        for message in after where !changed.contains(message.id) {
-            #expect(was[message.id] == message, "\(message.text) changed without being named")
+        var named = false, windows = 0, known = 0
+        for _ in 0..<400 {
+            let now = model.messages(in: chat)
+            let changes = model.messageChanges(in: chat, since: seen)
+            if let revision = changes.revision, revision != seen {
+                windows += 1
+                if let changed = changes.changed {
+                    known += 1
+                    if changed.contains(sent) { named = true }
+                    let was = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                    for message in now where !changed.contains(message.id) {
+                        #expect(was[message.id] == message, "\(message.text) changed without being named")
+                    }
+                    #expect(changed.count < now.count, "only what changed, not the history")
+                }
+                seen = revision
+            }
+            rows = now
+            if named, now.last?.delivery != .sending { break }
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(model.messageChanges(in: chat, since: -100).changed == nil, "a revision no longer kept is not known")
+        #expect(named, "the new message is named (windows \(windows), known \(known))")
+        #expect(known > 0)
+        if windows >= 2 {
+            #expect(model.messageChanges(in: chat, since: first).changed == nil, "two or more windows back is not known")
+        }
         model.setVisible(false, conversation: chat)
     }
 

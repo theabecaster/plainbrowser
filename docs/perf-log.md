@@ -357,3 +357,30 @@ not kept in the repo (`build/fix-suspend-lock-proof/LockLatencyBench.swift`).
 
 Property walk (`seededPropertyWalks`, iPhone 17 simulator): 35.3 s on dev, 35.4 s and 35.8 s with the fix.
 Simulator p95s swing by several times between runs; the phone is the measure.
+
+## A send under Hide Media, the Plain Team mark, 2026-12-16 (lane `send-cost-team-mark`)
+
+`ConversationStateCostTests.aSendShowsUnderHideMedia`: the send's extra main-thread work at 3,000
+loaded messages over 60, in million instructions (one run per commit; the guard is 660).
+
+| Build | Test Mac 1 | Test Mac 2 |
+|---|---|---|
+| 302ad5fe6 (12-15 11:43) | 603.9 | |
+| d0e544000 (12-15 13:40) | 613.2 | |
+| 46422caef (12-15 18:21) | | 603.5 |
+| d6cc54ff6 (12-15 18:50) | 607.5 | |
+| 620d89560, team-friend-design (12-15 18:58) | | 654.3 |
+| dev 566982aea / f4157907a (12-16) | 662-664 | 655.3 |
+| this lane (dev with the mark boxed) | 614.1 | 605.7 |
+
+team-friend-design added `team: ChatTeamMark?` to every `ChatMessage` as a stored value: a large
+struct, nil everywhere outside the help chat, copied and compared with every message. Held behind
+one reference (`ChatTeamMarkBox`), the send is back where it was before the merge.
+
+Open, for the end-of-work perf pass: the send's extra at 3,000 is still about 5.3 times the cost of
+building the history's rows once (`walk` in the test, about 114 million instructions): its work
+follows the length of the chat. Known parts (docs/feedback.md, 2026-12-13 and 2026-12-15): the
+hidden index compares every loaded row on what hiding reads for each model change the send makes
+(the optimistic row, sent, delivered), as the model does not say which rows changed. The rest is
+not named yet: profile the send at 3,000 (`printSendDiagnostics`) before cutting it. Any field
+added to `ChatMessage` is paid on every one of those passes.

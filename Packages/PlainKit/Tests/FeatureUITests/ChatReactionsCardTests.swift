@@ -120,7 +120,7 @@ import DesignSystem
         card.onRemove = { removed.append($0) }
         card.show(from: pill, message: bubble, in: stage, own: false)
         let mine = try #require(Self.find("chat.reactions.mine", in: card) as? UIControl)
-        mine.sendActions(for: .primaryActionTriggered)
+        mine.sendActions(for: .touchUpInside)
         #expect(removed == ["👍"])
     }
 

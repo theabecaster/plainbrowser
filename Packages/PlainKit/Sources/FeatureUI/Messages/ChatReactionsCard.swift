@@ -190,7 +190,7 @@ final class ChatReactionsCard: UIView {
                 return true
             }]
             view.accessibilityLabel = "\(ChatReactors.spoken(row, title: title)), \(MessagesWording.removeReaction(row.emoji))"
-            view.addAction(UIAction { [weak self] _ in self?.remove(row.emoji) }, for: .primaryActionTriggered)
+            view.addAction(UIAction { [weak self] _ in self?.remove(row.emoji) }, for: .touchUpInside)
         } else {
             view.isUserInteractionEnabled = false
             view.accessibilityTraits = .staticText

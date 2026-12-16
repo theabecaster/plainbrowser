@@ -637,10 +637,25 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		logger.Print("plain-team: ", err)
 		return 1
 	}
+	warmUp(ctx, t.ai, logger)
 	err = f.run(ctx)
 	signaled := ctx.Err() != nil // read before stop() ends the context itself
 	stop()                       // every loop's context ends here, whatever ended the run
 	return teamExit(err, signaled, t, logger)
+}
+
+// warmUp runs the assistant's warm-up before the bot reads its event stream, so
+// the first question after a start does not pay for cold connections (lead,
+// batch 9): at most assist.WarmUpLimit, and never a reason to stop the start.
+func warmUp(ctx context.Context, ai Assistant, logger *log.Logger) {
+	w, ok := ai.(AssistWarmer)
+	if !ok || ai == nil {
+		return
+	}
+	start := time.Now()
+	wctx, cancel := context.WithTimeout(ctx, assist.WarmUpLimit)
+	defer cancel()
+	logger.Printf("plain-team: %s (%d ms)", w.WarmUp(wctx), time.Since(start).Milliseconds())
 }
 
 // teamStopWait is how long a stop waits for an answer or a mail under way

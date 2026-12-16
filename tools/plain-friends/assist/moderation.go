@@ -27,9 +27,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -400,4 +402,92 @@ func parseModeration(data []byte) (Moderation, error) {
 		m.SelfHarm, m.Categories, m.IllicitAlone, m.IllicitScore = false, nil, false, 0
 	}
 	return m, nil
+}
+
+// WarmUpLimit bounds the warm-up at a start: the bot is ready after it, done or not.
+const WarmUpLimit = 5 * time.Second
+
+// warmUpText is the fixed text the warm-up sends: ours, never a person's.
+const warmUpText = "where are my favorites"
+
+// WarmUp makes the connections a first question would wait for, before the bot
+// reads its event stream (lead, batch 9: the first question after a start ran
+// out of time): one moderation call and one shortest model call with a fixed
+// text, each under its normal limit and together under ctx (the caller gives
+// WarmUpLimit), and the article vectors when retrieval uses them. It returns
+// one line for the log: the times, or why a part was left out. A failure never
+// stops the start. The model call's few tokens are not on the spend ledger.
+func (s *Service) WarmUp(ctx context.Context) string {
+	if s.cfg.Off || s.ans == nil {
+		return "warm-up: the AI is off"
+	}
+	var mu sync.Mutex
+	var parts []string
+	note := func(p string) {
+		mu.Lock()
+		parts = append(parts, p)
+		mu.Unlock()
+	}
+	var wg sync.WaitGroup
+	if s.mod != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start := time.Now()
+			mctx, cancel := context.WithTimeout(ctx, ModerationBudget)
+			defer cancel()
+			_, err := s.mod.Moderate(mctx, warmUpText)
+			note(fmt.Sprintf("moderation %d ms%s", time.Since(start).Milliseconds(), failed(err)))
+		}()
+	}
+	var h *Help
+	if s.cfg.Help != nil {
+		if nh, ok := s.cfg.Help.Help(s.newestBuild()); ok {
+			h = nh
+		}
+	}
+	if h != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start := time.Now()
+			actx, cancel := context.WithTimeout(ctx, CallDeadline)
+			defer cancel()
+			_, err := s.ans.Answer(actx, BuildRequest(h, warmUpText, "en", nil))
+			note(fmt.Sprintf("model %d ms%s", time.Since(start).Milliseconds(), failed(err)))
+		}()
+		if s.emb != nil && s.emb.e != nil && ParseRetrieval(s.cfg.Retrieval) != RetrievalBM25 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				start := time.Now()
+				err := s.WarmRetrieval(ctx, h)
+				note(fmt.Sprintf("article vectors %d ms%s", time.Since(start).Milliseconds(), failed(err)))
+			}()
+		}
+	} else {
+		note("model left out: no help yet")
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		note("stopped at its limit")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	sort.Strings(parts)
+	return "warm-up: " + strings.Join(parts, ", ")
+}
+
+// failed is ": failed" for an error (never its text, which may name a host), "" for none.
+func failed(err error) string {
+	if err != nil {
+		return ": failed"
+	}
+	return ""
 }

@@ -731,8 +731,9 @@ func (t *Team) askSent(id, account, device string) bool {
 }
 
 // questionBudget is how long after the server took a question its answer
-// may still go: the app waits 6 s and its expiry is sent time + 5 s.
-const questionBudget = 5 * time.Second
+// may still go: from build b91 the app waits 9 s and its expiry is sent time
+// + 8 s (before b91: 6 s and + 5 s; their own expiry still bounds them).
+const questionBudget = 8 * time.Second
 
 // questionDeadline is the one deadline for a question: its expiry, never
 // later than the server's own time for the row plus the budget (a client's

@@ -199,7 +199,7 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 
 // evalQuestionLife is a question's deadline from its send, as the app gives
 // one (the runner's QuestionLife).
-const evalQuestionLife = 6 * time.Second
+const evalQuestionLife = 8 * time.Second
 
 // evalSend sends one body to Plain Team. A 429 (the eval account keeps a
 // person's message limit, 30 a minute) is reported to the runner as a

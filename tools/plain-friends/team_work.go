@@ -129,6 +129,12 @@ type AssistAuthorizer interface {
 // run at start and hourly whether or not questions come.
 // AssistStopper is optional: the assistant's own work (a cold article-vector
 // build) ends at the process's stop, its spend settled, within timeout.
+// AssistWarmer is optional: the assistant's warm-up before the event stream
+// (runTeam). It returns one line for the log.
+type AssistWarmer interface {
+	WarmUp(ctx context.Context) string
+}
+
 type AssistStopper interface {
 	Stop(timeout time.Duration) bool
 }

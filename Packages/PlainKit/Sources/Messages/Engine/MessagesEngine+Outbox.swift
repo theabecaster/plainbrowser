@@ -651,6 +651,8 @@ extension MessagesEngine {
                     case .offline: return .retry(after: nil)
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    // An explicit wait: the item keeps its "Sending" and never gives up for it.
+                    case .waitForPrekey: return .retry(after: Self.outboxDelay(attempts: item.attempts + 1))
                     case .stopped: return .stop
                     }
                 } catch { return .failed("seal") }
@@ -1117,7 +1119,9 @@ extension MessagesEngine {
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
 
-    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), stopped }
+    /// `waitForPrekey`: a member none of whose devices has a usable prekey yet; tried again with
+    /// fresh bundles, never failed for it (lead ruling, 2026-12-16).
+    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), waitForPrekey, stopped }
 
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
@@ -1195,9 +1199,16 @@ extension MessagesEngine {
         if let team = config.plainTeam, members.contains(team) {
             guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
+        // A prekey window is judged on the server's time when the engine has measured it, so a
+        // clock off either way picks the window the recipient means; with no measure yet, the
+        // own clock with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`).
+        let serverNow = sampledServerNowMs
+        let keyNow = serverNow ?? now
+        let allowance = serverNow == nil ? MessagesRules.prekeyClockAllowanceMs : 0
         var plan = AudiencePlanner.plan(
             members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
+            aheadAllowanceMs: allowance
         )
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
@@ -1207,10 +1218,29 @@ extension MessagesEngine {
             }
             plan = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
+                aheadAllowanceMs: allowance
             )
         }
-        guard case .success(let planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        guard case .success(var planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
+        // still none, the send waits and tries later rather than leave that member out.
+        if !planned.waiting.isEmpty {
+            for account in planned.waiting {
+                do { try await refreshDevices(account) } catch {
+                    if case .noLocalToken = error { throw SealRefusal.stopped }
+                    if error.isUnknownOutcome { throw SealRefusal.offline }
+                }
+            }
+            guard scope != nil else { throw SealRefusal.stopped }
+            guard case .success(let again) = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
+                aheadAllowanceMs: allowance
+            ) else { throw SealRefusal.cannotSend("no_keys") }
+            planned = again
+            if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
+        }
         let leftOut = leaving.intersection(members).subtracting([own.account])
         let audience = Audience(
             targets: planned.targets.filter { !leftOut.contains($0.account) }, excluded: Array(Set(planned.excluded).union(leftOut)).sorted()

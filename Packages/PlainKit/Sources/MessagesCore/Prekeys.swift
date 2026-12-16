@@ -9,21 +9,33 @@ public enum PrekeyRules {
         case noCurrentPrekey
     }
 
-    /// The prekey a sender seals to: the one whose window contains the sender's own clock, signed
-    /// by the device key from the accepted list, naming this account and device (rule 3).
+    /// The prekey a sender seals to: the one whose window contains `nowMs` (the server's time when
+    /// the engine knows it, else the sender's own clock), signed by the device key from the
+    /// accepted list, naming this account and device (rule 3). With none, and `aheadAllowanceMs`
+    /// above zero (no server time), the earliest window starting at most that far ahead: a clock
+    /// a few minutes slow still reaches a device that just enrolled. Never an expired window,
+    /// never one further ahead.
     public static func select(
-        from offered: [SignedPrekey], device: DeviceList.Entry, account: ID16, acceptedListVersion: UInt64, nowMs: UInt64
+        from offered: [SignedPrekey], device: DeviceList.Entry, account: ID16, acceptedListVersion: UInt64, nowMs: UInt64,
+        aheadAllowanceMs: UInt64 = 0
     ) -> Result<SignedPrekey, Refusal> {
         var needNewer = false
-        for p in offered where p.prekey.contains(nowMs) {
+        var ahead: SignedPrekey?
+        for p in offered {
+            let current = p.prekey.contains(nowMs)
+            let soon = !current && aheadAllowanceMs > 0 && p.prekey.notBefore > nowMs
+                && p.prekey.notBefore - nowMs <= aheadAllowanceMs
+            guard current || soon else { continue }
             guard p.prekey.accountID == account, p.prekey.deviceID == device.deviceID, p.isSigned(by: device.deviceKey)
             else { continue }
             if p.prekey.listVersion > acceptedListVersion {
                 needNewer = true
                 continue
             }
-            return .success(p)
+            if current { return .success(p) }
+            if ahead.map({ p.prekey.notBefore < $0.prekey.notBefore }) ?? true { ahead = p }
         }
+        if let ahead { return .success(ahead) }
         return .failure(needNewer ? .needNewerList : .noCurrentPrekey)
     }
 
@@ -67,10 +79,15 @@ public struct Audience: Equatable, Sendable {
     public let targets: [SealTarget]
     /// Accounts the bundle names as excluded, shown "Not delivered to Ana" (§6 rule 2).
     public let excluded: [ID16]
+    /// Other members none of whose devices had a usable prekey now (a window not yet started on
+    /// the sender's clock, none fetched yet): the send waits and tries again with fresh bundles,
+    /// so nothing meant for them is lost (lead ruling, 2026-12-16).
+    public let waiting: [ID16]
 
-    public init(targets: [SealTarget], excluded: [ID16]) {
+    public init(targets: [SealTarget], excluded: [ID16], waiting: [ID16] = []) {
         self.targets = targets
         self.excluded = excluded
+        self.waiting = waiting
     }
 }
 
@@ -96,9 +113,10 @@ public enum AudiencePlanner {
     }
 
     public static func plan(
-        members: [ID16], ownAccount: ID16, trust: (ID16) -> ContactTrust?, offered: (ID16, ID16) -> Offered?, nowMs: UInt64
+        members: [ID16], ownAccount: ID16, trust: (ID16) -> ContactTrust?, offered: (ID16, ID16) -> Offered?, nowMs: UInt64,
+        aheadAllowanceMs: UInt64 = 0
     ) -> Result<Audience, AudienceFailure> {
-        var targets = [SealTarget](), excluded = [ID16]()
+        var targets = [SealTarget](), excluded = [ID16](), waiting = [ID16]()
         for account in members.sorted() {
             guard let t = trust(account) else { return .failure(.needList(account)) }
             if t.deleted { continue }
@@ -108,18 +126,23 @@ public enum AudiencePlanner {
                 excluded.append(account)
                 continue
             }
+            var reached = false, unready = false
             for d in devices {
                 guard let o = offered(account, d.deviceID), !o.dormant else { continue }
                 switch PrekeyRules.select(
-                    from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs
+                    from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs,
+                    aheadAllowanceMs: aheadAllowanceMs
                 ) {
-                case .success(let p): targets.append(SealTarget(account: account, device: d.deviceID, prekey: p))
+                case .success(let p):
+                    targets.append(SealTarget(account: account, device: d.deviceID, prekey: p))
+                    reached = true
                 case .failure(.needNewerList): return .failure(.needNewerList(account))
-                case .failure(.noCurrentPrekey): continue
+                case .failure(.noCurrentPrekey): unready = true
                 }
             }
+            if account != ownAccount, unready, !reached { waiting.append(account) }
         }
-        return .success(Audience(targets: targets, excluded: excluded))
+        return .success(Audience(targets: targets, excluded: excluded, waiting: waiting))
     }
 }
 

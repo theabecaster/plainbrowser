@@ -18450,7 +18450,7 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
 ## The address field stays out under a surface that covers the bar (2026-12-16, fix-hold-keyboard)
 
 - **Found while chasing a keyboard over a held message's menu** (that keyboard turned out to be the test Macs'
-  simulators only; a real phone shows none). A late launch step (the restore's
+  simulators only; docs/testing.md, "A keyboard with no first responder"). A late launch step (the restore's
   fallback search) could still begin address editing under the full-screen Messages a notification or a link had
   opened: a field out of sight with the keyboard.
 - **Rule:** while the full-screen Messages, the post viewer over it, or a presentation other than an alert or a

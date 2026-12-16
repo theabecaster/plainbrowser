@@ -19,6 +19,10 @@ mac PlainTests/ShareSheetTests/testACrowdOfPhotosStaysLight
 # Haptics: under x86sim a haptics test drove a phone's darlingserver to 9.4 GB in minutes (OOM,
 # 2026-12-16), and the package haptics tests crashed their process once in 3 runs.
 mac PlainUITests/HapticsTests
+# A software keyboard over the menu shifts what the test measures (simulators without a real
+# keyboard; fix-hold-keyboard makes it skip there). Back on the box only after that is in dev.
+mac PlainUITests/MessageHoldTests
+mac PlainUITests/CountdownHoldTests
 # Speed and cost: never measured on the box.
 mac PlainUITests/PerfTests
 mac PlainUITests/PlainProofUITests
@@ -57,3 +61,13 @@ linux PlainTests/IntentTests
 linux PlainTests/MessagesBadgeRestoreTests
 linux PlainTests/SidePaneSlideTurnTests
 linux PlainTests/StartPictureTests
+
+# UI classes, 3 of 3 runs on the box (6 phones, 2026-12-16, b91 456eb4614) with the same result for
+# every test, and the same result on a test Mac (one run, no retry).
+linux PlainUITests/ChatGalleryUITests
+linux PlainUITests/NewDeviceJoinTests
+linux PlainUITests/NewTabTests
+linux PlainUITests/NoticesTests
+linux PlainUITests/PlainTeamTests
+linux PlainUITests/TabSearchTests
+linux PlainUITests/TabsTests

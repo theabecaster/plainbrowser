@@ -123,6 +123,11 @@ final class SidePaneTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         more(app, pick: "menu.sidePane")
+        // The pane at rest first: while it slides its controls take no touch (b91: a tap on the
+        // moving Reader landed as the pane went on, on Messages).
+        let pane = app.otherElements["sidePane"]
+        XCTAssertTrue(pane.waitFor(timeout: 3))
+        pane.waitForStableFrame()
         app.descendants(matching: .any)["sidePane.picker"].firstMatch.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.webViews["sidePane.readerView"].waitFor(timeout: 10), "the article shows in the pane")
     }

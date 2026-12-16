@@ -139,10 +139,10 @@ import Testing
         }
         _ = flock(holder, LOCK_UN)
         close(holder)
-        // Each busy try began (file then held by the holder) and ended right away.
+        // One assertion for the whole wait (begun while the holder had the lock), not one per poll.
         let events = port.events
-        #expect(!events.isEmpty)
-        #expect(events.filter { $0.hasPrefix("begin") }.count == events.filter { $0.hasPrefix("end") }.count, "\(events)")
+        #expect(events.filter { $0.hasPrefix("begin") }.count == 1, "\(events)")
+        #expect(events.filter { $0.hasPrefix("end") }.count == 1, "\(events)")
     }
 
     // MARK: Record store
@@ -192,13 +192,16 @@ import Testing
                 try await lock.withLock(key: "a:k", deadlineMs: 2_000) { () async throws -> Int in throw Boom() }
             }
             // Cancellation inside the hold.
+            // Cancelled only once the op runs, so under the file lock and its assertion.
+            let (inside, insideContinuation) = AsyncStream<Void>.makeStream()
             let task = Task {
                 try await lock.withLock(key: "a:k", deadlineMs: 2_000) { () async throws -> Int in
+                    insideContinuation.yield()
                     while !Task.isCancelled { await Task.yield() }
                     throw CancellationError()
                 }
             }
-            await lock.waitUntilHeld(key: "a:k")
+            for await _ in inside { break }
             task.cancel()
             _ = await task.result
         }

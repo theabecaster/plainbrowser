@@ -19,8 +19,9 @@ public final class CountdownEffectLock: @unchecked Sendable {
     @TaskLocal static var currentHold: SharedFileLock.Hold?
 
     /// False once the current op's file lock was dropped for it (its background time ran out
-    /// mid-op, `SharedFileLock`): the op must start no new outside effect (a reminder, a card) that
-    /// another process could then start too; it leaves the rest owed for the next pass.
+    /// mid-op, `SharedFileLock`): the op must start no new Live Activity, which another process
+    /// could then start too; the saved start intent leaves it owed for the next pass. Reminders need
+    /// no check: a second add of the same request id replaces the first.
     public static var holdIntact: Bool { !(currentHold?.lostLock ?? false) }
 
     /// Lock key scoping account-wide delivered countdown notification cleanup on sign-out or

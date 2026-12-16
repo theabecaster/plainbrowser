@@ -3519,8 +3519,6 @@ public actor CountdownEffectsRunner {
             emit(Signposts.messagesCountdownAtOnce, rule: CountdownEffectsRule.nseMarkRemoves)
             return
         }
-        // The effect lock was dropped mid-op (background time out): no reminder now; it stays owed.
-        guard CountdownEffectLock.holdIntact else { return }
         removedPendingIDsThisPass.remove(payload.id)
         adjustInFlightAdd(key: key, unredacted: !payload.redacted, delta: 1)
         let failed: Bool

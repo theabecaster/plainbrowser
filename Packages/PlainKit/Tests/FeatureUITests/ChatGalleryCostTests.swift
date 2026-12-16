@@ -369,8 +369,9 @@ import UIKit
             printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
             // Under one frame at 120 Hz (< 8.3 ms), in the main thread's own CPU time, its layout pass included.
-            #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU)")
-            #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU)")
+            let topHolds = holdsCPU.sorted(by: >).prefix(3).map { "\($0)" }.joined(separator: ", ")
+            #expect(worstHoldCPU < frame, "worst hold CPU \(worstHoldCPU), limit \(frame) (seed \(seed); top holds \(topHolds); viewer open \(controller.deferredOpenOwnCPUForTest.map { "\($0)" } ?? "none"))")
+            #expect(worstApplyCPU < frame, "worst landing CPU \(worstApplyCPU), limit \(frame) (seed \(seed))")
         }
     }
 
@@ -639,7 +640,8 @@ import UIKit
             }
             printViewerPhases(controller)
             printLandingPhases(controller, from: listAppliesStart)
-            #expect(worstHoldCPU < frame, "Hide Media worst hold CPU \(worstHoldCPU)")
+            let topHolds = holdsCPU.sorted(by: >).prefix(3).map { "\($0)" }.joined(separator: ", ")
+            #expect(worstHoldCPU < frame, "Hide Media worst hold CPU \(worstHoldCPU), limit \(frame) (top holds \(topHolds))")
             #expect(worstApplyCPU < frame, "Hide Media worst landing CPU \(worstApplyCPU)")
         }
     }

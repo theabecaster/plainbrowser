@@ -828,6 +828,11 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private weak var host: UIViewController?
     private var item: MediaViewerItem?
     private var shownKey: String?
+    /// The live visit's word on whether the item may still show (`ChatMediaPictures.mayStart`):
+    /// asked again before a video plays.
+    private var mayStart: ((String) -> Bool)?
+    /// The item was covered while this page showed it: no picture, no Play, no playback.
+    private var isCovered = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -888,20 +893,29 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     var image: UIImage? { imageView.image }
     var isZoomed: Bool { zoom.zoomScale > zoom.minimumZoomScale + 0.01 }
     var isPlaying: Bool { player != nil }
+    #if DEBUG
+    var playShownForTest: Bool { !playButton.isHidden }
+    func playForTest() { play() }
+    #endif
 
     /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
     /// live visit covers its item before Info observes the change.
+    /// A video covered while it plays stops, and its Play goes with the picture.
     func clearCovered() {
         fullTicket?.invalidate()
         fullTicket = nil
         fullTicketMediaID = nil
         shownKey = nil
         imageView.image = nil
+        isCovered = true
+        stop()
     }
 
     func show(_ item: MediaViewerItem, pictures: ChatMediaPictures, host: UIViewController) {
         self.item = item
         self.host = host
+        mayStart = pictures.mayStart
+        isCovered = false
         let video = item.media.kind == .video
         playButton.isHidden = !video || item.media.file == nil
         imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
@@ -1051,9 +1065,11 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     private func play() {
-        guard let file = item?.media.file, let host, player == nil else { return }
+        guard let item, let file = item.media.file, let host, player == nil, !isCovered else { return }
+        // Covered since the page last asked: the tap plays nothing.
+        guard mayStart?(item.media.id) ?? true else { return clearCovered() }
         let controller = AVPlayerViewController()
-        controller.allowsPictureInPicturePlayback = item?.isHidden != true
+        controller.allowsPictureInPicturePlayback = item.isHidden != true
         controller.player = AVPlayer(url: file)
         controller.view.backgroundColor = .clear
         host.addChild(controller)
@@ -1073,13 +1089,16 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     func stop() {
-        guard let player else { return }
+        guard let player else {
+            if isCovered { playButton.isHidden = true }
+            return
+        }
         player.player?.pause()
         player.willMove(toParent: nil)
         player.view.removeFromSuperview()
         player.removeFromParent()
         self.player = nil
-        playButton.isHidden = item?.media.kind != .video
+        playButton.isHidden = isCovered || item?.media.kind != .video || item?.media.file == nil
     }
 }
 

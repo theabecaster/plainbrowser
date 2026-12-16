@@ -584,6 +584,46 @@ import UIKit
         #expect(!cell.pinPlateVisibleForTest)
     }
 
+    /// A viewer video page whose item is covered while it shows stops playing and drops Play;
+    /// a Play tap after a cover the page has not seen yet asks the live visit and plays nothing.
+    @MainActor @Test func aCoveredVideoPageNeitherPlaysNorOffersPlay() {
+        final class Gate { var allowed = true }
+        let gate = Gate()
+        let pictures = ChatMediaPictures()
+        pictures.mayStart = { _ in gate.allowed }
+        let host = UIViewController()
+        let video = MediaViewerItem(
+            media: ChatMedia(id: "v", index: 0, kind: .video, aspect: 1, file: URL(fileURLWithPath: "/tmp/v.mov"), state: .ready),
+            message: UUID(), sender: "Ana", date: Date()
+        )
+
+        let page = MediaViewerPage(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        page.show(video, pictures: pictures, host: host)
+        #expect(page.playShownForTest)
+        page.playForTest()
+        #expect(page.isPlaying)
+        gate.allowed = false
+        page.clearCovered()
+        #expect(!page.isPlaying)
+        #expect(!page.playShownForTest)
+        page.stop()
+        #expect(!page.playShownForTest, "a stop after the cover keeps Play away")
+
+        gate.allowed = true
+        let late = MediaViewerPage(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        late.show(video, pictures: pictures, host: host)
+        #expect(late.playShownForTest)
+        gate.allowed = false
+        late.playForTest()
+        #expect(!late.isPlaying)
+        #expect(!late.playShownForTest)
+
+        // Shown again while allowed (another item, or the cover lifted): Play is back.
+        gate.allowed = true
+        late.show(video, pictures: pictures, host: host)
+        #expect(late.playShownForTest)
+    }
+
     /// The viewer only grows at its end, in the gallery's order: a photo that became ready
     /// earlier in the order stays out (independent review 1).
     @MainActor @Test func theViewerTakesWhatComesAfterItsLast() throws {

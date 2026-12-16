@@ -64,6 +64,15 @@ final class HelpPlaceWideTests: XCTestCase {
     func testMessages() { driver.expectMarked("messages") }
     func testMessagesNew() { driver.expectMarked("messages.new") }
     func testMessagesAddFriends() { driver.expectMarked("messages.addFriends") }
+    /// With no page the start screen's search is still open and Messages is beside it, never
+    /// at the whole width (the divider waits for the search): each place still opens, marked,
+    /// and closes the search on its way.
+    func testHistoryBesideSearch() { driver.expectMarked("history", fullWidth: false) }
+    func testFavoritesBesideSearch() { driver.expectMarked("favorites", fullWidth: false) }
+    func testMessagesBesideSearch() { driver.expectMarked("messages", fullWidth: false) }
+    func testMessagesNewBesideSearch() { driver.expectMarked("messages.new", fullWidth: false) }
+    func testMessagesAddFriendsBesideSearch() { driver.expectMarked("messages.addFriends", fullWidth: false) }
+
     func testPassport() { driver.expectMarked("passport") }
     func testPassportReadReceipts() { driver.expectMarked("passport.readReceipts") }
     func testPassportNotifications() { driver.expectMarked("passport.notifications") }

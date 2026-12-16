@@ -1201,40 +1201,36 @@ extension MessagesEngine {
         if let team = config.plainTeam, members.contains(team) {
             guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
-        // A prekey window is judged on the server's time when the engine has measured it, so a
-        // clock off either way picks the window the recipient means; with no measure yet, the
-        // own clock with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`).
+        // A prekey window is judged on the own clock first, as it always was. Only where that finds
+        // none for someone does the server's time, when the engine has measured it, get a say (a
+        // clock off either way then picks the window the recipient means); with no measure yet,
+        // the own clock with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`). So
+        // the server's time only ever adds a window, never takes one away.
         let serverNow = sampledServerNowMs
-        let keyNow = serverNow ?? now
-        let allowance = serverNow == nil ? MessagesRules.prekeyClockAllowanceMs : 0
-        var plan = AudiencePlanner.plan(
-            members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
-            aheadAllowanceMs: allowance
-        )
+        func planAudience() -> Result<Audience, AudienceFailure> {
+            let byOwnClock = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+            )
+            guard case .success(let first) = byOwnClock, !first.waiting.isEmpty else { return byOwnClock }
+            let second = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] },
+                nowMs: serverNow ?? now, aheadAllowanceMs: serverNow == nil ? MessagesRules.prekeyClockAllowanceMs : 0
+            )
+            if case .success(let better) = second, better.waiting.count < first.waiting.count { return second }
+            return byOwnClock
+        }
+        var plan = planAudience()
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
             do { try await refreshDevices(account) } catch {
                 if case .noLocalToken = error { throw SealRefusal.stopped }
                 if error.isUnknownOutcome { throw SealRefusal.offline }
             }
-            plan = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
-                aheadAllowanceMs: allowance
-            )
+            plan = planAudience()
         }
         guard case .success(var planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
-        // The server's time found no window for someone: the own clock with the allowance gets a
-        // say too (a measure taken against another clock, a recipient whose windows follow its
-        // own clock), so the server's time only ever adds a window, never takes one away.
-        if !planned.waiting.isEmpty, serverNow != nil, case .success(let byOwnClock) = AudiencePlanner.plan(
-            members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now,
-            aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
-        ), byOwnClock.waiting.count < planned.waiting.count {
-            planned = byOwnClock
-        }
         // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
         // still none, the send waits and tries later rather than leave that member out.
         if !planned.waiting.isEmpty {
@@ -1247,19 +1243,8 @@ extension MessagesEngine {
                 }
             }
             guard scope != nil else { throw SealRefusal.stopped }
-            guard case .success(let again) = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: keyNow,
-                aheadAllowanceMs: allowance
-            ) else { throw SealRefusal.cannotSend("no_keys") }
+            guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
             planned = again
-            if !planned.waiting.isEmpty, serverNow != nil, case .success(let byOwnClock) = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now,
-                aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
-            ), byOwnClock.waiting.count < planned.waiting.count {
-                planned = byOwnClock
-            }
             if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
             prekeyWaitingItems.remove(item.clientID)
         }

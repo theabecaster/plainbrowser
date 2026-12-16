@@ -606,12 +606,19 @@ Commands:
   Team needs to start, as it needs `PLAIN_TEAM_AI_RETENTION_DAYS` (the policy page's `{N}`: `30` on
   dev and production, owner 2026-12-15; set again if the provider's terms change).
 - `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
-  eligible existing account (active, with keys, not Plain Team, not a review account, not banned, no
-  block either way, no DM with Plain Team, never greeted), oldest first, at most 200 a UTC day
+  eligible existing account (active, with keys, a session seen in the last 14 days, not Plain Team,
+  not a review account, not banned, no block either way, no DM with Plain Team, never greeted),
+  oldest first, at most 200 a UTC day
   across runs, counted under one lock inside each account's own short transaction, so runs at
   once never pass it. An account that blocked Plain Team, even before any greeting, is never
   greeted. `--dry-run` lists and writes nothing;
-  `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`).
+  `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`). The
+  `team_backfill` job runs the same backfill each hour (owner, 2026-12-16: every account has the
+  chat), so nobody needs to run it again day after day. The job waits until Plain Team has a
+  device signed in and has delivered one welcome it wrote on this server (not a greeting done
+  because the person wrote first); the command does not wait, so the owner's own `team backfill
+  --account <id>` is what opens it. `team status` counts expired greetings
+  too: the `team_greetings` job arms each again once a day while its account can be welcomed.
 
 **Watchdog** (`team_watch`, every 5 minutes, from the server's own data): Plain Team's device holds
 an open event stream in this process (the service runs one replica), its oldest unacknowledged

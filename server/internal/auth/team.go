@@ -67,7 +67,9 @@ func (s *Service) befriendTeam(ctx context.Context, tx pgx.Tx, account ids.ID, n
 // withdrawn envelope does, operations 5.1), so a bot that reads it later,
 // after an unblock, finds nothing to send.
 func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, now time.Time) error {
-	if _, err := q.Exec(ctx, `UPDATE team_greetings SET state = 'cancelled', cancelled_at = $2 WHERE account_id = $1 AND state = 'pending'`,
+	// Expired too: an expired greeting is armed again daily (devices/team.go),
+	// so a block or ban must end it as it ends a pending one.
+	if _, err := q.Exec(ctx, `UPDATE team_greetings SET state = 'cancelled', cancelled_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`,
 		account, now); err != nil {
 		return err
 	}
@@ -78,6 +80,20 @@ func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID,
 		WHERE device_id IN (SELECT device_id FROM device_queues WHERE account_id = $1)
 		AND kind = 'team_greet' AND body->>'account_id' = $2`, team, account.String())
 	return err
+}
+
+// BanTeamGreeting is a ban's part: the pending or expired greeting is
+// cancelled, and an account never greeted gets a cancelled row (source
+// ban), so neither an unban, its first identity nor the backfill ever
+// greets it (as a block before any greeting, devices/team.go teamBlock).
+func BanTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, now time.Time) error {
+	if account != team {
+		if _, err := q.Exec(ctx, `INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at, cancelled_at)
+			VALUES ($1, 'cancelled', 'ban', $2, $2, $2) ON CONFLICT DO NOTHING`, account, now); err != nil {
+			return err
+		}
+	}
+	return CancelTeamGreeting(ctx, q, team, account, now)
 }
 
 // TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (§18).

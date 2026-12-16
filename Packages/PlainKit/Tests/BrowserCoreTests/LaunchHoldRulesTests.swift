@@ -1,0 +1,47 @@
+import BrowserCore
+import Foundation
+import Testing
+
+/// The remembered page's picture never gives way to a blank page (fix-relaunch-white): before, it
+/// went after 3 s whatever was under it ("timedOut").
+@Suite struct LaunchHoldRulesTests {
+    typealias S = LaunchHoldRules.State
+
+    @Test func pastThreeSecondsWithNothingPaintedItHolds() {
+        // b91's relaunch: 3 s up, the session back, the load not begun yet (the pill said Reload).
+        #expect(LaunchHoldRules.step(S(held: 3.2, restoredFor: 0.5, isLive: false, isLoading: false, hasPainted: false)) == .hold)
+        // A page that answers after 5 s: still coming.
+        #expect(LaunchHoldRules.step(S(held: 6, restoredFor: 5, isLive: true, isLoading: true, hasPainted: false)) == .hold)
+        // A running load has no limit: at 40 s it is still coming.
+        #expect(LaunchHoldRules.step(S(held: 40, restoredFor: 39, isLive: true, isLoading: true, hasPainted: false)) == .hold)
+        // A live page between its loads (finished, not painted yet): its finish's paint ends it.
+        #expect(LaunchHoldRules.step(S(held: 4, restoredFor: 3, isLive: true, isLoading: false, hasPainted: false)) == .hold)
+        // The session slow to come back.
+        #expect(LaunchHoldRules.step(S(held: 8, restoredFor: nil, isLive: false, isLoading: false, hasPainted: false)) == .hold)
+    }
+
+    @Test func aLoadThatNeverBeginsIsStartedThenGivenUp() {
+        let start = FixedChoices.launchHoldStartAfter, limit = FixedChoices.launchHoldNeverStarted
+        #expect(LaunchHoldRules.step(S(held: 1, restoredFor: start - 0.1, isLive: false, isLoading: false, hasPainted: false)) == .hold)
+        #expect(LaunchHoldRules.step(S(held: 3, restoredFor: start, isLive: false, isLoading: false, hasPainted: false)) == .startLoad)
+        // Asked: it waits for the start, then the error state with Reload.
+        #expect(LaunchHoldRules.step(S(held: 4, restoredFor: start + 1, isLive: false, isLoading: false, hasPainted: false, askedFor: 1)) == .hold)
+        #expect(LaunchHoldRules.step(S(held: 14, restoredFor: start + limit, isLive: false, isLoading: false, hasPainted: false, askedFor: limit)) == .drop(.neverStarted))
+        // Asked, and it began: no limit any more.
+        #expect(LaunchHoldRules.step(S(held: 40, restoredFor: 39, isLive: true, isLoading: true, hasPainted: false, askedFor: 37)) == .hold)
+        // A session that never comes back.
+        #expect(LaunchHoldRules.step(S(held: limit, restoredFor: nil, isLive: false, isLoading: false, hasPainted: false)) == .drop(.neverStarted))
+    }
+
+    @Test func itLeavesOnPaintFailureOrStop() {
+        #expect(LaunchHoldRules.step(S(held: 0.4, restoredFor: 0.1, isLive: true, isLoading: true, hasPainted: true)) == .drop(.painted))
+        #expect(LaunchHoldRules.step(S(held: 70, restoredFor: 69, isLive: true, isLoading: false, hasPainted: false, failed: true)) == .drop(.failed))
+        #expect(LaunchHoldRules.step(S(held: 2, restoredFor: 1, isLive: true, isLoading: true, hasPainted: false, stopped: true)) == .drop(.stopped))
+    }
+
+    @Test func itEasesBackAfterTheFirstMoments() {
+        #expect(!LaunchHoldRules.isEased(held: 2.9))
+        #expect(LaunchHoldRules.isEased(held: 3))
+        #expect(LaunchHoldRules.isEased(held: 40))
+    }
+}

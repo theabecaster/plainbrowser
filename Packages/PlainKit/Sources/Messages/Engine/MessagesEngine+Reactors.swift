@@ -13,8 +13,8 @@ extension MessagesEngine {
         await withSession(orElse: []) {
             guard let store, let own, let client = ID16(uuidString: messageID) else { return [] }
             let me = own.account.uuidString
-            let rows = (try? await store.read { db in
-                try Row.fetchAll(
+            let found = (try? await store.read { db -> [MessageItem.Reaction] in
+                let rows = try Row.fetchAll(
                     db,
                     sql: """
                         SELECT r.emoji, c.account_id, c.handle, c.display_name
@@ -29,13 +29,14 @@ extension MessagesEngine {
                         """,
                     arguments: [conversationID, client.bytes, author, StoredMessageState.unsent.rawValue]
                 )
+                return Self.groupReactors(rows.map { r in
+                    (emoji: r["emoji"] as String, sender: MessageItem.Sender(
+                        accountID: r["account_id"], handle: r["handle"], name: r["display_name"],
+                        isMe: (r["account_id"] as String).caseInsensitiveCompare(me) == .orderedSame
+                    ))
+                })
             }) ?? []
-            return Self.groupReactors(rows.map { r in
-                (emoji: r["emoji"] as String, sender: MessageItem.Sender(
-                    accountID: r["account_id"], handle: r["handle"], name: r["display_name"],
-                    isMe: (r["account_id"] as String).caseInsensitiveCompare(me) == .orderedSame
-                ))
-            })
+            return found
         }
     }
 

@@ -29,7 +29,9 @@ final class GalleryViewerOpenPerfTests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 30), "the conversation opens")
             let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
             XCTAssertTrue(title.waitFor(timeout: 10))
-            title.tap()
+            // The title's leading edge (the group's picture): the test phone keeps a floating
+            // AssistiveTouch button over the title's middle (its settings are not ours to change).
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)).tap()
             XCTAssertTrue(app.descendants(matching: .any)["chat.gallery.tabs"].firstMatch.waitFor(timeout: 10), "Info shows the gallery")
             let tile = app.descendants(matching: .any).matching(identifier: "chat.gallery.tile").firstMatch
             XCTAssertTrue(tile.waitFor(timeout: 10), "a tile shows")

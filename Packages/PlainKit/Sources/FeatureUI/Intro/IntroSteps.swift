@@ -197,10 +197,12 @@ struct BrowseForMeButtons: View {
     @Bindable var model: IntroModel
     /// The step arrived with Apple Intelligence off: the line and Not Now keep their room after.
     @State private var keepsRoom: Bool?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let turnOn = model.browseForMe == .turnOn
-        let room = keepsRoom ?? turnOn
+        // At the accessibility sizes the room goes to the step above, which scrolls there.
+        let room = turnOn || ((keepsRoom ?? false) && !typeSize.isAccessibilitySize)
         VStack(spacing: 4) {
             if room {
                 // Where the switch is: with the button that goes there, so it is on screen at

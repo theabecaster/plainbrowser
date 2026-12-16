@@ -532,6 +532,261 @@ import Testing
         }
     }
 
+    // MARK: After zero (TestFlight b84)
+
+    // The owner, 2026-12-15 23:30, on b84: a countdown replaced by a new one from the same sender,
+    // sent 76 s after the first one's zero, left two cards on the phone: the first, ended (Now),
+    // and the new one. A card past zero stays up to settle (15 min), and only a countdown that
+    // still ran was "replaced", so nothing moved it. Each test below fails on b84's code.
+
+    private func phase(_ d: TestDevice, _ id: String, in conversation: String) async -> MessageCountdown.Phase? {
+        let items = await d.engine.messages(conversationID: conversation, limit: 200).items
+        return items.first { $0.id == id }?.countdown?.phase
+    }
+
+    /// The sender's phone: the first countdown's card, past zero (Now), becomes the next one's,
+    /// the same activity with the next one's time and no Now. The chat still shows the first as
+    /// ended, not replaced.
+    @Test func theSendersCardPastZeroChangesInPlace() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(
+            path: "plain-cd-after-zero-sender-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let ana = try await makePhone("ana", server: server, directory: tempDir, clock: clock, baseNowMs: baseNowMs)
+        let benDevice = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore())
+        try await benDevice.signUp(name: "ben", handle: "ben")
+        await benDevice.engine.setActive(true)
+        let conversationID = try await ana.device.engine.openConversation(withAccount: await benDevice.accountID)
+        defer {
+            Task {
+                await ana.runner.stop()
+                await ana.device.engine.setActive(false)
+                await benDevice.engine.setActive(false)
+            }
+        }
+        let anaAccount = try #require(ID16(uuidString: await ana.device.accountID))
+        let conv = try #require(ID16(uuidString: conversationID))
+        func key(_ id: String) throws -> String {
+            CountdownBody.key(conversation: conv, sender: anaAccount, clientID: try #require(ID16(uuidString: id)))
+        }
+
+        let firstID = await sendCountdown(ana.device, "First", seconds: 60, in: conversationID)
+        let firstKey = try key(firstID)
+        try await held(ana, firstKey)
+        await settle(ana)
+        let first = try #require(ana.activityKit.liveSnapshot().first)
+        let requestsBefore = ana.activityKit.startAttempts
+        #expect(requestsBefore == 1)
+
+        // 76 s past the first's zero: its card shows Now.
+        clock.advanceServer(byMs: 60_000 + 76_000)
+        await settle(ana)
+        #expect(ana.activityKit.liveSnapshot().map(\.id) == [first.id])
+        #expect(ana.activityKit.liveSnapshot().first?.content.zero == true)
+
+        let secondID = await sendCountdown(ana.device, "Second", seconds: 600, in: conversationID)
+        let secondKey = try key(secondID)
+        try await held(ana, secondKey)
+        let delivery = await ana.device.engine.countdownDeliveryTask
+        await delivery?.value
+        await settle(ana)
+
+        let live = ana.activityKit.liveSnapshot()
+        #expect(live.map(\.id) == [first.id])
+        #expect(live.map(\.key) == [secondKey])
+        let secondEnd = try #require(await ana.facts.snapshot().foldsByKey[secondKey]).endServerMs
+        #expect(live.first?.content.endServerMs == secondEnd)
+        #expect(live.first?.content.zero == false)
+        #expect(ana.activityKit.startAttempts == requestsBefore)
+        let records = ana.recordStore.snapshot().records
+        #expect(records[secondKey]?.messageID.lowercased() == secondID.lowercased())
+        #expect(records[firstKey] == nil)
+        // The chat: the first stays ended (only the card changed hands), the second runs.
+        #expect(await phase(ana.device, firstID, in: conversationID) == .ended)
+        #expect(await phase(ana.device, secondID, in: conversationID) == .running)
+
+        // The first's settle passes: the card stays, the second's.
+        clock.advanceServer(byMs: 16 * 60_000)
+        await settle(ana)
+        #expect(ana.activityKit.liveSnapshot().map(\.id) == [first.id])
+        #expect(ana.activityKit.liveSnapshot().map(\.key) == [secondKey])
+    }
+
+    /// A recipient whose pushed card is past zero (the server's zero push came): Plain keeps it
+    /// for the server's move and meanwhile its record shows the next countdown (words, time; the
+    /// widget then draws no Now); the server's update moves it.
+    @Test func aRecipientsPushedCardPastZeroChangesInPlace() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-moved")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let (firstKey, pushed, stamp) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
+        let requestsBefore = ben.activityKit.startAttempts
+
+        let secondID = await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID)
+        let secondKey = try key(secondID)
+        try await held(ben, secondKey)
+        await settle(ben)
+
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        #expect(ben.activityKit.startAttempts == requestsBefore)
+        let secondEnd = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
+        let waiting = ben.recordStore.snapshot().records[firstKey]
+        #expect(waiting?.key == secondKey)
+        #expect(waiting?.messageID.lowercased() == secondID.lowercased())
+        #expect(waiting?.shownEndServerMs == secondEnd)
+
+        ben.activityKit.deliverChannelContent(
+            key: firstKey,
+            content: CountdownCardContent(endServerMs: secondEnd, zero: false, stamp: stamp + 20, shownKey: secondKey),
+            staleWallMs: nil
+        )
+        await settle(ben)
+        let live = ben.activityKit.liveSnapshot()
+        #expect(live.map(\.id) == [pushed.id])
+        #expect(live.map(\.key) == [secondKey])
+        #expect(live.first?.content.zero == false)
+        #expect(ben.recordStore.snapshot().records[firstKey] == nil)
+        // The first's own settle: nothing of it ends the moved card.
+        clock.advanceServer(byMs: 16 * 60_000)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+    }
+
+    /// Today's production server (or its fallback) starts the next countdown's own card and ends
+    /// the first's only at settle: Plain ends the first's card as soon as the next one's is there,
+    /// so one card stays, never two and never none.
+    @Test func aPastZeroCardEndsOnceTheNextOneHasItsOwn() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-own")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let (_, pushed, stamp) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
+        let secondKey = try key(await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID))
+        try await held(ben, secondKey)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let secondEnd = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
+        let own = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: secondKey,
+            content: CountdownCardContent(endServerMs: secondEnd, zero: false, stamp: stamp + 21), staleWallMs: nil
+        )
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [own.id])
+        #expect(ben.activityKit.liveSnapshot().map(\.key) == [secondKey])
+        clock.advanceServer(byMs: 60_000)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [own.id])
+    }
+
+    /// The next countdown cannot have a card here (no push came and Plain may not start one: this
+    /// person did not answer it): the first's card stays as it was, never none, and shows its own
+    /// countdown again once the wait for the server is over.
+    @Test func aPastZeroCardStaysWhenTheNextOneCannotHaveACard() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-none")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let (firstKey, pushed, _) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
+        let secondKey = try key(await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID))
+        try await held(ben, secondKey)
+        await settle(ben)
+        clock.advanceServer(byMs: CountdownChoices.handoffWaitMs + 1_000)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        #expect(ben.recordStore.snapshot().records[firstKey]?.key == firstKey)
+    }
+
+    /// The next countdown is cancelled before any card shows it: the first's card is not taken
+    /// for nothing; it stays the first's.
+    @Test func aCancelledNextOneLeavesThePastZeroCard() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-cancel")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let (firstKey, pushed, _) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
+        let secondID = await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID)
+        let secondKey = try key(secondID)
+        try await anaDevice.engine.changeCountdown(messageID: secondID, conversationID: conversationID, change: .cancel, words: "Cancelled")
+        try await eventually("ben folds the second as cancelled") {
+            await ben.facts.snapshot().foldsByKey[secondKey]?.state == .cancelled
+        }
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        #expect(ben.activityKit.liveSnapshot().map(\.key) == [firstKey])
+        #expect(ben.recordStore.snapshot().records[firstKey]?.key == firstKey)
+    }
+
+    /// Two senders: the recipient's own countdown past zero and the other person's new one are
+    /// two cards, as they should be; nothing hands one to the other.
+    @Test func anotherSendersCountdownAfterZeroIsASecondCard() async throws {
+        let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-two")
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            Task { await ben.runner.stop(); await ben.device.engine.setActive(false); await anaDevice.engine.setActive(false) }
+        }
+        let benAccount = try #require(ID16(uuidString: await ben.device.accountID))
+        let conv = try #require(ID16(uuidString: conversationID))
+        let benFirstID = await sendCountdown(ben.device, "Mine", seconds: 60, in: conversationID)
+        let benFirstKey = CountdownBody.key(conversation: conv, sender: benAccount, clientID: try #require(ID16(uuidString: benFirstID)))
+        try await held(ben, benFirstKey)
+        await settle(ben)
+        let mine = try #require(ben.activityKit.liveSnapshot().first)
+        clock.advanceServer(byMs: 60_000 + 76_000)
+        await settle(ben)
+
+        let anaKey = try key(await sendCountdown(anaDevice, "Theirs", seconds: 600, in: conversationID))
+        try await held(ben, anaKey)
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let anaEnd = try #require(await ben.facts.snapshot().foldsByKey[anaKey]).endServerMs
+        let theirs = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: anaKey,
+            content: CountdownCardContent(endServerMs: anaEnd, zero: false, stamp: Int64(clock.trueServerNowMs() / 1_000)),
+            staleWallMs: nil
+        )
+        await settle(ben)
+        #expect(await ben.facts.snapshot().foldsByKey[benFirstKey]?.replacedByKey == nil)
+        #expect(Set(ben.activityKit.liveSnapshot().map(\.id)) == [mine.id, theirs.id])
+        #expect(ben.activityKit.liveSnapshot().first { $0.id == mine.id }?.key == benFirstKey)
+    }
+
+    /// Ana's countdown of 60 s on Ben's phone as a pushed card, then its zero push, 76 s past
+    /// zero (the owner's case).
+    private func pushedPastZero(
+        _ ben: Phone, _ clock: FakeClock, _ anaDevice: TestDevice, _ conversationID: String, _ key: (String) throws -> String
+    ) async throws -> (String, CountdownCardSnapshot, Int64) {
+        let firstKey = try key(await sendCountdown(anaDevice, "First", seconds: 60, in: conversationID))
+        try await held(ben, firstKey)
+        let benTag = try #require(await ben.facts.snapshot().signedInAccountTag)
+        let firstEnd = try #require(await ben.facts.snapshot().foldsByKey[firstKey]).endServerMs
+        let stamp = Int64(clock.trueServerNowMs() / 1_000)
+        let pushed = ben.activityKit.deliverPushToStart(
+            accountTag: benTag, key: firstKey,
+            content: CountdownCardContent(endServerMs: firstEnd, zero: false, stamp: stamp), staleWallMs: nil
+        )
+        await settle(ben)
+        clock.advanceServer(byMs: 60_000)
+        ben.activityKit.deliverChannelContent(
+            key: firstKey, content: CountdownCardContent(endServerMs: firstEnd, zero: true, stamp: stamp + 10), staleWallMs: nil
+        )
+        clock.advanceServer(byMs: 76_000)
+        await settle(ben)
+        #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
+        #expect(ben.activityKit.liveSnapshot().first?.content.zero == true)
+        return (firstKey, pushed, stamp)
+    }
+
     private func recipientSetup(_ name: String) async throws -> (
         Phone, FakeClock, TestDevice, String, (String) throws -> String, URL
     ) {

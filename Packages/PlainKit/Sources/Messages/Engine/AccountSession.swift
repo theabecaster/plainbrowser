@@ -383,6 +383,10 @@ final class AccountSession {
     /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
     /// fetches one twice.
     var cardImageLoads: Set<Int64> = []
+    /// Card pictures waiting to be tried again after a passing failure, by message row: the tries
+    /// so far and the wait's task (nil: waiting for the network or Plain to come back). Each
+    /// picture has this one owner of its retries (`scheduleCardImageRetry`).
+    var cardImageRetries: [Int64: (attempts: Int, task: Task<Void, Never>?)] = [:]
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
     /// The next retry's wake, when one is set.
@@ -650,6 +654,8 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
+        for entry in cardImageRetries.values { entry.task?.cancel() }
+        cardImageRetries = [:]
         pendingAdmissions.retireAll()
         transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }

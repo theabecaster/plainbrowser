@@ -208,6 +208,15 @@ extension FixedChoices {
     /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
     /// is never a day late, rare enough to cost nothing on quick app switches.
     public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
+    /// A card's picture that failed for a passing reason (no network, a timeout, a 429, a 5xx) is
+    /// tried again within the run after about 2 s, 15 s and 60 s: a person on a train sees the
+    /// picture once the train is out of the tunnel, not at the next launch (owner, 2026-12-16).
+    /// Three waits: the first catches a blip, the last a longer outage, and after it the next try
+    /// comes when the network or Plain comes back. A 429's Retry-After is waited out if longer.
+    public static let messagesCardPictureRetryDelays: [TimeInterval] = [2, 15, 60]
+    /// Each wait is moved by up to this share either way, so cards that failed together do not
+    /// all ask again in the same instant.
+    public static let messagesCardPictureRetryJitter: Double = 0.2
     /// A group's photo is any member's to set, like its name (owner, 2026-12-09: "any member
     /// should be able to change it, along with the name"); members and admins stay the admins'.
     /// It is stored, sent again and checked with the profile photo's own values

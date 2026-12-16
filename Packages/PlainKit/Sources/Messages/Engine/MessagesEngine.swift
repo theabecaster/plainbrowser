@@ -3105,6 +3105,8 @@ actor MessagesEngine: MessagesBackend {
                 visibleTask?.cancel()
                 visibleTask = nil
                 setConnection(.offline)
+                // Nothing waits in the background: card pictures wait for the next connect.
+                pauseCardImageRetries()
             }
             disarmServerTimeObserverForOutbox()
             cancelCountdownInFlightResetRetry(clearObligation: false)

@@ -11,6 +11,7 @@ import UIKit
 enum HardwareProbeWindow {
     private static var window: UIWindow?
     private static var timer: Timer?
+    private static var label: UILabel?
 
     static func attach(to scene: UIWindowScene) {
         guard HardwareProbe.isOn, window == nil else { return }
@@ -27,10 +28,15 @@ enum HardwareProbeWindow {
         window.rootViewController = root
         window.isHidden = false
         self.window = window
-        let update = { label.accessibilityLabel = HardwareProbe.line; label.text = "." }
-        update()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { update() } }
+        self.label = label
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { refresh() } }
         DispatchQueue.global(qos: .utility).async { _ = HardwareProbeHaptics.startEngine() }
+    }
+
+    private static func refresh() {
+        label?.accessibilityLabel = HardwareProbe.line
+        label?.text = "."
     }
 
     private final class PassThroughWindow: UIWindow {

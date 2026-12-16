@@ -307,10 +307,15 @@ final class PassportFlipTests: XCTestCase {
         for i in 0..<4 { attachMainScreen("first-turn-\(i)") }
         waitForFace(card, "Code", "the first tap did not turn the card")
         assertTheRendererDrew(app)
-        // As smooth as every other turn: no main-thread frame over 16 ms in it, no hold for the code.
+        // As light as every other turn. Measured in instructions, not wall time: the main thread
+        // never waits for the renderer in a turn, so a frame's milliseconds over its instructions
+        // are the test Mac's load (the same 75 M instructions took 6 ms on a quiet Mac and 18 to
+        // 48 ms on one at load 58 to 125, 2026-12-16). Every turn's frames do at most about 75 M;
+        // the stall this guards against was 564 M.
         let turn = printProbe(app).first { $0.contains("kind=tap") } ?? ""
-        let longest = turn.components(separatedBy: "max=").dropFirst().first.flatMap { Double($0.prefix { $0 == "." || $0.isNumber }) } ?? 999
-        XCTAssertLessThanOrEqual(longest, 16, "a main-thread frame over 16 ms in the first turn: \(turn)")
+        let fields = turn.components(separatedBy: "mainMI p50=").dropFirst().first ?? ""
+        let most = fields.components(separatedBy: "max=").dropFirst().first.flatMap { Double($0.prefix { $0 == "." || $0.isNumber }) } ?? 999
+        XCTAssertLessThanOrEqual(most, 150, "a main-thread frame over 150 M instructions in the first turn: \(turn)")
     }
 
     /// The way before 2026-12-16 (`-PlainCardWaitingFirstFrame`): the first frame of the first turn

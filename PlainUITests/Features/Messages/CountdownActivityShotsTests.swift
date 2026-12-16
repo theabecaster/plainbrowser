@@ -127,11 +127,13 @@ final class CountdownActivityShotsTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Whether the probe's card is on screen: an element naming its headline (the probe's made-up
-    /// senders, "You", or "Countdown" without the words).
+    /// Whether the probe's card is on screen: its one combined element, whose label starts with the
+    /// card's headline (the probe's made-up senders, "You" as a word, never "YouTube", or
+    /// "Countdown" without the words). The compact and minimal island expose no text to the test; their shots are read on
+    /// the sheet.
     private func cardShows(in springboard: XCUIApplication) -> Bool {
         let headline = NSPredicate(
-            format: "label BEGINSWITH 'Ana' OR label BEGINSWITH 'Leo' OR label BEGINSWITH 'Marta' OR label BEGINSWITH 'You' OR label BEGINSWITH 'Countdown' OR label BEGINSWITH 'Your countdown'"
+            format: "label BEGINSWITH 'Ana' OR label BEGINSWITH 'Leo' OR label BEGINSWITH 'Marta' OR label == 'You' OR label BEGINSWITH 'You,' OR label BEGINSWITH 'You ' OR label BEGINSWITH 'Countdown' OR label BEGINSWITH 'Your countdown'"
         )
         return springboard.descendants(matching: .any).matching(headline).firstMatch.waitFor(timeout: 5)
     }

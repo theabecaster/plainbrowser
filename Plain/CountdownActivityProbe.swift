@@ -129,12 +129,24 @@ enum CountdownActivityProbe {
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
             // The word that was there (or that there was none) is kept once, for `end`; without a
             // kept copy the probe changes nothing.
-            var kept = FileManager.default.fileExists(atPath: backup.path)
-            if !kept {
-                let before: Data? = FileManager.default.fileExists(atPath: file.path) ? try? Data(contentsOf: file) : Data("-".utf8)
-                if let before { kept = (try? before.write(to: backup, options: .atomic)) != nil }
+            var kept: Bool
+            switch probeRead(backup) {
+            case .data: kept = true
+            case .absent:
+                let before: Data? = switch probeRead(file) {
+                case .data(let data): data
+                case .absent: Data("-".utf8)
+                case .unreadable: nil
+                }
+                kept = before.map { (try? $0.write(to: backup, options: .atomic)) != nil } ?? false
+            case .unreadable: kept = false
             }
-            if kept { CountdownCardIconFile.write(CountdownCardIcon(storedValue: parts[1]), to: file) }
+            let icon = CountdownCardIcon(storedValue: parts[1])
+            if kept { CountdownCardIconFile.write(icon, to: file) }
+            // The card must wear the asked icon, or the picture would lie about it.
+            guard kept, CountdownCardIconFile.read(from: file) == icon else {
+                return "phase=show style=\(requested) error=iconWord done"
+            }
         }
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let now = Date().timeIntervalSince1970
@@ -241,12 +253,15 @@ enum CountdownActivityProbe {
         if let folder = AppGroup.realContainerURLForProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
-            if let before = try? Data(contentsOf: backup) {
+            if case .data(let before) = probeRead(backup) {
                 // The kept copy goes only once the word is back.
-                let restored: Bool = if before == Data("-".utf8) {
-                    !FileManager.default.fileExists(atPath: file.path) || (try? FileManager.default.removeItem(at: file)) != nil
+                let restored: Bool
+                if before == Data("-".utf8) {
+                    if case .absent = probeRead(file) { restored = true } else {
+                        restored = (try? FileManager.default.removeItem(at: file)) != nil
+                    }
                 } else {
-                    (try? before.write(to: file, options: .atomic)) != nil
+                    restored = (try? before.write(to: file, options: .atomic)) != nil
                 }
                 if restored { try? FileManager.default.removeItem(at: backup) }
             }
@@ -264,6 +279,19 @@ enum CountdownActivityProbe {
             live = await probeLiveCount(in: kit)
         }
         return "phase=end live=\(live) done"
+    }
+
+    private enum ProbeRead { case data(Data), absent, unreadable }
+
+    /// A file's bytes, or that it is surely not there (file-not-found), or that it cannot be read.
+    private static func probeRead(_ url: URL) -> ProbeRead {
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .absent
+        } catch {
+            return .unreadable
+        }
     }
 
     private static func probeLiveCount(in kit: SystemActivityKit) async -> Int {

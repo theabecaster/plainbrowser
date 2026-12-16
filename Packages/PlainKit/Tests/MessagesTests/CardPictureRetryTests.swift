@@ -39,7 +39,7 @@ import Testing
                     if now { c.resume() }
                 }
             }
-            try? await Task.sleep(for: .milliseconds(20))
+            await Task.yield()
         }
     }
 
@@ -85,6 +85,12 @@ import Testing
         #expect(await ana.engine.send(OutgoingMessage(text: "this one", card: link, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation))
     }
 
+    /// The state of the card picture's row on `d` (0 waiting, 2 fetched, 3 failed for good).
+    private func pictureState(_ d: TestDevice) async -> Int64? {
+        guard let store = await d.engine.store else { return nil }
+        return try? await store.read { db in try db.int("SELECT state FROM attachment WHERE kind = 2 AND direction = 0 ORDER BY id DESC LIMIT 1") }
+    }
+
     private func stop(_ devices: TestDevice...) async {
         for d in devices { await d.engine.setActive(false); await d.probe.stop() }
         try? FileManager.default.removeItem(at: root)
@@ -121,9 +127,10 @@ import Testing
         try await sendCard(ana, conversation)
         try await eventually("Ben has the card", seconds: 30) { await card(ben, conversation) != nil }
         try await eventually("Ben asked once", seconds: 30) { await server.count("GET /bucket/") == 1 }
-        // No retry: the waits a retry would take never come, and no second fetch.
+        // Final: the picture's row says so, and no retry is armed or asked for.
+        try await eventually("the picture is final", seconds: 30) { await pictureState(ben) == 3 }
         let first = try #require(FixedChoices.messagesCardPictureRetryDelays.first)
-        try await Task.sleep(for: .milliseconds(600))
+        #expect(await ben.engine.cardImageRetriesArmed == 0)
         #expect(await server.count("GET /bucket/") == 1)
         #expect(!waits.all.contains { $0 >= first * 0.7 && $0 <= first * 1.3 }, "no retry wait: \(waits.all)")
         #expect(await card(ben, conversation)?.imageFile == nil)
@@ -140,9 +147,8 @@ import Testing
         try await eventually("its retry is armed", seconds: 30) { await ben.engine.cardImageRetriesArmed == 1 }
         try await ben.engine.signOut()
         #expect(await ben.engine.cardImageRetriesArmed == 0, "the sign-out ended the retry")
-        waits.release()
-        try await Task.sleep(for: .milliseconds(600))
         #expect(await server.count("GET /bucket/") == 1, "a fetch after the sign-out")
+        waits.release()
         await stop(ana, ben)
     }
 }

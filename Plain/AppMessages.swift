@@ -250,8 +250,12 @@ extension AppServices {
         // A countdown card's tap names its account: the chat only under that account (two
         // accounts can share a chat), checked right before the chat opens, after every wait;
         // otherwise the list. As the card's answers check it.
-        let sameAccount: (@MainActor () async -> Bool)? = accountTag.map { tag in
-            { CountdownActivityRecord.matchesAccountTag(await service.countdownAccountTag(), cardAccountTag: tag) }
+        var sameAccount: (@MainActor () async -> Bool)?
+        if let accountTag {
+            sameAccount = {
+                let signedIn = await service.countdownAccountTag()
+                return CountdownActivityRecord.matchesAccountTag(signedIn, cardAccountTag: accountTag)
+            }
         }
         openFromNotification(conversationID, messageID: messageID, service: service, target: target, sameAccount: sameAccount)
     }

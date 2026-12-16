@@ -128,9 +128,9 @@ public enum AudiencePlanner {
             }
             var reached = false, unready = false
             for d in devices {
-                // No offer for a listed device yet: not dormant, just not fetched; waited for.
-                guard let o = offered(account, d.deviceID) else { unready = true; continue }
-                guard !o.dormant else { continue }
+                // No offer for a listed device (the server has no prekey of it) or a dormant one:
+                // skipped, as rule 5 says; only a window the clock has not reached is waited for.
+                guard let o = offered(account, d.deviceID), !o.dormant else { continue }
                 switch PrekeyRules.select(
                     from: o.prekeys, device: d, account: account, acceptedListVersion: t.head.list.version, nowMs: nowMs,
                     aheadAllowanceMs: aheadAllowanceMs

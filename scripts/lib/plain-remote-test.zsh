@@ -919,7 +919,7 @@ test_linux() {
   : >$T/down.fakelinux
   go x3
   local t3=$EPOCHSECONDS
-  job x3 linux PLAIN_ON_LINUX=1 PRE="echo \"\${PLAIN_ON_LINUX:-none}\" >$T/env.x3"
+  job x3 linux PRE="echo \"\${PLAIN_ON_LINUX:-none}\" >$T/env.x3" PLAIN_ON_LINUX=1
   check "a job for an away box ends" wait_for "finished x3 && [[ \$(rc_of x3) == 0 ]]" 60
   check "it went to the test Mac within 30 s" eval "(( EPOCHSECONDS - t3 < 30 ))"
   check "it says the box is away" grep -q "Linux box is away" $T/out.x3

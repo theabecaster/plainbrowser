@@ -460,6 +460,7 @@ struct PassportSignUpCard: View {
             .accessibilityLabel(label)
             .accessibilityHidden(flow.formPhase == .start || flow.formPhase == .email || flow.formPhase == .code)
             .accessibilityIdentifier("passportSignUpCard")
+            .overlay(alignment: .topLeading) { if PassportFlipProbe.isEnabled { PassportFlipProbeLabel() } }
             // The print's motion lives and dies with its stage: nothing of it plays elsewhere.
             .task(id: flow.stage == .print) {
                 guard flow.stage == .print else { return }
@@ -508,6 +509,7 @@ struct PassportSignUpCard: View {
     private func runPrint() async {
         let interval = Signposts.signposter.beginAnimationInterval(Signposts.passportPrint)
         defer { Signposts.signposter.endInterval(Signposts.passportPrint, interval) }
+        PassportFlipProbe.shared.window(.print, seconds: 2.5)
         print = PrintState()
         if reduceMotion {
             land()

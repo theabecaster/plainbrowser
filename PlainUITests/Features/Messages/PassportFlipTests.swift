@@ -21,8 +21,17 @@ final class PassportFlipTests: XCTestCase {
         return (app, card)
     }
 
+    /// Asked only after the turn has landed: a query reads the app's accessibility tree on its main
+    /// thread, which would land in the probe's numbers.
     private func waitForFace(_ card: XCUIElement, _ face: String, _ why: String) {
+        pause(1.2)
         XCTAssertTrue(waitUntil(timeout: 5) { (card.value as? String) == face }, why)
+    }
+
+    private func printProbe(_ app: XCUIApplication) {
+        let probe = app.descendants(matching: .any)["flipProbe"].firstMatch
+        guard probe.waitFor(timeout: 3) else { return }
+        for line in probe.label.split(separator: "\n") { print("FLIPPROBE \(line)") }
     }
 
     /// A sideways drag across most of the card, slow enough not to be a flick.
@@ -41,16 +50,36 @@ final class PassportFlipTests: XCTestCase {
         attachMainScreen("flip-back")
         card.tap()
         waitForFace(card, "Front", "a tap did not turn the card back")
-        pause(1)
         drag(card, rightward: true)
         waitForFace(card, "Code", "a drag to the right did not turn the card")
-        pause(1)
         drag(card, rightward: false)
         waitForFace(card, "Front", "a drag to the left did not turn the card back")
+        printProbe(app)
+    }
+
+    /// The Passport opening, then the phone turning in the hand, then lying still
+    /// (`-PlainTiltReplay`'s recorded-style samples): the probe's three windows, and a strip of the
+    /// sheen moving.
+    func testTheCardWhileTiltingAndLyingStill() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "home", "-PlainFlipProbe", "-PlainTiltReplay"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 15), "no card")
         pause(1.5)
-        let probe = app.descendants(matching: .any)["flipProbe"].firstMatch
-        if probe.exists {
-            for line in probe.label.split(separator: "\n") { print("FLIPPROBE \(line)") }
+        for i in 0..<8 {
+            attachMainScreen("tilt-\(i)")
+            pause(0.35)
         }
+        pause(6)
+        printProbe(app)
+    }
+
+    /// The print in the intro's Messages step: its stamp and lines arriving (`passport.print`).
+    func testThePrint() {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", "print", "-PlainFlipProbe"]
+        app.launch()
+        pause(8)
+        printProbe(app)
     }
 }

@@ -20,10 +20,14 @@ final class PassportFlipProbe {
     static let isEnabled = false
     #endif
 
-    enum Kind: String { case tap, drag }
+    enum Kind: String { case tap, drag, open, tilt, still, print }
 
-    /// One line per turn, newest last.
+    /// One line per turn or window, newest last.
     private(set) var summary = ""
+    /// The front's and the back's body evaluations, counted while measuring.
+    @ObservationIgnored var bodies = 0
+    @ObservationIgnored private var bodiesAtStart = 0
+    @ObservationIgnored private var windowEnd: Task<Void, Never>?
 
     @ObservationIgnored private var kind: Kind?
     @ObservationIgnored private var start: CFTimeInterval = 0
@@ -46,6 +50,7 @@ final class PassportFlipProbe {
     func begin(_ kind: Kind) {
         guard Self.isEnabled, self.kind == nil else { return }
         self.kind = kind
+        bodiesAtStart = bodies
         start = CACurrentMediaTime()
         movedAt = nil
         firstFrame = nil
@@ -66,6 +71,18 @@ final class PassportFlipProbe {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         self.observer = observer
+    }
+
+    /// Measures `seconds` of whatever happens (the Passport opening, the phone tilting or lying
+    /// still) as one line, unless a turn is being measured.
+    func window(_ kind: Kind, seconds: Double) {
+        guard Self.isEnabled, self.kind == nil else { return }
+        begin(kind)
+        movedAt = start
+        windowEnd = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            if self.kind == kind { self.end() }
+        }
     }
 
     /// The card's first moved state was handed to the screen in this run-loop turn.
@@ -95,7 +112,9 @@ final class PassportFlipProbe {
         let touch = firstFrame.map { ms($0 - start) } ?? "n/a"
         let line = "FLIP kind=\(kind.rawValue) frames=\(frameBusy.count) mainMs p50=\(ms(pct(frameBusy, 0.5))) p95=\(ms(pct(frameBusy, 0.95))) max=\(ms(frameBusy.max() ?? 0))"
             + " mainMI p50=\(String(format: "%.3f", pct(frameInstructions, 0.5))) max=\(String(format: "%.3f", frameInstructions.max() ?? 0))"
-            + " totalMs=\(ms(frameBusy.reduce(0, +))) missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
+            + " totalMs=\(ms(frameBusy.reduce(0, +))) mainMsPerS=\(String(format: "%.2f", frameBusy.reduce(0, +) * 1000 / span))"
+            + " missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
+            + " bodies=\(bodies - bodiesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
         lines.append(line)
         let text = lines.joined(separator: "\n")
         // Shown a little later, so updating the label is no part of the turn.
@@ -136,6 +155,16 @@ final class PassportFlipProbe {
         instructionsSince = nil
     }
 
+    /// The app's physical footprint, as the memory gauge shows it (MB).
+    private static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
     private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
     nonisolated(unsafe) private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
         .map { unsafeBitCast($0, to: SelfCounts.self) }
@@ -154,6 +183,62 @@ private final class LinkTarget: NSObject {
     init(_ probe: PassportFlipProbe) { self.probe = probe }
     @MainActor @objc func tick(_ link: CADisplayLink) { probe?.tick(link) }
 }
+
+extension PassportFlipProbe {
+    /// A face's body ran (Debug builds).
+    static func count() {
+        if isEnabled { shared.bodies += 1 }
+    }
+}
+
+#if DEBUG
+/// The phone's tilt without a phone (`-PlainTiltReplay`, Debug builds): device attitude samples at
+/// device motion's 30 Hz, as the motion manager delivers them, made from a seeded hand's sway with
+/// the sensor's noise. From the Passport's opening: 2 s lying still, 3.5 s turning in the hand, then
+/// lying still (noise only). With `-PlainFlipProbe` the probe measures the opening (0 to 1.5 s),
+/// the tilting (2.5 to 5 s) and lying still (6.5 to 9.5 s).
+enum PassportTiltReplay {
+    static let isEnabled = ProcessInfo.processInfo.arguments.contains("-PlainTiltReplay")
+    static let rate = 30.0
+
+    /// The attitude (roll, pitch, radians) at `t` seconds, `noise` a seeded generator's next values.
+    static func attitude(at t: Double, noise: (Double, Double)) -> (roll: Double, pitch: Double) {
+        let moving = t >= 2 && t < 5.5
+        let u = t - 2
+        let sway = moving ? sin(.pi * min(u, 3.5) / 3.5) : 0
+        let roll = sway * 0.42 * sin(2 * .pi * 0.45 * u) + noise.0 * 0.0015
+        let pitch = 0.6 + sway * 0.22 * sin(2 * .pi * 0.31 * u + 0.8) + noise.1 * 0.0015
+        return (roll, pitch)
+    }
+
+    /// The tilt the card reads from an attitude, as `PassportTilt` maps it.
+    static func tilt(roll: Double, pitch: Double) -> CGSize {
+        CGSize(width: max(-1, min(1, roll / 0.6)), height: max(-1, min(1, (pitch - 0.6) / 0.6)))
+    }
+
+    @MainActor
+    static func start(_ deliver: @escaping @MainActor (CGSize) -> Void) -> Task<Void, Never> {
+        PassportFlipProbe.shared.window(.open, seconds: 1.5)
+        return Task { @MainActor in
+            var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+            func next() -> Double {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Double(Int64(bitPattern: seed >> 11 << 11)) / Double(Int64.max)
+            }
+            let start = CACurrentMediaTime()
+            var measuredTilt = false, measuredStill = false
+            while !Task.isCancelled {
+                let t = CACurrentMediaTime() - start
+                let a = attitude(at: t, noise: (next(), next()))
+                deliver(tilt(roll: a.roll, pitch: a.pitch))
+                if t >= 2.5, !measuredTilt { measuredTilt = true; PassportFlipProbe.shared.window(.tilt, seconds: 2.5) }
+                if t >= 6.5, !measuredStill { measuredStill = true; PassportFlipProbe.shared.window(.still, seconds: 3) }
+                try? await Task.sleep(for: .seconds(1 / rate))
+            }
+        }
+    }
+}
+#endif
 
 /// The probe's summary as a hidden element's label (`-PlainFlipProbe` only).
 struct PassportFlipProbeLabel: View {

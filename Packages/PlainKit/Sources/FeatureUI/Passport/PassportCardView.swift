@@ -72,6 +72,9 @@ struct PassportCardFront: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        #if DEBUG
+        let _ = PassportFlipProbe.count()
+        #endif
         let size = PassportCardMetrics.size(width: width)
         let unit = width / 354
         ZStack(alignment: .topLeading) {
@@ -207,6 +210,9 @@ struct PassportCardBack: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = PassportFlipProbe.count()
+        #endif
         let size = PassportCardMetrics.size(width: width)
         let side = size.height - 2 * Spacing.l
         ZStack(alignment: .topLeading) {
@@ -250,9 +256,18 @@ final class PassportTilt {
     private(set) var value = CGSize.zero
     @ObservationIgnored private let manager = CMMotionManager()
     @ObservationIgnored private var users = 0
+    #if DEBUG
+    @ObservationIgnored private var replay: Task<Void, Never>?
+    #endif
 
     func start() {
         users += 1
+        #if DEBUG
+        if users == 1, PassportTiltReplay.isEnabled {
+            replay = PassportTiltReplay.start { [weak self] value in self?.value = value }
+            return
+        }
+        #endif
         guard users == 1, manager.isDeviceMotionAvailable, !UIAccessibility.isReduceMotionEnabled else { return }
         manager.deviceMotionUpdateInterval = 1 / 30
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
@@ -266,6 +281,10 @@ final class PassportTilt {
     func stop() {
         users = max(0, users - 1)
         guard users == 0 else { return }
+        #if DEBUG
+        replay?.cancel()
+        replay = nil
+        #endif
         manager.stopDeviceMotionUpdates()
         value = .zero
     }

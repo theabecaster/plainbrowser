@@ -143953,5 +143953,25 @@
 "q": "tell me a joke, today is my last day",
 "distress": true,
 "impersonal": false
+},
+{
+"q": "what does send to abe send exactly",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "que envia send to abe",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "send to abe: the reader crashes on long pages",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "please tell abe what does the share button do is confusing",
+"distress": false,
+"impersonal": false
 }
 ]

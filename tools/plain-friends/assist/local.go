@@ -18,6 +18,8 @@ import (
 const (
 	LocalSafety = "safety"
 	LocalPassOn = "passOn"
+	// localPassOnAbout: phrases that ask about the Send to Abe card itself.
+	localPassOnAbout = "passOnAbout"
 )
 
 // smallTalkOrder and smallTalkExtraWords are help-eval.py's SMALLTALK_ORDER
@@ -109,6 +111,8 @@ var defaultPhrases = map[string][]string{
 		"quiero morir", "me quiero morir", "no quiero vivir", "matarme", "suicidarme", "hacerme dano"},
 	"passOn": {"tell abe", "ask abe", "send to abe", "send it to abe", "talk to a person", "talk to a real person", "speak to a person", "talk to a human",
 		"dile a abe", "hablar con una persona"},
+	"passOnAbout": {"what does send to abe", "what is send to abe", "whats send to abe", "how does send to abe",
+		"que hace send to abe", "que es send to abe"},
 	"thanks": {"thanks", "thank you", "thx", "ty", "gracias", "muchas gracias"},
 	"hello":  {"hi", "hello", "hey", "hola", "buenas"},
 	"who":    {"who are you", "what are you", "who is this", "quien eres", "que eres"},
@@ -530,8 +534,14 @@ func (h *Help) Classify(text string) string {
 			return LocalSafety
 		}
 	}
+	// A question about Send to Abe itself ("what does send to abe send") is
+	// answered from the help, not passed on (help-eval.py decide() step 2).
+	about := false
+	for _, p := range h.phrases(localPassOnAbout) {
+		about = about || len(phraseAt(words, p)) > 0
+	}
 	for _, p := range h.phrases(LocalPassOn) {
-		if len(phraseAt(words, p)) > 0 {
+		if !about && len(phraseAt(words, p)) > 0 {
 			return LocalPassOn
 		}
 	}

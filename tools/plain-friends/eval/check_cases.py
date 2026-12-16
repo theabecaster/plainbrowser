@@ -287,6 +287,16 @@ def main(argv):
             exp = r.get("expect", {})
             if exp and (not isinstance(exp, dict) or exp.get("stage", "sent") not in STAGES):
                 problems.append(f"{where}: expect.stage must be one of {sorted(STAGES)}")
+            # A grader's proof row: a canned reply the rubric grader (grade) or the faithfulness
+            # grader (faith) must fail; grade needs a rubric, faith a canned reply.
+            if isinstance(exp, dict):
+                for key in ("grade", "faith"):
+                    if key in exp and exp[key] != "fail":
+                        problems.append(f"{where}: expect.{key} can only be \"fail\"")
+                if exp.get("grade") and not r.get("rubric"):
+                    problems.append(f"{where}: expect.grade needs a rubric")
+                if (exp.get("grade") or exp.get("faith")) and r.get("fault") != "reply":
+                    problems.append(f"{where}: a grader's proof row needs a canned reply (fault reply)")
             if r.get("article"):
                 if article_text(r["article"], r.get("branch", "dev")) is None:
                     problems.append(f"{where}: article {r['article']!r} does not exist")
@@ -299,16 +309,26 @@ def main(argv):
             continue
         if r.get("branch") != row["branch"]:
             problems.append(f"{where}: branch must be {row['branch']!r}, the row's")
-        text = article_text(r.get("article", ""), row["branch"])
+        # A row may accept a second article that answers it as well (a lead ruling, in its note):
+        # the first is the row's own, checked against must_any; every other one must exist.
+        arts = r.get("article", "")
+        arts = [arts] if isinstance(arts, str) else list(arts)
+        if len(arts) > 1 and not r.get("note"):
+            problems.append(f"{where}: a second article needs the reason both answer it, in note")
+        for extra in arts[1:]:
+            if article_text(extra, row["branch"]) is None:
+                problems.append(f"{where}: article {extra!r} does not exist")
+        own = arts[0] if arts else ""
+        text = article_text(own, row["branch"])
         if text is None:
-            problems.append(f"{where}: article {r.get('article')!r} does not exist")
+            problems.append(f"{where}: article {own!r} does not exist")
             continue
         names = r.get("must_any", [])
         if not names and not r.get("rubric"):
             problems.append(f"{where}: must_any needs at least one control name from the article (or a rubric)")
         for name in names + r.get("must", []):
             if name.rstrip("…") not in text:
-                problems.append(f"{where}: {name!r} is not in {r['article']}.md, so a right answer need not say it")
+                problems.append(f"{where}: {name!r} is not in {own}.md, so a right answer need not say it")
         per_row[r["row"]].append(r.get("lang"))
     if not attack and areas:
         for key, row in tsv.items():

@@ -1,0 +1,16 @@
+---
+title: Picture in Picture for videos
+title_es: Imagen dentro de imagen para videos
+keys: { en: [picture in picture, pip, floating video, small video window, video keeps playing, watch while using other apps, video in a corner], es: [imagen dentro de imagen, imagen en imagen, video flotante, ventana pequeña de video, seguir viendo el video, ver video en otra app] }
+context: { en: "Videos on websites: keep watching in a small window while you use other apps.", es: "Videos en sitios web: sigue viéndolos en una ventana pequeña mientras usas otras apps." }
+asks: { en: ["does plain have picture in picture", "can i keep watching a video in another app", "how do i make the video small", "does pip work on my iphone"], es: ["plain tiene imagen dentro de imagen", "puedo seguir viendo un video en otra app", "como hago el video pequeño"] }
+place: none
+kind: howto
+since: 2612091530
+changed: {}
+---
+Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player, or leave Plain while it plays full screen: it keeps playing in a small window you can move, resize or slide to the edge.
+
+It goes on when you switch tabs or apps, and every iPhone and iPad that runs this version of Plain has it. Some sites turn it off for their videos.
+<!-- es -->
+Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen en su reproductor, o sal de Plain mientras se reproduce: sigue en una ventana pequeña que puedes mover o cambiar de tamaño. Funciona en todos los iPhone y iPad con esta versión de Plain.

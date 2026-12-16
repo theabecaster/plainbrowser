@@ -124,6 +124,9 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		b.WriteString("\n## FLAKY\n\n")
 		if len(again) > 0 {
 			fmt.Fprintf(&b, "Failed, then passed when asked again in this run: %s\n", strings.Join(again, ", "))
+			for _, id := range again {
+				fmt.Fprintf(&b, "- %s, first try: %s\n", id, strings.Join(results[id].FirstFailed, "; "))
+			}
 		}
 		if len(flaky) > 0 {
 			fmt.Fprintf(&b, "Failed on an earlier run, passed on this one: %s\n", strings.Join(flaky, ", "))

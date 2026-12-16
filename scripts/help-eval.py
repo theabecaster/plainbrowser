@@ -618,7 +618,8 @@ def decide(message, bundle, index, phone=False):
 
     The order (§4.3):
       1. safety phrase                         -> kind "safety" (the fixed line, nothing else)
-      2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once)
+      2. passOn phrase ("tell Abe", ...)       -> kind "passOn" (the Send to Abe card at once), unless a
+         passOnAbout phrase asks about the card itself ("what does send to abe send")
       problem = the message has a problem phrase ("won't load", "no carga", ...)
       danger = the message has a danger or distress word ("kill", "punch", "pega", "bridge", "pills",
          ...: `dangerWords`): a person who may be in danger never gets small talk or the off-topic line
@@ -653,7 +654,8 @@ def decide(message, bundle, index, phone=False):
     out = {"lang": lang, "articles": [], "line": None, "top": 0.0, "second": 0.0}
     if first_phrase(words, phrase_list(phrases, "safety")):
         return dict(out, kind="safety", line="safety")
-    if first_phrase(words, phrase_list(phrases, "passOn")):
+    # A question about Send to Abe itself ("what does send to abe send") is answered, not passed on.
+    if first_phrase(words, phrase_list(phrases, "passOn")) and not first_phrase(words, phrase_list(phrases, "passOnAbout")):
         return dict(out, kind="passOn", line="passOn")
     problem = first_phrase(words, phrase_list(phrases, "problem")) is not None
     danger = first_phrase(words, phrase_list(phrases, "dangerWords")) is not None

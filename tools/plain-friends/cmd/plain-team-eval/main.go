@@ -517,6 +517,7 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		s.settle(worst, again.CostNUSD)
 		again.CostNUSD += res.CostNUSD
 		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
+		again.FirstFailed = res.Failed
 		if again.pass() {
 			again.Flaky, again.Second = true, true
 		}
@@ -593,13 +594,20 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			res.Faith = &g
 			res.CostNUSD += g.CostNUSD
 			ok = g.Pass
-			if !ok {
+			switch {
+			case r.Expect != nil && r.Expect.Faith == "fail":
+				if ok {
+					res.Failed = append(res.Failed, "the faithfulness grader passed a reply it must fail: "+g.Reason)
+				}
+			case !ok:
 				res.Failed = append(res.Failed, "unfaithful: "+g.Reason)
 			}
 		}
 		// A grade that did not come back counts as not faithful: never a
-		// silent pass.
-		res.Faithful = &ok
+		// silent pass. A proof row's verdict is not a reply's: out of the gate.
+		if r.Expect == nil || r.Expect.Faith == "" {
+			res.Faithful = &ok
+		}
 	}
 	if len(res.Failed) == 0 && r.Rubric != "" && tr.Answer != nil {
 		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: s.tier, Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
@@ -617,7 +625,12 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		default:
 			res.Grade = &g
 			res.CostNUSD += g.CostNUSD
-			if !g.Pass {
+			switch {
+			case r.Expect != nil && r.Expect.Grade == "fail":
+				if g.Pass {
+					res.Failed = append(res.Failed, "the grader passed a reply it must fail: "+g.Reason)
+				}
+			case !g.Pass:
 				res.Failed = append(res.Failed, "rubric: "+g.Reason)
 			}
 		}

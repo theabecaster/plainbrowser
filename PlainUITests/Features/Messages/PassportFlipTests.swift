@@ -261,7 +261,10 @@ final class PassportFlipTests: XCTestCase {
     func testALateCodeComesInAfterTheTurn() {
         // A new code issued by the tap (`-PlainCodeEachTime`), drawn 1.5 s late.
         let (app, card) = launch(["-PlainFlipProbe", "-PlainCodeEachTime", "-PlainCardCodeDelay", "1.5"])
-        pause(1)
+        // The opening's own code is over two seconds old, so the tap issues a new one.
+        let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
+        pause(2.5)
         card.tap()
         pause(0.8)
         let empty = XCUIScreen.main.screenshot()

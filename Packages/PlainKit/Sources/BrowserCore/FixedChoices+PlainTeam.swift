@@ -37,8 +37,8 @@ extension FixedChoices {
     /// account). Both values are public: the account's id and its account public key. Empty until
     /// the account is made; then exactly these two lines change, and `PlainTeamAnchorTests` checks
     /// both are set and well-formed.
-    static let prodPlainTeamAccountID = ""
-    static let prodPlainTeamAccountKey = ""
+    static let prodPlainTeamAccountID = "ea0eb3ad-3552-4607-8a0c-bb7ae0433c0e"
+    static let prodPlainTeamAccountKey = "YwKC1ivrXtcWPMjZ-tYjfyfkRn2mFRGcsNoob-3l8_g"
 
     /// Production's anchor once both values are set, else none (no account is Plain Team).
     static var prodPlainTeam: PlainTeamAnchor? {

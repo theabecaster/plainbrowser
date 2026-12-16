@@ -98,7 +98,7 @@ struct CountdownViewTests {
         var layout = ChatRowLayout(row: .separator(.init(message: UUID(), part: .separator), "x"))
         _ = ChatMeasurer.answersRow(c, into: &layout, below: CGRect(x: 16, y: 0, width: 200, height: 60), y: 60, own: false, fonts: ChatFonts(category: .large), width: 402, margin: 16)
         #expect(layout.answerFaces.count == FixedChoices.messagesSeenFaces)
-        #expect(layout.answerMoreText != nil)
+        #expect(layout.answerTexts.map(\.text) == ["In", "+3"])
     }
 
     /// The sender never gets capsules.

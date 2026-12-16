@@ -2419,6 +2419,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if team != nil { teamNoticeWillDisplay(cell) }
+        // A row a glide's copy flies to, scrolled in mid-glide: its answer face waits too.
+        if let glide = activeSeenGlide, let cell = cell as? ChatMessageCell { glide.adopt(cell) }
+        if let cell = cell as? ChatMessageCell { remeasureIfCountdownMovedOn(cell) }
         guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
               !transferWatch.ids.contains(id) else { return }
         transferWatch.ids.insert(id)

@@ -14001,6 +14001,31 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
+- **One face per person, and answers in words (owner's reports and design lead, 2026-12-15,
+  fix-seen-face-twice).** The owner: "group chat I see someone viewed the message twice it's
+  after a countdown message", then on b81 in a DM: "now it shows the old read icon and the new
+  one after a message". The data was right (`placeFaces` gives each member one place); the
+  screen showed one answer up to three times (the answer's 👍 chip, a face with no mark that
+  read as "seen", and Read), and kept the face under a cancelled countdown for ever. Now an
+  answer shows once, in words: a DM says "Gab is in" ("You're late" on theirs) in Read's place
+  on that message; a group puts each answer's word before its faces ("In", "Late", "Can't",
+  "+N" each), so they never read as seen faces. Only while it runs and at "Now"; a settled one's
+  record names who was in, a cancelled or replaced one says only that. The seen strip leaves out
+  everyone whose answer face shows under that countdown (`ChatRowLayout.seenPeople`); "Seen by"
+  and VoiceOver keep the whole `seenBy`; a cover takes the answers away, so it brings them back
+  at once (`coveredSeen`). When a reader answers, their face glides from the strip into the
+  answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
+  the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
+  capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
+  it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
+  reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
+  chip on the countdown (`MessagesEngine.withoutAnswers`): matched by each person's answer, not
+  by the stored `reaction.answer` column, so a reaction restored from the history log (which
+  carries no answer) counts the same. Other reactions stay, and the same emoji from someone whose
+  answer is another. Changing the answer swaps the reaction, so the new one is left out the same
+  way; taking it back removes the reaction. Nothing changes on the wire: an older build of Plain
+  still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
+  countdowns shows the chip and the "⏱" line.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 
@@ -18082,3 +18107,7 @@ running with the new values".
   icon (the owner asked for the icon's); a setting (the
   card follows the icon by itself); the gradient on the island's keyline (the edge is the
   system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
+
+## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
+
+Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stopped by a signal"), so Litestream, its parent (`deploy/start.sh`, `replicate -exec`), ended with "cannot wait for exec process: exit status 1" and skipped its final sync, and Railway reported a crash (dev, 19:15 and 20:11). Now a stop by SIGTERM or SIGINT waits, at most 20 s, for the bot's loops to end (an answer or a mail under way stops at its next step: a stopped or late call writes no answer and leaves its question as it was, which the next start drops, its few seconds long gone, while the phone answers from its own help; a mail cut short goes in the next digest as "May have been sent already"; a cold article-vector build ends with its spend settled), closes the state and ends 0; Litestream 0.3.13 then closes its database with a final sync and ends 0 too. Railway waits 40 s between SIGTERM and SIGKILL (`drainingSeconds` in `deploy/railway.json`; its default is 0) so the drain and Litestream's sync fit. A stop whose work does not end in time, a failure that came with the signal, a worker's failed save the receive loop did not see, and every real failure stay 1 (Railway's ON_FAILURE restarts them); the halted state stays 2. The server's watchdog sees the bot's restart gap as before. Tests: `team_stop_test.go` (idle, during an answer, during a mail, the other codes).

@@ -637,7 +637,9 @@ extension MessagesEngine {
         }
         let order: [CountdownAnswer] = [.going, .late, .out]
         let answers = state.answers.compactMap { account, answer -> MessageCountdown.Answer? in
-            guard let person = people[account.uuidString] else { return nil }
+            guard var person = people[account.uuidString] else { return nil }
+            // This account's own answer is said apart on screen ("Your answer"), never by name.
+            person.isMe = person.isMe || account.uuidString.caseInsensitiveCompare(me) == .orderedSame
             return .init(person: person, answer: answer)
         }.sorted {
             let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!

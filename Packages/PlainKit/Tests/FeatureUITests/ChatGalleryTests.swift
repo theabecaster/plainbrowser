@@ -1792,12 +1792,12 @@ import UIKit
     @MainActor @Test func hideMediaOffThenOnInFlightNotesEndTheGalleryGrant() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
-        model.setHidesMedia(true, for: chat)
         let host = StubHost()
-        host.hidesMedia = true
+        host.hidesMedia = false
         host.visit = HiddenVisit()
         try await withOpenInfo(model, chat, host: host) { controller, _ in
             defer { controller.holdsNotesForTest = false }
+            // Listed with Hide Media off (covered items are never listed), then it goes on.
             let historyIDs = Set(model.messages(in: chat).map(\.id))
             let candidate = controller.listedForTest.first {
                 !historyIDs.contains($0.message) && ChatGalleryRules.carriesMedia($0)
@@ -1805,6 +1805,8 @@ import UIKit
             let target = try #require(candidate, "Trail Crew has gallery-only media")
             let targetMessage = target.message
             let query = ChatGalleryCoverQuery(message: targetMessage, isMarked: false, carriesMedia: true)
+            model.setHidesMedia(true, for: chat)
+            host.hidesMedia = true
             try await until(controller, "the gallery-only media is noted and covered by Hide Media") {
                 host.visit?.mediaElsewhere.contains(targetMessage) == true && host.galleryIsCovered(query)
             }

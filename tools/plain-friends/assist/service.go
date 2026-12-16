@@ -394,13 +394,10 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
-	asked := ""
-	if newest != nil && strings.TrimSpace(question) != "" {
-		if best := newest.Search(question, 1); len(best) == 1 {
-			asked = best[0].ID
-		}
-	}
-	return SelectReleasesAsked(notes, b, ids, asked, s.cfg.Dev)
+	// Each part of the question is matched on its own (lead, 2026-12-16): a
+	// question with two parts asks for both features, and the newer one must
+	// not be lost to the other's better match.
+	return SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
 }
 
 // newestHelp is the help of the newest build the source knows (the one with

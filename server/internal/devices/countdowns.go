@@ -488,7 +488,7 @@ func publishEndStampInTx(ctx context.Context, tx pgx.Tx, row *countdownRow, end 
 		return countdownStamp{}, fmt.Errorf("countdown store end stamp: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
-		WHERE key = $1 AND kind IN ('zero', 'update') AND done_at IS NULL`, row.Key, now); err != nil {
+		WHERE key = $1 AND kind IN ('zero', 'update', 'redraw') AND done_at IS NULL`, row.Key, now); err != nil {
 		return countdownStamp{}, fmt.Errorf("countdown drop pending non-end jobs: %w", err)
 	}
 	row.PublishedE = &e
@@ -820,8 +820,9 @@ func (s *Service) applyCountdown(ctx context.Context, tx pgx.Tx, c *conversation
 		if _, err := tx.Exec(ctx, `INSERT INTO countdown_device_starts (device_id, at) SELECT unnest($1::uuid[]), $2`, targets, now); err != nil {
 			return nil, "", err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
-			st.Key, now, end); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3),
+			($1, 'redraw', $4, $3)`,
+			st.Key, now, end, now.Add(countdowns.RedrawAfterStart)); err != nil {
 			return nil, "", err
 		}
 	}
@@ -971,7 +972,7 @@ func endCountdown(ctx context.Context, tx pgx.Tx, key, state string, now time.Ti
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE countdown_jobs SET done_at = $2, outcome = 'dropped'
-		WHERE key = $1 AND kind IN ('zero', 'update') AND done_at IS NULL`, key, now); err != nil {
+		WHERE key = $1 AND kind IN ('zero', 'update', 'redraw') AND done_at IS NULL`, key, now); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE countdown_jobs SET due_at = $2 WHERE key = $1 AND kind = 'end' AND done_at IS NULL`, key, now)
@@ -2217,6 +2218,38 @@ type channelCallStep struct {
 func buildChannelPayloadTx(ctx context.Context, tx pgx.Tx, row *countdownRow, kind string, now time.Time) (payload []byte, stop string, movedTo time.Time, err error) {
 	zeroReached := row.State == "ended" || (row.State == "running" && !now.Before(row.EndsAt))
 	switch kind {
+	case "redraw":
+		// The same content with a new stamp (a card draws an update only when its stamp is
+		// newer): w = max(now, published_w + 1), stored so every later publish stays above it.
+		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
+			return nil, "superseded", time.Time{}, nil
+		}
+		// Checked again here, under the publish lock and the row lock: a +5 or move waiting to go
+		// (whatever its due time), or any update, zero or end sent since the start, redraws the
+		// card itself (zero and end wait as timers for every countdown, so only sent ones count), and the
+		// redraw only ever repeats the published (e, z), never content a change has not sent.
+		var changed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs j WHERE j.key = $1
+			AND j.kind IN ('update', 'zero', 'end')
+			AND ((j.done_at IS NULL AND j.kind = 'update') OR (j.outcome = 'sent' AND j.done_at >= coalesce(
+				(SELECT max(s.done_at) FROM countdown_jobs s WHERE s.key = $1 AND s.kind = 'start'), j.done_at))))`,
+			row.Key).Scan(&changed); err != nil {
+			return nil, "", time.Time{}, err
+		}
+		if changed || row.PublishedE == nil || *row.PublishedE != row.EndsAt.Unix() || (row.PublishedZ != nil && *row.PublishedZ != 0) {
+			return nil, "superseded", time.Time{}, nil
+		}
+		w := now.Unix()
+		if row.PublishedW != nil && *row.PublishedW >= w {
+			w = *row.PublishedW + 1
+		}
+		e, z := row.EndsAt.Unix(), int16(0)
+		if _, err := tx.Exec(ctx, `UPDATE countdowns SET published_e = $2, published_z = $3, published_w = $4 WHERE key = $1`,
+			row.Key, e, z, w); err != nil {
+			return nil, "", time.Time{}, err
+		}
+		row.PublishedE, row.PublishedZ, row.PublishedW = &e, &z, &w
+		return countdowns.UpdatePayload(row.EndsAt, false, w, row.shownKey()), "", time.Time{}, nil
 	case "update":
 		if row.PublishedEnd || row.State != "running" || !now.Before(row.EndsAt) {
 			return nil, "superseded", time.Time{}, nil
@@ -2294,6 +2327,15 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 		}
 		return s.waitAgain(ctx, j, now.Add(countdownWait))
 	}
+	if j.Kind == "redraw" {
+		if stop, due, err := s.redrawGate(ctx, j, key, now); err != nil {
+			return err
+		} else if !due.IsZero() {
+			return s.waitAgain(ctx, j, due)
+		} else if stop != "" {
+			return s.finishCountdownJob(ctx, j, stop, false, now)
+		}
+	}
 	q := `SELECT id FROM countdown_channels WHERE key = $1 AND channel_id IS NOT NULL ORDER BY id`
 	if j.Kind == "end" {
 		q = `SELECT id FROM countdown_channels WHERE key = $1 AND channel_id IS NOT NULL AND ended_at IS NULL ORDER BY id`
@@ -2357,7 +2399,57 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	if err := s.countPushes(ctx, j.Key, "channel_pushes", pushes); err != nil {
 		return err
 	}
+	// A redraw is one try: never a second send, not even after a failed call (then said so).
+	if j.Kind == "redraw" {
+		outcome := "sent"
+		if retry {
+			outcome = "failed"
+		}
+		return s.finishCountdownJob(ctx, j, outcome, false, s.now())
+	}
 	return s.finishCountdownJob(ctx, j, "sent", retry, s.now().Add(countdownBackoff(j.Attempts)))
+}
+
+// channelPriority is 10 for a change the person waits for (+5, zero, end,
+// a move) and 5 for the redraw, which no one waits for and which Apple does
+// not count toward the hourly budget [PUSH].
+func channelPriority(kind string) int {
+	if kind == "redraw" {
+		return 5
+	}
+	return 10
+}
+
+// redrawGate decides a redraw job (countdown-card-closed): once only (a
+// claim taken before, lost to a restart, sends nothing more), not before
+// RedrawAfterStart after the start job finished, and not at all when an
+// update, zero or end push was sent since (it already redrew the card). It
+// answers a stop outcome, or a time to wait until, or neither (send).
+func (s *Service) redrawGate(ctx context.Context, j countdownJob, key string, now time.Time) (stop string, due time.Time, err error) {
+	if j.Attempts > 0 {
+		return "once", time.Time{}, nil
+	}
+	var startDone *time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT max(done_at) FROM countdown_jobs WHERE key = $1 AND kind = 'start'`, key).Scan(&startDone); err != nil {
+		return "", time.Time{}, fmt.Errorf("countdown redraw start: %w", err)
+	}
+	if startDone == nil {
+		return "no_start", time.Time{}, nil
+	}
+	if at := startDone.Add(countdowns.RedrawAfterStart); now.Before(at) {
+		return "", at, nil
+	}
+	// An update, zero or end sent since the start, or one waiting to go, redraws the card itself.
+	var updated bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM countdown_jobs WHERE key = $1
+		AND kind IN ('update', 'zero', 'end')
+		AND ((done_at >= $2 AND outcome = 'sent') OR (done_at IS NULL AND due_at <= $3)))`, key, *startDone, now).Scan(&updated); err != nil {
+		return "", time.Time{}, fmt.Errorf("countdown redraw updated: %w", err)
+	}
+	if updated {
+		return "superseded", time.Time{}, nil
+	}
+	return "", time.Time{}, nil
 }
 
 // prepareCountdownChannelState applies row state transitions under the publish
@@ -2527,7 +2619,7 @@ func (s *Service) sendCountdownChannelOne(ctx context.Context, bc apns.Broadcast
 		// or row lock is held while waiting on APNs.
 		callCtx, cancel := context.WithTimeout(ctx, s.callTimeout())
 		res, sendErr := bc.Broadcast(callCtx, apns.Environment(env), s.PushTopic,
-			apns.Broadcast{Channel: channel, Priority: 10, Expiration: expiresAt, Payload: payload})
+			apns.Broadcast{Channel: channel, Priority: channelPriority(j.Kind), Expiration: expiresAt, Payload: payload})
 		discard := callCtx.Err() != nil
 		cancel()
 

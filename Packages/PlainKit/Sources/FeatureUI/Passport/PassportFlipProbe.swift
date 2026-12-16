@@ -91,6 +91,12 @@ final class PassportFlipProbe {
         movedAt = CACurrentMediaTime()
     }
 
+    /// The renderer drew the turn's first frame, due on screen at `time`.
+    func rendererFirstFrame(at time: CFTimeInterval) {
+        guard kind != nil, firstFrame == nil else { return }
+        firstFrame = time
+    }
+
     /// The turn landed.
     func end() {
         guard let kind else { return }
@@ -223,7 +229,7 @@ enum PassportTiltReplay {
             var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
             func next() -> Double {
                 seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-                return Double(Int64(bitPattern: seed >> 11 << 11)) / Double(Int64.max)
+                return Double(Int64(bitPattern: (seed >> 11) << 11)) / Double(Int64.max)
             }
             let start = CACurrentMediaTime()
             var measuredTilt = false, measuredStill = false

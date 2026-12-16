@@ -5,25 +5,27 @@ import DesignSystem
 import Messages
 import PerfSignposts
 import SwiftUI
+import Synchronization
+import os
 
 /// The Passport card's measures (docs/research/messages-share-profile.md §6.1): an ID-1 card,
 /// the intro's paper card treatment. Everything on it is sized from its width, since the card is
 /// a fixed object: its text does not follow Dynamic Type (the Passport adds rows that do).
-enum PassportCardMetrics {
+nonisolated enum PassportCardMetrics {
     static let radius: CGFloat = 20
     static func size(width: CGFloat) -> CGSize {
         CGSize(width: width, height: (width / FixedChoices.passportCardAspect).rounded())
     }
 
     /// min(container − 2 × 24, 400).
-    static func width(in container: CGFloat) -> CGFloat {
+    @MainActor static func width(in container: CGFloat) -> CGFloat {
         max(160, min(container - 2 * Spacing.xl, FixedChoices.passportCardMaxWidth))
     }
 }
 
 /// What the front shows. A blank card (the offer) has no handle; the handle step shows what is
 /// being typed; the print fills the rest in.
-struct PassportCardFace: Equatable {
+struct PassportCardFace: Hashable {
     var handle: String?
     var memberSince: String?
     var number: String?
@@ -49,15 +51,25 @@ struct PassportCardFace: Equatable {
 }
 
 /// The paper card: white by day, a lifted night blue by night, a hairline of ink and a soft shadow.
-private struct CardGround: View {
+/// The card's pictures draw it without its shadow, and the shadow alone (`PassportCardPictures`).
+struct PassportCardGround: View {
     var color = Color(uiColor: Palette.surface)
+    var shadowed = true
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PassportCardMetrics.radius, style: .continuous)
+        let shadow = Color(uiColor: Palette.floatingShadow).opacity(shadowed ? 0.10 : 0)
         shape
-            .fill(color.shadow(.drop(color: Color(uiColor: Palette.floatingShadow).opacity(0.10), radius: 14, y: 6)))
+            .fill(color.shadow(.drop(color: shadow, radius: 14, y: 6)))
             .overlay { shape.strokeBorder(Color(uiColor: BrandArt.ink).opacity(0.08), lineWidth: 1) }
     }
+}
+
+/// Which part of a face a picture holds (`PassportCardPictures`): the whole face without its
+/// shadow and sheen, or its ink alone (what lies over the sheen). Either way the mark's place is
+/// left empty: SwiftUI cannot draw a UIKit view into a picture; the mark is drawn in after.
+enum PassportCardPicture {
+    case card, ink
 }
 
 /// The front: the mark, `@handle`, "Member since December 2026", "No. 004213", the stamp, and a
@@ -68,6 +80,7 @@ struct PassportCardFront: View {
     /// −1 to 1 on each axis; zero is no sheen movement (Reduce Motion, the simulator).
     var tilt: CGSize = .zero
     var showsSheen = true
+    var picture: PassportCardPicture?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -78,18 +91,21 @@ struct PassportCardFront: View {
         let size = PassportCardMetrics.size(width: width)
         let unit = width / 354
         ZStack(alignment: .topLeading) {
-            CardGround()
+            PassportCardGround(shadowed: picture == nil)
+                .opacity(picture == .ink ? 0 : 1)
                 // Over the paper and under the ink; an overlay, so its size never moves the card's
                 // own layout.
                 .overlay {
-                    if showsSheen {
+                    if showsSheen, picture == nil {
                         sheen(size)
                             .frame(width: size.width, height: size.height)
                             .clipShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
                             .allowsHitTesting(false)
                     }
                 }
-            StemMark(shadowed: false, icon: AppIcons.current)
+            Group {
+                if picture == nil { StemMark(shadowed: false, icon: AppIcons.current) } else { Color.clear }
+            }
                 .frame(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
                 .padding(18 * unit)
                 .accessibilityHidden(true)
@@ -155,8 +171,8 @@ struct PassportCardFront: View {
         .accessibilityHidden(true)
     }
 
-    /// A soft band of the brand's dawn that slides across as the phone tilts.
-    private func sheen(_ size: CGSize) -> some View {
+    /// The sheen's colors across its band, left to right: its picture is one row of this.
+    static func sheenGradient(colorScheme: ColorScheme) -> LinearGradient {
         let strength = colorScheme == .dark ? 0.16 : 0.30
         return LinearGradient(
             colors: [
@@ -165,6 +181,11 @@ struct PassportCardFront: View {
             ],
             startPoint: .leading, endPoint: .trailing
         )
+    }
+
+    /// A soft band of the brand's dawn that slides across as the phone tilts.
+    private func sheen(_ size: CGSize) -> some View {
+        Self.sheenGradient(colorScheme: colorScheme)
         // Tall enough that the turned band's ends stay outside the card at every tilt.
         .frame(width: size.width * 0.9, height: size.height * 4)
         .fixedSize()
@@ -200,6 +221,8 @@ struct PassportCardBack: View {
     var code: PassportCode?
     var environment: PassportEnvironment
     var width: CGFloat
+    /// For the card's picture: the code already drawn, shown at once, and no mark (drawn in after).
+    var picture: UIImage?? = nil
 
     @State private var image: UIImage?
     @Environment(\.displayScale) private var displayScale
@@ -216,13 +239,17 @@ struct PassportCardBack: View {
         let size = PassportCardMetrics.size(width: width)
         let side = size.height - 2 * Spacing.l
         ZStack(alignment: .topLeading) {
-            CardGround(color: Color(uiColor: BrandArt.paperField))
-            StemMark(shadowed: false, icon: .dawn)
+            PassportCardGround(color: Color(uiColor: BrandArt.paperField), shadowed: picture == nil)
+            Group {
+                if picture == nil { StemMark(shadowed: false, icon: .dawn) } else { Color.clear }
+            }
                 .frame(width: 24 * MarkGeometry.aspect, height: 24)
                 .padding(Spacing.m)
                 .accessibilityHidden(true)
             Group {
-                if let image {
+                if let picture {
+                    if let picture { Image(uiImage: picture).interpolation(.none) }
+                } else if let image {
                     // Whole pixels per module: drawn at its own size, never resampled.
                     Image(uiImage: image).interpolation(.none).transition(.opacity)
                         .id(image)
@@ -234,6 +261,7 @@ struct PassportCardBack: View {
         .frame(width: size.width, height: size.height)
         .environment(\.colorScheme, .light)
         .task(id: Key(string: code?.webString(environment), pixels: Int((side * displayScale).rounded(.down)))) {
+            guard picture == nil else { return }
             guard let string = code?.webString(environment) else {
                 image = nil
                 return
@@ -249,44 +277,140 @@ struct PassportCardBack: View {
 }
 
 /// The phone's tilt, for the front's sheen. Device attitude needs no permission. It runs only
-/// while a front is on screen and motion is wanted.
+/// while a front is on screen and motion is wanted: not under Reduce Motion or Low Power Mode, not
+/// in the background. Samples arrive on their own queue, never the main thread: the card's renderer
+/// takes them there (`sink`), and only the live card, while it is the one shown, gets them as an
+/// observed value (`publishes`).
 @MainActor
 @Observable
 final class PassportTilt {
     private(set) var value = CGSize.zero
     @ObservationIgnored private let manager = CMMotionManager()
+    @ObservationIgnored private let queue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "PlainPassportTilt"
+        q.qualityOfService = .userInteractive
+        q.maxConcurrentOperationCount = 1
+        return q
+    }()
     @ObservationIgnored private var users = 0
+    @ObservationIgnored private var running = false
+    @ObservationIgnored let feed = PassportTiltFeed()
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
     #if DEBUG
     @ObservationIgnored private var replay: Task<Void, Never>?
     #endif
 
+    init() {
+        feed.onPublish = { [weak self] value in self?.value = value }
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
+            .NSProcessInfoPowerStateDidChange, UIAccessibility.reduceMotionStatusDidChangeNotification,
+        ]
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconsider() }
+            }
+        }
+    }
+
+    /// The live card wants the samples as a value (it is the card shown).
+    var publishes: Bool {
+        get { feed.publishes }
+        set {
+            feed.publishes = newValue
+            if newValue { value = feed.latest }
+        }
+    }
+
     func start() {
         users += 1
-        #if DEBUG
-        if users == 1, PassportTiltReplay.isEnabled {
-            replay = PassportTiltReplay.start { [weak self] value in self?.value = value }
-            return
-        }
-        #endif
-        guard users == 1, manager.isDeviceMotionAvailable, !UIAccessibility.isReduceMotionEnabled else { return }
-        manager.deviceMotionUpdateInterval = 1 / 30
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let attitude = motion?.attitude else { return }
-            let roll = max(-1, min(1, attitude.roll / 0.6))
-            let pitch = max(-1, min(1, (attitude.pitch - 0.6) / 0.6))
-            MainActor.assumeIsolated { self?.value = CGSize(width: roll, height: pitch) }
-        }
+        reconsider()
     }
 
     func stop() {
         users = max(0, users - 1)
-        guard users == 0 else { return }
+        reconsider()
+    }
+
+    /// Whether motion is wanted now: someone shows a front, and the phone may spend on it.
+    static var allowed: Bool {
+        !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && UIApplication.shared.applicationState != .background
+    }
+
+    private func reconsider() {
+        let wanted = users > 0 && Self.allowed
+        guard wanted != running else { return }
+        running = wanted
         #if DEBUG
-        replay?.cancel()
-        replay = nil
+        if let fixed = PassportCardDebug.fixedTilt {
+            if wanted { feed.receive(fixed, at: CACurrentMediaTime()) }
+            return
+        }
+        if PassportTiltReplay.isEnabled {
+            if wanted {
+                let feed = feed
+                replay = PassportTiltReplay.start { value in feed.receive(value, at: CACurrentMediaTime()) }
+            } else {
+                replay?.cancel()
+                replay = nil
+            }
+            return
+        }
         #endif
-        manager.stopDeviceMotionUpdates()
-        value = .zero
+        if wanted, manager.isDeviceMotionAvailable {
+            manager.deviceMotionUpdateInterval = 1 / 30
+            let feed = feed
+            manager.startDeviceMotionUpdates(to: queue) { motion, _ in
+                guard let attitude = motion?.attitude else { return }
+                let roll = max(-1, min(1, attitude.roll / 0.6))
+                let pitch = max(-1, min(1, (attitude.pitch - 0.6) / 0.6))
+                feed.receive(CGSize(width: roll, height: pitch), at: CACurrentMediaTime())
+            }
+        } else {
+            manager.stopDeviceMotionUpdates()
+            feed.receive(.zero, at: CACurrentMediaTime())
+        }
+    }
+}
+
+/// Where tilt samples go, from the motion queue: the renderer's sink at once, the live card's value
+/// through the main queue only while it is shown.
+nonisolated final class PassportTiltFeed: @unchecked Sendable {
+    private struct State {
+        var latest = CGSize.zero
+        var publishes = true
+        var sink: (@Sendable (SIMD2<Float>, Double) -> Void)?
+    }
+
+    private let state = Mutex(State())
+    /// Main thread: sets the observed value. Set once, as the tilt is made, before any sample.
+    nonisolated(unsafe) var onPublish: (@MainActor (CGSize) -> Void)?
+
+    var latest: CGSize { state.withLock { $0.latest } }
+
+    var publishes: Bool {
+        get { state.withLock { $0.publishes } }
+        set { state.withLock { $0.publishes = newValue } }
+    }
+
+    var sink: (@Sendable (SIMD2<Float>, Double) -> Void)? {
+        get { state.withLock { $0.sink } }
+        set { state.withLock { $0.sink = newValue } }
+    }
+
+    func receive(_ value: CGSize, at time: Double) {
+        let (sink, publishes) = state.withLock { s -> ((@Sendable (SIMD2<Float>, Double) -> Void)?, Bool) in
+            s.latest = value
+            return (s.sink, s.publishes)
+        }
+        sink?(SIMD2(Float(value.width), Float(value.height)), time)
+        guard publishes else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.onPublish?(value) }
+        }
     }
 }
 
@@ -323,8 +447,15 @@ private struct SidewaysPan: UIGestureRecognizerRepresentable {
     }
 }
 
-/// The card with both faces (share-profile §6.1): a tap or a sideways drag flips it about its
+/// The card with both faces (share-profile §6.1): a tap or a sideways drag turns it about its
 /// vertical axis. Reduce Motion crossfades and the drag does nothing.
+///
+/// Drawn by the card's renderer (docs/decisions.md, "Passport: the card turns as paper") from
+/// pictures made once ahead (`PassportCardPictures`), at rest and in the turn alike: the sheen's
+/// motion, a tap and a drag never run a view body. The live SwiftUI faces under it are what
+/// VoiceOver reads, and what shows, the same pixels, until the pictures for this card are ready,
+/// after anything they show changes (until the new ones are), under Reduce Motion and without
+/// Metal; a turn begun on the live faces ends on them (`fallbackTurning`).
 struct PassportCard: View {
     var face: PassportCardFace
     var code: PassportCode?
@@ -333,24 +464,51 @@ struct PassportCard: View {
     @Binding var showsBack: Bool
     var tilt: PassportTilt?
 
-    /// 0 is the front, 180 the back.
+    @State private var turn = PassportCardTurn()
+    /// The live faces' turn (the fallback): 0 is the front, 180 the back.
     @State private var angle: Double = 0
     @State private var dragStart: Double?
     @State private var latch = ThresholdLatch(threshold: 90, hysteresis: 6)
+    @State private var fallbackTurning = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Start Fresh alert is up: the card's colors go grey, as the buttons' (`passportQuiet`).
     @Environment(\.passportQuiet) private var quiet
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.self) private var environmentValues
+
+    private var key: PassportCardArtKey {
+        PassportCardArtKey(
+            face: face, code: code?.webString(environment), icon: AppIcons.current, colorScheme: colorScheme,
+            contrast: contrast, typeSize: typeSize, width: width, scale: displayScale, showsSheen: true
+        )
+    }
+
+    /// The renderer draws the card: its pictures are this card's, and no live turn is under way.
+    private var drawn: Bool {
+        Self.usesRenderer(reduceMotion: reduceMotion, liveTurning: fallbackTurning, artKey: turn.artKey, key: key.id)
+    }
+
+    /// Whether the renderer draws the card: never under Reduce Motion (the live faces crossfade),
+    /// never in the middle of a live turn (no change of method mid-turn), and only with pictures of
+    /// exactly what the card shows now (never an old code or handle).
+    static func usesRenderer(reduceMotion: Bool, liveTurning: Bool, artKey: Int?, key: Int) -> Bool {
+        !reduceMotion && !liveTurning && artKey == key
+    }
 
     var body: some View {
         let size = PassportCardMetrics.size(width: width)
+        let drawn = drawn
+        let margins = PassportCardPictureLayout.margins(width: size.width, height: size.height)
         ZStack {
             PassportCardFront(face: face, width: width, tilt: tilt?.value ?? .zero)
-                // The sheen fades out over the first quarter turn and stays off on the back.
-                .opacity(reduceMotion ? (showsBack ? 0 : 1) : (angle < 90 ? 1 : 0))
+                .opacity(drawn ? 0 : reduceMotion ? (showsBack ? 0 : 1) : (angle < 90 ? 1 : 0))
                 .rotation3DEffect(.degrees(reduceMotion ? 0 : angle), axis: (0, 1, 0), perspective: 0.45)
                 .accessibilityHidden(showsBack)
             PassportCardBack(code: code, environment: environment, width: width)
-                .opacity(reduceMotion ? (showsBack ? 1 : 0) : (angle >= 90 ? 1 : 0))
+                .opacity(drawn ? 0 : reduceMotion ? (showsBack ? 1 : 0) : (angle >= 90 ? 1 : 0))
                 .rotation3DEffect(.degrees(reduceMotion ? 0 : angle - 180), axis: (0, 1, 0), perspective: 0.45)
                 .accessibilityHidden(!showsBack)
         }
@@ -358,10 +516,36 @@ struct PassportCard: View {
         // The alert's glass lets the card's sheen under it tint its buttons (17-ax3, se-ax3).
         .saturation(quiet ? 0 : 1)
         .animation(Motion.crossfadeAnimation, value: quiet)
+        .overlay {
+            if let renderer = turn.renderer {
+                PaperCardSurface(renderer: renderer, visible: drawn, quiet: quiet)
+                    .frame(width: size.width + 2 * margins.width, height: size.height + 2 * margins.height)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .onTapGesture { flip() }
         .gesture(SidewaysPan(onChange: dragged, onEnd: released))
-        .onChange(of: showsBack) { _, back in settle(to: back, flicked: false) }
-        .onAppear { angle = showsBack ? 180 : 0 }
+        .onChange(of: showsBack) { _, back in
+            // Our own landing set it: nothing more to do.
+            if turn.landing { return }
+            if drawn { turn.turn(toBack: back) } else { settle(to: back, flicked: false) }
+        }
+        .onChange(of: drawn) { _, drawn in tilt?.publishes = !drawn }
+        .onAppear {
+            angle = showsBack ? 180 : 0
+            turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
+            tilt?.publishes = !drawn
+        }
+        .onDisappear { turn.detach() }
+        .task(id: reduceMotion ? nil : key) {
+            guard !reduceMotion else { return }
+            turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
+            await turn.prepare(key: key, environment: environmentValues, passport: environment, code: code, showsBack: showsBack)
+        }
+        .onChange(of: fallbackTurning) { _, turning in
+            if !turning { turn.fallbackLanded(showsBack: showsBack) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(showsBack ? "Your code" : label)
         .accessibilityAddTraits(.isButton)
@@ -375,18 +559,26 @@ struct PassportCard: View {
     }
 
     private func flip() {
-        PassportFlipProbe.shared.begin(.tap)
-        showsBack.toggle()
+        if drawn {
+            turn.tap()
+        } else {
+            PassportFlipProbe.shared.begin(.tap)
+            showsBack.toggle()
+        }
     }
+
+    // MARK: The live faces' turn (the fallback)
 
     private func settle(to back: Bool, flicked: Bool) {
         let interval = Signposts.signposter.beginAnimationInterval(Signposts.passportFlip)
         let animation: Animation = reduceMotion
             ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(Motion.sidePaneSettle(flicked: flicked))
         PassportFlipProbe.shared.moved()
+        fallbackTurning = !reduceMotion
         withAnimation(animation) { angle = back ? 180 : 0 } completion: {
             Signposts.signposter.endInterval(Signposts.passportFlip, interval)
             PassportFlipProbe.shared.end()
+            fallbackTurning = false
         }
         latch.reset()
     }
@@ -395,9 +587,14 @@ struct PassportCard: View {
     private func dragged(_ translation: CGFloat) {
         // Reduce Motion: the tap only.
         guard !reduceMotion else { return }
+        if drawn, dragStart == nil {
+            turn.dragged(translation)
+            return
+        }
         if dragStart == nil { PassportFlipProbe.shared.begin(.drag) }
         let start = dragStart ?? angle
         dragStart = start
+        fallbackTurning = true
         let turned = Double(abs(translation) / width) * 180
         angle = max(0, min(180, start < 90 ? turned : 180 - turned))
         // Crossing the quarter turn is felt; coming back over it, lighter.
@@ -408,7 +605,10 @@ struct PassportCard: View {
 
     /// Past the quarter turn, or a flick toward the other face, commits; else it returns.
     private func released(_ translation: CGFloat, _ velocity: CGFloat) {
-        guard let start = dragStart else { return }
+        guard let start = dragStart else {
+            if drawn || turn.isDragging { turn.released(translation, velocity) }
+            return
+        }
         dragStart = nil
         let wasBack = start >= 90
         let travelled = wasBack ? 180 - angle : angle
@@ -420,6 +620,331 @@ struct PassportCard: View {
         } else {
             showsBack = back
         }
+    }
+}
+
+/// The renderer's side of the card: its pictures, its turn under the finger and on the spring,
+/// and the one SwiftUI update a turn makes, as it lands (the face VoiceOver reads).
+@MainActor
+@Observable
+final class PassportCardTurn {
+    /// The key of the pictures the renderer has, nil while it has none.
+    private(set) var artKey: Int?
+    /// Exists once the kit is built (nil without Metal).
+    private(set) var renderer: PaperCardRenderer?
+    /// Setting the binding from a landing: `onChange` must not turn the card again.
+    @ObservationIgnored private(set) var landing = false
+    @ObservationIgnored private var showsBack: Binding<Bool>?
+    @ObservationIgnored private var width: CGFloat = 354
+    @ObservationIgnored private weak var tilt: PassportTilt?
+    /// The face at rest: 0 or 180.
+    @ObservationIgnored private(set) var rest: Double = 0
+    @ObservationIgnored private var turning = false
+    @ObservationIgnored private var heading: Double?
+    @ObservationIgnored private var origin: Double = 0
+    @ObservationIgnored private var dragStart: Double?
+    @ObservationIgnored private var dragAngle: Double = 0
+    @ObservationIgnored private var latch = ThresholdLatch(threshold: 90, hysteresis: 6)
+    @ObservationIgnored private var interval: OSSignpostIntervalState?
+    /// Pictures made while a live turn was under way: shown once it lands.
+    @ObservationIgnored private var pending: PaperCardArt?
+    @ObservationIgnored private var opened: CFTimeInterval?
+    @ObservationIgnored private var attached = false
+    /// This turn started the phone's motion (it left the back).
+    @ObservationIgnored private var tiltHeld = false
+
+    var isDragging: Bool { dragStart != nil }
+
+    /// How long after the Passport opens the pictures are started: its opening is left alone.
+    static let pictureDelay: Duration = .milliseconds(600)
+
+    func attach(showsBack: Binding<Bool>, width: CGFloat, tilt: PassportTilt?) {
+        self.showsBack = showsBack
+        self.width = width
+        self.tilt = tilt
+        if !turning { rest = showsBack.wrappedValue ? 180 : 0 }
+        attached = true
+        if opened == nil { opened = CACurrentMediaTime() }
+        PassportCardArtCache.shared.onMemoryWarning = { [weak self] in self?.release() }
+        connectTilt()
+    }
+
+    /// The Passport closed: the pictures, the layer's drawables and the thread go.
+    func detach() {
+        attached = false
+        if tiltHeld {
+            tilt?.stop()
+            tiltHeld = false
+        }
+        release()
+        renderer?.stop()
+        renderer = nil
+        tilt?.feed.sink = nil
+        opened = nil
+    }
+
+    /// Gives the pictures back (a memory warning, the Passport closing): the live card shows.
+    func release() {
+        guard !turning else { return }
+        renderer?.setArt(nil)
+        PassportCardArtCache.shared.empty()
+        artKey = nil
+    }
+
+    private func connectTilt() {
+        guard let renderer, let tilt else { return }
+        tilt.feed.sink = { [weak renderer] value, time in renderer?.tilt(value, at: time) }
+    }
+
+    /// Makes this card's pictures, unless the renderer already has them, and hands them over.
+    func prepare(key: PassportCardArtKey, environment: EnvironmentValues, passport: PassportEnvironment,
+                 code: PassportCode?, showsBack: Bool) async {
+        if artKey == key.id { return }
+        if let opened {
+            let wait = Self.pictureDelay - .seconds(CACurrentMediaTime() - opened)
+            if wait > .zero { try? await Task.sleep(for: wait) }
+        }
+        guard !Task.isCancelled, attached, let kit = await PaperCardKit.load(), !Task.isCancelled, attached else { return }
+        if renderer == nil {
+            let r = PaperCardRenderer(kit: kit)
+            #if DEBUG
+            r.timeScale = SpringDriver.debugTimeScale
+            #endif
+            r.onLanded = { [weak self] angle in self?.landed(at: angle) }
+            r.onFirstFrame = { time in PassportFlipProbe.shared.rendererFirstFrame(at: time) }
+            r.start()
+            renderer = r
+            connectTilt()
+        }
+        guard let art = await PassportCardPictures.make(key: key, environment: environment, passport: passport,
+                                                        codeObject: code, kit: kit),
+              !Task.isCancelled, attached, let renderer else { return }
+        #if DEBUG
+        // Proof captures: the live card alone, for the difference image beside the drawn one.
+        if PassportCardDebug.live { return }
+        #endif
+        PassportCardArtCache.shared.store(art)
+        if turning {
+            // A turn on the old pictures: the new ones come in as it lands.
+            pending = art
+            return
+        }
+        install(art, renderer: renderer)
+    }
+
+    private func install(_ art: PaperCardArt, renderer: PaperCardRenderer) {
+        rest = (showsBack?.wrappedValue ?? false) ? 180 : 0
+        renderer.setArt(art)
+        renderer.update { $0.drive = .rest(self.rest); $0.shown = (self.rest, 0) }
+        artKey = art.key
+        #if DEBUG
+        PassportCardDebug.holdAngles(renderer)
+        #endif
+    }
+
+    /// A live turn landed: pictures made meanwhile come in now.
+    func fallbackLanded(showsBack: Bool) {
+        rest = showsBack ? 180 : 0
+        renderer?.update { $0.drive = .rest(self.rest); $0.shown = (self.rest, 0) }
+    }
+
+    // MARK: Turns
+
+    func tap() {
+        guard let renderer else { return }
+        let shown = renderer.read { $0.shown }
+        let from = turning ? shown.angle : rest
+        let target = PaperCardMotion.tapTarget(angle: from, heading: turning ? heading : nil)
+        PassportFlipProbe.shared.begin(.tap)
+        spring(from: from, velocity: turning ? shown.velocity : 0, to: target, flicked: false)
+    }
+
+    /// The binding changed from outside (VoiceOver's action goes through `tap`): turn to that face.
+    func turn(toBack back: Bool) {
+        guard let renderer else { return }
+        let shown = renderer.read { $0.shown }
+        let from = turning ? shown.angle : rest
+        guard PaperCardMotion.frontIsUp(heading ?? from) == back else { return }
+        spring(from: from, velocity: turning ? shown.velocity : 0, to: PaperCardMotion.tapTarget(angle: from, heading: turning ? heading : nil), flicked: false)
+    }
+
+    func dragged(_ translation: CGFloat) {
+        guard let renderer else { return }
+        let t = Double(translation)
+        if dragStart == nil {
+            PassportFlipProbe.shared.begin(.drag)
+            let start: Double
+            if turning {
+                // Caught in the middle: from the angle on screen.
+                start = renderer.read { $0.shown.angle }
+            } else {
+                start = PaperCardMotion.dragStart(atRest: rest, translation: t)
+                origin = start
+                begin()
+            }
+            dragStart = start
+            renderer.noteTurnStart()
+        }
+        let angle = PaperCardMotion.dragged(from: dragStart ?? 0, translation: t, width: Double(width))
+        dragAngle = angle
+        renderer.update { $0.drive = .drag(angle); $0.shown = (angle, 0) }
+        // Crossing the quarter turn is felt; coming back over it, lighter.
+        latch.update(CGFloat(PaperCardMotion.travelled(angle, from: origin)))?.play()
+    }
+
+    func released(_ translation: CGFloat, _ velocity: CGFloat) {
+        guard let start = dragStart else { return }
+        dragStart = nil
+        let target = PaperCardMotion.releaseTarget(angle: dragAngle, start: start, translation: Double(translation), velocity: Double(velocity))
+        spring(from: dragAngle, velocity: PaperCardMotion.angularVelocity(Double(velocity), width: Double(width)), to: target,
+               flicked: PaperCardMotion.isFlick(translation: Double(translation), velocity: Double(velocity)))
+    }
+
+    private func begin() {
+        guard !turning else { return }
+        turning = true
+        // Leaving the back: the phone's motion runs again before the front comes up, so its sheen
+        // is where the hand holds it, not where it was when the back went up.
+        if rest == 180, let tilt, !tiltHeld {
+            tilt.start()
+            tiltHeld = true
+        }
+        interval = Signposts.signposter.beginAnimationInterval(Signposts.passportFlip)
+        latch.reset()
+    }
+
+    private func spring(from: Double, velocity: Double, to target: Double, flicked: Bool) {
+        guard let renderer else { return }
+        if !turning {
+            origin = from
+            begin()
+            renderer.noteTurnStart()
+        }
+        heading = target
+        let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
+                                     start: CACurrentMediaTime(), timeScale: renderer.timeScale)
+        renderer.update { $0.drive = .spring(spring) }
+    }
+
+    /// The renderer drew the landed frame at `angle`.
+    private func landed(at angle: Double) {
+        guard turning, dragStart == nil, heading == angle else { return }
+        turning = false
+        heading = nil
+        let back = !PaperCardMotion.frontIsUp(angle)
+        rest = back ? 180 : 0
+        renderer?.update { $0.drive = .rest(self.rest); $0.shown = (self.rest, 0) }
+        if let interval { Signposts.signposter.endInterval(Signposts.passportFlip, interval) }
+        interval = nil
+        latch.reset()
+        PassportFlipProbe.shared.end()
+        if tiltHeld {
+            tilt?.stop()
+            tiltHeld = false
+        }
+        if let pending, let renderer {
+            self.pending = nil
+            install(pending, renderer: renderer)
+        }
+        // The one SwiftUI update of the turn: the face VoiceOver reads, the code's visibility.
+        if let showsBack, showsBack.wrappedValue != back {
+            landing = true
+            showsBack.wrappedValue = back
+            landing = false
+        }
+    }
+}
+
+#if DEBUG
+/// Proof captures (Debug builds): `-PlainCardLive` keeps the live card on screen; `-PlainCardAngles
+/// 30,60,90` holds the drawn card at each angle in turn, a second apart, from 1.5 s after its
+/// pictures are in; `-PlainTiltFixed 0.4,-0.3` holds the phone's tilt.
+enum PassportCardDebug {
+    static let arguments = ProcessInfo.processInfo.arguments
+    static let live = arguments.contains("-PlainCardLive")
+
+    static func value(_ name: String) -> [Double]? {
+        guard let i = arguments.firstIndex(of: name), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1].split(separator: ",").compactMap { Double($0) }
+    }
+
+    static var fixedTilt: CGSize? {
+        value("-PlainTiltFixed").flatMap { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil }
+    }
+
+    @MainActor
+    static func holdAngles(_ renderer: PaperCardRenderer) {
+        guard let angles = value("-PlainCardAngles") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            for angle in angles {
+                renderer.update { $0.drive = .rest(angle); $0.shown = (angle, 0) }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+}
+#endif
+
+/// Hosts the card renderer's layer, laid on whole pixels, the card at its centre. Becoming visible
+/// presents the renderer's first frame with SwiftUI's own transaction, the one that hides the live
+/// card, so the swap is one frame.
+struct PaperCardSurface: UIViewRepresentable {
+    let renderer: PaperCardRenderer
+    var visible: Bool
+    var quiet: Bool
+
+    func makeUIView(context: Context) -> PaperCardSurfaceView { PaperCardSurfaceView(renderer: renderer) }
+
+    func updateUIView(_ view: PaperCardSurfaceView, context: Context) {
+        if renderer.read(\.quiet) != quiet { renderer.update { $0.quiet = quiet; $0.dirty = true } }
+        view.wantsVisible = visible
+    }
+}
+
+final class PaperCardSurfaceView: UIView {
+    let renderer: PaperCardRenderer
+    var wantsVisible = false {
+        didSet { if wantsVisible != oldValue { apply() } }
+    }
+
+    init(renderer: PaperCardRenderer) {
+        self.renderer = renderer
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        layer.addSublayer(renderer.layer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        // On whole pixels: the pictures land 1:1, as sharp as the live card.
+        let origin = convert(CGPoint.zero, to: nil)
+        let dx = (origin.x * scale).rounded() / scale - origin.x
+        let dy = (origin.y * scale).rounded() / scale - origin.y
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        renderer.layer.contentsScale = scale
+        renderer.layer.frame = bounds.offsetBy(dx: dx, dy: dy)
+        renderer.layer.drawableSize = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+        CATransaction.commit()
+        if wantsVisible, renderer.layer.isHidden { apply() }
+    }
+
+    private func apply() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if wantsVisible {
+            if renderer.layer.isHidden, bounds.width > 0, renderer.presentFirstFrame() {
+                renderer.layer.isHidden = false
+            }
+        } else {
+            renderer.layer.isHidden = true
+        }
+        CATransaction.commit()
     }
 }
 

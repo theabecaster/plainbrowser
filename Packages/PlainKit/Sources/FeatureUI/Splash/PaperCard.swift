@@ -1,0 +1,527 @@
+#if canImport(UIKit)
+import Metal
+import QuartzCore
+import Synchronization
+import UIKit
+import simd
+
+/// What the Passport card's renderer needs that no card changes: pipelines, samplers and the
+/// meshes' index buffers. Built once, off the main thread, the first time a Passport opens, with the
+/// splash's parts (`PaperMetal`, `SplashPipelineCache` kind "card").
+///
+/// `@unchecked Sendable`: every property is a `let` set in `init` and only read after it; Metal's
+/// device, queue, pipeline and sampler objects are thread-safe.
+nonisolated final class PaperCardKit: @unchecked Sendable {
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    let face: MTLRenderPipelineState
+    let edge: MTLRenderPipelineState
+    let shadow: MTLRenderPipelineState
+    let faceDepth: MTLDepthStencilState
+    let shadowDepth: MTLDepthStencilState
+    let smooth: MTLSamplerState
+    let blur: MTLSamplerState
+    let faceIndices: MTLBuffer
+    let faceIndexCount: Int
+    let shadowIndices: MTLBuffer
+    let shadowIndexCount: Int
+    let buildTime: CFTimeInterval
+
+    init(cacheDirectory: URL?) throws {
+        let start = CACurrentMediaTime()
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+            throw SplashError(description: "no Metal device")
+        }
+        self.device = device
+        self.queue = queue
+        let archiveURL = cacheDirectory.map {
+            SplashPipelineCache.archiveURL(kind: "card", shaderSource: paperCardShaderSource, device: device,
+                                           sampleCount: SplashKit.sampleCount, directory: $0)
+        }
+        let archive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
+        let library = try device.makeLibrary(source: paperCardShaderSource, options: nil)
+        let (face, faceDesc, faceHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "face_vertex", fragment: "face_fragment", archive: archive)
+        let (edge, edgeDesc, edgeHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "edge_vertex", fragment: "edge_fragment", archive: archive)
+        let (shadow, shadowDesc, shadowHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "shadow_vertex", fragment: "shadow_fragment", archive: archive)
+        self.face = face
+        self.edge = edge
+        self.shadow = shadow
+        if !(faceHit && edgeHit && shadowHit), let archiveURL {
+            SplashPipelineCache.saveAsync(device: device, descriptors: [faceDesc, edgeDesc, shadowDesc], url: archiveURL, kind: "card")
+        }
+        // The face up is nearer than the one under it and the edge between: nearer wins.
+        faceDepth = try PaperMetal.depthState(device: device, .less, write: true)
+        // The shadow lies on the page, under everything.
+        shadowDepth = try PaperMetal.depthState(device: device, .always, write: false)
+        smooth = try PaperMetal.sampler(device: device, .linear, .clampToEdge)
+        blur = try PaperMetal.sampler(device: device, .linear, .clampToZero, mip: .linear)
+        func buffer(_ idx: [UInt16]) throws -> MTLBuffer {
+            guard let b = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
+                throw SplashError(description: "no index buffer")
+            }
+            return b
+        }
+        let faces = PaperMetal.gridIndices(columns: PaperCardMesh.faceColumns, rows: PaperCardMesh.faceRows)
+        let shadows = PaperMetal.gridIndices(columns: PaperCardMesh.shadowColumns, rows: PaperCardMesh.shadowRows)
+        faceIndices = try buffer(faces)
+        faceIndexCount = faces.count
+        shadowIndices = try buffer(shadows)
+        shadowIndexCount = shadows.count
+        buildTime = CACurrentMediaTime() - start
+    }
+
+    private static let shared = Mutex<PaperCardKit?>(nil)
+
+    /// The kit, built once per process on a utility queue; nil where there is no Metal.
+    static func load() async -> PaperCardKit? {
+        if let kit = shared.withLock({ $0 }) { return kit }
+        return await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                let kit = shared.withLock { kit -> PaperCardKit? in
+                    if let kit { return kit }
+                    kit = try? PaperCardKit(cacheDirectory: SplashDiskCache.directory())
+                    return kit
+                }
+                done.resume(returning: kit)
+            }
+        }
+    }
+}
+
+/// A picture's pixels, ready to upload: BGRA premultiplied (`bgra8Unorm`, sRGB) or one byte of
+/// coverage (`r8Unorm`).
+nonisolated struct PaperBitmap: Sendable {
+    var bytes: Data
+    var width: Int
+    var height: Int
+    var bytesPerRow: Int
+    var format: MTLPixelFormat
+
+    var byteCount: Int { bytes.count }
+}
+
+/// The card's pictures and what the shader needs to lay them out (`PassportCardPictures` makes
+/// them). Everything in points except the bitmaps.
+nonisolated struct PaperCardPictures: Sendable {
+    var key: Int
+    var width: CGFloat
+    var height: CGFloat
+    var scale: CGFloat
+    var radius: CGFloat
+    var shadowMargin: CGFloat
+    var front: PaperBitmap
+    var ink: PaperBitmap
+    var sheen: PaperBitmap
+    var back: PaperBitmap
+    var shadowFront: PaperBitmap
+    var shadowBack: PaperBitmap
+    var ground: SIMD3<Float>
+    var edge: SIMD3<Float>
+    var shadowFrontColor: SIMD3<Float>
+    var shadowBackColor: SIMD3<Float>
+    /// 0: the sheen multiplies the paper (light), 1: it lightens it (dark).
+    var sheenMode: Float
+    var showsSheen: Bool
+
+    var byteCount: Int {
+        [front, ink, sheen, back, shadowFront, shadowBack].reduce(0) { $0 + $1.byteCount }
+    }
+}
+
+/// The pictures as textures, made off the main thread from `PaperCardPictures`.
+///
+/// `@unchecked Sendable`: `let`s set in `init`, read only after.
+nonisolated final class PaperCardArt: @unchecked Sendable {
+    let pictures: PaperCardPictures
+    let front: MTLTexture
+    let ink: MTLTexture
+    let sheen: MTLTexture
+    let back: MTLTexture
+    let shadowFront: MTLTexture
+    let shadowBack: MTLTexture
+    let outline: MTLBuffer
+    let outlineCount: Int
+    /// The textures' memory, mip levels included (bytes).
+    let byteCount: Int
+
+    var key: Int { pictures.key }
+
+    init(_ p: PaperCardPictures, kit: PaperCardKit) throws {
+        pictures = p
+        func texture(_ b: PaperBitmap, mipmapped: Bool = false) throws -> MTLTexture {
+            try b.bytes.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { throw SplashError(description: "no picture") }
+                return try PaperMetal.texture(bytes: base, width: b.width, height: b.height, bytesPerRow: b.bytesPerRow,
+                                              format: b.format, device: kit.device, queue: kit.queue, mipmapped: mipmapped)
+            }
+        }
+        front = try texture(p.front)
+        ink = try texture(p.ink)
+        sheen = try texture(p.sheen)
+        back = try texture(p.back)
+        shadowFront = try texture(p.shadowFront, mipmapped: true)
+        shadowBack = try texture(p.shadowBack, mipmapped: true)
+        let points = PaperCardMesh.outline(width: Float(p.width), height: Float(p.height), radius: Float(p.radius))
+        guard let buffer = kit.device.makeBuffer(bytes: points, length: points.count * MemoryLayout<SIMD4<Float>>.stride,
+                                                 options: .storageModeShared) else {
+            throw SplashError(description: "no outline")
+        }
+        outline = buffer
+        outlineCount = points.count
+        byteCount = p.front.byteCount + p.ink.byteCount + p.sheen.byteCount + p.back.byteCount
+            + (p.shadowFront.byteCount + p.shadowBack.byteCount) * 4 / 3
+    }
+}
+
+/// What the renderer draws, set from the main thread and from the motion queue, read by the render
+/// thread under one lock.
+nonisolated struct PaperCardState: Sendable {
+    enum Drive: Sendable, Equatable {
+        /// Still at this angle.
+        case rest(Double)
+        /// Under the finger.
+        case drag(Double)
+        case spring(PaperCardSpring)
+    }
+
+    var drive: Drive = .rest(0)
+    /// The phone's tilt: the two latest samples (time, value), interpolated between at draw time.
+    var tilt: (previous: (Double, SIMD2<Float>), latest: (Double, SIMD2<Float>)) = ((0, .zero), (0, .zero))
+    var quiet = false
+    /// The angle on screen and how fast it moves (degrees, degrees a second), for a drag that catches
+    /// a turn in the middle.
+    var shown: (angle: Double, velocity: Double) = (0, 0)
+    /// Something changed that the last frame does not show.
+    var dirty = true
+}
+
+/// Draws the Passport card into a `CAMetalLayer` from its own thread, clocked by a
+/// `CAMetalDisplayLink` that runs only while something moves (the splash's method, its parts:
+/// `PaperMetal`). The main thread sets what to draw (`update`) and presents the first frame with its
+/// transaction when the card goes from the live view to this one (`presentFirstFrame`); every
+/// other frame is the render thread's.
+///
+/// `@unchecked Sendable`: the Metal targets and the link belong to the render thread once it runs;
+/// `state` sits behind a mutex; `art` is swapped under it.
+nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+    let layer = CAMetalLayer()
+    let kit: PaperCardKit
+    private let state = Mutex(PaperCardState())
+    private let artBox = Mutex<PaperCardArt?>(nil)
+    private let loop = Mutex<CFRunLoop?>(nil)
+    private let wanted = Atomic(true)
+    private var link: CAMetalDisplayLink?
+    private var msaa: MTLTexture?
+    private var depth: MTLTexture?
+    /// The last frame's sheen position (pixels) and angle, so a still phone draws nothing.
+    private var lastDrawn: (angle: Double, sheen: SIMD2<Float>, quiet: Bool)?
+    private var idleSince: CFTimeInterval?
+    /// Held while a frame is worked out, encoded and committed: the render thread's frames and the
+    /// main thread's first frame never overlap (they share the targets and `lastDrawn`).
+    private let drawing = NSLock()
+    /// Debug frame strips run the turn slower (`SpringDriver.debugTimeScale`).
+    var timeScale: Double = 1
+    /// The turn landed at this angle (main thread).
+    var onLanded: (@MainActor (Double) -> Void)?
+    /// A turn's first frame was drawn: its target time (main thread), for the probe.
+    var onFirstFrame: (@MainActor (CFTimeInterval) -> Void)?
+    private let firstFramePending = Atomic(false)
+    /// Frames drawn, for tests and the probe.
+    let frames = Atomic(0)
+
+    /// Below this many pixels of sheen movement a frame is not drawn: a phone lying still on a
+    /// table reads a few thousandths of a radian of noise.
+    static let stillPixels: Float = 0.25
+    /// The display link stops this long after the last frame it had to draw.
+    static let idleStop: CFTimeInterval = 0.5
+    /// The motion samples' interval: draws lag this much behind the newest so every frame lies
+    /// between two samples.
+    static let sampleLag: Double = 1.0 / 30
+
+    init(kit: PaperCardKit) {
+        self.kit = kit
+        super.init()
+        layer.device = kit.device
+        layer.pixelFormat = .bgra8Unorm
+        layer.colorspace = SplashColor.space
+        layer.isOpaque = false
+        layer.framebufferOnly = true
+        layer.maximumDrawableCount = 2
+        layer.isHidden = true
+    }
+
+    var art: PaperCardArt? { artBox.withLock { $0 } }
+
+    /// New pictures (or none). Takes effect on the next frame.
+    func setArt(_ art: PaperCardArt?) {
+        artBox.withLock { $0 = art }
+        update { $0.dirty = true }
+    }
+
+    /// Changes what is drawn and wakes the render thread. Any thread.
+    func update(_ change: (inout PaperCardState) -> Void) {
+        state.withLock { change(&$0) }
+        wake()
+    }
+
+    func read<T>(_ body: (PaperCardState) -> T) -> T { state.withLock { body($0) } }
+
+    /// A new tilt sample (motion queue). Wakes the thread only when it moves the sheen.
+    func tilt(_ value: SIMD2<Float>, at time: Double) {
+        state.withLock {
+            $0.tilt = ($0.tilt.latest, (time, value))
+        }
+        wake()
+    }
+
+    /// The next turn's first frame is reported to `onFirstFrame`.
+    func noteTurnStart() { firstFramePending.store(true, ordering: .relaxed) }
+
+    // MARK: Thread
+
+    /// Starts the render thread (it sleeps until woken). Main thread, once.
+    func start() {
+        let thread = Thread { [self] in self.run() }
+        thread.name = "PlainPassportCard"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    /// Stops the thread and frees the targets; nothing is drawn after. Any thread.
+    func stop() {
+        wanted.store(false, ordering: .relaxed)
+        loop.withLock { loop in
+            guard let loop else { return }
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
+            CFRunLoopWakeUp(loop)
+        }
+    }
+
+    private func wake() {
+        loop.withLock { loop in
+            guard let loop else { return }
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [self] in self.link?.isPaused = false }
+            CFRunLoopWakeUp(loop)
+        }
+    }
+
+    private func run() {
+        let link = CAMetalDisplayLink(metalLayer: layer)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.delegate = self
+        link.isPaused = true
+        link.add(to: .current, forMode: .default)
+        self.link = link
+        loop.withLock { $0 = CFRunLoopGetCurrent() }
+        if wanted.load(ordering: .relaxed) {
+            link.isPaused = !read(\.dirty)
+            while wanted.load(ordering: .relaxed) {
+                _ = RunLoop.current.run(mode: .default, before: .distantFuture)
+            }
+        }
+        loop.withLock { $0 = nil }
+        link.invalidate()
+        self.link = nil
+        msaa = nil
+        depth = nil
+    }
+
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        guard wanted.load(ordering: .relaxed) else { return }
+        // The main thread is presenting a first frame with its transaction: that one is on its way.
+        guard !layer.presentsWithTransaction else { return }
+        drawing.lock()
+        defer { drawing.unlock() }
+        let now = update.targetPresentationTimestamp
+        guard let frame = frame(at: now) else {
+            // Nothing new to show: stop once that has lasted.
+            if idleSince == nil { idleSince = now }
+            if let idle = idleSince, now - idle > Self.idleStop { link.isPaused = true; idleSince = nil }
+            return
+        }
+        idleSince = nil
+        guard let cb = encode(frame, into: update.drawable.texture) else { return }
+        cb.present(update.drawable)
+        cb.commit()
+        frames.add(1, ordering: .relaxed)
+        if firstFramePending.exchange(false, ordering: .relaxed), let report = onFirstFrame {
+            DispatchQueue.main.async { MainActor.assumeIsolated { report(now) } }
+        }
+        if let landed = frame.landed, let report = onLanded {
+            DispatchQueue.main.async { MainActor.assumeIsolated { report(landed) } }
+        }
+    }
+
+    // MARK: Frames
+
+    struct Frame {
+        var angle: Double
+        var tilt: SIMD2<Float>
+        var quiet: Bool
+        var landed: Double?
+    }
+
+    /// What to draw at `time`, or nil when the screen already shows it.
+    func frame(at time: Double) -> Frame? {
+        guard let art else { return nil }
+        let p = art.pictures
+        return state.withLock { s -> Frame? in
+            var landed: Double?
+            let angle: Double
+            switch s.drive {
+            case let .rest(a): angle = a
+            case let .drag(a): angle = a
+            case let .spring(spring):
+                if spring.isSettled(at: time) {
+                    angle = spring.target
+                    landed = spring.target
+                    s.drive = .rest(spring.target)
+                    s.shown = (angle, 0)
+                } else {
+                    angle = spring.value(at: time)
+                    s.shown = (angle, spring.velocity(at: time))
+                }
+            }
+            if case .drag = s.drive { s.shown.angle = angle }
+            let tilt = Self.interpolated(s.tilt, at: time - Self.sampleLag)
+            let sheenPx = SIMD2(Float(p.width) * 0.55 * tilt.x, Float(p.height) * 0.25 * tilt.y) * Float(p.scale)
+            let frontShows = PaperCardMotion.frontIsUp(angle)
+            defer { s.dirty = false }
+            if !s.dirty, landed == nil, let last = lastDrawn, last.angle == angle, last.quiet == s.quiet,
+               !(frontShows && p.showsSheen && simd_length(last.sheen - sheenPx) >= Self.stillPixels) {
+                return nil
+            }
+            lastDrawn = (angle, sheenPx, s.quiet)
+            return Frame(angle: angle, tilt: tilt, quiet: s.quiet, landed: landed)
+        }
+    }
+
+    static func interpolated(_ t: (previous: (Double, SIMD2<Float>), latest: (Double, SIMD2<Float>)), at time: Double) -> SIMD2<Float> {
+        let (t0, v0) = t.previous, (t1, v1) = t.latest
+        guard t1 > t0 else { return v1 }
+        let k = Float(min(max((time - t0) / (t1 - t0), 0), 1))
+        return v0 + (v1 - v0) * k
+    }
+
+    /// The uniforms for a frame of `art` at `angle` degrees.
+    static func uniforms(_ p: PaperCardPictures, layerSize: CGSize, angle: Double, tilt: SIMD2<Float>, quiet: Bool) -> PaperCardUniforms {
+        let w = Float(p.width), h = Float(p.height)
+        let a = angle * .pi / 180
+        let c = Float(cos(a)), s = Float(sin(a))
+        let thickness = w * Float(PaperCardLook.thickness)
+        let eye = max(w, h) / Float(PaperCardLook.perspective)
+        let bow = w * Float(PaperCardLook.bow) * abs(s)
+        // The sheen: where the live card's overlay puts its band for this tilt.
+        let band = SIMD2(w / 2 + w * (0.05 + 0.55 * tilt.x), h / 2 + h * 0.25 * tilt.y)
+        let inverse = -Float(PaperCardLook.sheenAngle) * .pi / 180
+        // The two faces' shadows cross over the middle of the turn.
+        let backShare = Float(SplashTimeline.smooth((1 - Double(c)) / 2 * 3 - 1))
+        return PaperCardUniforms(
+            view: SIMD4(Float(layerSize.width), Float(layerSize.height), eye, 0),
+            card: SIMD4(w, h, thickness, bow),
+            turn: SIMD4(c, s, 0.5 * thickness * abs(c), 0),
+            sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
+            sheen1: SIMD4(0.9 * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
+            ground: SIMD4(p.ground, quiet ? 1 : 0),
+            edge: SIMD4(p.edge, 0),
+            shadowFront: SIMD4(p.shadowFrontColor, 0),
+            shadowBack: SIMD4(p.shadowBackColor, backShare),
+            shadow: SIMD4(Float(p.shadowMargin), Float(PaperCardLook.shadowFall), Float(PaperCardLook.hover), 0)
+        )
+    }
+
+    private func encode(_ frame: Frame, into target: MTLTexture) -> MTLCommandBuffer? {
+        guard let art, let cb = kit.queue.makeCommandBuffer() else { return nil }
+        if msaa?.width != target.width || msaa?.height != target.height {
+            msaa = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
+            depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = msaa
+        pass.colorAttachments[0].resolveTexture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        let size = CGSize(width: CGFloat(target.width) / art.pictures.scale, height: CGFloat(target.height) / art.pictures.scale)
+        var u = Self.uniforms(art.pictures, layerSize: size, angle: frame.angle, tilt: frame.tilt, quiet: frame.quiet)
+        let stride = MemoryLayout<PaperCardUniforms>.stride
+        enc.setCullMode(.none)
+        enc.setVertexBytes(&u, length: stride, index: 0)
+        enc.setFragmentBytes(&u, length: stride, index: 0)
+        enc.setFragmentSamplerState(kit.smooth, index: 0)
+        enc.setFragmentSamplerState(kit.blur, index: 1)
+
+        enc.setRenderPipelineState(kit.shadow)
+        enc.setDepthStencilState(kit.shadowDepth)
+        enc.setFragmentTexture(art.shadowFront, index: 0)
+        enc.setFragmentTexture(art.shadowBack, index: 1)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.shadowIndexCount, indexType: .uint16,
+                                  indexBuffer: kit.shadowIndices, indexBufferOffset: 0)
+
+        enc.setDepthStencilState(kit.faceDepth)
+        if abs(sin(frame.angle * .pi / 180)) > 0.0001 {
+            // The edge shows only while the card is turned.
+            enc.setRenderPipelineState(kit.edge)
+            enc.setVertexBuffer(art.outline, offset: 0, index: 1)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: art.outlineCount * 2)
+        }
+        enc.setRenderPipelineState(kit.face)
+        enc.setFragmentTexture(art.front, index: 0)
+        enc.setFragmentTexture(art.ink, index: 1)
+        enc.setFragmentTexture(art.sheen, index: 2)
+        enc.setFragmentTexture(art.back, index: 3)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.faceIndexCount, indexType: .uint16,
+                                  indexBuffer: kit.faceIndices, indexBufferOffset: 0, instanceCount: 2)
+        enc.endEncoding()
+        return cb
+    }
+
+    /// Draws the current state now and schedules it, for the main thread to present with its
+    /// transaction (the swap from the live view). Main thread, while the render thread's link is
+    /// paused or before it starts. False when there was nothing to draw with.
+    @MainActor
+    func presentFirstFrame() -> Bool {
+        guard art != nil else { return false }
+        drawing.lock()
+        defer { drawing.unlock() }
+        layer.presentsWithTransaction = true
+        state.withLock { $0.dirty = true }
+        lastDrawn = nil
+        guard let frame = frame(at: CACurrentMediaTime()), let drawable = layer.nextDrawable(),
+              let cb = encode(frame, into: drawable.texture) else {
+            layer.presentsWithTransaction = false
+            return false
+        }
+        cb.commit()
+        cb.waitUntilScheduled()
+        drawable.present()
+        frames.add(1, ordering: .relaxed)
+        // Back to the render thread's own presents once this transaction is committed (the next
+        // turn of the main run loop).
+        DispatchQueue.main.async { [self] in self.layer.presentsWithTransaction = false }
+        return true
+    }
+}
+
+/// The card's look in the turn (docs/decisions.md, "Passport: the card turns as paper").
+nonisolated enum PaperCardLook {
+    /// An ID-1 card's thickness for its width (0.76 mm on 85.6 mm).
+    static let thickness = 0.76 / 85.6
+    /// The eye's distance as a share of the card's longer side: today's `rotation3DEffect` perspective.
+    static let perspective = 0.45
+    /// The most the middle stands off the long edges mid-turn, as a share of the width (about 1 pt).
+    static let bow = 0.003
+    /// How high the card floats over the page, and how far its shadow falls per point it rises
+    /// (points): the live card's shadow sits 6 pt below it, as if it floated 48 pt up under a light
+    /// above and in front.
+    static let hover = 48.0
+    static let shadowFall = 6.0 / 48.0
+    /// The sheen band's slant, as the live card's.
+    static let sheenAngle = 24.0
+}
+#endif

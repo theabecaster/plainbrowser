@@ -82,4 +82,30 @@ final class PassportFlipTests: XCTestCase {
         pause(8)
         printProbe(app)
     }
+
+    /// For the lead's eye: the drawn card held at 30, 60, 90, 120 and 150 degrees
+    /// (`-PlainCardAngles`, Debug), one shot each.
+    func testCaptureHeldAngles() {
+        let (_, card) = launch(["-PlainCardAngles", "30,60,90,120,150"])
+        _ = card
+        // The pictures come in 0.6 s after the opening, the angles 1.5 s after that, 1 s apart.
+        pause(0.6)
+        for angle in [30, 60, 90, 120, 150] {
+            attachMainScreen("angle-\(angle)")
+            pause(1)
+        }
+    }
+
+    /// For the difference image: the live card, then the drawn one, at rest, still and tilted
+    /// (`-PlainCardLive`, `-PlainTiltFixed`, Debug).
+    func testCaptureLiveBesideDrawn() {
+        for tilt in ["0,0", "0.45,-0.3"] {
+            for live in [true, false] {
+                let (app, _) = launch(["-PlainTiltFixed", tilt] + (live ? ["-PlainCardLive"] : []))
+                pause(1.5)
+                attachMainScreen("rest-\(live ? "live" : "drawn")-tilt-\(tilt)")
+                app.terminate()
+            }
+        }
+    }
 }

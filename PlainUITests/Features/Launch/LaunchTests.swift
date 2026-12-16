@@ -33,7 +33,7 @@ final class LaunchTests: XCTestCase {
 
     /// Opens the strong-colored page in a fresh test store, leaves the app (which remembers the
     /// page and its picture) and ends it.
-    private func leaveWithLaunchPage(_ path: String = "/launch") throws {
+    private func leaveWithLaunchPage() throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
@@ -41,7 +41,7 @@ final class LaunchTests: XCTestCase {
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        type(app, path)
+        type(app, "/launch")
         app.waitForPage("Launch Page")
         keep(XCUIScreen.main.screenshot(), "left on")
         XCUIApplication.leaveForAnotherApp()
@@ -98,7 +98,14 @@ final class LaunchTests: XCTestCase {
     /// (full, or eased back past 3 s) or live: never a blank screen between them. Read from shots
     /// every quarter second, not from one picture.
     func testSlowRelaunchNeverShowsABlankPage() throws {
-        try leaveWithLaunchPage("/launch-slow")
+        // One tab is enough here: the slow page, left and ended.
+        let first = try launch(["-PlainTestStore", "-PlainResetStore"])
+        type(first, "/launch-slow")
+        first.waitForPage("Launch Page")
+        XCUIApplication.leaveForAnotherApp()
+        // The picture has up to 2 s to come back, then is encoded and written.
+        pause(3)
+        first.terminate()
         let app = try launch(["-PlainTestStore"])
         let start = Date()
         var blank: [String] = []

@@ -560,25 +560,38 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         defer { close(fd) }
         let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown records")
         defer { hold.release() }
+        // Thumbnails a write finds missing are the app's to make (no decoding here).
+        defer { _ = owedThumbnails.drain() }
         let deadline = ContinuousClock.now + wait
+        enum Step { case done(T?), busy, stop }
         while true {
-            switch hold.tryLock() {
-            case .locked:
-                // Thumbnails a write finds missing are the app's to make (no decoding here).
-                defer { _ = owedThumbnails.drain() }
-                return gate.run { () -> T? in
-                    guard !hold.lostLock, precheck(), let before = self.readAllLockedStrict(baseRev: 0) else { return nil }
+            // Each try runs inside the gate from the lock to its release (`release` lets go of
+            // it at once), so once `gate.close()` returns this writer holds no lock and takes
+            // none (codex 2a-final F6). The wait between tries is outside it.
+            let step: Step? = gate.run { () -> Step in
+                switch hold.tryLock() {
+                case .locked:
+                    defer { hold.release() }
+                    guard !hold.lostLock, precheck(), let before = self.readAllLockedStrict(baseRev: 0) else { return .done(nil) }
                     var rev = before.revCounter
                     var records = before.records
                     let value = transform(&rev, &records)
-                    guard rev != before.revCounter || records != before.records else { return value }
-                    guard !hold.lostLock, (try? self.writeLocked(revCounter: rev, records: records)) != nil else { return nil }
-                    return value
-                } ?? nil
-            case .busy:
+                    guard rev != before.revCounter || records != before.records else { return .done(value) }
+                    guard !hold.lostLock, (try? self.writeLocked(revCounter: rev, records: records)) != nil else { return .done(nil) }
+                    return .done(value)
+                case .busy:
+                    return .busy
+                case .expired, .failed:
+                    return .stop
+                }
+            }
+            switch step {
+            case .done(let value)?:
+                return value
+            case .busy?:
                 guard ContinuousClock.now < deadline, !gate.isClosed else { return nil }
                 usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
-            case .expired, .failed:
+            case .stop?, nil:
                 return nil
             }
         }

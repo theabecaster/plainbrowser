@@ -253,7 +253,7 @@ enum ProductMapping {
         }
 
         let record: CountdownRecordContent? = ph.record.map {
-            mapRecord($0, accountTag: accountTagR, key: mainKey, startServerMs: startMs, tickMs: tickMs)
+            mapRecord($0, accountTag: accountTagR, key: mainKey, startServerMs: startMs, tickMs: tickMs, endServerMs: toMs(f.end, tickMs: tickMs))
         }
 
         let inFlight = mapInFlight(ph)
@@ -1143,8 +1143,10 @@ enum ProductMapping {
         }
     }
 
+    /// `endServerMs`: the fold's end now. The model's record has no end; the product's carries
+    /// the one its fold gives (not drawn), so the mapped record holds it as the product would.
     private static func mapRecord(
-        _ r: Record, accountTag: String, key: String, startServerMs: UInt64, tickMs: UInt64
+        _ r: Record, accountTag: String, key: String, startServerMs: UInt64, tickMs: UInt64, endServerMs: UInt64
     ) -> CountdownRecordContent {
         let showWords = r.words == .full
         var out = CountdownRecordContent(
@@ -1165,6 +1167,7 @@ enum ProductMapping {
         )
         setRecordSelection(&out, r.sel)
         if showWords { out.face = modelFace }
+        out.overServerMs = CountdownRecordContent.overServerMs(endServerMs: endServerMs)
         return out
     }
 

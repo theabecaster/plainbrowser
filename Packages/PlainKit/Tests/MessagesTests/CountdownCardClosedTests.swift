@@ -402,6 +402,41 @@ import Testing
         #expect(store.record(for: "k2") != nil)
     }
 
+    /// A +5 of the new countdown reaches its stand-ins too, and a late one (after the old end
+    /// had passed) still extends instead of deleting (codex 2a-final F2, F3).
+    @Test func aPlusFiveReachesStandInsAndALateOneStillExtends() async {
+        let store = FakeRecordStore()
+        #expect(await Self.apply(Self.plan(), store: store) == .wrote)
+        var next = Self.plan(words: "Round two")
+        next.countdown = .countdown(key: "k3", durationS: 300, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
+        #expect(await Self.push(next, store: store, atMs: Self.nowMs + 5_000) == .wrote)
+        let over = store.record(for: "k3")?.overServerMs ?? 0
+        // Delivered late: after the end it moves.
+        let plus = Self.chatPush(.change(targetKey: "k3", sender: Self.sender, seq: 6, isCancel: false))
+        #expect(await Self.push(plus, store: store, atMs: over + 1) == .cleaned)
+        #expect(store.record(for: "k3")?.overServerMs == over + 300_000)
+        #expect(store.record(for: "k1")?.key == "k3")
+        #expect(store.record(for: "k1")?.overServerMs == over + 300_000)
+        #expect(store.record(for: "k1")?.shownEndServerMs == Self.nowMs + 5_000 + 300_000 + 300_000)
+    }
+
+    /// Always when written, When Unlocked just after: the new record and its stand-ins are both
+    /// marked private (codex 2a-final F7).
+    @Test func aLateMarkReachesTheStandIns() async {
+        let store = FakeRecordStore()
+        _ = await Self.apply(Self.plan(), store: store, previews: Self.always)
+        var next = Self.plan(words: "Round two")
+        next.countdown = .countdown(key: "k3", durationS: 300, senderTs: Self.nowMs + 5_000, sender: Self.sender, seq: 5)
+        let reads = Counter()
+        _ = await CountdownNSERecord.apply(
+            plan: next, accountTag: Self.tag, store: store, gate: CountdownWriteGate(),
+            previews: { reads.next() == 0 ? Self.always : Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs + 5_000, lockWait: .seconds(1)
+        )
+        #expect(store.record(for: "k3")?.face?.sensitive == true)
+        #expect(store.record(for: "k1")?.key == "k3" && store.record(for: "k1")?.face?.sensitive == true)
+    }
+
     /// A takeover whose new countdown may not be written (hidden: no words): the old record goes.
     @Test func aTakeoverWithNoNewRecordDeletesTheOld() async {
         let store = FakeRecordStore()
@@ -560,7 +595,7 @@ import Testing
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let uuid = UUID().uuidString
-        let old = sub.appending(path: ".x.jpg.plain-tmp-\(uuid)")
+        let old = sub.appending(path: ".\(String(repeating: "c", count: 64)).jpg.plain-tmp-\(uuid)")
         let young = dir.appending(path: ".countdowns.json.plain-tmp-\(UUID().uuidString)")
         let other = dir.appending(path: ".countdowns.json.tmp-\(uuid)")
         for f in [old, young, other] { try Data([0]).write(to: f) }
@@ -573,6 +608,8 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: other.path))
         #expect(!CountdownCardFiles.isTempName("countdowns.json"))
         #expect(!CountdownCardFiles.isTempName(".plain-tmp-\(uuid)"))
+        #expect(!CountdownCardFiles.isTempName(".other.json.plain-tmp-\(uuid)"))
+        #expect(CountdownCardFiles.isTempName(".countdowns.json.plain-tmp-\(uuid)"))
     }
 
     @Test func anAccountSwitchBeforeTheWriteLandsNothing() async {

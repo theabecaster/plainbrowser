@@ -446,8 +446,9 @@ public enum CountdownActivityRecords {
     /// be: Plain asks iOS to wake it then (a help, never a promise), to delete it.
     public static func nextOver(in records: [String: CountdownActivityRecord], now: Date = Date()) -> Date? {
         records.values.compactMap { r -> Date? in
-            guard let over = r.over else { return nil }
-            let wall = Date(timeIntervalSince1970: over - r.offset)
+            // One written before ends were kept: its card's longest life.
+            let wall = r.over.map { Date(timeIntervalSince1970: $0 - r.offset) }
+                ?? Date(timeIntervalSince1970: r.start + Double(FixedChoices.messagesCountdownCardLife))
             return wall > now ? wall : nil
         }.min()
     }

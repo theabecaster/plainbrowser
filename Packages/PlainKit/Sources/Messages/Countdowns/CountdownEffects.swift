@@ -243,7 +243,10 @@ public enum CountdownEffects {
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, offsetToleranceMs: Int64 = 0
     ) -> Bool {
         guard let r = input.record, let desired = recordContent(input, ctx, rev: r.rev) else { return false }
+        // Its end too (not drawn, so not in `matchesIgnoringRev`): a +5 or an older record with
+        // none is written again, so the deletion once it is over never comes early or late.
         return r.matchesIgnoringRev(desired, offsetToleranceMs: offsetToleranceMs)
+            && r.overServerMs == desired.overServerMs
     }
 
     /// What a card's view draws right now: `nil` (generic) when locked or without a record, else

@@ -56,14 +56,38 @@ public enum CountdownRecordCleaning {
         }
     }
 
+    /// What one cleaning changed: anything at all, and the slots it made stand-ins (slot to
+    /// the revision written), so a late mark of the new record reaches them too.
+    public struct Result: Equatable, Sendable {
+        public var changed = false
+        public var standIns: [String: Int] = [:]
+    }
+
     /// Changes `records` of `accountTag` only. `marked`: the extension's cancel and replace marks
-    /// for the account. Returns whether anything changed; `rev` moves once per changed record.
+    /// for the account. `rev` moves once per changed record.
     @discardableResult
     public static func apply(
         to records: inout [String: CountdownRecordContent], rev: inout Int,
         accountTag: String, push: Push, marked: Set<String>, wallNowMs: UInt64
-    ) -> Bool {
-        var changed = false
+    ) -> Result {
+        var result = Result()
+        // A +5 first, on every slot that shows its countdown (its own and its stand-ins), so a
+        // late one still extends rather than finds the old end passed (codex 2a-final F2, F3).
+        if let extend = push.extend {
+            for (slot, record) in records where record.accountTag == accountTag && record.key == extend.key
+                && !record.extendSeqs.contains(extend.seq) {
+                guard let over = record.overServerMs else { continue }
+                let step = UInt64(FixedChoices.messagesCountdownExtendStep) &* 1_000
+                var moved = record
+                moved.extendSeqs.append(extend.seq)
+                moved.overServerMs = over &+ step
+                moved.shownEndServerMs = record.shownEndServerMs.map { $0 &+ step }
+                rev += 1
+                moved.rev = rev
+                records[slot] = moved
+                result.changed = true
+            }
+        }
         // The new countdown's record (added just before, or Plain's): a replaced countdown's
         // record becomes its stand-in, as Plain's own for a pushed card that waits for its server
         // to move it (`recordFold`; fix-countdown-after-zero): the card keeps words through the
@@ -71,34 +95,25 @@ public enum CountdownRecordCleaning {
         let standIn: CountdownRecordContent? = push.newCountdown.flatMap { new in
             records[new.key].flatMap { $0.accountTag == accountTag && $0.key == new.key ? $0 : nil }
         }
-        for (key, record) in records where record.accountTag == accountTag {
-            if let new = push.newCountdown, let standIn, key != new.key, replaced(record, by: new),
+        for (slot, record) in records where record.accountTag == accountTag {
+            if let new = push.newCountdown, let standIn, slot != new.key, replaced(record, by: new),
                !record.isOver(wallNowMs: wallNowMs) {
                 var moved = standIn
                 moved.shownEndServerMs = new.endServerMs
-                guard moved != record else { continue }
+                guard moved.matchesIgnoringRev(record) == false || moved.overServerMs != record.overServerMs else { continue }
                 rev += 1
                 moved.rev = rev
-                records[key] = moved
-                changed = true
+                records[slot] = moved
+                result.changed = true
+                result.standIns[slot] = rev
                 continue
             }
             if removes(record, push: push, marked: marked, wallNowMs: wallNowMs) {
-                records[key] = nil
-                changed = true
-                continue
-            }
-            if let extend = push.extend, extend.key == key, !record.extendSeqs.contains(extend.seq), let over = record.overServerMs {
-                var moved = record
-                moved.extendSeqs.append(extend.seq)
-                moved.overServerMs = over &+ UInt64(FixedChoices.messagesCountdownExtendStep) &* 1_000
-                rev += 1
-                moved.rev = rev
-                records[key] = moved
-                changed = true
+                records[slot] = nil
+                result.changed = true
             }
         }
-        return changed
+        return result
     }
 
     /// Whether the record goes: over, marked, cancelled, or replaced by a newer countdown of its

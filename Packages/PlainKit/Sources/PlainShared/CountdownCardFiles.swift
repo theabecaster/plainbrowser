@@ -17,12 +17,16 @@ public enum CountdownCardFiles {
         "." + destination.lastPathComponent + tempMarker + UUID().uuidString
     }
 
-    /// Whether `name` is one of ours (a leftover of a write cut short).
+    /// Whether `name` is one of ours (a leftover of a write cut short): the temp copy of the
+    /// records file or of a thumbnail (`<safe id>.jpg`), nothing else.
     public static func isTempName(_ name: String) -> Bool {
         guard name.hasPrefix("."), let range = name.range(of: tempMarker, options: .backwards) else { return false }
         let uuid = name[range.upperBound...]
-        return range.lowerBound > name.index(after: name.startIndex) && UUID(uuidString: String(uuid)) != nil
-            && uuid.count == 36
+        guard uuid.count == 36, UUID(uuidString: String(uuid)) != nil else { return false }
+        let base = String(name[name.index(after: name.startIndex)..<range.lowerBound])
+        if base == "countdowns.json" { return true }
+        guard base.hasSuffix(".jpg") else { return false }
+        return CountdownCardPhotos.isSafeName(String(base.dropLast(4)))
     }
 
     /// Writes `data` to `url` in one step for readers (a temp file in the same folder, then
@@ -31,11 +35,22 @@ public enum CountdownCardFiles {
         let folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let temp = folder.appending(path: tempName(for: url))
-        #if os(iOS)
-        try data.write(to: temp, options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])
-        #else
-        try data.write(to: temp, options: [.withoutOverwriting])
-        #endif
+        // Excluded before it has the content and before it takes the name: no backup ever holds
+        // either (codex 2a-final). The attribute stays with the file through `rename`.
+        guard FileManager.default.createFile(atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw POSIXError(.EIO)
+        }
+        excludeFromBackup(temp)
+        do {
+            #if os(iOS)
+            try data.write(to: temp, options: [.completeFileProtectionUntilFirstUserAuthentication])
+            #else
+            try data.write(to: temp)
+            #endif
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
         guard rename(temp.path, url.path) == 0 else {
             let code = errno
             try? FileManager.default.removeItem(at: temp)

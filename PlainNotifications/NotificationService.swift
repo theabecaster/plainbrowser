@@ -27,6 +27,9 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
+        // No countdown card record write may hold its lock past the hand-back (SharedFileLock):
+        // closing waits only for one already inside, milliseconds.
+        CountdownWriteGate.closeAll()
         finish(nil)
     }
 

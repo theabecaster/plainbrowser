@@ -118,43 +118,54 @@ public enum CountdownNSERecord {
         // SharedFileLock): the session, the plan (hidden, Hide Media, blocked, the chat) and the
         // extension's cancel and replace marks. Show Previews, an async read, is read just before
         // (`now`) and just after.
-        let done: (added: CountdownRecordContent?, changed: Bool)? = store.updateCheckedNow(
+        let done: (written: [String: Int], changed: Bool)? = store.updateCheckedNow(
             wait: lockWait, gate: gate, precheck: { sameSession() }
         ) { rev, records in
             let marked = markedKeys()
-            var added: CountdownRecordContent?
+            var written: [String: Int] = [:]
             if let record, records[record.key] == nil, !marked.contains(record.key), stillShows() {
                 rev += 1
                 var stamped = record
                 stamped.rev = rev
+                // The phone's clock offset Plain measured (a record of its, this account), so the
+                // card and the deletion place the server's times as Plain does; else none.
+                if let offset = records.values.first(where: { $0.accountTag == tag && $0.serverMinusWallMs != 0 })?.serverMinusWallMs {
+                    stamped.serverMinusWallMs = offset
+                }
                 records[record.key] = stamped
-                added = stamped
+                written[record.key] = rev
             }
-            var changed = CountdownRecordCleaning.apply(
+            let cleaned = CountdownRecordCleaning.apply(
                 to: &records, rev: &rev, accountTag: tag, push: push,
-                marked: marked.subtracting(added.map { [$0.key] } ?? []), wallNowMs: wallNowMs
+                marked: marked.subtracting(written.keys), wallNowMs: wallNowMs
             )
+            written.merge(cleaned.standIns) { $1 }
+            var changed = cleaned.changed || !written.isEmpty
             if !now.showsWords { changed = redact(&records, rev: &rev, tag: tag) || changed }
-            return (added, changed || added != nil)
+            return (record.flatMap { written[$0.key] != nil } == true ? written : [:], changed)
         }
         guard let done, done.changed else { return .nothing }
-        guard let stamped = done.added else { return now.showsWords ? .cleaned : .redacted }
+        guard !done.written.isEmpty else { return now.showsWords ? .cleaned : .redacted }
         // Switched while it wrote. Never: every record of the account loses its words. Otherwise
-        // the mark follows the setting, on the record written here only while it is unchanged
-        // (Plain may have written its own since). Past the deadline the gate is closed and this
-        // writes nothing: Plain's next pass, or the next push, reads the setting again.
+        // the mark follows the setting, on the records written here (the new one and its
+        // stand-ins) while each is unchanged (Plain may have written its own since). Past the
+        // deadline the gate is closed and this writes nothing: Plain's next pass, or the next
+        // push, reads the setting again.
         let after = await previews()
         guard after != now else { return .wrote }
+        let written = done.written
         _ = store.updateCheckedNow(wait: lockWait, gate: gate, precheck: { sameSession() }) { rev, records in
             if !after.showsWords {
                 _ = redact(&records, rev: &rev, tag: tag)
                 return
             }
-            guard var r = records[stamped.key], r == stamped else { return }
-            rev += 1
-            r.face?.sensitive = !after.always
-            r.rev = rev
-            records[stamped.key] = r
+            for (slot, writtenRev) in written {
+                guard var r = records[slot], r.rev == writtenRev, r.accountTag == tag, r.words == .full else { continue }
+                rev += 1
+                r.face?.sensitive = !after.always
+                r.rev = rev
+                records[slot] = r
+            }
         }
         return .wrote
     }

@@ -37,6 +37,9 @@ final class LaunchTests: XCTestCase {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
+        // The tabs menu opened while Page A was still loading closed again as the load ended (its
+        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -141,6 +144,9 @@ final class LaunchTests: XCTestCase {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
+        // The tabs menu opened while Page A was still loading closed again as the load ended (its
+        // menu is built anew then): the press waits for the load's end (pill: Reload).
+        XCTAssertTrue(app.buttons["pill.reload"].waitFor(timeout: 10), "Page A has finished loading")
         app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))

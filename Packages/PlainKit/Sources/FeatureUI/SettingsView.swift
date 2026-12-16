@@ -92,8 +92,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, so the line
-    /// that says why it is dimmed sits right under it.
+    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, only where
+    /// a tab list fits.
     private var browsingSection: some View {
         Section {
             NavigationLink {

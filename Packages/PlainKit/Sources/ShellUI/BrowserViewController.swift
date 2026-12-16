@@ -2628,7 +2628,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// - Parameter mark: a Plain Team card's mark on a row (`+HelpPlaces`), sent once the sheet
     ///   has settled.
     func showSettings(mark: PlaceMarkRequest? = nil) {
-        // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
+        // Tab Layout applies only where a tab list fits; elsewhere Settings has no such row.
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
         // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
         sheets.autoFillModel?.suggestedName = autoFillSuggestedName

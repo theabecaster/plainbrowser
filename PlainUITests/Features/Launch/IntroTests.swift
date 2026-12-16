@@ -419,11 +419,19 @@ final class IntroTests: XCTestCase {
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
         // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
+        // The moment of the return, for a recording's strip (`matrix.sh --record`).
+        print("intro-return-at \(Date().timeIntervalSince1970)")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
+        // What a person can tap: the one button, its words changed, and Turn On gone. The tap's
+        // rule (never Settings once ready) is IntroGateTests'; here the accessibility snapshot
+        // gets a moment to show the new name.
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitFor(timeout: 3))
+        let hittable = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: go)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 2), .completed, "the button can be tapped as the step is ready")
+        // A matrix run records the swap: the step stays a moment before the tap.
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
         go.tap()
         assertSearchFieldFocused(app)
     }

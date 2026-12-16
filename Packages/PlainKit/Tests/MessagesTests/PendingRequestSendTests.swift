@@ -167,6 +167,29 @@ import Testing
         await pair.stop()
     }
 
+    /// The outbox looks while the card's picture is still going up (a busy phone: another send,
+    /// a reconnect): the card waits for its picture, never goes without it while the upload runs.
+    /// On the test clock the outbox's 60 s wait ends in 5 ms; it must stand still meanwhile
+    /// (`Pair.make`'s hold), or the card leaves bare (the flake of 2026-12-10 to 12-16).
+    @Test func aCardWhoseOutboxLooksDuringItsUploadStillGoesWithItsPicture() async throws {
+        let pair = try await Pair.make(requests: true)
+        await pair.server.hold("PUT /bucket/")
+        let picks = MediaTests.Picks()
+        let jpeg = try Data(contentsOf: picks.photo(600, 400))
+        let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", caption: "A long walk", imageAspect: 1.5)
+        let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
+        let ana = pair.ana.engine, conversation = pair.conversation
+        let send = Task { await ana.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation) }
+        try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
+        // The outbox looks now, with the card's row waiting for its picture.
+        await ana.wakeOutbox()
+        try await eventually("the outbox asked to wait for the card") { pair.sleeps.all.contains { $0 > 30 } }
+        await pair.server.release("PUT /bucket/")
+        #expect(await send.value)
+        try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
+        await pair.stop()
+    }
+
     /// A server from before 2026-12-07 takes no picture into a request: the card still goes, as
     /// its title, host and text, never failed, and Ana's own bubble shows it the same way, with
     /// no room kept for a picture that is not coming.

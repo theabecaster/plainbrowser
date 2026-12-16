@@ -348,8 +348,8 @@ struct Pair {
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             if let beforeSleep { await beforeSleep(seconds) }
-            await pictureWait.wait()
             sleeps.record(seconds)
+            await pictureWait.wait()
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }

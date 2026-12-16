@@ -1116,7 +1116,9 @@ public final class TeamChat {
         if draft.facts == nil { draft.facts = facts }
         // The outbox id is chosen and kept before anything is queued: after a crash the same
         // report is queued again under it, never twice.
-        let client = UUID().uuidString.lowercased()
+        // An outbox id is a time-ordered client id (UUIDv7, `Identifiers`): the sealer refuses any
+        // other, so a random UUID never left the phone (dry pass 2, 2026-12-16: every report failed).
+        let client = Identifiers.makeClientID(nowMs: UInt64(max(0, Date().timeIntervalSince1970) * 1000)).uuidString.lowercased()
         entries[index].report = draft
         entries[index].reportState = .sending
         entries[index].reportClient = client

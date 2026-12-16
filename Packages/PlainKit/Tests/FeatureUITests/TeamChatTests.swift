@@ -184,6 +184,8 @@ import Testing
         chat.sendReport(entry: card.id, subject: "Blank page", words: "It goes blank on every site.")
         await until("the card says sent") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
         #expect(recorder.kinds() == ["team_report"])
+        // Its outbox id is one the sealer takes (time-ordered): a random UUID never left the phone.
+        #expect(ID16(uuidString: recorder.sentIDs[0]).flatMap(Identifiers.clientIDTimestamp) != nil, "a time-ordered client id")
         let body = recorder.sent[0]
         #expect(body["subject"] as? String == "Blank page")
         #expect(body["words"] as? String == "It goes blank on every site.")

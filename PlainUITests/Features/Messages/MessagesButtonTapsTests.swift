@@ -190,6 +190,27 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Messages that looks still takes a tap: once it is within 1 pt of its place, a finger on a
+    /// row reaches the row, while its spring may still be settling (lead, 2026-12-16: the Plain
+    /// Team run lost a first tap on its row 5 times in 6 to the arrival's shield). Leaving, the
+    /// list never takes a touch while it moves away. XCUITest cannot tap inside the arrival, so
+    /// the script routes the touch through the window (`L`, `M`).
+    func testMessagesThatLooksStillTakesATap() throws {
+        let script = "1@0L0;1@0L0d0M40"
+        let app = launch(["-PlainMessagesTaps", script])
+        let text = finish(app, runs: script)
+        check(text)
+        let lines = text.split(separator: "\n").filter { $0 != "done" }
+        XCTAssertEqual(lines.count, 2, text)
+        func value(_ key: String, _ line: Substring) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+        guard lines.count == 2, value("form", lines[0]) == "surface", !UIAccessibility.isReduceMotionEnabled else { return }
+        XCTAssertEqual(value("done", lines[0]), "list", "a row that looks still takes the tap, its spring still running (\(lines[0]))")
+        XCTAssertNotEqual(value("done", lines[1]), "list", "the list leaving takes no touch (\(lines[1]))")
+        XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
+    }
+
     /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came
     /// to rest: the tap still ends on Done and Messages closes (codex review, 2026-12-10: the
     /// rest took the shield away and the press with it). The presses fall inside Reduce

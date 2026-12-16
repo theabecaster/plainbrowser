@@ -724,6 +724,11 @@ extension BrowserViewController {
             // The height is read each frame: a rotation mid-way keeps it on the edge.
             let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
             Self.offsetMessagesSurface(surface.view, by: away)
+            // Arriving, within 1 pt of its place it looks still and is hit-tested where it is
+            // drawn: the shield goes now, not at the spring's rest about 0.2 s later, so a tap on
+            // what shows is taken (lead, 2026-12-16: the Plain Team run lost row taps to it).
+            let shield = self.messagesUI.surfaceShield
+            if self.messagesUI.surfaceTarget, away < 1, shield.superview != nil, !shield.debugIsLeaving { shield.leave() }
             // Under the switcher the bar is the switcher's to place (it came up mid-way).
             if !isShowingGallery { setChromeGalleryProgress(progress) }
         }
@@ -1943,8 +1948,11 @@ final class MessagesSurfaceShield: UIView {
         isLeaving = false
     }
 
-    /// Messages came to rest: the shield goes now, or once the press on Done lifts. Closing
-    /// Messages removes it at once (`removeFromSuperview`), the press with it.
+    /// Leaving already: it waits only for the press on Done to lift.
+    var debugIsLeaving: Bool { isLeaving }
+
+    /// Messages came to rest (or within 1 pt of it): the shield goes now, or once the press on
+    /// Done lifts. Closing Messages removes it at once (`removeFromSuperview`), the press with it.
     func leave() {
         guard pressed != nil else { return removeFromSuperview() }
         isLeaving = true

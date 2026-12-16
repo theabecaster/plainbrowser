@@ -20,7 +20,9 @@ import WebEngine
 // pane is at rest, toggles Full Width (`toggleSidePaneTakeOver`), and waits for the settle to end
 // (does not change `want`). `D<ms>` taps Done where it is drawn (the surface still
 // rising: through its shield, as a finger's touch is routed). `H<ms>` puts that finger down on
-// Done and holds it; `U<ms>` lifts it (across Messages coming to rest).
+// Done and holds it; `U<ms>` lifts it (across Messages coming to rest). `L<ms>` puts a finger on
+// the list's first row once Messages is within 1 pt of its place (its spring may still run);
+// `M<ms>` does so at once (Messages leaving). Both report where the window sent it in `done`.
 // XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
 // transition at a chosen gap; the script can. After each run it waits for the motion to end,
 // writes what it sees, and closes Messages for the next run.
@@ -309,6 +311,24 @@ extension BrowserViewController {
                             done = messagesUI.surfaceShield.debugLiftDone()
                         }
                         want = isMessagesOpen
+                    } else if step.op == "L" {
+                        // A finger on the list's first row where it is drawn, once Messages is
+                        // within 1 pt of its place over the window, while its spring may still run:
+                        // `list` when the row takes it, `shield` when the arrival's shield does.
+                        // "Late" when the spring had already stopped (nothing was proven).
+                        if messagesShowsInPane {
+                            done = "pane"
+                        } else {
+                            for _ in 0..<250 where (1 - messagesUI.surfaceDriver.value) * view.bounds.height >= 1 {
+                                try? await Task.sleep(for: .milliseconds(4))
+                            }
+                            let running = messagesUI.surfaceDriver.isRunning
+                            done = debugTouchOnFirstRow() + (running ? "" : "Late")
+                        }
+                    } else if step.op == "M" {
+                        // A finger on the list's first row where it rests, now (Messages leaving):
+                        // `list` when the list takes it, which it never may while it moves away.
+                        done = messagesShowsInPane ? "pane" : debugTouchOnFirstRow()
                     } else if step.op == "t" {
                         // One more tap on the button, mid-way through what the steps before began
                         // (a divider's close still settling, Messages still leaving).
@@ -363,6 +383,23 @@ extension BrowserViewController {
             lines.append("done")
             report.accessibilityValue = lines.joined(separator: "\n")
         }
+    }
+
+    /// Where a finger on the list's first row lands, routed by the window as a touch is: `list`
+    /// (inside Messages), `shield` (the arrival's shield), `page` (anything else), or `noRow`.
+    private func debugTouchOnFirstRow() -> String {
+        guard let window = view.window, let surface = messagesUI.surface?.view,
+              let row = Self.debugFirst(in: surface, identifier: "messages.row") else { return "noRow" }
+        let point = row.convert(CGPoint(x: row.bounds.midX, y: row.bounds.midY), to: window)
+        guard let hit = window.hitTest(point, with: nil) else { return "page" }
+        if hit is MessagesSurfaceShield { return "shield" }
+        return hit.isDescendant(of: surface) ? "list" : "page"
+    }
+
+    private static func debugFirst(in view: UIView, identifier: String) -> UIView? {
+        if view.accessibilityIdentifier == identifier, !view.isHidden { return view }
+        for child in view.subviews { if let found = debugFirst(in: child, identifier: identifier) { return found } }
+        return nil
     }
 
     private var debugReadyForTaps: Bool {

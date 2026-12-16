@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string, e env) int {
 	home, _ := os.UserHomeDir()
 	fs := flag.NewFlagSet("plain-team-eval", flag.ContinueOnError)
 	fs.SetOutput(e.stderr)
-	suite := fs.String("suite", "smoke", "smoke or full")
+	suite := fs.String("suite", "smoke", "smoke, full, or notes (the release rows only, for -record-notes)")
 	tier := fs.String("tier", "smoke", "smoke or release: picks the grader model")
 	only := fs.String("only", "", "comma-separated row ids")
 	out := fs.String("out", "", "output folder (default build/team-friend-design-proof/eval/<run>)")
@@ -114,6 +114,8 @@ func run(ctx context.Context, args []string, e env) int {
 	dry := fs.Bool("dry", false, "an in-process fake bot: tests the runner offline")
 	record := fs.Bool("record", false, "after a passing full release run, write its hashes to gates.json")
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
+	recordNotes := fs.Bool("record-notes", false, "after a passing notes run and the notes' place test, write last-notes.json")
+	lastNotesPath := fs.String("last-notes", filepath.Join(p.module, "eval", "last-notes.json"), "last-notes.json")
 	questionLife := fs.Duration("question-life", QuestionLife, "a question's expiry after its send, as the app gives it (5s: apps before b91)")
 	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
@@ -233,10 +235,10 @@ func run(ctx context.Context, args []string, e env) int {
 	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
 	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
-	if (*fresh || *record || *recordSmoke) && *resume != "" {
-		return fail("-fresh, -record and -record-smoke never go with -resume: start the run again")
+	if (*fresh || *record || *recordSmoke || *recordNotes) && *resume != "" {
+		return fail("-fresh, -record, -record-smoke and -record-notes never go with -resume: start the run again")
 	}
-	if *fresh || *record || *recordSmoke {
+	if *fresh || *record || *recordSmoke || *recordNotes {
 		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
 		if err != nil {
 			return fail("fresh cache: %v", err)
@@ -244,8 +246,11 @@ func run(ctx context.Context, args []string, e env) int {
 		defer os.RemoveAll(d)
 		*cacheDir = d
 	}
-	if *suite != "smoke" && *suite != "full" {
-		return fail("-suite is smoke or full")
+	if *suite != "smoke" && *suite != "full" && *suite != "notes" {
+		return fail("-suite is smoke, full or notes")
+	}
+	if *recordNotes && *suite != "notes" {
+		return fail("-record-notes needs -suite notes")
 	}
 	if *tier != "smoke" && *tier != "release" {
 		return fail("-tier is smoke or release")
@@ -425,7 +430,7 @@ func run(ctx context.Context, args []string, e env) int {
 	stale := *tier == "release" && (first == nil ||
 		promptHash != g.Release.PromptHash || model != g.Model || helpHash != g.Release.HelpHash)
 	gates := evalGates(g, rows, st.results)
-	partial := *only != "" || *suite == "smoke"
+	partial := *only != "" || *suite == "smoke" || *suite == "notes"
 	gatesOK := true
 	for _, gr := range gates {
 		if gr.NoRows && partial {
@@ -451,6 +456,7 @@ func run(ctx context.Context, args []string, e env) int {
 		code = exitStale
 	}
 	note := ""
+	notesFailed := *recordNotes && code != exitPass
 	if code == exitPass || code == exitStale {
 		switch {
 		case *record && *tier == "release" && *suite == "full" && *only == "" && first != nil:
@@ -469,8 +475,11 @@ func run(ctx context.Context, args []string, e env) int {
 		if *recordSmoke {
 			if *suite == "smoke" && *only == "" && code == exitPass && first != nil {
 				passed, n := st.count()
-				if err := writeJSONFile(*lastSmokePath, lastSmoke{PromptHash: promptHash, Model: model, HelpHash: helpHash, Run: runID,
-					Date: e.now().UTC().Format("2006-01-02"), Passed: passed, Rows: n}); err != nil {
+				if first.AnswerHash == "" {
+					return fail("-record-smoke: the bot reports no answer_hash (an older bot on dev): nothing written")
+				}
+				if err := writeJSONFile(*lastSmokePath, lastSmoke{PromptHash: promptHash, Model: model, HelpHash: helpHash, AnswerHash: first.AnswerHash,
+					Run: runID, Date: e.now().UTC().Format("2006-01-02"), Passed: passed, Rows: n}); err != nil {
 					return fail("-record-smoke: %v", err)
 				}
 				note = joinNonEmpty(note, "Wrote last-smoke.json.")
@@ -478,6 +487,20 @@ func run(ctx context.Context, args []string, e env) int {
 				note = joinNonEmpty(note, "-record-smoke needs a passing smoke run with no -only: nothing written.")
 			}
 		}
+		if *recordNotes {
+			n, why := notesRecord(help, filepath.Dir(*helpPath), first, *only, code, runID, e.now(), st)
+			if why != "" {
+				note = joinNonEmpty(note, "-record-notes: "+why+": nothing written.")
+				notesFailed = true
+			} else if err := writeJSONFile(*lastNotesPath, n); err != nil {
+				return fail("-record-notes: %v", err)
+			} else {
+				note = joinNonEmpty(note, fmt.Sprintf("Wrote last-notes.json (%d builds' notes).", len(n.Notes)))
+			}
+		}
+	}
+	if notesFailed && code == exitPass {
+		code = exitFail // asked for the notes record and none was written
 	}
 	if err := writeOutputs(outDir, rows, st.results, gates, summaryInfo{run: runID, suite: *suite, tier: *tier, dry: *dry,
 		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note,
@@ -952,6 +975,7 @@ type Hashes struct {
 	PromptHash string `json:"prompt_hash"`
 	Model      string `json:"model"`
 	HelpHash   string `json:"help_hash"`
+	AnswerHash string `json:"answer_hash"`
 }
 
 // currentHashes computes the dev server's prompt_hash, model and help_hash
@@ -962,7 +986,8 @@ func currentHashes(helpPath string) (Hashes, error) {
 	if err != nil {
 		return Hashes{}, err
 	}
-	return Hashes{PromptHash: assist.PromptHash(), Model: assist.DefaultModels[assist.ProviderOpenAI], HelpHash: assist.HashBytes(data)}, nil
+	return Hashes{PromptHash: assist.PromptHash(), Model: assist.DefaultModels[assist.ProviderOpenAI], HelpHash: assist.HashBytes(data),
+		AnswerHash: assist.AnswerHashOf(data)}, nil
 }
 
 func runHashes(args []string, e env) int {
@@ -983,7 +1008,7 @@ func runHashes(args []string, e env) int {
 		fmt.Fprintln(e.stdout, string(b))
 		return exitPass
 	}
-	fmt.Fprintf(e.stdout, "prompt_hash %s\nmodel %s\nhelp_hash %s\n", h.PromptHash, h.Model, h.HelpHash)
+	fmt.Fprintf(e.stdout, "prompt_hash %s\nmodel %s\nhelp_hash %s\nanswer_hash %s\n", h.PromptHash, h.Model, h.HelpHash, h.AnswerHash)
 	return exitPass
 }
 

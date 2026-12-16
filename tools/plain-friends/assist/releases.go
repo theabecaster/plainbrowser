@@ -283,6 +283,9 @@ func (d *DirSource) Notes() []Release {
 		if r.Build == 0 && !d.DevFallback {
 			continue
 		}
+		if d.NoteAllowed != nil && !d.NoteAllowed(r.Build, r.Hash()) {
+			continue
+		}
 		notes = append(notes, r)
 	}
 	d.notesFile, d.notes = name, notes

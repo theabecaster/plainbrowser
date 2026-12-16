@@ -18,6 +18,10 @@ New items go under "Open" or "New".
   page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
   Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
   anchor (`ContentModeScripts.probe`) for a resize without a reload.
+- **A control moving under a resting finger (2026-12-16, fix-pane-tap-in-slide):** a press held
+  through the end of the side pane's slide-in has its picker move under the finger and can end on
+  another section; a quick tap lands on what is drawn (`SidePaneSlideTapTests`). The tab
+  switcher's card zoom and the sidebar's arrival may have the same case (not proven).
 
 ## New
 

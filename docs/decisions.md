@@ -18501,3 +18501,13 @@ The owner: "plain team isn't one of my friends at all. once it's live all users 
 - **A backfilled phone that stays away 30 days** loses the queued welcome (queue rows expire; wire §6). The backfill now greets only accounts with a session seen in the last 14 days, and the `team_backfill` job runs it each hour within the same 200 a UTC day, so an account away longer is greeted the hour it is seen again, and nobody runs the backfill by hand day after day.
 
 What stays final: a block either way, a ban, Delete Account, and a chat the person deleted (the server still holds Plain Team's message there, so it is never armed again; the way back is writing to plain.team). No push is added: the welcome, as before, makes none.
+
+## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
+
+Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
+- The smoke and retrieval records name the **answer hash**: `help-dev.json` without its `releases`. A changed article, place, control, phrase, fixed line, prompt, model or retrieval mode shuts the gate as before; a test proves each, and that a release line alone does not.
+- The notes get `last-notes.json` from `plain-team-eval -suite notes -record-notes`: the release rows only, written only when all pass, the bot's trace shows this checkout's answer hash and notes, and every note line passes the checks' place test against its own build's help. It holds each build's note hash.
+- Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
+- Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
+- The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
+||||||| 0a26392f2

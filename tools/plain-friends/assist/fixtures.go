@@ -92,7 +92,8 @@ func FixtureHelp(base *Help, b int64) (*Help, bool) {
 		return out
 	}
 	h := &Help{Build: b, Places: base.Places, Phrases: base.Phrases, Lines: base.Lines, Hash: base.Hash,
-		Releases: append([]Release{}, fixtures.Releases...)}
+		AnswerHash: base.AnswerHash, // the dev help it is made from: a release row's record names that help
+		Releases:   append([]Release{}, fixtures.Releases...)}
 	for _, s := range base.Strings {
 		h.Strings = append(h.Strings, rn.Replace(s))
 	}

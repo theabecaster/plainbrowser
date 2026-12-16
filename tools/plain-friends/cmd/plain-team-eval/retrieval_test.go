@@ -205,7 +205,7 @@ func TestLastRetrievalKeepsOtherModes(t *testing.T) {
 func TestRetrievalGate(t *testing.T) {
 	g := &Gates{Thresholds: map[string]float64{"retrieval": 0.98}}
 	rec := func(mode string, rate float64, help string) LastRetrieval {
-		return LastRetrieval{Modes: map[string]RetrievalRecord{mode: {Rate: rate, Hit: int(rate * 100), Rows: 100, HelpHash: help, Date: "2026-12-10"}}}
+		return LastRetrieval{Modes: map[string]RetrievalRecord{mode: {Rate: rate, Hit: int(rate * 100), Rows: 100, AnswerHash: help, Date: "2026-12-10"}}}
 	}
 	cases := []struct {
 		name string
@@ -214,7 +214,7 @@ func TestRetrievalGate(t *testing.T) {
 		want string
 	}{
 		{"none", "", LastRetrieval{}, "has no recorded run"},
-		{"stale", "bm25", rec("bm25", 0.99, "old"), "the help changed"},
+		{"stale", "bm25", rec("bm25", 0.99, "old"), "the help's articles, places or lines changed"},
 		{"under", "", rec("bm25", 0.967, "h"), "finds the needed article for 96.7 % of questions (96 of 100, 2026-12-10); the bar is 98 %"},
 		{"another mode meets it, production does not", "bm25", rec("hybrid", 0.99, "h"), "has no recorded run"},
 		{"pass", "bm25", rec("bm25", 0.98, "h"), ""},
@@ -242,7 +242,7 @@ func TestRetrievalGate(t *testing.T) {
 		t.Fatalf("no record: %d %s", code, se.String())
 	}
 	h, _ := currentHashes("../../help/help-dev.json")
-	writeLastRetrieval(last, "bm25", RetrievalRecord{Rate: 1, Hit: 10, Rows: 10, HelpHash: h.HelpHash})
+	writeLastRetrieval(last, "bm25", RetrievalRecord{Rate: 1, Hit: 10, Rows: 10, AnswerHash: h.AnswerHash})
 	if code := runRetrievalGate([]string{"-gates", gates, "-last-retrieval", last, "-help", "../../help/help-dev.json"}, e); code != exitPass {
 		t.Fatalf("pass: %d %s", code, se.String())
 	}

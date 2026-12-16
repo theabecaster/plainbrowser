@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
+  thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
+  next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
+  on a countdown file shared with its extensions, and iOS kills an app that does that
+  (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
+  and ends after it; no background time means no lock, and the work waits for the next wake
+  (docs/decisions.md, "No file lock across a suspension").
 - **"group chat I see someone viewed the message twice it's after a countdown message if that
   helps" (owner, TestFlight b79/b80, 2026-12-15) and "now it shows the old read icon and the new
   one after a message" (b81):** fixed on branch `fix-seen-face-twice`, for the next TestFlight

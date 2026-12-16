@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A friend whose chat was deleted shows as "Add @x" in New Message (open, lead 2026-12-16):**
+  delete a one-to-one chat, then New Message and type the friend's username: the picker offers
+  "Add @x", a friend request, though the server still holds the accepted friendship, so a person
+  sends a pointless request and the friend is never listed to message. Cause: the app's friends
+  list is the peers of active DM conversations (`MessagesEngine+Read`, `out.friends`), not the
+  server's friendships, so a friend leaves it with their chat. Fix idea: the friends list comes
+  from the server's accepted friendships (kept in the store and refreshed with the account), and
+  a tap on a friend with no chat opens a new DM with them. Found in the Plain Team live run
+  (plain-team-new-message lists Plain Team itself; ordinary friends are this item's).
+
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar
   (63.05 against 62.0) while Plain's obscured top and the web view's own both read 62.0: WebKit

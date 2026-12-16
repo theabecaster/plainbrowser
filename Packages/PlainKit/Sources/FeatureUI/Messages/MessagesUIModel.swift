@@ -711,6 +711,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     var conversations: [ChatSummary] { get }
     /// People a new conversation can start with.
     var friends: [ChatPerson] { get }
+    /// Plain Team, while this build's anchor is set and its key is the shipped one: New Message
+    /// always offers it, so its chat is reachable after a delete (never an Add row for it).
+    var plainTeamPerson: ChatPerson? { get }
     /// People this account asked who have not accepted yet: a group can still invite them.
     var requested: [ChatPerson] { get }
     /// First messages and group adds waiting for an answer.
@@ -940,6 +943,8 @@ extension MessagesUIModel {
 @MainActor
 public extension MessagesUIModel {
     func holdsHidden(in conversation: UUID) -> Bool? { nil }
+    /// A model without Plain Team has none.
+    var plainTeamPerson: ChatPerson? { nil }
 }
 
 /// Whether two arrays are the same storage: a step, where `==` walks them when they hold the

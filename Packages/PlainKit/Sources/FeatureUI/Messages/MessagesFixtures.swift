@@ -1292,7 +1292,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
         galleryRevisions[conversation, default: 0] += 1
     }
 
+    /// Plain Team while the made-up data trusts it.
+    public private(set) var plainTeamPerson: ChatPerson?
+
     public func startConversation(with people: [UUID], name: String?) async -> UUID? {
+        // Plain Team's chat comes back as itself, empty, after a delete.
+        if people.count == 1, let team = plainTeamPerson, people[0] == team.id {
+            if !conversations.contains(where: { $0.id == Conversation.plainTeam }) {
+                conversations.insert(ChatSummary(id: Conversation.plainTeam, title: team.name, isGroup: false, people: [team], preview: "", date: Date()), at: 0)
+                conversations[0].isHelpChat = true
+                setHistory([], for: Conversation.plainTeam)
+            }
+            return Conversation.plainTeam
+        }
         let picked = friends.filter { people.contains($0.id) }
         if picked.count == 1, let existing = conversations.first(where: { !$0.isGroup && $0.people.first?.id == picked[0].id }) {
             return existing.id
@@ -1802,6 +1814,7 @@ extension MessagesFixtureModel {
     private func buildTeam(_ scenario: Scenario) {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
         let trusted = scenario != .teamUntrusted
+        plainTeamPerson = trusted ? team : nil
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,

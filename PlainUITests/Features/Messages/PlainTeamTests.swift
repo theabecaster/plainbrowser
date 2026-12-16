@@ -44,6 +44,41 @@ final class PlainTeamTests: XCTestCase {
         shot("team-chat")
     }
 
+    /// After its chat is deleted, New Message offers Plain Team itself, never "Add @plain.team"
+    /// (the live run of 2026-12-16 met the Add row), and a tap opens its chat again, empty.
+    func testAfterADeleteNewMessageOffersPlainTeam() throws {
+        let app = launch("team")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch.tap()
+        let more = app.buttons["chat.info.more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 10), "Info's More")
+        more.tap()
+        let delete = app.buttons["Delete Conversation"].firstMatch
+        XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
+        delete.tap()
+        let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
+        if confirm.waitFor(timeout: 5) { confirm.tap() } else {
+            app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch.tap()
+        }
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "back on the list")
+        let teamRow = app.descendants(matching: .any).matching(identifier: "messages.row").matching(NSPredicate(format: "label BEGINSWITH 'Plain Team'")).firstMatch
+        XCTAssertTrue(teamRow.waitForAbsence(timeout: 10), "the chat is gone")
+
+        app.buttons["messages.new"].firstMatch.tap()
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
+        search.tap()
+        search.typeText("plain.team")
+        let person = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
+        XCTAssertTrue(person.waitFor(timeout: 5), "Plain Team, to message")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Add @plain.team'")).firstMatch.exists, "never an Add row for it")
+        shot("team-new-message")
+        person.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "its chat again")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'I made Plain'")).firstMatch.exists, "empty")
+    }
+
     /// A question is answered at once, on the phone, with the place's card.
     func testAQuestionIsAnsweredAtOnceWithItsCard() throws {
         let app = launch("team")

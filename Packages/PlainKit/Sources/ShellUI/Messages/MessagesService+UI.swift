@@ -117,6 +117,8 @@ final class MessagesServiceModel: MessagesUIModel {
         // account (design §10.1), not only when a chat is next opened.
         service.onAccountChange = { [weak self] state in
             guard let self else { return }
+            // Another account's Plain Team trust is read again when New Message asks.
+            self.askedTeamTrust = false
             if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
@@ -244,6 +246,24 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
+
+    /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not
+    /// while it is blocked (a block is undone from its chat or Settings, not by a new chat).
+    var plainTeamPerson: ChatPerson? {
+        // Not read yet this run (its chat was deleted before, so no list asked): read once, off
+        // the main thread; New Message offers it when the answer comes.
+        if service.plainTeamAnchor != nil, service.plainTeamTrust == nil, !askedTeamTrust {
+            askedTeamTrust = true
+            Task { [service] in _ = await service.plainTeamTrusted() }
+        }
+        return Self.plainTeamPerson(anchor: service.plainTeamAnchor, trust: service.plainTeamTrust, blocked: service.blockedAccountIDs)
+    }
+    @ObservationIgnored private var askedTeamTrust = false
+
+    nonisolated static func plainTeamPerson(anchor: FixedChoices.PlainTeamAnchor?, trust: Bool?, blocked: Set<String>) -> ChatPerson? {
+        guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID), !blocked.contains(anchor.accountID.lowercased()) else { return nil }
+        return ChatPerson(id: id, name: "Plain Team", handle: "plain.team")
+    }
     var requested: [ChatPerson] {
         service.requests.filter { $0.direction == .outgoing && !$0.isGroup && !$0.from.isBlocked }.map { Self.person($0.from) }
     }
@@ -1048,6 +1068,13 @@ final class MessagesServiceModel: MessagesUIModel {
             if people.count > 1 {
                 let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
                 return UUID(uuidString: id)
+            }
+            // Plain Team, offered by New Message while it can be reached: its DM, made again after a
+            // delete (the server keeps the sign-up friendship).
+            if people.count == 1, let team = plainTeamPerson, people[0] == team.id {
+                if let existing = conversations.first(where: { $0.isHelpChat })?.id { return existing }
+                let friend = Friend(id: Self.string(team.id), handle: team.handle, name: team.name)
+                return UUID(uuidString: try await service.openConversation(with: friend))
             }
             guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
                 // Never silent: the sheet that asked says it did not go through.

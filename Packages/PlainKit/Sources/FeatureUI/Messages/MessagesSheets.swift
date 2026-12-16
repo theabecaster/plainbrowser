@@ -317,11 +317,18 @@ struct PeoplePickerView: View {
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
+    /// A new conversation with one person: friends, and Plain Team while it can be reached, so
+    /// its chat comes back after a delete (lead, 2026-12-16: never "Add @plain.team").
+    private var oneToOne: [ChatPerson] {
+        guard case .new = mode, let team = model.plainTeamPerson, !model.friends.contains(where: { $0.id == team.id }) else { return model.friends }
+        return model.friends + [team]
+    }
+
     /// Friends, and for a group the people asked who have not answered yet: a group invite
     /// reaches them as a request (api §8; docs/research/add-friends-redesign.md §3.5).
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
-        let people = picking.picksSeveral ? model.friends + model.requested.filter { asked in !model.friends.contains { $0.id == asked.id } } : model.friends
+        let people = picking.picksSeveral ? model.friends + model.requested.filter { asked in !model.friends.contains { $0.id == asked.id } } : oneToOne
         return people.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
                 || person.handle.localizedCaseInsensitiveContains(query))
@@ -453,7 +460,8 @@ struct PeoplePickerView: View {
         guard case .new = mode, !picking.isGroup else { return nil }
         let handle = HandleRules.normalize(query)
         guard !handle.isEmpty, HandleRules.problem(handle) == nil || HandleRules.problem(handle) == .digitsOnly else { return nil }
-        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle else { return nil }
+        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle,
+              model.plainTeamPerson?.handle != handle else { return nil }
         return handle
     }
 

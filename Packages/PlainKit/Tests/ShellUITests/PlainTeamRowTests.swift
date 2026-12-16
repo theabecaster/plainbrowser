@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Testing
 @testable import ShellUI
 
@@ -12,6 +13,19 @@ struct PlainTeamRowTests {
         #expect(!MessagesServiceModel.showsPlainTeamRow(hasMessage: true, trust: nil, askedHere: false), "not before the trust is known")
         #expect(!MessagesServiceModel.showsPlainTeamRow(hasMessage: false, trust: true, askedHere: false), "never empty")
         #expect(MessagesServiceModel.showsPlainTeamRow(hasMessage: false, trust: true, askedHere: true), "questions asked here after a delete")
+    }
+
+    /// New Message offers Plain Team only while it can be reached: the anchor set, its key the
+    /// shipped one, and not blocked (lead, 2026-12-16).
+    @Test func newMessageOffersPlainTeamOnlyWhileItCanBeReached() {
+        let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
+        let person = MessagesServiceModel.plainTeamPerson(anchor: anchor, trust: true, blocked: [])
+        #expect(person?.handle == "plain.team" && person?.name == "Plain Team")
+        #expect(person?.id == UUID(uuidString: anchor.accountID))
+        #expect(MessagesServiceModel.plainTeamPerson(anchor: nil, trust: true, blocked: []) == nil, "no anchor")
+        #expect(MessagesServiceModel.plainTeamPerson(anchor: anchor, trust: nil, blocked: []) == nil, "trust not known")
+        #expect(MessagesServiceModel.plainTeamPerson(anchor: anchor, trust: false, blocked: []) == nil, "untrusted")
+        #expect(MessagesServiceModel.plainTeamPerson(anchor: anchor, trust: true, blocked: [anchor.accountID]) == nil, "blocked")
     }
 }
 

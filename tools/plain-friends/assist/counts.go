@@ -25,6 +25,8 @@ const (
 	CountModerationQuestion = "moderation_flag_question"
 	CountModerationReply    = "moderation_flag_reply"
 	CountModerationError    = "moderation_error"
+	// CountModerationBelowBar: a question flagged illicit alone below IllicitQuestionBar, let on.
+	CountModerationBelowBar = "moderation_below_bar"
 	CountGrade              = "grade:"
 	// Device details on request (device.go): asks sent, shares and Not Nows
 	// recorded, choices dropped (no such ask, chosen already, or a field

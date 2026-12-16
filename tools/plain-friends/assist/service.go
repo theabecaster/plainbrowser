@@ -796,6 +796,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		switch {
 		case merr != nil:
 			tr.moderationFailed("in", merr)
+		case illicitBelowBar(m):
+			// Illicit alone, below the bar: the question goes on (IllicitQuestionBar).
+			tr.moderationNote("in:below-bar:illicit")
+			s.count(ctx, start, CountModerationBelowBar)
+			m = Moderation{Scores: m.Scores}
 		case m.Flagged:
 			tr.moderationFlagged("in", m.Categories)
 		}
@@ -920,7 +925,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	callCtx := cctx
 	if s.mod != nil {
 		var cancelCall context.CancelFunc
-		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-replySlot(deadline.Sub(s.now()))))
+		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
 		defer cancelCall()
 	}
 	callStart := time.Now()

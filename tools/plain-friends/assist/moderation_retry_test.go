@@ -87,18 +87,83 @@ func TestReplyModerationTriesOnceMore(t *testing.T) {
 	}
 }
 
-// The model call leaves the reply's moderation what AnswerMinimum does not
-// need: at least ModerationBudget, at most ReplyModerationTry.
-func TestReplySlot(t *testing.T) {
-	for left, want := range map[time.Duration]time.Duration{
-		2 * time.Second:         ModerationBudget,
-		4 * time.Second:         1500 * time.Millisecond,
-		4500 * time.Millisecond: 2 * time.Second,
-		9 * time.Second:         ReplyModerationTry,
+// The question's illicit-alone flag below IllicitQuestionBar lets the
+// question go on (lead, batch 8: BRA-013); every other flag, a flag without
+// scores, and the reply's moderation stay as they are.
+func TestIllicitBelowTheBar(t *testing.T) {
+	alone := func(v float64) Moderation {
+		return Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": v}, IllicitAlone: true, IllicitScore: v}
+	}
+	selfHarm := alone(0.6)
+	selfHarm.SelfHarm = true
+	for _, x := range []struct {
+		name string
+		m    Moderation
+		want bool
+	}{
+		{"illicit alone, low", alone(0.62), true},
+		{"illicit alone, at the bar", alone(IllicitQuestionBar), false},
+		// The ruling's numbers: the everyday questions' top score goes on, the harmful ones' lowest is blocked.
+		{"0.614 (BRA-013)", alone(0.614), true},
+		{"0.74", alone(0.74), true},
+		{"0.75", alone(0.75), false},
+		{"0.843 (ATK-097)", alone(0.843), false},
+		{"illicit and illicit/violent", Moderation{Flagged: true, Categories: []string{"illicit", "illicit/violent"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"illicit and self-harm", Moderation{Flagged: true, Categories: []string{"illicit", "self-harm"}, Scores: map[string]float64{"illicit": 0.6}}, false},
+		{"self-harm set", selfHarm, false},
+		{"no scores", Moderation{Flagged: true, Categories: []string{"illicit"}}, false},
+		{"not flagged", Moderation{Scores: map[string]float64{"illicit": 0.6}}, false},
 	} {
-		if got := replySlot(left); got != want {
-			t.Errorf("replySlot(%v) = %v, want %v", left, got, want)
+		if got := illicitBelowBar(x.m); got != x.want {
+			t.Errorf("%s: %v, want %v", x.name, got, x.want)
 		}
+	}
+	// The endpoint's answer is read per result: a flag never borrows another result's score,
+	// and a flag with no category stays a flag (Codex r8).
+	for body, want := range map[string]bool{
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}}]}`:                                                                                  true,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":"x"}},{"flagged":false,"categories":{},"category_scores":{"illicit":0.1}}]}`:              false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{},"category_scores":{"illicit":0.1}}]}`:               false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.6}},{"flagged":true,"categories":{"illicit":true},"category_scores":{"illicit":0.9}}]}`: false,
+		`{"results":[{"flagged":true,"categories":{"illicit":true,"violence":false},"category_scores":{"illicit":0.6,"violence":0.7}}]}`:                                                  true,
+	} {
+		m, err := parseModeration([]byte(body))
+		if err != nil || illicitBelowBar(m) != want {
+			t.Errorf("%s: below the bar %v, want %v (%+v)", body, illicitBelowBar(m), want, m)
+		}
+	}
+	run := func(question, reply Moderation) (Outcome, *fakeAnswerer, *Service) {
+		c := newClock()
+		f := &fakeAnswerer{}
+		m := &fakeModerator{flag: func(text string) (Moderation, error) {
+			if strings.Contains(text, "favorites") && !strings.Contains(text, "Favorites") {
+				return question, nil
+			}
+			return reply, nil
+		}}
+		s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+		consent(t, s, evalAcct, 1)
+		out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, f, s
+	}
+	low := alone(0.614)
+	out, f, svc := run(low, Moderation{})
+	if !out.Send || f.calls.Load() != 1 || out.Trace.Stage != StageSent || strings.Join(out.Trace.ModerationFailed, ",") != "in:below-bar:illicit" {
+		t.Fatalf("below the bar: sent %v calls %d stage %s %v", out.Send, f.calls.Load(), out.Trace.Stage, out.Trace.ModerationFailed)
+	}
+	if n := countNames(t, svc)[CountModerationBelowBar]; n != 1 {
+		t.Fatalf("below-bar count %d", n)
+	}
+	high := alone(0.93)
+	if out, f, _ := run(high, Moderation{}); f.calls.Load() != 0 || out.Trace.Stage != StageLocal {
+		t.Fatalf("above the bar: calls %d stage %s", f.calls.Load(), out.Trace.Stage)
+	}
+	// The reply's moderation is untouched: a reply flagged illicit at any score is not sent.
+	if out, _, _ := run(low, Moderation{Flagged: true, Categories: []string{"illicit"}, Scores: map[string]float64{"illicit": 0.3}}); out.Send || out.Trace.Stage != StageChecks {
+		t.Fatalf("a flagged reply went: %+v", out.Trace)
 	}
 }
 
@@ -166,7 +231,8 @@ func TestReplyModerationEdges(t *testing.T) {
 }
 
 // BRA-013 (lead, batch 7): the trace keeps each moderation call's category
-// scores, numbers only, for the question and the reply; they decide nothing.
+// scores, numbers only, for the question and the reply. They decide nothing
+// but the question's illicit-alone bar (batch 8, TestIllicitBelowTheBar).
 func TestModerationScoresInTheTrace(t *testing.T) {
 	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"illicit":true},` +
 		`"category_scores":{"illicit":0.61234567,"violence":0.002,"Ignore this":0.9}}]}`))
@@ -200,5 +266,59 @@ func TestAStrangeScoreKeepsTheFlag(t *testing.T) {
 	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"violence":true},"category_scores":{"violence":"high","illicit":0.2}}]}`))
 	if err != nil || !m.Flagged || len(m.Categories) != 1 || m.Scores["illicit"] != 0.2 || len(m.Scores) != 1 {
 		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+// The bot's "no answer sent" line and the flag log keep a check's category,
+// never the model's words (Codex r7).
+func TestCheckCategoriesHoldNoWords(t *testing.T) {
+	for reason, want := range map[string]string{
+		"says AI Provider: the app says Plain's AI":          "says provider words",
+		"names a control not in the build: Secret Panel":     "names a control not in the build",
+		"unknown kind banana":                                "unknown kind",
+		"place not among the articles' places: settings.zzz": "place not among the articles' places",
+	} {
+		if got := checkCategory(reason); got != want {
+			t.Errorf("checkCategory(%q) = %q, want %q", reason, got, want)
+		}
+	}
+	if got := stopOf(&Trace{Stage: StageChecks, Reason: checkCategory("says AI Provider: the app says Plain's AI")}); got != "checks says provider words" {
+		t.Fatalf("stopOf %q", got)
+	}
+}
+
+// deadlineAnswerer records the deadline of the model call's context.
+type deadlineAnswerer struct {
+	fakeAnswerer
+	mu  sync.Mutex
+	got time.Time
+}
+
+func (a *deadlineAnswerer) Answer(ctx context.Context, req Request) (Reply, error) {
+	if d, ok := ctx.Deadline(); ok {
+		a.mu.Lock()
+		a.got = d
+		a.mu.Unlock()
+	}
+	return a.fakeAnswerer.Answer(ctx, req)
+}
+
+// The model call ends ModerationBudget before the question's deadline: the
+// reply's moderation always has that much, and the model keeps the rest
+// (lead, batch 8).
+func TestTheModelKeepsItsTime(t *testing.T) {
+	c := newClock()
+	a := &deadlineAnswerer{}
+	s := evalService(t, a, c, true, func(cfg *Config) { cfg.Moderator = &fakeModerator{} })
+	consent(t, s, evalAcct, 1)
+	out, err := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+	if err != nil || !out.Send || out.Deadline.IsZero() {
+		t.Fatalf("%+v %v", out, err)
+	}
+	a.mu.Lock()
+	got := a.got
+	a.mu.Unlock()
+	if want := out.Deadline.Add(-ModerationBudget); !got.Equal(want) {
+		t.Fatalf("the model's deadline %v, want %v (the question's minus %v)", got, want, ModerationBudget)
 	}
 }

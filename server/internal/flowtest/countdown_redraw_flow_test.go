@@ -149,3 +149,24 @@ func TestCountdownRedrawNeverTwice(t *testing.T) {
 		t.Fatal("interrupted redraw not ended as once")
 	}
 }
+
+// A change waiting to go, whatever its due time (a retry in backoff), makes the redraw
+// unnecessary: it never publishes content the change has not sent.
+func TestCountdownRedrawSkippedWhileAChangeWaits(t *testing.T) {
+	e, c, ana, atok := redrawEnv(t)
+	start := e.clock.Now()
+	_, key, _ := c.start(ana, atok, 300)
+	e.cdRun()
+	if _, err := e.app.Pool.Exec(t.Context(), `INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'update', $2, $3)`,
+		key, start.Add(10*time.Minute), start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Set(start.Add(countdowns.RedrawAfterStart + 5*time.Second))
+	e.cdRun()
+	if n := len(e.chanOps("broadcast")); n != 0 {
+		t.Fatalf("%d broadcasts: the redraw went while a change waits", n)
+	}
+	if e.count(`SELECT count(*) FROM countdown_jobs WHERE key = $1 AND kind = 'redraw' AND outcome = 'superseded'`, key) != 1 {
+		t.Fatal("redraw not superseded by a waiting change")
+	}
+}

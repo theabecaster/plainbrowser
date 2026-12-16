@@ -218,9 +218,11 @@ final class SidePaneSheetTapTests: XCTestCase {
         pane.waitForStableFrame()
         let widthBefore = pane.frame.width
         let window = app.windows.firstMatch.frame
-        // Toward the pane's far edge when there is room, else toward the page: either way it moves.
+        // Far into the page: past every rest's line, so the pane ends at Full Width (or its
+        // widest rest) whatever rests this width has, never back where it was.
         let paneAtTrailing = abs(pane.frame.maxX - window.maxX) <= 1
-        let dx: CGFloat = widthBefore > window.width * 0.45 ? (paneAtTrailing ? 160 : -160) : (paneAtTrailing ? -160 : 160)
+        let travel = (window.width - widthBefore) * 0.9
+        let dx: CGFloat = paneAtTrailing ? -travel : travel
 
         let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
@@ -231,9 +233,11 @@ final class SidePaneSheetTapTests: XCTestCase {
             "searchField still held keyboard focus after the drag on sidePane.divider"
         )
         XCTAssertTrue(waitUntil(timeout: 5) { !searchRows.exists }, "search.rows did not disappear after the drag")
-        XCTAssertTrue(
-            waitUntil(timeout: 5) { abs(pane.frame.width - widthBefore) > 20 },
-            "the pane did not move from the one drag (before \(widthBefore), now \(pane.frame.width))"
+        // At rest, not a frame of the motion: the pane stays wider.
+        pane.waitForStableFrame()
+        XCTAssertGreaterThan(
+            pane.frame.width, widthBefore + 20,
+            "the pane did not end wider from the one drag (before \(widthBefore), now \(pane.frame.width))"
         )
         pane.waitForStableFrame()
         shot("pane-tap-5-divider-drag")

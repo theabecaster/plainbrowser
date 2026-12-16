@@ -534,6 +534,8 @@ struct PassportCard: View {
     var codeRenews: () -> Bool = { false }
     /// How long the code has left before the home model renews it (nil when unknown).
     var codeLife: () -> Duration? = { nil }
+    /// A finger came down: a code to be issued anew is issued now (`PassportHomeModel.prepareCodeForShow`).
+    var prepareCode: () -> Void = {}
 
     @State private var turn = PassportCardTurn()
     /// The live faces' turn (the fallback): 0 is the front, 180 the back.
@@ -601,7 +603,10 @@ struct PassportCard: View {
         .onTapGesture { flip() }
         // The renderer's display link starts at touch-down, so a tap's or a drag's first frame is
         // on the next refresh, not after the link wakes from rest.
-        .gesture(SidewaysPan(onChange: dragged, onEnd: released, onTouch: { [turn] in turn.warm() }))
+        .gesture(SidewaysPan(onChange: dragged, onEnd: released, onTouch: { [turn, prepareCode] in
+            turn.warm()
+            prepareCode()
+        }))
         .onChange(of: showsBack) { _, back in
             // Our own landing set it: nothing more to do.
             if turn.landing { return }

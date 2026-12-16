@@ -65,6 +65,7 @@ public final class PassportHomeModel {
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored let isOnline: @Sendable () -> Bool
     @ObservationIgnored private var codeIssued: ContinuousClock.Instant?
+    @ObservationIgnored private var preparingCode = false
 
     /// How long the code on hand has left (nil: none issued).
     public var codeLifeLeft: Duration? {
@@ -121,6 +122,18 @@ public final class PassportHomeModel {
         Task { await drawCode(force: false) }
     }
 
+    /// A finger is down on the card and the code would be issued anew as the back comes up: it is
+    /// issued now, so a turn to the back finds it ready (the card's renderer waits for it near
+    /// edge-on otherwise). The same moment for its life: the back comes up a tenth of a second on.
+    public func prepareCodeForShow() {
+        guard codeRenewsOnShow, !preparingCode else { return }
+        preparingCode = true
+        Task {
+            await drawCode(force: false, preparing: true)
+            preparingCode = false
+        }
+    }
+
     public func codeDisappeared() {
         codeViews = max(0, codeViews - 1)
         guard codeViews == 0 else { return }
@@ -128,7 +141,7 @@ public final class PassportHomeModel {
         scan = nil
     }
 
-    private func drawCode(force: Bool) async {
+    private func drawCode(force: Bool, preparing: Bool = false) async {
         guard let handle else { return }
         let now = ContinuousClock.now
         let fingerprint = service.codeFingerprint
@@ -142,7 +155,7 @@ public final class PassportHomeModel {
         if force || !isLive || code?.handle != handle || code?.k != fingerprint {
             // The number travels only beside the fingerprint; without keys the code is the handle.
             let n = fingerprint == nil ? nil : await service.makeCodeNonce()
-            guard codeViews > 0, self.handle == handle else { return }
+            guard codeViews > 0 || preparing, self.handle == handle else { return }
             code = PassportCode(handle: handle, k: fingerprint, n: n)
             codeIssued = ContinuousClock.now
         }

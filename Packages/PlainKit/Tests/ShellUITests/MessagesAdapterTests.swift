@@ -22,9 +22,20 @@ struct MessagesAdapterTests {
     /// pipeline: 30 s, docs/testing.md; a 3 s guard ran out on a loaded Mac), and a wait that
     /// runs out says where it was.
     private func until(fileID: String = #fileID, line: Int = #line, _ condition: @MainActor () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-        if !condition() { Issue.record("the wait at \(fileID):\(line) ran out after 30 s") }
+        let start = ContinuousClock.now, deadline = start + .seconds(30)
+        // How long the main actor went without coming back to this wait: a wait that runs out
+        // says whether it was starved (other suites' main-thread work) or saw nothing change.
+        var polls = 0, last = start, longestGap = Duration.zero
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+            let now = ContinuousClock.now
+            longestGap = max(longestGap, now - last)
+            last = now
+            polls += 1
+        }
+        if !condition() {
+            Issue.record("the wait at \(fileID):\(line) ran out after 30 s (\(polls) looks, the longest gap between two \(longestGap))")
+        }
     }
 
     /// The countdown state's clock, moved by the test: its timer's waits end when it passes them,
@@ -81,7 +92,7 @@ struct MessagesAdapterTests {
         // The way Send in Plain's confirmation reads them: every chat, again and again.
         func states() -> [ChatDelivery?] { sent.map { chat, id in model.messages(in: chat).first { $0.id == id }?.delivery } }
         await until { states().allSatisfy { $0 != nil && $0 != .sending } }
-        #expect(states().allSatisfy { $0 == .sent })
+        #expect(states().allSatisfy { $0 == .sent }, "deliveries \(states())")
     }
 
     /// A Hide still on its way in one chat leaves every other chat's read as it is: found in a

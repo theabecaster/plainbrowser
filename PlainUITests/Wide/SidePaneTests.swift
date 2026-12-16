@@ -79,6 +79,33 @@ final class SidePaneTests: XCTestCase {
         wait({ !pane.exists }, "Hide Side Pane closes it")
     }
 
+    /// Show the page (owner, 2026-12-10): with the pane over the whole width, an address typed in
+    /// the bar brings its page into view: the pane steps back to its width beside it.
+    func testAnAddressTypedUnderFullWidthShowsThePage() throws {
+        let app = try launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        let window = app.windows.firstMatch.frame
+        more(app, pick: "menu.sidePane")
+        let pane = app.otherElements["sidePane"]
+        XCTAssertTrue(pane.waitFor(timeout: 3))
+        let expand = app.buttons["sidePane.expand"].firstMatch
+        XCTAssertTrue(expand.waitFor(timeout: 3))
+        expand.tap()
+        wait({ expand.label == "Show Page" && abs(pane.frame.width - window.width) <= 1 }, "the pane took the whole width (\(pane.frame))")
+        attachEveryScreen("show-page-1-full-width")
+
+        app.buttons["addressPill"].firstMatch.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3))
+        field.typeText(server.address("/b") + "\n")
+
+        wait({ expand.label == "Full Width" && pane.frame.width < window.width * 0.6 }, "the pane stepped back beside the page (\(pane.frame))")
+        let heading = app.webViews.staticTexts["Page B"]
+        wait({ heading.exists && heading.frame.maxX <= pane.frame.minX + 1 }, "Page B shows beside the pane")
+        pane.waitForStableFrame()
+        attachEveryScreen("show-page-2-page-back")
+    }
+
     func testHistoryAndFindOnPageOpenBesideThePage() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")

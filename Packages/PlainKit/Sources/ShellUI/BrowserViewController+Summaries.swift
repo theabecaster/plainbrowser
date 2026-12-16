@@ -163,11 +163,15 @@ extension BrowserViewController {
             let page = summaryUI.freshSearchPage
             closeSheet { [weak self] in
                 guard let self else { return }
-                guard let page, page === currentTab else { return load(url, kind: .typed) }
+                guard let page, page === currentTab else {
+                    load(url, kind: .typed)
+                    givePageItsRoom(for: .requestedTab, cause: .user)
+                    return
+                }
                 let tab = session.tabs.newTab(isPrivate: page.isPrivate, opener: page)
                 engineUI.typedVisitTabs.insert(tab.id)
                 tab.load(url)
-                show(tab)
+                showPicked(tab)
             }
         }
         screen.onSendReport = { [weak self] report, id, reason in
@@ -270,7 +274,7 @@ extension BrowserViewController {
             guard let self else { return }
             let tab = session.tabs.newTab(isPrivate: isPrivate)
             tab.load(url)
-            show(tab)
+            showPicked(tab)
             summaryUI.returnTab = tab
         }
     }

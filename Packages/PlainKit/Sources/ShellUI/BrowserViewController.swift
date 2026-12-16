@@ -1419,6 +1419,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
         dismissPostViewer()
         load(url, kind: .typed)
+        // The page asked for comes into view: under Full Width, or in a split's half under the
+        // pane (owner, 2026-12-10, "Show the page").
+        givePageItsRoom(for: .requestedTab, cause: .user)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }
 

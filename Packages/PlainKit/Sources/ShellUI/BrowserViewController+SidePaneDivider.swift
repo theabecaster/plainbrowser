@@ -809,8 +809,8 @@ extension BrowserViewController {
     /// The newest intent owns the screen: a page asked for before Messages opened that ends after
     /// it (a slow load, Reader still reading, a popup's Open, a post's link waiting on iOS) comes
     /// in under Messages, as any load does; opening Messages was the later ask.
-    /// A tab picked or an address typed under Full Width stays out of sight, as the state rules
-    /// say ("The page with the pane over the whole width"): that rule is not this function's.
+    /// A tab the user picks or an address typed comes into view too (owner, 2026-12-10, "Show the
+    /// page"): `showPicked` and the address field's submit call this with `.requestedTab`.
     ///
     /// Owner, 2026-12-09: "it stays on the Messages sheet; it should dismiss then and just show
     /// me the link I clicked in a tab." Not for a page that stays inside Messages (the post viewer
@@ -913,6 +913,18 @@ extension BrowserViewController {
             page.alpha = 1
             page.transform = .identity
         }
+    }
+
+    /// The user picked `tab` (a row in the sidebar or the strip, a card in the switcher, New Tab,
+    /// a mode switch, Leave Private, Reopen Closed, an archived tab, a bar swipe): it shows, and
+    /// comes into view under Full Width or in a split's half under the pane (owner, 2026-12-10,
+    /// "Show the page"). A tab that changes by itself (one closed, the switcher closing all, a
+    /// sync) uses `show` alone.
+    func showPicked(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false) {
+        show(tab, pickingProfile: pickingProfile, keepingSwipeQueue: keepingSwipeQueue)
+        // Refused (another profile's tab): nothing was asked to show.
+        guard currentTab === tab else { return }
+        givePageItsRoom(for: .requestedTab, cause: .user)
     }
 
     /// A link in the pane's Reader or a History row: it opens in the page, which comes back

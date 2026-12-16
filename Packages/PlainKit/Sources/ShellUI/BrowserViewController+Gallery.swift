@@ -34,6 +34,8 @@ final class TabsUIState: Observable {
     var spareGallery: TabGalleryViewController?
     /// A spare gallery build is waiting for an idle moment.
     var isPrewarmScheduled = false
+    /// When the spare gallery may be built (tests set it; otherwise the window's quiet moment).
+    var prewarmMoment: QuietMoment?
     /// Site icons arrived this turn: the lists read their tabs once, next turn.
     var isIconReloadScheduled = false
     /// The saved tabs are in and the first frame is long gone: idle work may start.
@@ -288,9 +290,24 @@ extension BrowserViewController: GalleryHost {
         tabsUI.isPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.prewarmGallery() }
+                MainActor.assumeIsolated { self?.prewarmWhenQuiet() }
             }
         }
+    }
+
+    /// The build holds the main thread for 50 to 57 ms (iPhone 14 Pro, Release, 2026-12-16): never
+    /// under a finger (a long press on the bar lifting its menu then) or while the person types or
+    /// scrolls (`QuietMoment`). Opening the switcher before then builds it then, as without a spare.
+    private func prewarmWhenQuiet() {
+        let window = view.window as? BrowserWindow
+        let moment = tabsUI.prewarmMoment ?? QuietMoment(
+            fingerIsDown: { [weak window] in window?.isTouching ?? false },
+            whenFingerLifts: { [weak window] body in
+                guard let window else { return body() }
+                window.whenTouchesLift(body)
+            }
+        )
+        moment.run { [weak self] in self?.prewarmGallery() }
     }
 
     private func prewarmGallery() {

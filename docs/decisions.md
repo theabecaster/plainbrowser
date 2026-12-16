@@ -18089,9 +18089,14 @@ moved or ended that card.
   its card on.
 - **The chat does not change:** a countdown past zero still reads "Ended", and a cancelled one
   "Cancelled". The fold is not touched. Only the card changes hands (`replacedByKey` now names the
-  sender's next countdown for every state but unsent; `CountdownEffects.superseded`).
+  sender's next countdown for every state; an unsent one keeps the link so a chain reads through
+  it, but never hands its card on; `CountdownEffects.superseded`).
 - **Order (lead, 2026-12-15):** the old card goes only when the new one's card is there
-  (`successorHasCard`, rule `13.4.superseded`), or when it moved in place. If the new one cannot
+  (`successorHasCard`, rule `13.4.superseded`), or when it moved in place. "There" means a card of
+  a later countdown in the chain that its own rules keep (a pushed card the server moved counts) or
+  a local card Plain is moving; never a pushed card that only waits for the server's move, since the
+  server may move another card or end that one. The end is checked again under the lock, against
+  the card still showing the old countdown. If the new one cannot
   have a card (6 starts an hour used, Live Activities off, start refused, not answered), the old card
   stays as before, never none. If the new one is cancelled, deleted or blocked before its card
   shows, nothing hands over and the old card stays its own. A card that moves shows the new

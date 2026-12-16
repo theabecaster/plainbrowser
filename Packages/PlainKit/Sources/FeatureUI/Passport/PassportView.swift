@@ -556,6 +556,12 @@ struct PassportHomeView: View {
                 // The sheet's own arrival first (and that scroll).
                 try? await Task.sleep(for: .seconds(FixedChoices.passportStartFreshAskDelay))
                 guard !Task.isCancelled else { return }
+                // A leave question that came up meanwhile: dropped as above, never scrolled away
+                // from under.
+                if leaveQuestion.up != nil {
+                    home.showStartFreshIfWanted(othersAsk: true)
+                    return
+                }
                 // Asked from outside (the Messages list): from Start Fresh's button. When the list
                 // was moved off it, it scrolls there and the question waits for the button
                 // (`startFreshPending`, asked from its `onAppear`): never asked with no anchor to
@@ -569,6 +575,12 @@ struct PassportHomeView: View {
             }
         }
         .placeMarkScrolling(coordinator.placeMark)
+        // Start Fresh's question or the code alert up: a leave question whose control left is
+        // let go for good, so it never comes back beside them when its row shows again.
+        .onChange(of: home.asksStartFresh || home.asksForEmailCode) { _, otherUp in
+            guard otherUp, let stale = leaveQuestion.dropStale() else { return }
+            if stale == .signOut { signOutAsAlert = nil } else { deleteAsAlert = nil }
+        }
         .onChange(of: home.setup) { _, setup in
             if setup != .keyMissing, setup != .tooManyDevices {
                 startFreshPending = false

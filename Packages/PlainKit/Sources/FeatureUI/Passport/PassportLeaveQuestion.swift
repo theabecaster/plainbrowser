@@ -7,8 +7,9 @@ enum PassportLeaveConfirmation: Equatable { case signOut, delete }
 /// screen. The question hangs on its control (on a wide screen a popover pointing at it), and a
 /// control the list takes off the screen (scrolled away, the window resized) can take its question
 /// down without a word: the question stays asked with nothing to answer. Such a question is not
-/// up: it never blocks another (`ask` replaces it, and Start Fresh asks past it). Nothing here
-/// ever takes a question down: one whose control comes back shows again with it.
+/// up: it never blocks another (`ask` replaces it; Start Fresh asks past it and `dropStale` lets
+/// it go). Nothing here takes a live question down: one whose control comes back, with no other
+/// question asked meanwhile, shows again with it.
 struct PassportLeaveQuestion: Equatable {
     private(set) var asked: PassportLeaveConfirmation?
     private var gone: Set<PassportLeaveConfirmation> = []
@@ -28,6 +29,15 @@ struct PassportLeaveQuestion: Equatable {
     /// Answered or cancelled.
     mutating func answered(_ confirmation: PassportLeaveConfirmation) {
         if asked == confirmation { asked = nil }
+    }
+
+    /// Another question came up (Start Fresh's, the code alert): a question whose control left
+    /// is let go, so it never shows again beside that one. The one let go, if any.
+    @discardableResult
+    mutating func dropStale() -> PassportLeaveConfirmation? {
+        guard let asked, gone.contains(asked) else { return nil }
+        self.asked = nil
+        return asked
     }
 
     mutating func shown(_ confirmation: PassportLeaveConfirmation) { gone.remove(confirmation) }

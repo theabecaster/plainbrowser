@@ -68,4 +68,22 @@ struct PassportLeaveQuestionTests {
         q.answered(.delete)
         #expect(q.asked == .signOut)
     }
+
+    /// Start Fresh's question (or the code alert) comes up past a question whose control left:
+    /// that one is let go, so its row coming back never brings it up beside Start Fresh's. A live
+    /// one is never let go.
+    @Test func anotherQuestionLetsAStaleOneGo() {
+        var q = PassportLeaveQuestion()
+        let asked = q.ask(.signOut)
+        #expect(asked)
+        let live = q.dropStale()
+        #expect(live == nil)
+        #expect(q.asked == .signOut)
+        q.left(.signOut)
+        let stale = q.dropStale()
+        #expect(stale == .signOut)
+        #expect(q.asked == nil)
+        q.shown(.signOut)
+        #expect(q.up == nil)
+    }
 }

@@ -100,19 +100,31 @@ import UIKit
         #expect(runs == 1)
     }
 
-    @Test func anOpenMenuKeepsTheHoldAfterTheFingerLiftsUntilItCloses() async throws {
+    @Test func anOpenMenuKeepsTheHoldAfterTheFingerLiftsUntilItCloses() async {
         let gate = BarItemGate()
+        gate.menuCheckInterval = 0.01
         var menuShows = true
-        gate.menuIsVisible = { menuShows }
+        var looks = 0
+        var lookedAgain: CheckedContinuation<Void, Never>?
+        gate.menuIsVisible = {
+            looks += 1
+            // The lift's look and two timer looks: the menu was seen open more than once.
+            if looks == 3 { lookedAgain?.resume(); lookedAgain = nil }
+            return menuShows
+        }
         var runs = 0
         gate.touchBegan()
         gate.apply(.menu(.tabs)) { runs += 1 }
-        gate.touchEnded()
-        try await Task.sleep(for: .milliseconds(450))
+        await withCheckedContinuation { done in
+            lookedAgain = done
+            gate.touchEnded()
+        }
         #expect(runs == 0, "applied under an open menu")
-        menuShows = false
-        let deadline = ContinuousClock.now + .seconds(3)
-        while runs == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(gate.isHeld)
+        await withCheckedContinuation { done in
+            gate.onRelease = { done.resume() }
+            menuShows = false
+        }
         #expect(runs == 1)
         #expect(!gate.isHeld)
     }
@@ -152,16 +164,15 @@ import UIKit
 
     /// A touch whose end the gate never hears of holds at most `barChangeHoldLimit`, then the bar
     /// is as it would have been anyway.
-    @Test func aMissedEndLetsGoAtTheLimit() async throws {
+    @Test func aMissedEndLetsGoAtTheLimit() async {
         let gate = BarItemGate()
+        gate.holdLimitSeconds = 0.05
         gate.menuIsVisible = { true }
         var runs = 0
         gate.touchBegan()
         gate.apply(.toolbarItems) { runs += 1 }
-        try await Task.sleep(for: .seconds(FixedChoices.barChangeHoldLimit - 1))
         #expect(runs == 0)
-        let deadline = ContinuousClock.now + .seconds(4)
-        while runs == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        await withCheckedContinuation { done in gate.onRelease = { done.resume() } }
         #expect(runs == 1 && !gate.isHeld)
     }
 }

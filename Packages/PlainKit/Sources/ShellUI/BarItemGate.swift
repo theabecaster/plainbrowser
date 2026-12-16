@@ -28,6 +28,8 @@ final class BarItemGate {
     private var touches = 0
     /// Bumped by every touch: a release scheduled before a newer touch does nothing.
     private var generation = 0
+    /// Bumped when a hold begins: its limit counts from then (`holdLimit(for:)`).
+    private var hold = 0
     private var menuCheck: Timer?
     /// Whether one of the bars' menus shows now (`UIContextMenuInteraction.updateVisibleMenu`);
     /// asked only while held.
@@ -37,6 +39,10 @@ final class BarItemGate {
     var onRelease: () -> Void = {}
     /// The watchers forget their touches (the app left the front: every touch is over).
     var resetWatchers: () -> Void = {}
+    /// The longest a hold lasts (`FixedChoices.barChangeHoldLimit`) and how often an open menu is
+    /// looked at; tests shorten them to wait for the event, not the clock.
+    var holdLimitSeconds: TimeInterval = FixedChoices.barChangeHoldLimit
+    var menuCheckInterval: TimeInterval = 0.3
 
     /// Runs `change` now, or keeps it (the last of its key) until the hold ends.
     func apply(_ key: Key, _ change: @escaping () -> Void) {
@@ -76,17 +82,20 @@ final class BarItemGate {
         let first = !isHeld
         isHeld = true
         menuCheck?.invalidate(); menuCheck = nil
-        // Never held for good: a press or a menu whose end the gate misses lets go after
-        // `FixedChoices.barChangeHoldLimit`, and the bar is as it would have been anyway.
-        if first { holdLimit(from: generation) }
+        // Never held for good: a press or a menu whose end the gate misses lets go
+        // `FixedChoices.barChangeHoldLimit` after the hold began, however many touches came
+        // since, and the bar is as it would have been anyway.
+        if first {
+            hold &+= 1
+            holdLimit(for: hold)
+        }
     }
 
-    private func holdLimit(from scheduled: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.barChangeHoldLimit) { [weak self] in
+    private func holdLimit(for scheduled: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdLimitSeconds) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.isHeld else { return }
-                // Touches since then: a later hold gets its own full limit.
-                guard self.generation == scheduled else { return self.holdLimit(from: self.generation) }
+                // A hold that ended already, or a later one with its own limit: nothing to do.
+                guard let self, self.isHeld, self.hold == scheduled else { return }
                 self.touches = 0
                 self.generation &+= 1
                 self.resetWatchers()
@@ -120,9 +129,10 @@ final class BarItemGate {
 
     private func releaseWhenNoMenu() {
         menuCheck?.invalidate(); menuCheck = nil
-        guard menuIsVisible() else { return release() }
+        // Nothing held: no menu to look for (the window walk costs only when a change waits).
+        guard !order.isEmpty, menuIsVisible() else { return release() }
         let scheduled = generation
-        menuCheck = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
+        menuCheck = Timer.scheduledTimer(withTimeInterval: menuCheckInterval, repeats: true) { [weak self] timer in
             // An orphaned timer (the gate is gone) stops itself.
             guard let self else { return timer.invalidate() }
             MainActor.assumeIsolated { self.checkMenu(scheduled) }

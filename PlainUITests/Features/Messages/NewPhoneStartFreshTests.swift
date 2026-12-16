@@ -29,14 +29,15 @@ final class NewPhoneStartFreshTests: XCTestCase {
         XCTAssertTrue(title.waitFor(timeout: 5), "the Passport opened without the confirmation")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
-        // The question comes once its button is whole in the window, not cut at the bottom
-        // edge (iPhone SE at the largest text, 2026-12-10), read before anything else scrolls.
-        // Where the question is a popover the button can be tapped too, not under the Passport's
-        // header; Plain's question sheet at the accessibility sizes covers it.
+        // The question comes once its button is whole in sight: in the window, not cut at the
+        // bottom edge (iPhone SE at the largest text, 2026-12-10), and below the Passport's
+        // header, never under it. By frames: a popover leaves nothing behind it tappable.
         let button = app.buttons["passportStartFresh"].firstMatch
         XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), "asked from a button cut by the window: \(button.frame)")
-        if !app.descendants(matching: .any)["plainQuestion"].firstMatch.exists {
-            XCTAssertTrue(button.isHittable, "asked from a button under the header: \(button.frame)")
+        let headerTitle = app.staticTexts.matching(NSPredicate(format: "label == %@", "Passport")).allElementsBoundByIndex
+            .map(\.frame).filter { $0.minY < button.frame.maxY }.max { $0.maxY < $1.maxY }
+        if let headerTitle {
+            XCTAssertGreaterThanOrEqual(button.frame.minY, headerTitle.maxY, "asked from a button under the header: \(button.frame), header \(headerTitle)")
         }
         // No other question beside it (the email-code alert); at the accessibility text sizes
         // Start Fresh's own question is Plain's question sheet, never an alert.

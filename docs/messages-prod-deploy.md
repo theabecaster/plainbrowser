@@ -297,8 +297,8 @@ lands first, it is renamed 0046.
 **0048 (countdown redraw push) during the overlap.** The `countdown_jobs` kind check gains
 `'redraw'` and the one-pending-job unique index covers it: a constraint swap and an index rebuild
 on a small table (lock wait capped at 3 seconds). Each accepted countdown with cards gets one
-`redraw` job, 30 s after its push-to-start: one channel push, priority 5 (outside Apple's hourly
-budget), the published content again with a new stamp, sent once (a restart never sends it
+`redraw` job, 30 s after its push-to-start or in-place move: one channel push, priority 10 (a
+priority-5 one was not drawn within 45 s on the test iPhone; it counts toward Apple's hourly budget), the published content again with a new stamp, sent once (a restart never sends it
 again) and only while the countdown runs with no +5, zero, end or move sent since; it is counted
 in `countdown_usage.channel_pushes`. Cost: at most one more push per channel of a countdown with
 cards (a channel per APNs environment, so at most two). The old build never inserts the kind; if it

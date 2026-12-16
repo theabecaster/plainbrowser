@@ -77,7 +77,7 @@ func TestCountdownReplaceUpdatesTheCardInPlace(t *testing.T) {
 	e.clock.Set(at2.Add(-20*time.Second + 300*time.Second + 16*time.Minute))
 	e.cdRun()
 	bc = e.chanOps("broadcast")
-	if len(bc) != 2 || bc[1].B.Priority != 5 || bc[1].Channel != ch {
+	if len(bc) != 2 || bc[1].B.Priority != 10 || bc[1].Channel != ch {
 		t.Fatalf("%d broadcasts by the old countdown's end time, want the move and its redraw", len(bc))
 	}
 	if cs := apsOf(t, bc[1].B.Payload)["content-state"].(map[string]any); cs["k"] != k2 || cs["e"] != float64(end2.Unix()) || cs["z"] != float64(0) {

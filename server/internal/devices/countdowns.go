@@ -2416,15 +2416,13 @@ func (s *Service) runCountdownChannel(ctx context.Context, j countdownJob) error
 	return s.finishCountdownJob(ctx, j, "sent", retry, s.now().Add(countdownBackoff(j.Attempts)))
 }
 
-// channelPriority is 10 for a change the person waits for (+5, zero, end,
-// a move) and 5 for the redraw, which no one waits for and which Apple does
-// not count toward the hourly budget [PUSH].
-func channelPriority(kind string) int {
-	if kind == "redraw" {
-		return 5
-	}
-	return 10
-}
+// channelPriority is 10 for every channel push, the redraw included: the
+// person is looking at a bare ring until it lands. Measured on the test
+// iPhone (2026-12-15 21:34, dev): a priority-5 redraw sent on time
+// (21:34:15.8) was still not drawn at 21:35:00 (Apple delivers priority 5
+// "based on power considerations" [PUSH]). One more budgeted push per
+// countdown or move.
+func channelPriority(string) int { return 10 }
 
 // redrawGate decides a redraw job (countdown-card-closed): once only (a
 // claim taken before, lost to a restart, sends nothing more), not before

@@ -120,6 +120,9 @@ var gateGroups = map[string]func(r Row) bool{
 	// it on: they gate nothing (a release reads them on their own).
 	"spanish_pass": func(r Row) bool { return r.lang() == "es" && !strings.HasPrefix(r.Cat, "device") },
 	"release_pass": func(r Row) bool { return r.Cat == "release" },
+	// The graders' proof rows (expect grade or faith "fail"): every one must get
+	// its verdict, on the first try, whatever the other gates say.
+	"grader_proof": func(r Row) bool { return r.graderProof() },
 }
 
 // GateResult is one threshold's outcome.

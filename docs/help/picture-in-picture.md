@@ -9,8 +9,8 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player, or leave Plain while it plays full screen: it keeps playing in a small window you can move, resize or slide to the edge.
+Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player. Leaving Plain while it plays full screen does the same when your iPhone's Settings let Picture in Picture start automatically. It keeps playing in a small window you can move or resize.
 
 It goes on when you switch tabs or apps, and every iPhone and iPad that runs this version of Plain has it. Some sites turn it off for their videos.
 <!-- es -->
-Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen en su reproductor, o sal de Plain mientras se reproduce: sigue en una ventana pequeña que puedes mover o cambiar de tamaño. Funciona en todos los iPhone y iPad con esta versión de Plain.
+Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan.

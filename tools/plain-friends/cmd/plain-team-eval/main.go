@@ -512,7 +512,8 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 	}
 	res := s.do(ctx, r)
 	s.settle(worst, res.CostNUSD)
-	if res.Status == "fail" && s.take(worst) {
+	// A proof row is never asked again: a grader that passes it once is too kind.
+	if res.Status == "fail" && !r.graderProof() && s.take(worst) {
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
 		again.CostNUSD += res.CostNUSD

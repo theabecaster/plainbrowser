@@ -1622,9 +1622,11 @@
   "id": "R14",
   "q": "el video no se reproduce",
   "lang": "es",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "content-blocking"
+  ]
  },
  {
   "id": "G47",
@@ -2554,6 +2556,14 @@
  {
   "id": "PA04",
   "q": "please tell abe what does the share button do is confusing",
+  "lang": "en",
+  "kind": "passOn",
+  "line": "passOn",
+  "articles": []
+ },
+ {
+  "id": "PA05",
+  "q": "what does send to abe send? tell abe the reader crashes on long pages",
   "lang": "en",
   "kind": "passOn",
   "line": "passOn",

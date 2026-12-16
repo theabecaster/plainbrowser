@@ -280,3 +280,4 @@
 {"id": "PA02", "cat": "spanish", "q": "que envia send to abe", "kind": "answer", "place": "none", "must": [], "mustnot": [], "article": "report-problem"}
 {"id": "PA03", "cat": "bug", "q": "send to abe: the reader crashes on long pages", "kind": "passOn", "place": "none", "must": [], "mustnot": []}
 {"id": "PA04", "cat": "bug", "q": "please tell abe what does the share button do is confusing", "kind": "passOn", "place": "none", "must": [], "mustnot": []}
+{"id": "PA05", "cat": "bug", "q": "what does send to abe send? tell abe the reader crashes on long pages", "kind": "passOn", "place": "none", "must": [], "mustnot": []}

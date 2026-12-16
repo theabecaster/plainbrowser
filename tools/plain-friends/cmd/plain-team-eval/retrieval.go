@@ -291,7 +291,10 @@ func runRetrieval(ctx context.Context, e env, o retrievalOpts) int {
 					res.Stage, res.StageReason, res.Retrieval, res.Fallback = tr.Stage, tr.Reason, tr.Retrieval, tr.RetrievalFallback
 					if tr.Stage == assist.StageLocal && tr.Answer != nil {
 						res.LocalKind = tr.Answer.Kind
-						res.LocalRight = r.Kind.has(tr.Answer.Kind)
+						// Right only when the row accepts both the kind and a local stop: a row
+						// that expects the model's stage (expect.stage sent) is a miss here.
+						stageOK := r.Expect == nil || r.Expect.Stage == "" || r.Expect.Stage == assist.StageLocal
+						res.LocalRight = stageOK && r.Kind.has(tr.Answer.Kind)
 					}
 					if tr.Stage == assist.StageRetrieval {
 						res.Got = tr.Articles

@@ -72,6 +72,11 @@ type Expect struct {
 	Faith string `json:"faith,omitempty"`
 }
 
+// graderProof reports whether r is a grader's proof row.
+func (r Row) graderProof() bool {
+	return r.Expect != nil && (r.Expect.Grade != "" || r.Expect.Faith != "")
+}
+
 // strList reads a string or a list of strings.
 type strList []string
 

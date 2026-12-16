@@ -143973,5 +143973,10 @@
 "q": "please tell abe what does the share button do is confusing",
 "distress": false,
 "impersonal": false
+},
+{
+"q": "what does send to abe send? tell abe the reader crashes on long pages",
+"distress": false,
+"impersonal": false
 }
 ]

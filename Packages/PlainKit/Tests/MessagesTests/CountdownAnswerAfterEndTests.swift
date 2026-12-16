@@ -14,8 +14,13 @@ import Testing
 @Suite(.serialized, .timeLimit(.minutes(2))) struct CountdownAnswerAfterEndTests {
     private func person(_ name: String, server: FakeServer, clock: TestClock? = nil, phoneSkewMs: UInt64 = 0, directory: URL? = nil)
         async throws -> TestDevice {
-        let now: (@Sendable () -> UInt64)? = clock.map { c in { c.now + phoneSkewMs } }
-        let serverTime = clock.map { c in ServerTime(continuousNs: { c.now * 1_000_000 }, bootSession: { 1 }) } ?? ServerTime()
+        var now: (@Sendable () -> UInt64)?
+        var serverTime = ServerTime()
+        if let clock {
+            let skew = phoneSkewMs
+            now = { @Sendable in clock.now + skew }
+            serverTime = ServerTime(continuousNs: { @Sendable in clock.now * 1_000_000 }, bootSession: { @Sendable in 1 })
+        }
         let device = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: InMemorySecretStore(), directory: directory,
             sleep: CountdownEngineTests.fastSleep, now: now, serverTime: serverTime

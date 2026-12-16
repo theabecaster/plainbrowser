@@ -908,8 +908,12 @@ extension MessagesEngine {
         notifyCountdownSchedulePass()
         wakeOutbox()
         // An answer from anywhere (the bubble, the card, the notification) means the person knows
-        // the buttons: the one-time moment is had (owner, 2026-12-16).
-        if answer != nil { await markTaught(FixedChoices.messagesCountdownIntroTopic) }
+        // the buttons: the one-time moment is had (owner, 2026-12-16). On its own task, after the
+        // answer is queued and the outbox woken: the answer never waits for it.
+        if answer != nil {
+            let key = Self.bound ?? current.key
+            _ = Self.$bound.withValue(key) { Task { await self.markTaught(FixedChoices.messagesCountdownIntroTopic) } }
+        }
     }
 
     private func matchesCountdownOwnership(_ expected: CountdownOpOwnership) async -> Bool {
@@ -1696,12 +1700,20 @@ extension MessagesEngine {
             }
             // Written with the answer, for the account that owns the entry: the record follows (its
             // pending operation, under that session) and the cards drop the first-time headline.
+            // Never on the answer's time: the drain returns (and its send goes) at once; the record's
+            // sync, the cards' redraw or a taught write the transaction could not make follow on
+            // their own task, under this drain's session (a cold engine's budget is the answer's).
             if txResult.teaches, let sessionKey, scope?.key == sessionKey {
-                if txResult.taughtHere {
-                    _ = Self.$bound.withValue(sessionKey) { Task { await self.syncSettings() } }
-                    await noteTaughtCards()
-                } else {
-                    await markTaught(FixedChoices.messagesCountdownIntroTopic)
+                let written = txResult.taughtHere
+                _ = Self.$bound.withValue(sessionKey) {
+                    Task {
+                        if written {
+                            _ = await self.syncSettings()
+                            await self.noteTaughtCards()
+                        } else {
+                            await self.markTaught(FixedChoices.messagesCountdownIntroTopic)
+                        }
+                    }
                 }
             }
         }

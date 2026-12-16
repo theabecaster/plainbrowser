@@ -220,8 +220,15 @@ for c in base.get('TestConfigurations', []):
             spell[t['BlueprintName'] + '/' + i.replace('()', '')] = i
 def ids(sel, target):
     return [spell.get(x, x.split('/', 1)[1]) for x in sel if x.split('/', 1)[0] == target and '/' in x]
+# Biggest selections first, each to the phone with the fewest tests so far (a plain round robin
+# left two phones with the heavy classes, 2026-12-16).
+expected = [l.strip() for l in open(os.path.join(out, 'expected.txt')) if l.strip()]
+size = {h: sum(1 for t in expected if t == h or t.startswith(h + '/')) or 1 for h in here}
+shares, load = [[] for _ in range(n)], [0] * n
+for h in sorted(here, key=lambda h: -size[h]):
+    k = load.index(min(load)); shares[k].append(h); load[k] += size[h]
 for k in range(n):
-    share = here[k::n]
+    share = shares[k]
     if not share: continue
     p = plistlib.load(open(xr, 'rb'))
     for c in p.get('TestConfigurations', []):

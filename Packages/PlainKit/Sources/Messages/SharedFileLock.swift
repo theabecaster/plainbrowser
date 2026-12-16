@@ -124,6 +124,22 @@ public enum SharedFileLock {
             hub.leave(self)
         }
 
+        /// The last `tryLock()` answered `.busy` only because the assertion was still starting:
+        /// `awaitStart(until:)` then waits for its answer with no thread held.
+        public var isStarting: Bool { wasStarting }
+
+        /// Suspends until the assertion's start answers (or `deadline`, or cancellation); then
+        /// `tryLock()` again at once. Returns at once if no start is awaited.
+        public func awaitStart(until deadline: ContinuousClock.Instant?) async {
+            await hub.awaitAnswer(for: self, deadline: deadline)
+        }
+
+        /// Spins briefly (well under a millisecond each) until the start answers or `deadline`:
+        /// for synchronous callers, which have no continuation to suspend.
+        fileprivate func spinForStart(until deadline: ContinuousClock.Instant) {
+            while hub.standing(of: self) == .pending, ContinuousClock.now < deadline { usleep(50) }
+        }
+
         /// First pass of an expiry: no new lock from now on. True when a lock is held.
         fileprivate func markExpired() -> Bool {
             mutex.withLock { () -> Bool in
@@ -177,8 +193,8 @@ public enum SharedFileLock {
             case .locked:
                 return .locked(hold)
             case .busy where hold.wasStarting && ContinuousClock.now < deadline:
-                // Still starting (a start is never a refusal): poll, not parked on the start.
-                usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+                // Still starting (a start is never a refusal): short spins, then try at once.
+                hold.spinForStart(until: deadline)
             case .busy:
                 hold.release()
                 return .busy
@@ -205,7 +221,11 @@ public enum SharedFileLock {
                 return try body()
             case .busy:
                 guard ContinuousClock.now < deadline else { return nil }
-                usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+                if hold.wasStarting {
+                    hold.spinForStart(until: deadline)
+                } else {
+                    usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
+                }
             case .expired, .failed:
                 return nil
             }
@@ -305,6 +325,9 @@ final class AssertionHub: @unchecked Sendable {
     /// The session whose start is in flight, and the holds waiting for it.
     private var starting: Session?
     private var pending: [ObjectIdentifier: SharedFileLock.Hold] = [:]
+    /// Async callers waiting for the start's answer, resumed the moment it comes (or when their
+    /// hold leaves, their task is cancelled or their deadline passes).
+    private var answerWaiters: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
 
     func request(_ hold: SharedFileLock.Hold, reason: String) {
         let id = ObjectIdentifier(hold)
@@ -343,11 +366,46 @@ final class AssertionHub: @unchecked Sendable {
         }
     }
 
+    /// Suspends (no thread held) until the start `hold` waits for has answered, `deadline` has
+    /// passed, or the task is cancelled. Returns at once when `hold` is not waiting for a start.
+    func awaitAnswer(for hold: SharedFileLock.Hold, deadline: ContinuousClock.Instant?) async {
+        let id = ObjectIdentifier(hold)
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeNow = mutex.withLock { () -> Bool in
+                    guard case .pending = hold.hubState, !Task.isCancelled else { return true }
+                    answerWaiters[id] = continuation
+                    return false
+                }
+                if resumeNow {
+                    continuation.resume()
+                } else if let deadline {
+                    let left = ContinuousClock.now.duration(to: deadline)
+                    let nanos = max(0, left.components.seconds * 1_000_000_000 + left.components.attoseconds / 1_000_000_000)
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: nanos))) { [weak self] in
+                        self?.resumeWaiter(id)
+                    }
+                }
+            }
+        } onCancel: {
+            resumeWaiter(id)
+        }
+    }
+
+    private func resumeWaiter(_ id: ObjectIdentifier) {
+        mutex.withLock { answerWaiters.removeValue(forKey: id) }?.resume()
+    }
+
     private func started(_ session: Session, _ assertion: (any SharedLockAssertion)?) {
+        var toResume: [CheckedContinuation<Void, Never>] = []
+        defer { for continuation in toResume { continuation.resume() } }
         let endNow: (any SharedLockAssertion)? = mutex.withLock {
             if starting === session { starting = nil }
             let waiting = pending
             pending.removeAll()
+            for id in waiting.keys {
+                if let continuation = answerWaiters.removeValue(forKey: id) { toResume.append(continuation) }
+            }
             guard let assertion else {
                 for hold in waiting.values { hold.hubState = .refused }
                 return nil
@@ -376,6 +434,7 @@ final class AssertionHub: @unchecked Sendable {
             case .pending:
                 pending[id] = nil
                 hold.hubState = .none
+                answerWaiters.removeValue(forKey: id)?.resume()
                 return nil
             case .joined(let session):
                 session.holds[id] = nil

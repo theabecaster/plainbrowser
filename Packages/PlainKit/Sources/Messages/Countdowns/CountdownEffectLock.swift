@@ -338,6 +338,14 @@ public final class CountdownEffectLock: @unchecked Sendable {
             switch attempt {
             case .locked:
                 return hold
+            case .busy where hold.isStarting:
+                // The shared assertion is still starting: resumed the moment it answers.
+                if let deadline, ContinuousClock.now >= deadline {
+                    await Self.release(hold)
+                    throw Failure.timedOut
+                }
+                await hold.awaitStart(until: deadline)
+                continue
             case .busy:
                 break
             case .expired:

@@ -1737,11 +1737,16 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 await giveUpAsync(hold)
                 throw Failure.lockTimedOut
             }
-            do {
-                try await Task.sleep(for: min(remaining, pollInterval))
-            } catch {
-                await giveUpAsync(hold)
-                throw error
+            if hold.isStarting {
+                // The shared assertion is still starting: resumed the moment it answers.
+                await hold.awaitStart(until: deadline)
+            } else {
+                do {
+                    try await Task.sleep(for: min(remaining, pollInterval))
+                } catch {
+                    await giveUpAsync(hold)
+                    throw error
+                }
             }
             if Task.isCancelled {
                 await giveUpAsync(hold)

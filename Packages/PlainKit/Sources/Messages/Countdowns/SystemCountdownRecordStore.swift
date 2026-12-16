@@ -294,6 +294,14 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             switch attempt {
             case .locked:
                 return hold
+            case .busy where hold.isStarting:
+                // The shared assertion is still starting: resumed the moment it answers.
+                if ContinuousClock.now >= deadline {
+                    await Self.releaseRecordLockAsync(hold)
+                    throw LockError(posixCode: ETIMEDOUT)
+                }
+                await hold.awaitStart(until: deadline)
+                continue
             case .busy:
                 break
             case .expired:

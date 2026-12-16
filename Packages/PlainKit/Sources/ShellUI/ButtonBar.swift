@@ -342,6 +342,16 @@ final class ButtonBar: UIView {
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
     /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
     /// caller's own animation, which then carries the fade.
+    /// The view or any view above it is hidden: nothing on it is drawn or animated.
+    static func isHiddenInHierarchy(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden { return true }
+            current = v.superview
+        }
+        return false
+    }
+
     func setVisibility(_ visibility: ControlVisibility, for kind: PageButton, animatesAlpha: Bool = true) {
         let button = button(kind)
         button.isEnabled = visibility.isEnabled
@@ -365,11 +375,11 @@ final class ButtonBar: UIView {
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
         guard button.alpha != alpha else { return }
-        // A button that gives up its slot is hidden: Core Animation never runs, and so never ends,
-        // an animation on a hidden layer, and UIKit's animation state stayed open until the button
-        // came back. XCUITest then waited 60 s before every step (iPad, the launch search beside
+        // A button that gives up its slot is hidden, and so is a bar whose row is hidden: Core
+        // Animation never runs, and so never ends, an animation on a hidden layer, and UIKit's
+        // animation state stayed open until the button came back. XCUITest then waited 60 s before every step (iPad, the launch search beside
         // the side pane, -PlainIdleProbe 2026-12-16). Hidden, the alpha is set at once.
-        if window == nil || button.isHidden || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+        if window == nil || Self.isHiddenInHierarchy(button) || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
             button.alpha = alpha
         } else {
             // A Core Animation spring, cut cleanly by the next change: as a SwiftUI animation UIKit

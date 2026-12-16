@@ -31,6 +31,25 @@ import UIKit
         #expect(back.layer.animationKeys()?.isEmpty ?? true, "no animation on a hidden layer: it would never end")
     }
 
+    /// The same for a bar whose own row is hidden (the chrome row under the open search sheet).
+    @Test func aButtonInAHiddenBarIsNotAnimated() throws {
+        try #require(UIView.areAnimationsEnabled)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
+        let row = UIView(frame: window.bounds)
+        let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 600, height: 50))
+        row.addSubview(bar)
+        window.addSubview(row)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        bar.setVisibility(.shown, for: .back, animatesAlpha: false)
+        bar.layoutIfNeeded()
+        row.isHidden = true
+        bar.setVisibility(.hidden, for: .back)
+        let back = bar.button(.back)
+        #expect(back.alpha == 0)
+        #expect(back.layer.animationKeys()?.isEmpty ?? true, "no animation under a hidden row")
+    }
+
     @Test func aButtonThatKeepsItsSlotStillFades() throws {
         try #require(UIView.areAnimationsEnabled)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))

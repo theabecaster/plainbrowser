@@ -123,8 +123,36 @@ enum CountdownActivityProbe {
     /// one does. Styles: `answer` (someone's countdown with In / Late / Can't, In chosen), `mine`
     /// (one's own, past an hour, who is in), `long` (a message cut for the card), `now` (at zero),
     /// `two` (two at once: the island goes narrow).
-    private static func runShow(style: String) async -> String {
+    private static func runShow(style requested: String) async -> String {
         _ = await runEnd()
+        // "<style>@<icon>" draws the card in that app icon's colors (countdown-card-colors): the
+        // probe writes the card's icon to the group's real folder; `end` puts the app's own back.
+        let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)
+        let style = parts.first ?? requested
+        if parts.count == 2, let folder = AppGroup.realContainerURLForProbe {
+            let file = folder.appending(path: CountdownCardIconFile.name)
+            let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
+            // The word that was there (or that there was none) is kept once, for `end`; without a
+            // kept copy the probe changes nothing.
+            var kept: Bool
+            switch probeRead(backup) {
+            case .data: kept = true
+            case .absent:
+                let before: Data? = switch probeRead(file) {
+                case .data(let data): data
+                case .absent: Data("-".utf8)
+                case .unreadable: nil
+                }
+                kept = before.map { (try? $0.write(to: backup, options: .atomic)) != nil } ?? false
+            case .unreadable: kept = false
+            }
+            let icon = CountdownCardIcon(storedValue: parts[1])
+            if kept { CountdownCardIconFile.write(icon, to: file) }
+            // The card must wear the asked icon, or the picture would lie about it.
+            guard kept, CountdownCardIconFile.read(from: file) == icon else {
+                return "phase=show style=\(requested) error=iconWord done"
+            }
+        }
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let now = Date().timeIntervalSince1970
         struct Card {
@@ -154,6 +182,8 @@ enum CountdownActivityProbe {
             group: "Squad"
         )]
         case "hidden": [Card(label: "", short: nil, sender: nil, mine: false, going: [], answer: nil, seconds: 12 * 60 + 8, zero: false, words: false)]
+        // Running, not answered yet (the answers all quiet).
+        case "open": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
         case "two": [answer, mine]
         default: [answer]
@@ -207,7 +237,7 @@ enum CountdownActivityProbe {
             started += 1
         }
         let live = await probeLiveCount(in: kit)
-        return "phase=show style=\(style) started=\(started) live=\(live) done"
+        return "phase=show style=\(requested) started=\(started) live=\(live) done"
     }
 
     private static func runCheck() async -> String {
@@ -223,7 +253,24 @@ enum CountdownActivityProbe {
         for card in probeCards {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
-        // The probe's records go with its cards (a real record never has the probe's tag).
+        // The probe's records go with its cards (a real record never has the probe's tag), and the
+        // card's icon word is what it was before the probe ("-": there was none).
+        if let folder = AppGroup.realContainerURLForProbe {
+            let file = folder.appending(path: CountdownCardIconFile.name)
+            let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
+            if case .data(let before) = probeRead(backup) {
+                // The kept copy goes only once the word is back.
+                let restored: Bool
+                if before == Data("-".utf8) {
+                    if case .absent = probeRead(file) { restored = true } else {
+                        restored = (try? FileManager.default.removeItem(at: file)) != nil
+                    }
+                } else {
+                    restored = (try? before.write(to: file, options: .atomic)) != nil
+                }
+                if restored { try? FileManager.default.removeItem(at: backup) }
+            }
+        }
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
             _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }
             if let photos = CountdownCardPhotos.directory(forRecordsFile: file) {
@@ -237,6 +284,19 @@ enum CountdownActivityProbe {
             live = await probeLiveCount(in: kit)
         }
         return "phase=end live=\(live) done"
+    }
+
+    private enum ProbeRead { case data(Data), absent, unreadable }
+
+    /// A file's bytes, or that it is surely not there (file-not-found), or that it cannot be read.
+    private static func probeRead(_ url: URL) -> ProbeRead {
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .absent
+        } catch {
+            return .unreadable
+        }
     }
 
     private static func probeLiveCount(in kit: SystemActivityKit) async -> Int {

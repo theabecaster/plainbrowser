@@ -224,6 +224,11 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The countdown card's view and its button intent, compiled into the tests too: the widget
+      # extension cannot be loaded into a test, so CountdownCardRenderTests draws the card in the
+      # host app (the day ground, dimmed and stale, which a simulator's Lock Screen never shows).
+      - path: PlainWidgets/CountdownActivityWidget.swift
+      - path: PlainWidgets/CountdownAnswerIntent.swift
     dependencies:
       - target: Plain
     settings:

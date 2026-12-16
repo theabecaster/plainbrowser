@@ -638,6 +638,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 isMine: rec.isMine,
                 shortLabel: showWords ? rec.shortLabel : nil
             )
+            if let end = rec.end, end.isFinite, end >= 0 {
+                records[key]?.shownEndServerMs = UInt64((end * 1_000).rounded())
+            }
             if showWords, let face = rec.face {
                 records[key]?.face = CountdownRecordFace(
                     photo: face.photo.map { CountdownPhotoRef(id: $0) },
@@ -702,7 +705,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 shortLabel: showWords ? content.shortLabel : nil,
                 face: showWords ? content.face.map {
                     CountdownCardFace(photo: $0.photo?.id, initial: $0.initial, wash: $0.wash, group: $0.group, sensitive: $0.sensitive)
-                } : nil
+                } : nil,
+                end: content.shownEndServerMs.map { Double($0) / 1_000 }
             )
         }
         let data: Data

@@ -120,14 +120,16 @@ public enum CountdownActivityMapping {
         let pushed = isPushed(origin: attributes.o)
         let intentID = CountdownActivityAttributes.parseLocalStartIntentID(from: attributes.o)
         let stamp = state.w ?? 0
+        let shown = state.key(for: attributes)
         let content = CountdownCardContent(
             endServerMs: milliseconds(fromUnixSeconds: state.e),
             zero: state.z == 1,
-            stamp: stamp
+            stamp: stamp,
+            shownKey: shown == attributes.c ? nil : shown
         )
         return CountdownCardSnapshot(
             id: cardID,
-            key: attributes.c,
+            key: shown,
             accountTag: attributes.a,
             isPushed: pushed,
             content: content,
@@ -136,7 +138,8 @@ public enum CountdownActivityMapping {
             drawn: drawn,
             drawnWallMs: drawnWallMs,
             isStaleAtDraw: isStaleAtDraw,
-            localStartIntentID: intentID
+            localStartIntentID: intentID,
+            startKey: attributes.c
         )
     }
 
@@ -161,14 +164,15 @@ public enum CountdownActivityMapping {
     }
 
     /// Maps `CountdownCardContent` into ActivityKit `ContentState` (server-time `e`, `z` always
-    /// `0` or `1`, and `w = content.stamp`; §13.4).
+    /// `0` or `1`, `w = content.stamp`, and `k` when the card shows a replacing countdown; §13.4).
     public static func contentState(
         for content: CountdownCardContent
     ) -> CountdownActivityAttributes.ContentState {
         CountdownActivityAttributes.ContentState(
             e: unixSeconds(fromMilliseconds: content.endServerMs),
             z: content.zero ? 1 : 0,
-            w: content.stamp
+            w: content.stamp,
+            k: content.shownKey
         )
     }
 

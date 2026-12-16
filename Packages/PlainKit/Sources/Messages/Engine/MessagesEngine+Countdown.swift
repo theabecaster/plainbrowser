@@ -177,6 +177,9 @@ extension MessagesEngine {
         /// Own and on its way, and a later own send in this chat, also on its way, replaces it
         /// (owner, 2026-12-15): no `state` yet, shown and treated as replaced.
         var provisionalReplaced: Bool = false
+        /// The key of the sender's later countdown that replaced this one (acked or on its way),
+        /// so a Live Activity of this one can change in place to it (owner, 2026-12-15).
+        var replacedByKey: String?
         var state: CountdownTimeline.State?
         /// This account's shown answer derived via `CountdownOrder.selection`.
         var myAnswer: CountdownAnswer?
@@ -247,6 +250,12 @@ extension MessagesEngine {
         // unsend events for the one-running-per-chat rule (owner, 2026-12-14) and hourly cap (§14 L3).
         var ackedEntries: [CountdownTimeline.Entry] = []
         var ackedSeqToMessage = [UInt64: Int64]()
+        // Each kept countdown's key by its (acked or synthetic) seq, to name a replacer.
+        let chatServerID: ID16? = rows.first.flatMap { row -> ID16? in
+            let id: String = row["server_id"]
+            return ID16(uuidString: id)
+        }
+        var keyBySeq = [UInt64: String]()
         for r in try Row.fetchAll(
             db,
             sql: """
@@ -277,6 +286,9 @@ extension MessagesEngine {
                 seq: seq, at: at, durationS: durationS, sender: sender, events: events, unsentWithoutSeq: unsent && unsentSeq == nil
             ))
             ackedSeqToMessage[seq] = messageID
+            if let chatServerID, let client = ID16(blob: clientData) {
+                keyBySeq[seq] = CountdownBody.key(conversation: chatServerID, sender: sender, clientID: client)
+            }
         }
         var voided = Set<Int64>()
         let ackedVoid = CountdownTimeline.voided(ackedEntries)
@@ -293,7 +305,7 @@ extension MessagesEngine {
         let unackedRows = try Row.fetchAll(
             db,
             sql: """
-                SELECT d.message_id, d.sender_account, d.duration_s, m.sent_at, m.state
+                SELECT d.message_id, d.sender_account, d.client_id, d.duration_s, m.sent_at, m.state
                 FROM countdown d JOIN message m ON m.id = d.message_id
                 WHERE d.conversation_id = ? AND d.void = 0 AND (m.seq IS NULL OR m.server_at IS NULL) AND m.state != ?
                 ORDER BY m.id ASC
@@ -332,6 +344,9 @@ extension MessagesEngine {
                 ))
                 syntheticToMessage.append((seq: synthSeq, message: messageID))
                 syntheticSeqs[messageID] = synthSeq
+                if let chatServerID, let client = (r["client_id"] as Data?).flatMap(ID16.init(blob:)) {
+                    keyBySeq[synthSeq] = CountdownBody.key(conversation: chatServerID, sender: sender, clientID: client)
+                }
             }
             let combinedVoid = CountdownTimeline.voided(combined)
             for entry in syntheticToMessage where combinedVoid.contains(entry.seq) {
@@ -380,6 +395,7 @@ extension MessagesEngine {
             if let synth = syntheticSeqs[messageID], let r = replacers[synth], let entry = keptBySeq[synth] {
                 let origin = CountdownTimeline.Origin(seq: entry.seq, at: entry.at, durationS: entry.durationS, sender: entry.sender)
                 read.provisionalReplaced = CountdownTimeline.fold(origin, events: [r]).terminal == .replaced
+                if read.provisionalReplaced { read.replacedByKey = keyBySeq[r.seq] }
             }
             if let seq = r["seq"] as Int64?, let at = r["server_at"] as Int64? {
                 let origin = CountdownTimeline.Origin(seq: UInt64(seq), at: UInt64(at), durationS: duration, sender: sender)
@@ -434,6 +450,9 @@ extension MessagesEngine {
                 }
                 let state = CountdownTimeline.fold(origin, events: events, ownAccount: meID)
                 read.state = state
+                if state.terminal == .replaced, let r = replacers[UInt64(seq)] {
+                    read.replacedByKey = keyBySeq[r.seq]
+                }
                 var countedEventSeqs = Set<UInt64>()
                 for e in events {
                     if let cid = e.clientID, state.countedClientIDs.contains(cid) {
@@ -654,9 +673,25 @@ extension MessagesEngine {
         } else {
             mine = nil
         }
+        // The user's own answer counts at once, everywhere (fix-answers-followup): a tap still on
+        // its way (offline) or a change not confirmed yet stands in the answers in place of what
+        // the fold last confirmed, so the row never shows nothing or the previous choice.
+        var shown = answers
+        if !isMine, phase == .running, shown.first(where: { $0.person.isMe })?.answer != mine {
+            let person = shown.first(where: { $0.person.isMe })?.person
+                ?? people[me].map { var p = $0; p.isMe = true; return p }
+                ?? MessageItem.Sender(accountID: me, handle: nil, isMe: true)
+            shown.removeAll { $0.person.isMe }
+            // Taken back (offline too): no face of theirs is left beside the capsules.
+            if let mine { shown.append(.init(person: person, answer: mine)) }
+            shown.sort {
+                let a = order.firstIndex(of: $0.answer)!, b = order.firstIndex(of: $1.answer)!
+                return a != b ? a < b : $0.person.shownName.localizedStandardCompare($1.person.shownName) == .orderedAscending
+            }
+        }
         return MessageCountdown(
             key: read.key, phase: phase, end: Date(timeIntervalSince1970: TimeInterval(wall(state.end)) / 1000), durationS: Int(read.durationS),
-            extensions: state.extensions, answers: answers, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
+            extensions: state.extensions, answers: shown, myAnswer: isMine ? nil : mine, isMine: isMine, nudgeHandles: nudge
         )
     }
 
@@ -2948,6 +2983,11 @@ public enum CountdownChoices {
     public static let reminderMinLeadMs: UInt64 = 5_000
     /// A Live Activity needs this much left (§14 T8).
     public static let activityMinLeadMs: UInt64 = 30_000
+    /// How long after a replacing countdown's start Plain keeps the replaced one's pushed card for
+    /// its server's move (owner, 2026-12-15: the card changes in place). The move is one channel
+    /// push, seconds after the start; past this the card is treated as not moved (it ends, and the
+    /// new countdown may start its own), so a lost push never leaves the old card waiting.
+    public static let handoffWaitMs: UInt64 = 120_000
     /// At most this many pending countdown reminders, the soonest ends (§14 S21; iOS keeps 64).
     public static let reminderBudget = 20
     /// At most this many Plain countdown Live Activities on a phone, the soonest ends (§14 L2).

@@ -38,7 +38,7 @@ func runRegrade(ctx context.Context, bot Bot, rows []Row, dirs []string, run, ou
 		}
 		for _, res := range results {
 			r, ok := byID[res.ID]
-			if !ok || (r.Cat != "owner" && r.Cat != "release") || res.Trace == nil || res.Trace.Answer == nil || res.Faith == nil || r.graderProof() {
+			if !ok || (r.Cat != "owner" && r.Cat != "release") || res.Trace == nil || res.Trace.Answer == nil || res.Faith == nil {
 				continue
 			}
 			_, abe := splitHistory(r.History)

@@ -701,7 +701,7 @@ func TestEvalGradeFaith(t *testing.T) {
 			t.Errorf("the faith prompt lacks %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, "<rubric>") || g.instructions[0] != FaithInstructions {
+	if strings.Contains(p, "<rubric>") || g.instructions[0] != FaithInstructions+"\n"+FaithAbeNote {
 		t.Fatalf("not the faith grader:\n%s\n%s", g.instructions[0], p)
 	}
 	// No articles: the sources say so; the grade still runs.

@@ -905,10 +905,37 @@ public final class MessagesFixtureModel: MessagesUIModel {
         )
         games.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false)]
         games.seenBy = [leo, sam]
+        // A cancelled one before it: "Cancelled" alone, no answers.
+        var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
+        pizza.countdown = ChatCountdown(
+            key: "pizza", phase: .cancelled, start: start.addingTimeInterval(-900), end: start.addingTimeInterval(-300),
+            answers: [.init(person: sam, answer: .going)], isMine: true
+        )
         add(Conversation.games, title: "Games", people: [leo, sam], group: true, messages: [
+            pizza,
             ChatMessage(id: Self.id(9500), sender: sam, isOwn: false, text: "Free after 9", date: start.addingTimeInterval(-300)),
             games,
         ])
+        // DMs: the user's own countdowns, each answered once (In, Late, Can't), and a cancelled
+        // one, as the owner's (fix-seen-face-twice).
+        func own(_ id: Int, _ text: String, ago: TimeInterval, phase: ChatCountdown.Phase = .running, _ answer: ChatCountdown.Answer) -> ChatMessage {
+            let at = real.addingTimeInterval(-ago)
+            var m = ChatMessage(id: Self.id(id), sender: me, isOwn: true, text: text, date: at, delivery: .read)
+            m.countdown = ChatCountdown(
+                key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
+            )
+            if phase == .running { m.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false)] }
+            return m
+        }
+        if let dad = people["ramon"] {
+            history[Conversation.ana, default: []] += [
+                own(9510, "I'm home", ago: 1500, phase: .cancelled, .init(person: ana, answer: .going)),
+                own(9511, "Dinner at 8?", ago: 60, .init(person: ana, answer: .going)),
+            ]
+            history[Conversation.mia, default: []].append(own(9512, "Leaving now", ago: 50, .init(person: mia, answer: .late)))
+            history[Conversation.dad, default: []].append(own(9513, "Call at 7?", ago: 40, .init(person: dad, answer: .out)))
+            for conversation in [Conversation.ana, Conversation.mia, Conversation.dad] { refreshSummary(conversation) }
+        }
         conversations.sort { $0.date > $1.date }
     }
 

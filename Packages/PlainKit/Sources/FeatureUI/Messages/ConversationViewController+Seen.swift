@@ -59,12 +59,10 @@ extension ConversationViewController {
         while index < rows.count, let frame = layout.frame(at: index), frame.minY < area.maxY {
             defer { index += 1 }
             let row = rows[index]
-            guard !row.answerFaces.isEmpty, case .bubble(_, let bubble) = row.row, let c = bubble.message.countdown, frame.intersects(area) else {
-                continue
-            }
-            for (face, answer) in zip(row.answerFaces, c.answers) {
+            guard !row.answerFaces.isEmpty, case .bubble(_, let bubble) = row.row, frame.intersects(area) else { continue }
+            for face in row.answerFaces {
                 let x = rtl ? frame.width - face.frame.maxX : face.frame.minX
-                faces[bubble.message.id, default: [:]][answer.person.id] = CGRect(
+                faces[bubble.message.id, default: [:]][face.person.id] = CGRect(
                     x: frame.minX + x, y: frame.minY + face.frame.minY, width: face.frame.width, height: face.frame.height
                 )
             }

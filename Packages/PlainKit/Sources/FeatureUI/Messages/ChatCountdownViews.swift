@@ -115,78 +115,32 @@ final class CountdownCapsule: UIButton {
     }
 }
 
-/// One answer face: the person's picture with a small badge that says the answer at a glance:
-/// a check for In, a clock for Late, a cross for Can't (whose face is dimmed too). The badge is
-/// what tells an answer from a seen face (fix-seen-face-twice, design lead 2026-12-15).
+/// One answer face: the person's picture. The word before the faces says the answer
+/// (`ChatRowLayout.answerTexts`), so a face here never reads as a seen face (fix-seen-face-twice).
 final class CountdownFaceView: UIView {
     let avatar = ChatAvatarView()
-    /// The paper ring the glyph sits in, so it reads over any picture.
-    private let badge = UIView()
-    private let glyph = UIImageView()
     private(set) var person: UUID?
-    private var answer: CountdownAnswer?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(avatar)
-        addSubview(badge)
-        badge.addSubview(glyph)
-        badge.clipsToBounds = true
-        badge.isUserInteractionEnabled = false
-        glyph.contentMode = .scaleAspectFit
         isUserInteractionEnabled = false
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: CountdownFaceView, _) in
-            view.colorBadge()
+            view.avatar.layer.borderColor = Palette.background.resolvedColor(with: view.traitCollection).cgColor
         }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The badge's glyph for an answer: filled circles, so the mark is a shape on its own disc.
-    static func badgeSymbol(_ answer: CountdownAnswer) -> String {
-        switch answer {
-        case .going: "checkmark.circle.fill"
-        case .late: "clock.circle.fill"
-        case .out: "xmark.circle.fill"
-        }
-    }
-
-    func show(_ answer: ChatCountdown.Answer, side: CGFloat) {
-        person = answer.person.id
-        self.answer = answer.answer
+    func show(_ person: ChatPerson, side: CGFloat) {
+        self.person = person.id
         avatar.frame = CGRect(x: 0, y: 0, width: side, height: side)
         avatar.layer.cornerRadius = side / 2
+        // A ring of the paper between overlapping faces, as the seen faces have.
         avatar.layer.borderWidth = 1.5
-        avatar.show(answer.person)
-        // Big enough to read beside the face; Can't dimmed but legible (design read, Codex #3).
-        let b = round(side * 0.62)
-        // At the lower trailing corner, whichever way the language reads.
-        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        badge.frame = CGRect(x: rtl ? -2 : side - b + 2, y: side - b + 2, width: b, height: b)
-        badge.layer.cornerRadius = b / 2
-        glyph.frame = badge.bounds.insetBy(dx: 1, dy: 1)
-        glyph.image = UIImage(systemName: Self.badgeSymbol(answer.answer))
-        avatar.alpha = answer.answer == .out ? 0.6 : 1
-        colorBadge()
-    }
-
-    /// After a glide lands here: the badge fades in over the face (`Motion.crossfadeDuration`).
-    func revealBadge() {
-        guard !Motion.prefersCrossfade else { return }
-        badge.alpha = 0
-        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState]) { self.badge.alpha = 1 }
-    }
-
-    /// In in the accent (checkmarks on paper), Late and Can't in the secondary ink; the glyph's
-    /// mark in the paper, so it stands out of its disc in light and dark.
-    private func colorBadge() {
-        let paper = Palette.paperCard.resolvedColor(with: traitCollection)
-        avatar.layer.borderColor = paper.cgColor
-        badge.backgroundColor = paper
-        let disc = answer == .going ? Palette.accentOnPaper : Palette.inkSecondary
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(paletteColors: [paper, disc])
-        glyph.tintColor = disc
+        avatar.layer.borderColor = Palette.background.resolvedColor(with: traitCollection).cgColor
+        avatar.show(person)
     }
 }
 #endif

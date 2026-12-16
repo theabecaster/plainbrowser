@@ -32,10 +32,10 @@ import UIKit
     }
 
     /// The row of `message` among `messages`, measured as the conversation measures it.
-    private func layout(of message: ChatMessage, in messages: [ChatMessage], width: CGFloat = 402) -> ChatRowLayout? {
-        let rows = ChatTimeline(messages: messages, isGroup: true, now: now).rows
+    private func layout(of message: ChatMessage, in messages: [ChatMessage], width: CGFloat = 402, group: Bool = true, fonts: ChatFonts? = nil) -> ChatRowLayout? {
+        let rows = ChatTimeline(messages: messages, isGroup: group, now: now).rows
         var cache = ChatMeasureCache()
-        return ChatMeasurer.measure(rows, width: width, isGroup: true, fonts: fonts, cache: &cache, now: now).first { layout in
+        return ChatMeasurer.measure(rows, width: width, isGroup: group, fonts: fonts ?? self.fonts, cache: &cache, now: now).first { layout in
             if case .bubble(_, let bubble) = layout.row { bubble.message.id == message.id } else { false }
         }
     }
@@ -93,7 +93,7 @@ import UIKit
         let games = message(from: me, countdown: countdown(answered.map { ($0, .going) }, mine: true), seenBy: answered + onlyRead)
         let row = try #require(layout(of: games, in: [games]))
         #expect(row.answerFaces.count == FixedChoices.messagesSeenFaces)
-        #expect(row.answerMoreText != nil)
+        #expect(row.answerTexts.map(\.text) == ["In", "+1"])
         #expect(row.seenPeople.map(\.id) == onlyRead.map(\.id))
         #expect(row.seenMoreText == nil)
 
@@ -123,15 +123,6 @@ import UIKit
         #expect(row.answerFaces.count == 1)
         #expect(row.seen == nil)
         #expect(row.seenPeople.isEmpty)
-    }
-
-    /// A settled countdown keeps its answers' faces, and the rule.
-    @Test func settledCountdown() throws {
-        let leo = crew[0], sam = crew[1]
-        let games = message(from: me, countdown: countdown([(leo, .out)], mine: true, running: false), seenBy: [leo, sam])
-        let row = try #require(layout(of: games, in: [games]))
-        #expect(row.answerFaces.count == 1)
-        #expect(row.seenPeople.map(\.id) == [sam.id])
     }
 
     /// The menu and VoiceOver: the strip's people are fewer, but the list names everyone who saw it.
@@ -209,11 +200,61 @@ import UIKit
         #expect(face(sam)?.isHidden == false, "a reused cell holds nothing")
     }
 
-    /// Each answer has its own badge (In, Late, Can't), so an answer face never reads as a seen one.
-    @Test func everyAnswerHasABadge() {
-        let symbols = CountdownAnswer.allCases.map(CountdownFaceView.badgeSymbol)
-        #expect(Set(symbols).count == CountdownAnswer.allCases.count)
-        for symbol in symbols { #expect(UIImage(systemName: symbol) != nil, "\(symbol) exists") }
+    /// A DM: one line in words in Read's place, no face. The user's own countdown says the other
+    /// person's answer by first name; theirs says the user's own.
+    @Test func directMessageSaysTheAnswerInWords() throws {
+        let gab = ChatPerson(id: UUID(), name: "Gabriela Ruiz", handle: "gab")
+        for (answer, words) in [(CountdownAnswer.going, "Gabriela is in"), (.late, "Gabriela is late"), (.out, "Gabriela can't")] {
+            let own = message(from: me, countdown: countdown([(gab, answer)], mine: true), seenBy: [])
+            let row = try #require(layout(of: own, in: [own], group: false))
+            #expect(row.answerTexts.map(\.text) == [words])
+            #expect(row.answerFaces.isEmpty, "no face in a DM")
+            #expect(row.answerLine)
+            #expect(row.footerText == nil, "the answer takes Read's place")
+        }
+        for (answer, words) in [(CountdownAnswer.going, "You're in"), (.late, "You're late"), (.out, "You can't")] {
+            let theirs = message(from: gab, countdown: countdown([(me, answer)], mine: false, myAnswer: answer), seenBy: [])
+            let row = try #require(layout(of: theirs, in: [theirs], group: false))
+            #expect(row.answerTexts.map(\.text) == [words])
+            #expect(row.answerFaces.isEmpty)
+        }
+        // Nobody answered yet: Read shows as before.
+        let waiting = message(from: me, countdown: countdown([], mine: true), seenBy: [])
+        let row = try #require(layout(of: waiting, in: [waiting], group: false))
+        #expect(row.answerTexts.isEmpty)
+        #expect(row.footerText == MessagesWording.delivery(.read))
+    }
+
+    /// A group: each answer's word, then its faces, In then Late then Can't.
+    @Test func groupSaysEachAnswerBeforeItsFaces() throws {
+        let ana = crew[0], leo = crew[1], sam = crew[2]
+        let games = message(from: me, countdown: countdown([(ana, .going), (leo, .late), (sam, .out)], mine: true), seenBy: [])
+        let row = try #require(layout(of: games, in: [games]))
+        #expect(row.answerTexts.map(\.text) == ["In", "Late", "Can't"])
+        #expect(row.answerFaces.map(\.person.id) == [ana.id, leo.id, sam.id])
+        // On one line, each word before its own face.
+        let words = row.answerTexts.map(\.frame), faces = row.answerFaces.map(\.frame)
+        for i in 0..<3 { #expect(words[i].maxX <= faces[i].minX) }
+        #expect(Set(faces.map(\.minY)).count == 1, "one line")
+        // At the largest text they go one a line, never cut.
+        let big = try #require(layout(of: games, in: [games], width: 320, fonts: ChatFonts(category: .accessibilityExtraExtraExtraLarge)))
+        #expect(Set(big.answerFaces.map(\.frame.minY)).count == 3, "one a line")
+        #expect(big.answerTexts.allSatisfy { $0.frame.minX >= 0 && $0.frame.maxX <= 320 })
+    }
+
+    /// Cancelled or replaced: no answers at all. Ended: the record alone, no faces beside it.
+    @Test func settledShowsNoAnswersRow() throws {
+        let leo = crew[0], sam = crew[1]
+        for phase in [ChatCountdown.Phase.cancelled, .replaced, .ended] {
+            let start = now.addingTimeInterval(-7200)
+            let c = ChatCountdown(key: "k", phase: phase, start: start, end: start.addingTimeInterval(600), answers: [.init(person: leo, answer: .going)], isMine: true)
+            let games = message(from: me, countdown: c, seenBy: [leo, sam])
+            for group in [true, false] {
+                let row = try #require(layout(of: games, in: [games], group: group))
+                #expect(row.answerFaces.isEmpty && row.answerTexts.isEmpty && row.answers == nil, "\(phase)")
+                if group { #expect(row.seenPeople.map(\.id) == [leo.id, sam.id], "nobody's answer shows, so the faces stay") }
+            }
+        }
     }
 }
 #endif

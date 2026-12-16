@@ -9,9 +9,9 @@ import Testing
 /// Plain redraws the card from it. Each order of events the device showed or could show.
 @Suite(.timeLimit(.minutes(1))) struct CountdownCardClosedTests {
     static let tag = "acctA"
-    static let sender = ID16(uuidString: "6F1C2A90-1D2E-4C3B-8A9F-0123456789AB")!
-    static let conversation = ID16(uuidString: "0B1C2A90-1D2E-4C3B-8A9F-0123456789AB")!
-    static let message = ID16(uuidString: "0C1C2A90-1D2E-7C3B-8A9F-0123456789AB")!
+    static let sender = ID16(uuidString: "6f1c2a90-1d2e-4c3b-8a9f-0123456789ab")!
+    static let conversation = ID16(uuidString: "0b1c2a90-1d2e-4c3b-8a9f-0123456789ab")!
+    static let message = ID16(uuidString: "0c1c2a90-1d2e-7c3b-8a9f-0123456789ab")!
     static let nowMs: UInt64 = 10_000_000
 
     static func plan(words: String? = "Game at 9", avatar: String? = nil, group: String? = nil, durationS: UInt64 = 600) -> NotificationPlan {

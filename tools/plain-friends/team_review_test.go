@@ -178,7 +178,7 @@ func TestReviewQuestionDeadline(t *testing.T) {
 	p := fx.fs.person()
 	fx.ai.out = AssistOutcome{Send: true, Kind: "answer", Text: "x"}
 	in := fx.in(p, question(proto.NewV4().String(), fx.clock.now().Add(time.Hour).Unix()))
-	in.Row.At = fx.clock.now().Add(-6 * time.Second).UnixMilli() // the server took it 6 s ago
+	in.Row.At = fx.clock.now().Add(-questionBudget - time.Second).UnixMilli() // the server took it past its budget
 	if err := fx.team.onEnvelope(fx.ctx, fx.f, in); err != nil {
 		t.Fatal(err)
 	}

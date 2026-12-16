@@ -179,7 +179,7 @@ func TestQuestionDeadline(t *testing.T) {
 	if d := questionDeadline(q, start); !d.Equal(start.Add(CallDeadline)) {
 		t.Fatalf("a far expiry was not capped: %v", d.Sub(start))
 	}
-	q.Received = start.Add(-4900 * time.Millisecond)
+	q.Received = start.Add(-(QuestionLifetime - 100*time.Millisecond))
 	if d := questionDeadline(q, start); d.Sub(start) > 200*time.Millisecond {
 		t.Fatalf("server row time not used: %v", d.Sub(start))
 	}

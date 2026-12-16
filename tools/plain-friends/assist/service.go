@@ -238,8 +238,9 @@ type Question struct {
 }
 
 // QuestionLifetime is how long a question lives after the server queued it
-// (§18: expires is sent time + 5 s).
-const QuestionLifetime = 5 * time.Second
+// (§18: expires is sent time + 8 s from build b91, + 5 s before; an older
+// app's own expiry still bounds its questions).
+const QuestionLifetime = 8 * time.Second
 
 // Outcome is what the bot core sends. Send false means send nothing: the app
 // shows layer 1 after its own 6 s wait.

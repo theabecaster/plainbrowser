@@ -43,7 +43,7 @@ const noneValue = "none"
 // one changes what the eval measured.
 const (
 	MaxOutputTokens  = 400                     // max_tokens on every call
-	CallDeadline     = 4500 * time.Millisecond // whole answer, retry included
+	CallDeadline     = 7500 * time.Millisecond // whole answer, retry included (4.5 s before the app's 9 s wait, lead batch 9)
 	RetryMinimumLeft = 2 * time.Second         // retry a 429/5xx only with this much left
 	MaxQuestionChars = 500                     // team_q text limit (§18)
 	MaxReplyChars    = 350                     // longer replies are refused

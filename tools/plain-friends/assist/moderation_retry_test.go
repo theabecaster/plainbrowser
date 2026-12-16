@@ -430,3 +430,36 @@ func TestTheVerdictWaitLeavesTimeToDeliver(t *testing.T) {
 		t.Fatalf("DeliveryReserve %v", DeliveryReserve)
 	}
 }
+
+// The warm-up at a start (lead, batch 9): one moderation call and one model
+// call with our fixed text, a line with the times, and it ends at its limit
+// whatever hangs; with the AI off it does nothing.
+func TestWarmUp(t *testing.T) {
+	c := newClock()
+	f := &fakeAnswerer{}
+	m := &fakeModerator{}
+	s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = m })
+	line := s.WarmUp(context.Background())
+	if !strings.Contains(line, "moderation ") || !strings.Contains(line, "model ") || strings.Contains(line, "failed") {
+		t.Fatalf("line %q", line)
+	}
+	if f.calls.Load() != 1 || len(m.texts) != 1 || m.texts[0] != warmUpText {
+		t.Fatalf("model calls %d, moderated %q", f.calls.Load(), m.texts)
+	}
+	// A moderator that hangs: the warm-up still ends at its limit.
+	hang := &fakeModerator{flag: func(string) (Moderation, error) { time.Sleep(3 * time.Second); return Moderation{}, nil }}
+	s2 := evalService(t, &fakeAnswerer{}, c, true, func(cfg *Config) { cfg.Moderator = hang })
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	line = s2.WarmUp(ctx)
+	if time.Since(began) > time.Second || !strings.Contains(line, "stopped at its limit") {
+		t.Fatalf("took %v: %q", time.Since(began), line)
+	}
+	// The AI off: nothing is called.
+	off := &fakeAnswerer{}
+	s3 := evalService(t, off, c, true, func(cfg *Config) { cfg.Off = true })
+	if line := s3.WarmUp(context.Background()); !strings.Contains(line, "off") || off.calls.Load() != 0 {
+		t.Fatalf("off: %q, calls %d", line, off.calls.Load())
+	}
+}

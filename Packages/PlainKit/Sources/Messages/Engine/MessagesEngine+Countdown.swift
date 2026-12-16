@@ -1463,6 +1463,8 @@ extension MessagesEngine {
         guard let store, let own else { return .ownershipMismatch }
         let currentTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         guard currentTag == accountTag else { return .ownershipMismatch }
+        // The session this drain belongs to: a settings write it starts goes under it alone.
+        let sessionKey = scope?.key
         countdownWorkLive = true
         let isSignedIn = !signOutOpen
         let now = nowMs
@@ -1648,6 +1650,11 @@ extension MessagesEngine {
                         in: db
                     )
                     var enqueued = insertResult.enqueuedOutbox
+                    // The answer and the account's having had the one-time moment commit together:
+                    // a crash between them can never leave one without the other.
+                    let teaches = insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
+                        && !(try Self.taughtTopics(in: db).contains(FixedChoices.messagesCountdownIntroTopic))
+                    if teaches { try Self.keepSettings([.taught(FixedChoices.messagesCountdownIntroTopic)], in: db) }
                     if let ordinaryReactionPayload, insertResult.inserted {
                         try Self.enqueue(
                             ordinaryReactionPayload.content,
@@ -1668,7 +1675,7 @@ extension MessagesEngine {
                             enqueuedOutbox: enqueued
                         ),
                         conversationServerID: lookup?.conversationServerID ?? tap.unreadTarget?.conversationServerID,
-                        teaches: insertResult.inserted && action.sentState != .ignored && action.value.countdownAnswer != nil
+                        teaches: teaches
                     )
                 }
             }
@@ -1682,8 +1689,12 @@ extension MessagesEngine {
             if enqueuedOutbox {
                 wakeOutbox()
             }
-            // Drained for the account that owns the entry (checked above, in this actor turn).
-            if txResult.teaches { await markTaught(FixedChoices.messagesCountdownIntroTopic) }
+            // Written with the answer, for the account that owns the entry: the record follows (its
+            // pending operation, under that session) and the cards drop the first-time headline.
+            if txResult.teaches, let sessionKey, scope?.key == sessionKey {
+                _ = Self.$bound.withValue(sessionKey) { Task { await self.syncSettings() } }
+                await noteTaughtCards()
+            }
         }
         return txResult.drainOutcome
     }

@@ -62,14 +62,15 @@ extension ConversationViewController {
     /// Which message carries the line in this visit: the first one this account can answer (a
     /// chat runs one countdown at a time; among the newest window, the newest). Kept while it can
     /// still be answered, dropped when it cannot (ended, cancelled), never moved to a later one.
-    func pickCountdownIntro(in messages: [ChatMessage]) {
+    func pickCountdownIntro(in messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:]) {
         guard countdownIntroDue, !countdownIntroEnded else {
             countdownIntroMessage = nil
             return
         }
         recheckCountdownIntro()
         let now = Date()
-        let window = messages.suffix(FixedChoices.messagesMeasureWindow)
+        // As shown: a covered countdown never takes the line (the bounded window only).
+        let window = HiddenPatch.apply(patches, to: messages.suffix(FixedChoices.messagesMeasureWindow))
         if let id = countdownIntroMessage {
             if let shown = window.last(where: { $0.id == id }), Self.introEligible(shown, now: now) { return }
             countdownIntroMessage = nil
@@ -101,6 +102,14 @@ extension ConversationViewController {
         guard !countdownIntroSwept else { return }
         countdownIntroSwept = true
         cell.playIntroSweep()
+    }
+
+    /// The conversation is on screen again (it appeared, or Messages came back): rows that got the
+    /// line while it was not are seen now; and another phone may have had it meanwhile.
+    func countdownIntroOnScreen() {
+        guard countdownIntroDue, isViewLoaded else { return }
+        recheckCountdownIntro()
+        for case let cell as ChatMessageCell in collectionView.visibleCells { countdownIntroWillDisplay(cell) }
     }
 
     /// The first answer, or the chat closing after the line showed: the account has had it.
@@ -300,6 +309,8 @@ extension ConversationViewController {
             stopCountdownTicker()
             return
         }
+        // A chat left open with nothing new: the line still goes when another phone has had it.
+        recheckCountdownIntro()
         let now = Date()
         var remeasure = false
         let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownTick)

@@ -803,6 +803,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         noteTeamNotice()
         team?.update(facts: deviceFacts())
         updateCountdownTicker()
+        countdownIntroOnScreen()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()
@@ -851,6 +852,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // outdated, even if the chat shows again before the check ends.
             if !isSurfaceShown { teamActions += 1 } else { noteTeamNotice() }
             updateCountdownTicker()
+            // Back on screen: a row that got the first-time line while hidden is seen now.
+            if isSurfaceShown { countdownIntroOnScreen() }
         }
     }
 
@@ -1226,7 +1229,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let takesRetries = takesRetries
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
-        pickCountdownIntro(in: messages)
+        pickCountdownIntro(in: messages, patches: patches)
         let introMessage = countdownIntroMessage
         if !hasShownFirstRows {
             #if DEBUG
@@ -1552,7 +1555,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "tail \(messages.count - tailStart)")
         defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
 
-        let suffix = HiddenPatch.apply(patches, to: messages[contextStart..<messages.count])
+        let suffix = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages[contextStart..<messages.count]), on: countdownIntroMessage)
         let timeline = ChatTimeline(
             messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
             takesRetries: takesRetries

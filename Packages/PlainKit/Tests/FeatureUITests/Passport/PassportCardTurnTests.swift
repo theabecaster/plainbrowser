@@ -185,6 +185,28 @@ import simd
         #expect(r.read { $0.drive } == .rest(180))
     }
 
+    /// A turn toward the back with its code on the way waits just short of edge-on, either way.
+    @Test func aTurnWaitingForTheCodeHoldsShortOfTheBack() async throws {
+        #expect(PaperCardRenderer.held(95, from: 80) == 88)
+        #expect(PaperCardRenderer.held(-95, from: -80) == -88)
+        #expect(PaperCardRenderer.held(275, from: 260) == 268)
+        let r = try await renderer()
+        let spring = PaperCardSpring(from: 0, target: 180, velocity: 0, flicked: false, start: 0)
+        r.update { $0.drive = .spring(spring); $0.codeAwaited = 10 }
+        var last = 0.0
+        for i in 0...40 {
+            if let f = r.frame(at: Double(i) * 0.02) {
+                #expect(PaperCardMotion.frontIsUp(f.angle))
+                last = f.angle
+            }
+        }
+        #expect(last > 80)
+        // The code arrives: the turn goes on to the back.
+        r.update { $0.codeAwaited = nil }
+        let end = try #require(r.frame(at: 10 + spring.spring.settlingDuration))
+        #expect(end.angle > 90)
+    }
+
     @Test func atRestTheFrameIsThePicture() {
         // 0 and 180 degrees: no turn, no push back, no bow, the eye's scale 1.
         let p = Self.pictures()
@@ -236,7 +258,7 @@ import simd
     private func key(_ change: @MainActor (inout PassportCardArtKey) -> Void = { _ in }) -> PassportCardArtKey {
         var k = PassportCardArtKey(
             face: PassportCardFace(handle: "ivy", memberSince: "Member since December 2026", number: "No. 004213", stamp: 1),
-            code: "https://plain.example/@ivy#k=a", icon: .dawn, colorScheme: .light, contrast: .standard,
+            icon: .dawn, colorScheme: .light, contrast: .standard,
             typeSize: .large, width: 354, scale: 3, showsSheen: true
         )
         change(&k)
@@ -247,7 +269,7 @@ import simd
         let base = key()
         let changes: [@MainActor (inout PassportCardArtKey) -> Void] = [
             { $0.face.handle = "ivy2" }, { $0.face.number = "No. 004214" }, { $0.face.memberSince = "Member since May 2027" },
-            { $0.code = "https://plain.example/@ivy#k=b" }, { $0.code = nil }, { $0.icon = .night },
+            { $0.icon = .night },
             { $0.colorScheme = .dark }, { $0.contrast = .increased }, { $0.typeSize = .accessibility3 },
             { $0.width = 400 }, { $0.scale = 2 },
         ]
@@ -258,8 +280,8 @@ import simd
     @Test func theRendererDrawsOnlyThisCardsPicturesAndNeverMidLiveTurn() {
         let k = key().id
         #expect(PassportCard.usesRenderer(reduceMotion: false, liveTurning: false, artKey: k, key: k))
-        // Pictures of an older code or handle: the live card shows.
-        #expect(!PassportCard.usesRenderer(reduceMotion: false, liveTurning: false, artKey: key { $0.code = nil }.id, key: k))
+        // Pictures of an older handle: the live card shows.
+        #expect(!PassportCard.usesRenderer(reduceMotion: false, liveTurning: false, artKey: key { $0.face.handle = "old" }.id, key: k))
         // Not ready yet (the fallback).
         #expect(!PassportCard.usesRenderer(reduceMotion: false, liveTurning: false, artKey: nil, key: k))
         // A live turn ends live.

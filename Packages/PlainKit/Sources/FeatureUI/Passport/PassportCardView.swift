@@ -5,6 +5,7 @@ import DesignSystem
 import Messages
 import PerfSignposts
 import SwiftUI
+import Metal
 import Synchronization
 import os
 
@@ -505,7 +506,7 @@ struct PassportCard: View {
 
     private var key: PassportCardArtKey {
         PassportCardArtKey(
-            face: face, code: code?.webString(environment), icon: AppIcons.current, colorScheme: colorScheme,
+            face: face, icon: AppIcons.current, colorScheme: colorScheme,
             contrast: contrast, typeSize: typeSize, width: width, scale: displayScale, showsSheen: true
         )
     }
@@ -556,6 +557,10 @@ struct PassportCard: View {
             if drawn { turn.turn(toBack: back) } else { settle(to: back, flicked: false) }
         }
         .onChange(of: drawn) { _, drawn in tilt?.publishes = !drawn }
+        // The code is the renderer's own picture, apart from the card's (`showCode`).
+        .onChange(of: code?.webString(environment), initial: true) { _, string in
+            turn.showCode(string, width: width, scale: displayScale)
+        }
         .onAppear {
             angle = showsBack ? 180 : 0
             turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
@@ -565,7 +570,8 @@ struct PassportCard: View {
         .task(id: reduceMotion ? nil : key) {
             guard !reduceMotion else { return }
             turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
-            await turn.prepare(key: key, environment: environmentValues, passport: environment, code: code, showsBack: showsBack)
+            await turn.prepare(key: key, environment: environmentValues, passport: environment, code: code?.webString(environment),
+                               scale: displayScale)
         }
         .onChange(of: fallbackTurning) { _, turning in
             if !turning { turn.fallbackLanded(showsBack: showsBack) }
@@ -681,6 +687,9 @@ final class PassportCardTurn {
 
     var isDragging: Bool { dragStart != nil }
 
+    /// The longest a turn waits for the back's code before it shows the back without it.
+    static let codeWait = 0.4
+
     /// How long after the Passport opens the pictures are started: its opening is left alone.
     static let pictureDelay: Duration = .milliseconds(600)
 
@@ -744,7 +753,7 @@ final class PassportCardTurn {
 
     /// Makes this card's pictures, unless the renderer already has them, and hands them over.
     func prepare(key: PassportCardArtKey, environment: EnvironmentValues, passport: PassportEnvironment,
-                 code: PassportCode?, showsBack: Bool) async {
+                 code: String?, scale: CGFloat) async {
         if artKey == key.id { return }
         if let opened {
             let wait = Self.pictureDelay - .seconds(CACurrentMediaTime() - opened)
@@ -761,6 +770,8 @@ final class PassportCardTurn {
             r.start()
             renderer = r
             connectTilt()
+            // The code on hand now, shown at once (the live back already shows it).
+            showCode(code, width: width, scale: scale, force: true)
         }
         // Kept from an earlier opening, if they show exactly this card.
         let kept = PassportCardArtCache.shared.art.flatMap { $0.key == key.id ? $0 : nil }
@@ -768,7 +779,7 @@ final class PassportCardTurn {
         if let kept {
             made = kept
         } else {
-            made = await PassportCardPictures.make(key: key, environment: environment, passport: passport, codeObject: code, kit: kit)
+            made = await PassportCardPictures.make(key: key, environment: environment, passport: passport, kit: kit)
         }
         guard let art = made, !Task.isCancelled, attached, let renderer else { return }
         #if DEBUG
@@ -798,6 +809,32 @@ final class PassportCardTurn {
     func fallbackLanded(showsBack: Bool) {
         rest = showsBack ? 180 : 0
         renderer?.update { $0.drive = .rest(self.rest); $0.shown = (self.rest, 0) }
+    }
+
+    // MARK: The code
+
+    @ObservationIgnored private var codeString: String?
+    @ObservationIgnored private var codeTask: Task<Void, Never>?
+
+    /// The back's code changed (it is issued as the back comes up, renewed while it shows): the old
+    /// one goes at once, never shown again; the new one is drawn off the main thread and comes in
+    /// whole if the back is not up yet, else fading in as the live back's image does.
+    func showCode(_ string: String?, width: CGFloat, scale: CGFloat, force: Bool = false) {
+        guard force || string != codeString else { return }
+        codeString = string
+        codeTask?.cancel()
+        guard let renderer else { return }
+        renderer.setCode(nil)
+        guard let string else { return }
+        let kit = renderer.kit
+        codeTask = Task { [weak self] in
+            let made = await Task.detached(priority: .userInitiated) { () -> CodeTexture? in
+                PassportCardPictures.codeTexture(string, width: width, scale: scale, kit: kit).map { CodeTexture(texture: $0.texture, rect: $0.rect) }
+            }.value
+            guard !Task.isCancelled, let self, self.codeString == string, let made, let renderer = self.renderer else { return }
+            let backShows = !PaperCardMotion.frontIsUp(renderer.read { $0.shown.angle })
+            renderer.setCode(made.texture, rect: made.rect, fadeFrom: backShows && !force ? CACurrentMediaTime() : nil)
+        }
     }
 
     // MARK: Turns
@@ -890,6 +927,10 @@ final class PassportCardTurn {
             showsBack.wrappedValue = back
             landing = false
         }
+        // Toward the back with its code still on its way: the turn waits for it, briefly.
+        if back, !renderer.hasCode {
+            renderer.update { $0.codeAwaited = CACurrentMediaTime() + PassportCardTurn.codeWait }
+        }
         let spring = PaperCardSpring(from: from, target: target, velocity: velocity, flicked: flicked,
                                      start: CACurrentMediaTime(), timeScale: renderer.timeScale)
         renderer.update { $0.drive = .spring(spring) }
@@ -959,6 +1000,12 @@ enum PassportCardDebug {
     }
 }
 #endif
+
+/// A code's texture, from the queue that drew it to the main thread.
+struct CodeTexture: @unchecked Sendable {
+    let texture: MTLTexture
+    let rect: CGRect
+}
 
 /// Hosts the card renderer's layer, laid on whole pixels, the card at its centre. Becoming visible
 /// presents the renderer's first frame with SwiftUI's own transaction, the one that hides the live

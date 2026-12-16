@@ -24,6 +24,10 @@ nonisolated struct PaperCardUniforms {
     /// The shadow picture's margin around the card, how far it falls per point of height, how high
     /// the card floats over the page, unused (points).
     var shadow: SIMD4<Float>
+    /// The code's picture on the back: origin.xy, size.wh (points from the back's top left).
+    var codeRect: SIMD4<Float>
+    /// How much of the code shows (its fade in), unused.
+    var code: SIMD4<Float>
 }
 
 /// Metal source for the Passport card's turn (docs/decisions.md, "Passport: the card turns as
@@ -59,6 +63,8 @@ struct Uniforms {
     float4 shadowFront;
     float4 shadowBack;
     float4 shadow;
+    float4 codeRect;
+    float4 code;
 };
 
 // Turned about the vertical axis through the card's centre (x right, y down, z toward the eye),
@@ -111,6 +117,7 @@ vertex FaceOut face_vertex(uint vid [[vertex_id]], uint side [[instance_id]], co
 fragment float4 face_fragment(FaceOut in [[stage_in]],
                               texture2d<float> front [[texture(0)]], texture2d<float> ink [[texture(1)]],
                               texture2d<float> sheen [[texture(2)]], texture2d<float> back [[texture(3)]],
+                              texture2d<float> code [[texture(4)]],
                               sampler smooth [[sampler(0)]], constant Uniforms &u [[buffer(0)]]) {
     float3 n = normalize(in.n);
 \(PaperMetal.lightSource)
@@ -132,6 +139,14 @@ fragment float4 face_fragment(FaceOut in [[stage_in]],
         }
     } else {
         c = back.sample(smooth, in.uv, level(0.0));
+        if (u.code.x > 0.0) {
+            // The code, over the back's paper, as the live back lays its image: whole pixels.
+            float2 q = (in.uv * u.card.xy - u.codeRect.xy) / u.codeRect.zw;
+            if (all(q >= 0.0) && all(q <= 1.0)) {
+                float4 k = code.sample(smooth, q, level(0.0)) * u.code.x;
+                c = k + c * (1.0 - k.a);
+            }
+        }
     }
     if (c.a <= 0.002) { discard_fragment(); }
     lit = 1.0 - u.view.w * (1.0 - lit);

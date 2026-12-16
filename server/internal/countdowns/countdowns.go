@@ -54,6 +54,13 @@ const (
 	RunningPerSender    = 2
 	DeviceStartsPerHour = 6
 	ChannelBreaker      = 8000
+	// RedrawAfterStart: one update push this long after a card's push-to-start
+	// (countdown-card-closed, 2026-12-15), the same content with a new stamp,
+	// so a card drawn before the phone wrote its words draws them. On the
+	// test iPhone the notification extension wrote them within a second of
+	// its push and a background-woken Plain within a second of the card; the
+	// extension lives at most 30 s, so 30 s after the start covers it.
+	RedrawAfterStart = 30 * time.Second
 	// UnsendWindow is the wire's retract window (§5 check 9).
 	UnsendWindow = 24 * time.Hour
 	// StoragePolicy 1 is "Most Recent Message Stored": an offline phone gets

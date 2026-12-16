@@ -294,6 +294,17 @@ it send a moved countdown's push without `"k"` (docs/decisions.md, "Countdowns: 
 the Live Activity in place", deploy overlap). Numbered after team-friend-design's 0046: if this
 lands first, it is renamed 0046.
 
+**0048 (countdown redraw push) during the overlap.** The `countdown_jobs` kind check gains
+`'redraw'` and the one-pending-job unique index covers it: a constraint swap and an index rebuild
+on a small table (lock wait capped at 3 seconds). Each accepted countdown with cards gets one
+`redraw` job, 30 s after its push-to-start: one channel push, priority 5 (outside Apple's hourly
+budget), the published content again with a new stamp, sent once (a restart never sends it
+again) and only while the countdown runs with no +5, zero, end or move sent since; it is counted
+in `countdown_usage.channel_pushes`. Cost: at most one more channel push per countdown with cards.
+The old build never inserts the kind; if it runs jobs during the overlap it fails a redraw it finds
+(unknown kind) until the job's expiry and sends nothing. Order: either first; the redraw only
+helps a phone that wrote the card's record late (countdown-card-closed).
+
 ### Fix forward
 
 Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:

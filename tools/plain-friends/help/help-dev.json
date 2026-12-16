@@ -9779,6 +9779,11 @@
    "version": "0.1.0",
    "lines": [
     {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "The time on the small Dynamic Island keeps running; it could stand still before."
+    },
+    {
      "kind": "Changed",
      "article": "countdown",
      "text": "With Plain closed, a countdown on the Lock Screen shows who sent it, their picture and the message."

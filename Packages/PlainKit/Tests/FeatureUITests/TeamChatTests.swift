@@ -202,11 +202,12 @@ import Testing
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
         await until("the answer") { answered(chat) }
-        // Layer 1 still answers; no consent card while the key is not the shipped one.
-        #expect(chat.entries.last?.report != nil)
-        chat.sendReport(entry: chat.entries.last!.id, subject: "a", words: "b")
+        // Layer 1 still answers; no consent card while the key is not the shipped one, and no
+        // Send to Abe offered (lead, 2026-12-16: nothing that cannot work is offered).
+        #expect(chat.entries.last?.report == nil)
+        #expect(chat.entries.last?.text == HelpLine.sorry.fallback)
+        #expect(!chat.entries.contains { $0.consent != nil })
         #expect(recorder.sent.isEmpty)
-        #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
     }
 
     @Test func refusedReportsDoNotUseUpTheDaysFive() async {

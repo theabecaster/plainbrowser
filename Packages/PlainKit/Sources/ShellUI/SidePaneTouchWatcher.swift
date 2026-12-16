@@ -21,6 +21,12 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
 
     /// The editable text input this gesture is currently tracking until lift, if any.
     private(set) weak var trackedTextInput: UIView?
+    /// A touch on a control (a button, a segment) is tracked to its lift too, and the sheet closes
+    /// then, just before the control acts: closing at touch-down took the keyboard away under the
+    /// finger, the pane laid out again, and a control that moved with it (Start Fresh, centred in
+    /// the empty list) saw its touch end outside and did nothing (ship-gaps-2, 2026-12-16).
+    var onControlLift: () -> Void = {}
+    private var trackingControl = false
     private var isTracking = false
     private var didRecognize = false
     private var touchCount = 0
@@ -42,6 +48,16 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     /// True when `view` is (or lies inside) an editable `UITextView` or `UITextField`.
     static func isTextInput(_ view: UIView?) -> Bool {
         editableTextInput(for: view) != nil
+    }
+
+    /// True when `view` is (or lies inside) an enabled `UIControl`.
+    static func isControl(_ view: UIView?) -> Bool {
+        var current = view
+        while let candidate = current {
+            if let control = candidate as? UIControl { return control.isEnabled }
+            current = candidate.superview
+        }
+        return false
     }
 
     /// Returns the first editable text input only when every view in `views` is one; a mixed batch
@@ -80,6 +96,14 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         if !isTracking {
             guard shouldTrack() else { return false }
             guard let textInput else {
+                if views.count == 1, Self.isControl(views[0]) {
+                    // Closed at the lift (`onControlLift`), before the control's own action.
+                    isTracking = true
+                    trackingControl = true
+                    didRecognize = false
+                    touchCount += 1
+                    return true
+                }
                 onNonTextBegin()
                 return false
             }
@@ -89,6 +113,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
             onTextInputBegin(textInput)
         } else if textInput == nil, shouldTrack() {
             isTracking = false
+            trackingControl = false
             trackedTextInput = nil
             touchCount = 0
             onNonTextBegin()
@@ -107,6 +132,15 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         touchCount = max(0, touchCount - touches.count)
         guard isTracking, touchCount == 0 else { return }
+        if trackingControl {
+            // Gesture recognizers see the lift before the control does: the sheet closes now and
+            // the control acts on the same lift, laid out where the finger left it.
+            trackingControl = false
+            isTracking = false
+            if shouldTrack() { onControlLift() }
+            state = .failed
+            return
+        }
         didRecognize = true
         trackedTextInput = nil
         state = .recognized
@@ -118,7 +152,12 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         if isTracking {
             isTracking = false
             trackedTextInput = nil
-            onCancel()
+            if trackingControl {
+                // A drag that became a scroll: no tap, the sheet stays.
+                trackingControl = false
+            } else {
+                onCancel()
+            }
         }
         // Discrete gesture still in `.possible`: UIKit expects `.failed` there, `.cancelled` only
         // from an active state.
@@ -127,7 +166,8 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
 
     override func reset() {
         super.reset()
-        if isTracking, !didRecognize { onCancel() }
+        if isTracking, !didRecognize, !trackingControl { onCancel() }
+        trackingControl = false
         isTracking = false
         didRecognize = false
         touchCount = 0

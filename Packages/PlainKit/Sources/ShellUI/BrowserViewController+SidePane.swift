@@ -611,6 +611,7 @@ extension BrowserViewController {
         touchWatcher.shouldTrack = { [weak self] in self?.isEditingAddress ?? false }
         touchWatcher.onTextInputBegin = { [weak self] input in self?.paneTouchDidBegin(on: input) }
         touchWatcher.onNonTextBegin = { [weak self] in self?.paneTouchDidBegin(on: nil) }
+        touchWatcher.onControlLift = { [weak self] in self?.paneTouchDidBegin(on: nil) }
         touchWatcher.onCancel = { [weak self] in self?.paneTouchDidCancel() }
         controller.view.addGestureRecognizer(touchWatcher)
         sidePaneUI.controller = controller

@@ -756,6 +756,14 @@ public final class MessagesService {
         try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
     }
 
+    /// Who reacted to a message with what, for the reactions' card: read off the main thread when
+    /// it opens, never for a conversation's rows. Only people this account may see. A backend
+    /// with no store (the preview) has nobody to name.
+    public func reactors(messageID: String, author: String, conversationID: String) async -> [MessageItem.Reaction] {
+        guard let engine = backend as? MessagesEngine else { return [] }
+        return await engine.reactors(conversationID: conversationID, messageID: messageID, author: author)
+    }
+
     /// Answers a countdown (In, Late, Can't; nil takes the answer back) (chat-timer-plan §13.2).
     /// When `countdownEffects` is attached, routes through the runner first so Can't / In / Late
     /// fast paths run at once before awaiting network work (l2-design-plan §5.2 items 5–6).

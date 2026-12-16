@@ -1344,7 +1344,7 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), none }
+    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), reactions, none }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -1362,6 +1362,12 @@ final class ChatMessageCell: UICollectionViewCell {
             // Covered: only the cover and the send's footer answer.
             if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
             return coverView.frame.insetBy(dx: -8, dy: -8).contains(inBody) ? .cover : .none
+        }
+        // The reactions' pill opens who reacted (reaction-who); its target is 44 pt tall whatever
+        // its drawn height.
+        if !reactions.isHidden {
+            let extra = max(0, (44 - reactions.frame.height) / 2)
+            if reactions.frame.insetBy(dx: -4, dy: -extra).contains(inBody) { return .reactions }
         }
         if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
         if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }

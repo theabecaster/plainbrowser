@@ -129,7 +129,7 @@ Checked by `HiddenVoiceOverTests` (package: labels, hints, traits, custom action
 posted after each double tap) and `HiddenMessagesTests.testVoiceOverHearsEachState` (the app:
 labels, element types and order). Names are Ivy's chat on the made-up data.
 
-- **Order.** Back, the chat's name, the header's word, then the history top to bottom.
+- **Order.** Back, the chat's name, the header's word, then the history top to bottom. While a modal card shows over the conversation (the quick reactions, the reactions' card), it is the only element; its escape gesture closes it and the order above is back (reaction-who, 2026-12-16).
 - **A covered message.** "Hidden message, Ivy Tran, <time>" and its footer and who has seen it, if
   any; a button; hint "Double-tap to show." No words, caption, file name, link or picture of it.
   Actions: "Show All, Until you leave"; on a text marked hidden, "Unhide, On all your devices";

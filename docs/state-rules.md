@@ -808,6 +808,15 @@ Rules: docs/decisions.md, "Messages: who has read a group message". Code: `ChatS
 | Seen faces (small faces under a message, trailing edge; up to four, then "+N") | A group, Read Receipts on: each other member's face under the last message they read. It glides down when they read on | In a DM (it keeps "Read"), under the message its own person wrote, your own face, a member who left, a blocked person, with Read Receipts off. A group shows no "Read" word under your last message. Under a countdown whose answers' faces show, the face of anyone who answered it (their answer says they saw it: one face per person per message; owner's report, 2026-12-15); the "+N" counts only the faces left out of the strip, and "Seen by" and VoiceOver still name everyone who saw it. While the capsules show, nobody's answer face does, so every seen face stays. When someone who read it answers, their face glides from the strip into the answers row (`Motion.content`); under Reduce Motion the history crossfades |
 | "Seen by" menu (a tap on the faces) | The faces show: each name with its handle, in name order | Times, actions, a menu on a single face |
 
+### Messages: who reacted (2026-12-16, reaction-who)
+
+Owner, 2026-12-15: "we already should have a way for who reacts with what emoji ... just the read receipts doubled thing is weird." One card for every message, a countdown's answers included (design lead, 2026-12-16). Code: `ChatReactionsCard`, `ChatReactors`, `ConversationViewController+Reactions`, `MessagesEngine+Reactors`.
+
+| Control | Shows when | Never |
+|---|---|---|
+| The reactions' card (a tap on a message's reactions pill, or VoiceOver's Reactions action) | A message with a reaction, in a DM and in a group. It grows out of the pill in the quick reactions' card and stands above the message on its side (below the pill where there is no room above). A row a person: picture, name, emoji. The user's own row first ("You", the emoji marked as on the quick reactions), then the other emoji in the pill's order, each one's people in the order they reacted, a hairline between them. On a countdown its sections are "In", "Late", "Can't", then any other reaction. Many people scroll inside it; the last row shown is cut so more shows. While it is open, a change to the reactions updates its rows (a crossfade); it closes when its message is unsent, hidden or covered, or has no reaction left. A tap outside, Escape or a scroll closes it | Faces under the message or a menu of names (that is "Seen by"); handles, times, counts or a title in it; a person this account blocked (in the card or in the pill's count); the message's hold menu naming people; a second view of a countdown's answers |
+| A tap on the user's own row | The card shows the user's reaction | Takes it back and closes the card, as picking it again in the quick reactions does; on someone else's running countdown that takes the answer back |
+
 ### Messages: hidden messages (2026-12-08, hidden-media lane)
 
 Rules: docs/decisions.md, "Hidden messages". Code: `HiddenMessages` (the cover rule and the

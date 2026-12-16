@@ -383,6 +383,12 @@ final class AccountSession {
     /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
     /// fetches one twice.
     var cardImageLoads: Set<Int64> = []
+    /// Card pictures waiting to be tried again after a passing failure, by message row: the tries
+    /// so far and the wait's task (nil: waiting for the network or Plain to come back). Each
+    /// picture has this one owner of its retries (`scheduleCardImageRetry`).
+    var cardImageRetries: [Int64: CardImageRetry] = [:]
+    /// When the last connect tried the waiting card pictures (`retryWaitingCardImages`).
+    var cardImageConnectTryAt: UInt64 = 0
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
     /// The next retry's wake, when one is set.
@@ -650,6 +656,8 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
+        for entry in cardImageRetries.values { entry.task?.cancel() }
+        cardImageRetries = [:]
         pendingAdmissions.retireAll()
         transferShown = [:]
         for task in listHistoryFetches.values { task.cancel() }
@@ -705,3 +713,15 @@ final class AccountSession {
         store = nil
     }
 }
+
+/// A card picture's retries after passing failures (`MessagesEngine.scheduleCardImageRetry`): for
+/// one picture (its server id: an edit's new picture starts over), the tries so far, the earliest
+/// next try (a 429's Retry-After holds even across a connect) and the wait's task (nil: waiting
+/// for the next connect).
+struct CardImageRetry {
+    var serverID: String
+    var attempts: Int
+    var notBeforeMs: UInt64
+    var task: Task<Void, Never>?
+}
+

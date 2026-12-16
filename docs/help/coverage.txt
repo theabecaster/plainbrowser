@@ -160,6 +160,8 @@ control Messages: typing | Typing bubble - a passing state the screen explains i
 control Messages: typing | "Typing…" / "Ana is typing…" - a passing state the screen explains in place
 control Messages: who has read a group message | Seen faces = read-receipts
 control Messages: who has read a group message | "Seen by" menu = read-receipts
+control Messages: who reacted | The reactions' card = reactions
+control Messages: who reacted | A tap on the user's own row = reactions
 control The sidebar | The rail = tab-layout
 control The sidebar | A tab's plate = tab-layout
 control The sidebar | New Tab = tab-layout

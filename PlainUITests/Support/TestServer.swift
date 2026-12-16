@@ -236,6 +236,24 @@ final class TestServer: @unchecked Sendable {
     static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
     private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
 
+    /// Sends every `/held` answer waiting `seconds` from now: the load ends while the test is busy
+    /// (a press under way).
+    /// A request not in yet is sent as it comes (looked for every 50 ms, up to 2 s).
+    func releaseHeld(after seconds: Double) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.sendHeldWhenIn(tries: 40) }
+    }
+
+    private func sendHeldWhenIn(tries: Int) {
+        guard held.isEmpty else {
+            let waiting = held.values
+            held = [:]
+            waiting.forEach { $0() }
+            return
+        }
+        guard tries > 0 else { return }
+        queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.sendHeldWhenIn(tries: tries - 1) }
+    }
+
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
         queue.sync {

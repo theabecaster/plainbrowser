@@ -32,6 +32,29 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         }
     }
 
+    /// The load ends while Tabs is held (the press under way, the menu lifting): the menu that
+    /// opens stays. Each round ends the load at another moment of the 1 s press.
+    func testTheTabsMenuStaysWhenThePageFinishesDuringThePress() throws {
+        let app = try launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        defer { server.releaseHeld() }
+        var lost: [Double] = []
+        for (round, after) in [0.2, 0.5, 0.7, 0.85, 0.95, 1.1].enumerated() {
+            app.submit(server.address("/held?round=\(round)"))
+            server.releaseHeld(after: after)
+            app.openTabsMenu()
+            let item = app.buttons["menu.newTab"].firstMatch
+            app.waitForPage("Slow Page")
+            if !item.waitFor(timeout: 3) || item.waitForNonExistence(timeout: 2) {
+                lost.append(after)
+            } else {
+                app.tapOutsideOverlay()
+                _ = item.waitForNonExistence(timeout: 3)
+            }
+        }
+        XCTAssertEqual(lost, [], "the tabs menu closed when the load ended this long into the press (s)")
+    }
+
     private func menuStaysOpenAsTheLoadEnds(item identifier: String, open: (XCUIApplication) -> Void,
                                             file: StaticString = #filePath, line: UInt = #line) throws {
         let app = try launch()

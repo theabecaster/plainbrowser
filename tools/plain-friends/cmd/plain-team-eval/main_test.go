@@ -257,7 +257,13 @@ func TestCache(t *testing.T) {
 	if cached < 4 {
 		t.Fatalf("%d cached rows", cached)
 	}
-	if !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", len(o.results)-cached, len(o.results))) {
+	ran := 0
+	for _, r := range o.results {
+		if r.Status != "waiting" && r.Status != "split" {
+			ran++
+		}
+	}
+	if !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", ran-cached, ran)) {
 		t.Fatalf("no fresh count:\n%s", o.summary)
 	}
 	// -fresh (and -record-smoke) take an empty cache: every row is asked again (lead, batch 7).
@@ -269,7 +275,7 @@ func TestCache(t *testing.T) {
 			t.Fatalf("%s came from the cache in a fresh run", r.ID)
 		}
 	}
-	if calls.Load()-before < int32(cached) || !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", len(o.results), len(o.results))) {
+	if calls.Load()-before < int32(cached) || !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", ran, ran)) {
 		t.Fatalf("a fresh run asked %d rows:\n%s", calls.Load()-before, o.summary)
 	}
 	// Another grader model is another key: everything runs again.

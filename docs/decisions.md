@@ -18017,8 +18017,8 @@ is what shows until the pictures for exactly this card are ready.
   cleared the moment the code changes (never an old one), whole if it arrives before the back
   shows, else fading in as the live back's image does. A tap toward the back with no code yet waits
   just short of edge-on, at most 0.4 s; after that the back shows as dev's does without its code,
-  and the code comes in when it is there. The code is not issued earlier: its ten minutes start
-  when someone can see it.
+  and the code comes in when it is there. The code is issued no earlier than a finger on the card:
+  its ten minutes start when someone can see it.
 - **The key** (`PassportCardArtKey`): handle, member since, number, stamp, the app icon, light or
   dark, contrast, text size, card width, display scale. The card shows no photo. The
   renderer draws only pictures whose key is the card's now (`PassportCard.usesRenderer`): after any

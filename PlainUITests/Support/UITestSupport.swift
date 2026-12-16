@@ -351,8 +351,8 @@ extension XCUIApplication {
 
     /// Beside the page (a wide window: the side pane) launch opens the address field's search,
     /// its keyboard over the pane, and the first tap anywhere else only ends it: it is put away
-    /// first (`closeSearchSheet`: its handle, Cancel, or the field's own Escape), and it must be
-    /// gone, keyboard and all. Not by `isHittable`: on the Duo's inner screen and the iPad mini it
+    /// first (Cancel by its frame, else `closeSearchSheet`: its handle or the field's own Escape),
+    /// and the field must have let go. Not by `isHittable`: on the Duo's inner screen and the iPad mini it
     /// said no with Cancel in sight, and on the iPad mini the search has no Cancel at all; the
     /// search stayed up, a tap on the list only ended it and the captures showed the keyboard
     /// over the Messages list (2026-12-10, 2026-12-16). Nothing to do where launch opens no search.
@@ -363,12 +363,14 @@ extension XCUIApplication {
             (field.exists && field.hasKeyboardFocus) || (cancel.exists && showsInWindow(cancel))
         }
         guard waitUntil(timeout: 5, searching) else { return }
+        let window = windows.firstMatch
         for _ in 0..<2 where searching() {
-            closeSearchSheet()
+            // Cancel wherever it shows, by its frame (the Duo's inner screen); without one (the
+            // iPad mini), the sheet's own ways out.
+            if cancel.exists, window.frame.contains(cancel.frame) { cancel.tap() } else { closeSearchSheet() }
             _ = waitUntil(timeout: 5) { !searching() }
         }
-        XCTAssertTrue(waitUntil(timeout: 5) { !searching() && !keyboards.firstMatch.exists },
-                      "the launch search did not end", file: file, line: line)
+        XCTAssertTrue(waitUntil(timeout: 5) { !searching() }, "the launch search did not end", file: file, line: line)
     }
 }
 

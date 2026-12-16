@@ -263,9 +263,6 @@ extension BrowserViewController {
             // button, not on one still being made (lead ruling, 2026-12-16: b86, b88 lost the
             // tabs menu on the Duo; a rebuild 200 ms into a press took it). Going away still fades.
             let returning = (self.toolbarItems ?? []).isEmpty && !items.isEmpty
-            #if DEBUG
-            BarMutationProbe.note("setToolbarItems n=\(items.count) animated=\(!returning)")
-            #endif
             self.setToolbarItems(items, animated: !returning)
         }
     }

@@ -125,19 +125,38 @@ public enum SharedFileLock {
         }
 
         /// The last `tryLock()` answered `.busy` only because the assertion was still starting:
-        /// `awaitStart(until:)` then waits for its answer with no thread held.
+        /// `awaitStart(extending:)` then waits for its answer with no thread held.
         public var isStarting: Bool { wasStarting }
 
-        /// Suspends until the assertion's start answers (or `deadline`, or cancellation); then
-        /// `tryLock()` again at once. Returns at once if no start is awaited.
-        public func awaitStart(until deadline: ContinuousClock.Instant?) async {
-            await hub.awaitAnswer(for: self, deadline: deadline)
+        /// Suspends until the assertion's start answers, bounded by its own
+        /// `CountdownChoices.sharedLockAssertionStartMs`, never by the caller's lock deadline:
+        /// `deadline` moves later by the time the start took. Then `tryLock()` again at once.
+        /// False when the start did not answer within its bound (a timeout for the caller).
+        public func awaitStart(extending deadline: inout ContinuousClock.Instant?) async -> Bool {
+            let began = ContinuousClock.now
+            let startBound = began + .milliseconds(Int64(CountdownChoices.sharedLockAssertionStartMs))
+            await hub.awaitAnswer(for: self, deadline: startBound)
+            if let lockDeadline = deadline { deadline = lockDeadline + (ContinuousClock.now - began) }
+            return hub.standing(of: self) != .pending || Task.isCancelled
         }
 
-        /// Spins briefly (well under a millisecond each) until the start answers or `deadline`:
-        /// for synchronous callers, which have no continuation to suspend.
-        fileprivate func spinForStart(until deadline: ContinuousClock.Instant) {
-            while hub.standing(of: self) == .pending, ContinuousClock.now < deadline { usleep(50) }
+        /// `awaitStart(extending:)` for a caller whose lock deadline is always set.
+        public func awaitStart(extending deadline: inout ContinuousClock.Instant) async -> Bool {
+            var optional: ContinuousClock.Instant? = deadline
+            let answered = await awaitStart(extending: &optional)
+            deadline = optional ?? deadline
+            return answered
+        }
+
+        /// Spins briefly (well under a millisecond each) until the start answers, within the
+        /// start's own bound, for synchronous callers (no continuation to suspend). `deadline` (the
+        /// caller's lock deadline) moves later by the time spent. False when the start did not answer.
+        fileprivate func spinForStart(extending deadline: inout ContinuousClock.Instant) -> Bool {
+            let began = ContinuousClock.now
+            let startBound = began + .milliseconds(Int64(CountdownChoices.sharedLockAssertionStartMs))
+            while hub.standing(of: self) == .pending, ContinuousClock.now < startBound { usleep(50) }
+            deadline = deadline + (ContinuousClock.now - began)
+            return hub.standing(of: self) != .pending
         }
 
         /// First pass of an expiry: no new lock from now on. True when a lock is held.
@@ -187,14 +206,17 @@ public enum SharedFileLock {
     /// the start). Off the main thread.
     public static func tryLock(fd: Int32, reason: String) -> Attempt {
         let hold = begin(fd: fd, reason: reason)
-        let deadline = ContinuousClock.now + .milliseconds(Int64(CountdownChoices.sharedLockAssertionStartMs))
+        var deadline = ContinuousClock.now
+        var spun = false
         while true {
             switch hold.tryLock() {
             case .locked:
                 return .locked(hold)
-            case .busy where hold.wasStarting && ContinuousClock.now < deadline:
-                // Still starting (a start is never a refusal): short spins, then try at once.
-                hold.spinForStart(until: deadline)
+            case .busy where hold.wasStarting && !spun:
+                // Still starting (a start is never a refusal): short spins within the start's own
+                // bound, then one try at once.
+                spun = true
+                _ = hold.spinForStart(extending: &deadline)
             case .busy:
                 hold.release()
                 return .busy
@@ -214,7 +236,7 @@ public enum SharedFileLock {
     public static func withLock<T>(fd: Int32, reason: String, wait: Duration, _ body: () throws -> T) rethrows -> T? {
         let hold = begin(fd: fd, reason: reason)
         defer { hold.release() }
-        let deadline = ContinuousClock.now + wait
+        var deadline = ContinuousClock.now + wait
         while true {
             switch hold.tryLock() {
             case .locked:
@@ -222,7 +244,7 @@ public enum SharedFileLock {
             case .busy:
                 guard ContinuousClock.now < deadline else { return nil }
                 if hold.wasStarting {
-                    hold.spinForStart(until: deadline)
+                    guard hold.spinForStart(extending: &deadline) else { return nil }
                 } else {
                     usleep(useconds_t(CountdownChoices.fileLockPollIntervalMs * 1000))
                 }

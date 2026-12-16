@@ -252,8 +252,9 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
 
     private func acquireRecordLockFD(
         at targetLockURL: URL,
-        deadline: ContinuousClock.Instant
+        deadline lockDeadline: ContinuousClock.Instant
     ) async throws -> SharedFileLock.Hold {
+        var deadline = lockDeadline
         try Task.checkCancellation()
         let fd: Int32 = try await withCheckedThrowingContinuation { continuation in
             Self.lockQueue.async {
@@ -298,12 +299,12 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             case .locked:
                 return hold
             case .busy where hold.isStarting:
-                // The shared assertion is still starting: resumed the moment it answers.
-                if ContinuousClock.now >= deadline {
+                // The shared assertion is still starting: resumed the moment it answers; the start
+                // has its own bound and does not use up this lock's deadline.
+                guard await hold.awaitStart(extending: &deadline) else {
                     await Self.releaseRecordLockAsync(hold)
                     throw LockError(posixCode: ETIMEDOUT)
                 }
-                await hold.awaitStart(until: deadline)
                 continue
             case .busy:
                 break

@@ -1711,9 +1711,10 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         dir: URL,
         dataURL: URL,
         lockFileURL: URL,
-        deadline: ContinuousClock.Instant,
+        deadline lockDeadline: ContinuousClock.Instant,
         _ body: @escaping @Sendable (_ dir: URL, _ dataURL: URL) throws -> T
     ) async throws -> T {
+        var deadline = lockDeadline
         let initial: AsyncLockAttempt<T> = try await runOnIOQueue {
             let fd = try self.openLockDescriptor(at: dir, lockFileURL: lockFileURL)
             let hold = SharedFileLock.begin(fd: fd, reason: "Plain countdown journal")
@@ -1738,8 +1739,12 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 throw Failure.lockTimedOut
             }
             if hold.isStarting {
-                // The shared assertion is still starting: resumed the moment it answers.
-                await hold.awaitStart(until: deadline)
+                // The shared assertion is still starting: resumed the moment it answers; the start
+                // has its own bound and does not use up this lock's deadline.
+                guard await hold.awaitStart(extending: &deadline) else {
+                    await giveUpAsync(hold)
+                    throw Failure.lockTimedOut
+                }
             } else {
                 do {
                     try await Task.sleep(for: min(remaining, pollInterval))

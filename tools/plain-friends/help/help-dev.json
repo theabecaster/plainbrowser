@@ -9929,6 +9929,18 @@
      "text": "The result of a finished countdown stays, also when someone changes their reaction later."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "Answer buttons say what they do: 👍 I'm in, ⏳ Late, 👎 Can't. Your first countdown shows who started it, once."
+    }
+   ]
   }
  ]
 }

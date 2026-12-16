@@ -8403,6 +8403,39 @@ import Testing
         await ana.engine.setActive(false)
     }
 
+    /// countdown-answers-clear (Codex r1): an answer from the card or the notification (the journal
+    /// drain) also means the person knows the buttons: the account has had the one-time moment.
+    @Test func aJournalAnswerTeachesTheAccount() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-teach-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let topic = FixedChoices.messagesCountdownIntroTopic
+        let server = FakeServer()
+        let anaPair = try await makePerson("ana", server: server)
+        let benPair = try await makePerson("ben", server: server, directory: tempDir.appending(path: "ben", directoryHint: .isDirectory))
+        let ana = anaPair.device, ben = benPair.device
+        let group = try await makeGroup(of: ana, with: [ben])
+        let journal = CountdownIntakeJournal(directory: tempDir.appending(path: "journal", directoryHint: .isDirectory))
+        await ben.engine.attachCountdownIntakeJournal(journal)
+        let id = await sendCountdown(ana, "Squads in 10", seconds: 600, in: group)
+        try await eventually("the countdown reaches Ben") { await countdown(ben, id, in: group)?.phase == .running }
+        let cd = try #require(await countdown(ben, id, in: group))
+        #expect(await ben.engine.isTaught(topic) == false, "not had before any answer")
+        let benAccountID = try #require(ID16(uuidString: await ben.accountID))
+        let benTag = try #require(CountdownAccountTag.make(account: benAccountID, ensuringIn: benPair.secrets))
+        let benStore = try #require(await ben.engine.store)
+        let nowMs = await ben.engine.serverNowMs
+        let entry = try await journal.appendTap(accountTag: benTag, key: cd.key, answer: .going, momentServerMs: nowMs, tappedWallMs: nowMs)
+        _ = try await CountdownActionStore.recordQueueReadCompletion(accountTag: benTag, readLc: entry.lc + 1, reachedHead: true, in: benStore.base)
+        let outcome = await ben.engine.drainCountdownJournalEntry(entry, accountTag: benTag, expectedOwnership: nil, hasOwnDeliveredRow: false)
+        var accepted = false
+        if case .drained(_, let ok, _, _) = outcome { accepted = ok }
+        #expect(accepted)
+        #expect(await ben.engine.isTaught(topic), "a card or notification answer teaches the account")
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
     /// F8 pin: when SQLite commits a drained journal tap and the process crashes before trimming
     /// the journal entry, replaying `drainCountdownJournalEntry` with the same `(account_tag, lc)`
     /// MUST check idempotency before mutating `reaction` so `reaction.client_id`, `outbox.client_id`,

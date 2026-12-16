@@ -310,6 +310,10 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+    /// One-time moments this account has had (`taught` in its settings record, owner 2026-12-16):
+    /// once per account, on every device of it. Unknown while signed out: had.
+    func isTaught(_ topic: String) async -> Bool
+    func markTaught(_ topic: String) async
 
     // Plain Team (docs/research/team-friend-design.md §18).
     /// Queues a typed body for Plain Team's devices only; returns its client id.
@@ -351,6 +355,8 @@ extension MessagesBackend {
     func countdownDrainsCompleted() async -> Int { 0 }
     func countdownCatchUp() async {}
     func countdownKey(messageID: String, conversationID: String) async -> String? { nil }
+    func isTaught(_ topic: String) async -> Bool { true }
+    func markTaught(_ topic: String) async {}
 }
 extension MessagesBackend {
     func signOutQuarantinedStream() -> AsyncStream<Bool> {

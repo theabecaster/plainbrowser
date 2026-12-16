@@ -37,7 +37,7 @@ final class CountdownSeenTests: XCTestCase {
         // DMs: the answer in words in Read's place, once.
         for (title, words, name) in [
             ("Ana Reyes", "Ana Reyes: In", "countdown-dm-in"), ("Mia Chen", "Mia Chen: Late", "countdown-dm-late"), ("Dad", "Dad: Can't", "countdown-dm-cant"),
-            ("Noor Haddad", "Your answer: I'm In", "countdown-dm-received"), ("Board games", "Your answer: I'm In", "countdown-group-six"),
+            ("Noor Haddad", "Your answer: I'm in", "countdown-dm-received"), ("Board games", "Your answer: I'm in", "countdown-group-six"),
         ] {
             app.buttons["chat.back"].firstMatch.tap()
             XCTAssertTrue(open(title, in: app), "\(title) opens")
@@ -69,7 +69,7 @@ final class CountdownSeenTests: XCTestCase {
         pause(1)
         shot("answer-travel-09")
         XCTAssertTrue(
-            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Squads in 10", "Your answer: I'm In")).firstMatch
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Squads in 10", "Your answer: I'm in")).firstMatch
                 .waitFor(timeout: 5),
             "the answer is the user's"
         )

@@ -42,6 +42,7 @@ final class CountdownActivityShotsTests: XCTestCase {
         let styles = fixed ?? ProcessInfo.processInfo.environment["PLAIN_SHOTS_STYLES"]?.split(separator: ",").map(String.init)
             ?? ["answer", "nophoto", "long", "group", "alone", "mine", "now", "hidden", "two"]
         answerTheFirstCardQuestion()
+        let twice = ProcessInfo.processInfo.environment["PLAIN_SHOTS_TWICE"] == "1"
         for appearance in appearances {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .dark ? "dark" : "light"
@@ -54,6 +55,11 @@ final class CountdownActivityShotsTests: XCTestCase {
                 // The island takes the card a moment after Plain leaves.
                 settle(4)
                 shot("\(name)-\(mode)-island")
+                // `PLAIN_SHOTS_TWICE`: the same view again seconds later, to see what moves.
+                if twice {
+                    settle(5)
+                    shot("\(name)-\(mode)-island-later")
+                }
                 // The expanded island: a long press on it, near the top centre.
                 // On a wide, short screen (the Duo's outer one) the island stands upright at the
                 // top right; elsewhere it lies at the top centre.
@@ -92,6 +98,10 @@ final class CountdownActivityShotsTests: XCTestCase {
                 }
                 XCTAssertTrue(cardShows(in: springboard), "no card in \(name)-\(mode)-lock")
                 shot("\(name)-\(mode)-lock")
+                if twice {
+                    settle(5)
+                    shot("\(name)-\(mode)-lock-later")
+                }
                 let bottom = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
                 bottom.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
                 settle(1.5)

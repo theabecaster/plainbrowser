@@ -18287,3 +18287,54 @@ iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was su
 - The app's handoff import holds a record's lock around its outbox commit, and the Share extension holds its own record's lock while it is on screen (a process on screen is not suspended, so its assertion does not run out). Splitting the import's hold is a follow-up.
 - Proof on the test iPhone (Debug probe `-PlainSuspendLockProbe raw|assert`, `Plain/SuspendLockProbe.swift`): the journal lock held 8 s without an assertion across a trip to the background was killed `0xdead10cc` 6 s after it; the three locks held 8 s each under `SharedFileLock` left no report. The proof ran on the phone only: RunningBoard on the simulator is not known to enforce this kill.
 - Nothing on the main thread takes any of these locks (unchanged); starting the assertion is a dispatch hop off it.
+
+## Countdown answers you can see (owner, 2026-12-16, countdown-answers-clear)
+
+- **Order:** "the in and countdown actions isn't obvious to my friends. While I like the styling,
+  can you fix it so that it's more obvious, will still be in that premium elegant feel". Three
+  directions were drawn from the real fonts and colors (words only, SF Symbols inside the bubble,
+  emoji); the owner chose the emoji one, and asked for a one-time moment on the first countdown.
+- **Why friends missed them:** the capsules' face was the chat's paper card on the paper ground
+  (1.02:1), so only a 0.5 pt hairline at 12% ink drew a shape; caption type, 30 pt tall; "In" is
+  not a sentence; and the same words stood right under them as others' answers (since replaced
+  by reaction chips, answers-as-reactions).
+- **What:** "👍 I'm in", "⏳ Late", "👎 Can't" in the chat and on the card. The emoji is the reaction
+  the tap makes, so the button explains itself (owner: he likes the emoji as reactions). The words
+  say the whole answer (Apple's HIG on buttons: a few words, the action itself). Subheadline
+  semibold with the emoji at the same size, 38 pt tall (44 to the finger, HIG), paper face, a firm
+  ink edge (16% day, 24% night, 45% with Increase Contrast; words 13:1). No shadow: no button in
+  the chat has one, and a raised chip read as a sticker. After an answer the chat's buttons go and
+  the emoji flies to its chip (agreed with answers-as-reactions); the card's stay, the chosen one
+  filled, the others an outline.
+- **The one-time moment** (owner: "This person has set up a countdown. You can click these
+  buttons"; HIG "Offering help": short, in context, at the moment it helps): one line in the
+  footer's ink over the first answerable countdown, "Ana started a countdown. Tap one to answer.",
+  and one sweep of light across the buttons (a band of Lagoon, 30% by day, 40% by night:
+  white is lost on the paper face; 0.9 s, half a second after the row shows, `FixedChoices`), none under
+  Reduce Motion. It ends at the first answer anywhere or when the chat closes after it showed; no
+  Got it button. The card's headline says "Ana started a countdown" while it is due.
+- **Once per account:** `taught` in the account's settings record (end-to-end encrypted; unknown
+  members kept by older builds, docs/messages-account-data.md §3), a list of topics that only adds
+  up; the server does not change. Each phone keeps the list in its store (`settings.taught`); an
+  answer from the bubble, the card or the notification adds it too. A second phone that has not
+  synced yet may show it once more; never a third time. Everybody gets it once, people who
+  answered countdowns before included (owner). The card learns it from the App Group
+  (`CountdownIntroFile`: account tags, never ids); cards Plain started are drawn again when it
+  changes; a card the server started keeps its headline until its next push (as the icon's
+  colors).
+- **VoiceOver:** the message, then the three as one group, "Answer to Ana's countdown" (the line
+  first when it shows), each "I'm in, button", the emoji silent. The message's own Answer actions
+  stay only once answered (to change it).
+- **Spanish:** the app is English for now; each string carries its Spanish in the catalog comment
+  ("Voy", "Tarde", "No puedo", "<nombre> inició una cuenta atrás. Toca una para responder.").
+- **Not chosen:** words only (A) and the symbols inside the bubble (B); a filled primary "I'm in"
+  (it read as already chosen); a sheet or a coach mark over the chat; TipKit (its record is the
+  device's, or a CloudKit container of its own, and the moment must follow the Plain account).
+- **Proposed, not built (lead's question):** in 6 of 20 blind first-look runs "7:12" read as a
+  clock time. A text-free fix: the ring 20% larger and drawn before the time with its elapsed part
+  already showing at arrival (today it starts nearly empty), so the time reads as "left".
+- **Research used:** Apple HIG Buttons, Live Activities and Offering help (developer.apple.com/
+  design/human-interface-guidelines); Apple Invites RSVP (support.apple.com/guide/apple-invites);
+  NN/g on weak signifiers and on contextual tips over tutorials (nngroup.com/articles/
+  flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
+  styles. Pictures and the blind test: build/countdown-answers-clear-proof/.

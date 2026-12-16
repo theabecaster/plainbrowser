@@ -531,6 +531,10 @@ nonisolated public struct ChatCountdown: Hashable, Sendable {
     public var isMine: Bool
     /// The sender's Nudge: who it would mention (empty: no Nudge).
     public var nudgeHandles: [String]
+    /// The one-time line over the answers shows on this one: the first countdown this account
+    /// can answer, until its first answer or until the chat closes (owner, 2026-12-16). Set by
+    /// the conversation for this visit, never by the store.
+    public var intro = false
 
     public init(
         key: String, phase: Phase, start: Date, end: Date, extensions: Int = 0, answers: [Answer] = [], myAnswer: CountdownAnswer? = nil,
@@ -747,6 +751,11 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID)
     /// The sender's +5 Min or Cancel Countdown, §13.1.
     func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID)
+    /// Whether this account has yet to see the one-time moment over the first countdown it can
+    /// answer (owner, 2026-12-16): once per account, also for people who answered before.
+    func countdownIntroDue() async -> Bool
+    /// The moment showed and the person answered or moved on: never again on this account.
+    func countdownIntroSeen()
     /// Sends photos and videos (one message, the text as its caption) and documents (one message
     /// each; the text goes with the first message). Returns the new messages' ids, in order; each
     /// shows at once as `sending`, with its upload in `transfer(of:)`.
@@ -861,6 +870,8 @@ extension MessagesUIModel {
     public func countdownStart(in conversation: UUID) -> CountdownStart { .unavailable }
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {}
     public func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {}
+    public func countdownIntroDue() async -> Bool { false }
+    public func countdownIntroSeen() {}
     public var joinAvailable: Bool { false }
     public var pendingJoinIsPad: Bool? { nil }
     public var setupProblemIsOffline: Bool? { nil }

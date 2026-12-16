@@ -214,3 +214,41 @@ public enum CountdownCardIconFile {
         }
     }
 }
+
+/// The accounts that have had the countdown's one-time moment (owner, 2026-12-16,
+/// countdown-answers-clear), in the App Group: one account tag a line (`CountdownAccountTag`, never
+/// an account id), written by the app, read by the card at each draw. A card of an account not in
+/// it says who started the countdown in words ("Ana started a countdown") while it can be answered.
+/// Missing or unreadable: not had, so everybody gets it once.
+public enum CountdownIntroFile {
+    public static let name = "countdown-taught"
+
+    public static var url: URL? { AppGroup.containerURL?.appending(path: name) }
+
+    /// At most 4 KB, whatever the file holds (a handful of tags).
+    public static func tags(from url: URL? = url) -> Set<String> {
+        guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 4096) else { return [] }
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init).filter { !$0.isEmpty })
+    }
+
+    public static func isTaught(_ tag: String?, from url: URL? = url) -> Bool {
+        guard let tag, !tag.isEmpty else { return true }
+        return tags(from: url).contains(tag)
+    }
+
+    /// Adds `tag`; true when the file changed (then a card that is up needs a redraw).
+    @discardableResult
+    public static func add(_ tag: String, to url: URL? = url) -> Bool {
+        guard let url, !tag.isEmpty else { return false }
+        var known = tags(from: url)
+        guard known.insert(tag).inserted else { return false }
+        do {
+            try Data(known.sorted().joined(separator: "\n").utf8).write(to: url, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
+    }
+}

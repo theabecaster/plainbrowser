@@ -778,6 +778,12 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.answerCountdown(answer, to: item) }
     }
 
+    func countdownIntroDue() async -> Bool { await !service.isTaught(FixedChoices.messagesCountdownIntroTopic) }
+
+    func countdownIntroSeen() {
+        run { await self.service.markTaught(FixedChoices.messagesCountdownIntroTopic) }
+    }
+
     func changeCountdown(_ change: ChatCountdownChange, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         switch change {

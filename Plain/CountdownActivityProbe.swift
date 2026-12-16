@@ -184,6 +184,9 @@ enum CountdownActivityProbe {
         case "hidden": [Card(label: "", short: nil, sender: nil, mine: false, going: [], answer: nil, seconds: 12 * 60 + 8, zero: false, words: false)]
         // Running, not answered yet (the answers all quiet).
         case "open": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
+        // The first countdown this account can answer: its headline says who started it
+        // (countdown-answers-clear); every other look is drawn as after the moment was had.
+        case "first": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
         case "two": [answer, mine]
         default: [answer]
@@ -194,6 +197,11 @@ enum CountdownActivityProbe {
         guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") else {
             return "phase=show style=\(style) error=noAppGroup done"
         }
+        // The probe's own tag only (never a real account's) in or out of the had list.
+        let taughtFile = file.deletingLastPathComponent().appending(path: CountdownIntroFile.name)
+        var taught = CountdownIntroFile.tags(from: taughtFile)
+        if style == "first" { taught.remove(accountTag) } else { taught.insert(accountTag) }
+        try? Data(taught.sorted().joined(separator: "\n").utf8).write(to: taughtFile, options: .atomic)
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"

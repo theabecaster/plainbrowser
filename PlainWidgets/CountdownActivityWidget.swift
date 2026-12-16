@@ -24,35 +24,22 @@ import WidgetKit
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CountdownActivityAttributes.self) { context in
-            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let record = CountdownActivityRecords.drawn(for: context.state, attributes: context.attributes)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
             let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             CountdownLockView(record: record, accountTag: context.attributes.a, state: state)
                 .environment(\.countdownLook, look)
                 .widgetURL(Self.tapURL(for: record))
         } dynamicIsland: { context in
-            let record = CountdownActivityRecords.record(context.state.key(for: context.attributes), accountTag: context.attributes.a)
+            let record = CountdownActivityRecords.drawn(for: context.state, attributes: context.attributes)
             let state = record?.drawnState(context.state, attributes: context.attributes) ?? context.state
             let look = CountdownLook(icon: CountdownCardIconFile.read(), stale: context.isStale)
             return DynamicIsland {
                 // One row under the camera, as the Lock Screen card: ring, who and what, then the
                 // time at its full width (the regions beside the camera are too narrow for it).
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center, spacing: 10) {
-                            CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .expanded)
-                            CountdownTitle(record: record, onIsland: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
-                                .layoutPriority(1)
-                        }
-                        .accessibilityElement(children: .combine)
-                        if let record, record.canAnswer, state.z != 1 {
-                            CountdownButtons(record: record, accountTag: context.attributes.a, onIsland: true)
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    .environment(\.countdownLook, look)
+                    CountdownExpandedView(record: record, accountTag: context.attributes.a, state: state)
+                        .environment(\.countdownLook, look)
                 }
             } compactLeading: {
                 CountdownRing(record: record, accountTag: context.attributes.a, state: state, onIsland: true, size: .compact)
@@ -72,12 +59,40 @@ struct CountdownActivityWidget: Widget {
 
     private static func tapURL(for record: CountdownActivityRecord?) -> URL {
         guard let record else { return PlainLink.url(for: .openMessages) }
-        return PlainLink.url(for: .openChat(conversationID: record.conversationID, messageID: record.messageID))
+        return PlainLink.url(for: .openChat(conversationID: record.conversationID, messageID: record.messageID, accountTag: record.accountTag))
     }
 }
 
 /// What a draw knows of the card's colors: the chosen icon, and whether the card is stale (its end
 /// passed with no word from Plain or the server: the muted form).
+/// The expanded island's one row under the camera, as the Lock Screen card: ring, who and what,
+/// the time, and the answers under them. The answers never give way: when the system's height is
+/// tight the words do (the message to one line, then the headline), never a button.
+struct CountdownExpandedView: View {
+    let record: CountdownActivityRecord?
+    let accountTag: String?
+    let state: CountdownActivityAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                CountdownRing(record: record, accountTag: accountTag, state: state, onIsland: true, size: .expanded)
+                CountdownTitle(record: record, onIsland: true, answerable: state.z != 1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                CountdownTime(record: record, state: state, onIsland: true, style: .expanded)
+                    .layoutPriority(1)
+            }
+            .accessibilityElement(children: .combine)
+            if let record, record.canAnswer, state.z != 1 {
+                CountdownButtons(record: record, accountTag: accountTag, onIsland: true)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
 struct CountdownLook: Sendable {
     var icon: CountdownCardIcon = .dawn
     var stale = false
@@ -150,7 +165,7 @@ struct CountdownLockView: View {
             // answers follow as their own buttons.
             HStack(alignment: .center, spacing: 12) {
                 CountdownRing(record: record, accountTag: accountTag, state: state, onIsland: false, size: .lock)
-                CountdownTitle(record: record, onIsland: false)
+                CountdownTitle(record: record, onIsland: false, answerable: state.z != 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // The time keeps its own width (the system's timer text otherwise reaches for all
                 // the room it can), so the words take everything up to it.
@@ -160,6 +175,8 @@ struct CountdownLockView: View {
             .accessibilityElement(children: .combine)
             if let record, record.canAnswer, state.z != 1 {
                 CountdownButtons(record: record, accountTag: accountTag, onIsland: false)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
             }
         }
         .padding(16)
@@ -185,6 +202,8 @@ struct CountdownLockView: View {
 struct CountdownTitle: View {
     let record: CountdownActivityRecord?
     let onIsland: Bool
+    /// The card can still be answered now (not at "Now"): the first-time headline needs it.
+    var answerable = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -196,11 +215,13 @@ struct CountdownTitle: View {
         // Reduce Transparency and Increase Contrast: the second lines in full ink.
         let quiet = solid || contrast == .increased
         let sensitive = record?.face?.sensitive ?? false
+        // Read once a draw: the App Group file is opened here only.
+        let intro = self.intro
         VStack(alignment: .leading, spacing: 1) {
-            Text(headline)
+            Text(headline(intro: intro))
                 .font(.headline)
                 .foregroundStyle(ink)
-                .lineLimit(1)
+                .lineLimit(intro && !typeSize.isAccessibilitySize ? 2 : 1)
                 .minimumScaleFactor(0.85)
                 .privacySensitive(sensitive)
             if let message {
@@ -209,7 +230,9 @@ struct CountdownTitle: View {
                     .foregroundStyle(ink.opacity(quiet ? 1 : (dimmed ? 0.65 : 0.75)))
                     // One line at the accessibility sizes: the card stays under the Lock Screen's
                     // 160 pt with the answers under it.
-                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                    // One line while the first-time headline may take two: the answers keep
+                    // their room.
+                    .lineLimit(typeSize.isAccessibilitySize || intro ? 1 : 2)
                     .truncationMode(.tail)
                     .privacySensitive(sensitive)
             }
@@ -227,8 +250,12 @@ struct CountdownTitle: View {
 
     /// The sender, "You", or without the words "Countdown" ("Your countdown" on one's own: the
     /// card knows that much without saying anything private).
-    private var headline: String {
+    private func headline(intro: Bool) -> String {
         guard let record else { return String(localized: "Countdown") }
+        if intro, let sender = record.sender {
+            let first = sender.split(separator: " ").first.map(String.init) ?? sender
+            return String(localized: "\(first) started a countdown", comment: "Card headline, first time only. es: <nombre> inició una cuenta atrás")
+        }
         guard let face = record.face else {
             return record.isMine ? String(localized: "Your countdown") : String(localized: "Countdown")
         }
@@ -238,6 +265,14 @@ struct CountdownTitle: View {
             return name + " · " + group
         }
         return name
+    }
+
+    /// The first countdown this account can answer (owner, 2026-12-16): the headline says who
+    /// started it, in words, until the account has had the moment (`CountdownIntroFile`) or answers.
+    private var intro: Bool {
+        guard answerable, let record, record.face != nil, !record.isMine, record.canAnswer, record.answer == nil,
+              let sender = record.sender, !sender.isEmpty else { return false }
+        return !CountdownIntroFile.isTaught(record.accountTag)
     }
 
     private var message: String? {
@@ -273,10 +308,10 @@ struct CountdownTime: View {
         return CountdownColors.one(CountdownColors.theme(look, onIsland: onIsland, dark: dark).now, muted: false, onIsland: onIsland, dark: dark)
     }
 
-    /// The compact island's time in the icon's ring gradient, never muted (text).
-    private var islandGradient: LinearGradient {
-        let stops = CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: false, onIsland: true, dark: true)
-        return LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
+    /// The island's time wears the icon's ring gradient, never muted (text): every stop reads
+    /// 4.5:1 on the island's black (`CountdownCardThemeTests`).
+    private var islandStops: [Color] {
+        CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: false, onIsland: true, dark: true)
     }
 
     var body: some View {
@@ -313,8 +348,11 @@ struct CountdownTime: View {
                         Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
                     }
             } else {
-                Text(timerInterval: now...end, countsDown: true)
-                    .foregroundStyle(style == .compact ? AnyShapeStyle(islandGradient) : AnyShapeStyle(ink))
+                if style == .compact {
+                    CountdownGradientTime(end: end, now: now, showsHours: true, centered: false, stops: islandStops)
+                } else {
+                    Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
+                }
             }
         }
         .font(font)
@@ -338,7 +376,7 @@ struct CountdownTime: View {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else {
-                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(islandGradient)
+                CountdownGradientTime(end: end, now: now, showsHours: false, centered: true, stops: islandStops)
             }
         }
         .font(.system(size: 17, weight: .semibold).monospacedDigit())
@@ -363,6 +401,40 @@ struct CountdownTime: View {
         case .compact: limited ? 40 : 56
         case .expanded, .lock: nil
         }
+    }
+}
+
+/// The island's time in the icon's gradient, ticking (owner, 2026-12-16). A gradient STYLE on a
+/// timer text makes iOS draw it as a still picture (b84 to b88 showed the time of the last render),
+/// so the gradient is laid under and masked BY the timer text, which iOS keeps ticking, as the
+/// ring's progress view is (measured on the test iPhone: 1:54, 1:45, 1:35). The gradient spans the
+/// digits: it is sized by a hidden template of the time shown now ("0:00" below ten minutes,
+/// "00:00", "0:00:00" from an hour; minutes only when `showsHours` is false), so its first stop
+/// sits at the first digit and its last at the last. VoiceOver reads the timer text itself.
+/// The only place a timer text masks anything (`CountdownCardThemeTests.noTimerTextTakesAGradient`).
+struct CountdownGradientTime: View {
+    let end: Date
+    let now: Date
+    let showsHours: Bool
+    /// The narrow island centres on the ring's axis (its column's anchor); the compact island
+    /// keeps the time at its trailing edge. A card drawn at 10:0x that ticks to 9:5x keeps its
+    /// digits there, never half a digit off the axis.
+    let centered: Bool
+    let stops: [Color]
+
+    var body: some View {
+        Text(verbatim: CountdownCardTheme.timeTemplate(seconds: end.timeIntervalSince(now), showsHours: showsHours))
+            .hidden()
+            .overlay {
+                LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
+                    .mask(alignment: centered ? .center : .trailing) {
+                        Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
+                            .multilineTextAlignment(centered ? .center : .trailing)
+                    }
+            }
+            .accessibilityRepresentation {
+                Text(timerInterval: now...end, countsDown: true, showsHours: showsHours)
+            }
     }
 }
 
@@ -471,21 +543,51 @@ struct CountdownButtons: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            button("in", String(localized: "In"))
-            button("late", String(localized: "Late"))
-            button("out", String(localized: "Can't"))
+            ForEach(CountdownCardAnswer.all, id: \.wire) { answer in button(answer) }
         }
         .dynamicTypeSize(...(onIsland ? DynamicTypeSize.xxLarge : DynamicTypeSize.accessibility1))
+        // VoiceOver: the three as one group, "Answer to Ana's countdown", each "I'm in, button".
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(groupLabel)
     }
 
-    private func button(_ answer: String, _ title: String) -> some View {
-        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer, accountTag: accountTag)) {
-            Text(title)
-        }
-        .buttonStyle(CountdownCapsuleStyle(chosen: record.answer == answer, onIsland: onIsland))
-        .accessibilityLabel(answer == "in" ? String(localized: "I'm In") : title)
-        .accessibilityAddTraits(record.answer == answer ? .isSelected : [])
+    private var groupLabel: String {
+        // A private card (Show Previews When Unlocked) never says whose countdown it is, even to
+        // VoiceOver: its name is shown only through the redacting views.
+        let first = record.face?.sensitive == false ? (record.sender?.split(separator: " ").first.map(String.init) ?? "") : ""
+        return first.isEmpty
+            ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
+            : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")
     }
+
+    private func button(_ answer: CountdownCardAnswer) -> some View {
+        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer.wire, accountTag: accountTag)) {
+            HStack(spacing: 5) {
+                // The answer's reaction: what tapping it makes on the message. Never spoken.
+                Text(answer.emoji).accessibilityHidden(true)
+                Text(answer.title)
+            }
+        }
+        .buttonStyle(CountdownCapsuleStyle(
+            chosen: record.answer == answer.wire, quiet: record.answer != nil && record.answer != answer.wire, onIsland: onIsland
+        ))
+        .accessibilityLabel(answer.title)
+        .accessibilityAddTraits(record.answer == answer.wire ? .isSelected : [])
+    }
+}
+
+/// The card's three answers (countdown-answers-clear, owner 2026-12-16): "👍 I'm in", "⏳ Late",
+/// "👎 Can't", the emoji the answer's reaction on the message. The wire values are the intent's.
+struct CountdownCardAnswer {
+    let wire: String
+    let emoji: String
+    let title: String
+
+    static let all = [
+        CountdownCardAnswer(wire: "in", emoji: "👍", title: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")),
+        CountdownCardAnswer(wire: "late", emoji: "⏳", title: String(localized: "Late", comment: "Countdown answer button. es: Tarde")),
+        CountdownCardAnswer(wire: "out", emoji: "👎", title: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")),
+    ]
 }
 
 /// An answer capsule. At touch-down it sinks and its fill deepens at once (owner, 2026-12-15:
@@ -493,6 +595,8 @@ struct CountdownButtons: View {
 /// the chosen fill. 36 pt tall, at least 44 pt to the finger.
 struct CountdownCapsuleStyle: ButtonStyle {
     let chosen: Bool
+    /// Another answer is chosen: this one steps back to an outline (still a button, still one tap).
+    var quiet = false
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -509,11 +613,11 @@ struct CountdownCapsuleStyle: ButtonStyle {
                 colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
                 startPoint: .leading, endPoint: .trailing
             ))
-            : AnyShapeStyle(ink.opacity(dimmed ? 0 : (pressed ? 0.24 : 0.1)))
+            : AnyShapeStyle(ink.opacity(dimmed || (quiet && !pressed) ? 0 : (pressed ? 0.24 : 0.1)))
         configuration.label
             .font(.subheadline.weight(.semibold))
             // On the icon's gradient: its own text color, 4.5:1 or more on every stop.
-            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink)
+            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink.opacity(quiet ? 0.78 : 1))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
@@ -525,7 +629,7 @@ struct CountdownCapsuleStyle: ButtonStyle {
                     if chosen, pressed { Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) }
                 }
             }
-            .overlay(dimmed ? Capsule().strokeBorder(ink.opacity(0.4), lineWidth: 1) : nil)
+            .overlay(dimmed || quiet ? Capsule().strokeBorder(ink.opacity(dimmed ? 0.4 : 0.26), lineWidth: 1) : nil)
             .contentShape(Capsule().inset(by: -4))
             .scaleEffect(pressed ? CountdownCardStyle.pressScale : 1)
             .animation(.easeOut(duration: CountdownCardStyle.pressSeconds), value: pressed)

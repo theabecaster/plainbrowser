@@ -119,6 +119,22 @@ public struct CountdownRecordContent: Hashable, Sendable {
     /// Who the card is from (photo or initial, group, and whether it shows only unlocked); nil
     /// exactly when the words are not shown.
     public var face: CountdownRecordFace? = nil
+    /// When the countdown is over, server ms: its card's own end (zero, then the 15 minutes of
+    /// "Now"). Past it, Plain and the notification extension delete the record at their next run
+    /// (privacy policy; countdown-card-closed). Nil on records written before ends were kept.
+    /// Not compared by `matchesIgnoringRev`: it never changes what a card draws.
+    public var overServerMs: UInt64? = nil
+    /// The sender's account ID (lower-case UUID): the extension removes a countdown its sender
+    /// replaced (a newer one from them in the chat). Not compared by `matchesIgnoringRev`.
+    public var senderID: String? = nil
+    /// The +5 pushes already counted into `overServerMs` (their row seq), so a push delivered
+    /// twice moves the end once. Not compared by `matchesIgnoringRev`.
+    public var extendSeqs: [UInt64] = []
+    /// Written by the notification extension (Plain's own writes clear it): Plain keeps such a
+    /// record it has not been able to read yet (no fold, no stop, no full read of its queue since
+    /// it first saw it), as its push-to-start card can come before the message. Not compared by
+    /// `matchesIgnoringRev`.
+    public var fromExtension = false
 
     public init(
         rev: Int,
@@ -1132,6 +1148,10 @@ struct CountdownKeyInput: Hashable, Sendable {
     /// countdown's fold, which this key's record shows meanwhile, so the card's words, tap and
     /// buttons are already the new countdown's (only its time waits for the push).
     var recordFold: CountdownFoldSnapshot? = nil
+    /// The `nextLc` when Plain first saw this key's extension record with no fold (runner memory,
+    /// not stored: after a relaunch it is seen anew): the record is kept until a full read of the
+    /// queue reaches past it (`CountdownEffects.keepsUnreadRecord`).
+    var recordSeenLc: Int64? = nil
     /// On the countdown that replaced another: that one's card, which changes in place to this
     /// one instead of a new card starting (`CountdownEffects.handoff`): Plain moves a local one,
     /// the server a pushed one.

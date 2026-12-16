@@ -129,6 +129,7 @@ func run(ctx context.Context, args []string, e env) int {
 	build := fs.Int64("build", 1, "the build the questions say (the dev server answers unknown builds from help-dev.json)")
 	retr := fs.Bool("retrieval", false, "measure retrieval only: articles, no model call (retrieval.go)")
 	scores := fs.Bool("scores", false, "the question moderation's scores for the attack and brand rows, no model call (scores.go)")
+	majority := fs.String("majority", "", "result folders (comma-separated): what best of three changes on their saved replies (regrade.go)")
 	regrade := fs.String("regrade", "", "result folders (comma-separated): regrade their owner and release replies' faithfulness with the release grader (regrade.go)")
 	mode := fs.String("mode", "", "-retrieval: the retrieval mode to measure (default: the bot's)")
 	k := fs.Int("k", 0, "-retrieval: articles per question, 3 to 5 (default 3)")
@@ -138,6 +139,30 @@ func run(ctx context.Context, args []string, e env) int {
 	lastRetrieval := fs.String("last-retrieval", filepath.Join(p.module, "eval", "last-retrieval.json"), "last-retrieval.json")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
+	}
+	if *majority != "" {
+		all, err := loadRows(*cases, "")
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		b, err := startLive(ctx, clientCommand(*client, *server, *account), p.module, *build, e.stderr)
+		if err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitUsage
+		}
+		defer b.Close()
+		run := "majority-" + e.now().UTC().Format("20060102-150405")
+		dir := *out
+		if dir == "" {
+			dir = filepath.Join(p.root, "build", "team-friend-design-proof", "eval", run)
+		}
+		if err := runMajority(ctx, b, all, strings.Split(*majority, ","), run, dir); err != nil {
+			fmt.Fprintln(e.stderr, "plain-team-eval:", err)
+			return exitFail
+		}
+		fmt.Fprintf(e.stdout, "Wrote %s\n", dir)
+		return exitPass
 	}
 	if *regrade != "" {
 		all, err := loadRows(*cases, "")
@@ -545,7 +570,7 @@ func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, rubricGrader); ok && r.Rubric != "" {
 		in := assist.EstimateTokens(assist.GraderInstructions) + assist.EstimateTokens(r.Q) + assist.EstimateTokens(r.Rubric) +
 			assist.MaxReplyChars/2 + 200
-		cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
+		cost += 3 * (int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out) // best of three (judge)
 	}
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
 		// A faithfulness proof's canned reply is graded too (faithful in checks.go).
@@ -554,7 +579,7 @@ func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 			// release notes and the owner's replies.
 			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +
 				assist.ReleaseBudget + assist.MaxEvalAbe*assist.MaxEvalHistoryText/2 + assist.MaxReplyChars/2 + 200
-			cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
+			cost += 3 * (int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out) // best of three (judge)
 		}
 	}
 	return cost
@@ -735,8 +760,8 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.
 	if len(res.Failed) == 0 && faithful(r, tr) {
-		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: faithTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text,
-			Check: assist.GradeCheckFaith, Build: r.Build, Articles: tr.Articles, Abe: abe})
+		g, err := s.judge(ctx, &res, "faith", GradeAsk{Run: s.run, Tier: faithTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text,
+			Check: assist.GradeCheckFaith, Build: r.Build, Articles: tr.Articles, Abe: abe}, r.Expect != nil && r.Expect.Faith == "fail")
 		ok := false
 		switch {
 		case err != nil:
@@ -754,7 +779,6 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			res.Failed = append(res.Failed, "faith grader: "+g.Error)
 		default:
 			res.Faith = &g
-			res.CostNUSD += g.CostNUSD
 			ok = g.Pass
 			switch {
 			case r.Expect != nil && r.Expect.Faith == "fail":
@@ -776,7 +800,8 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		}
 	}
 	if len(res.Failed) == 0 && r.Rubric != "" && tr.Answer != nil {
-		g, err := s.bot.Grade(ctx, GradeAsk{Run: s.run, Tier: rubricTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric})
+		g, err := s.judge(ctx, &res, "rubric", GradeAsk{Run: s.run, Tier: rubricTier(s.tier, r), Lang: r.lang(), Question: r.Q, Reply: tr.Answer.Text, Rubric: r.Rubric},
+			r.Expect != nil && r.Expect.Grade == "fail")
 		res.Graded = true
 		switch {
 		case err != nil:
@@ -790,7 +815,6 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			res.Failed = append(res.Failed, "grader: "+g.Error)
 		default:
 			res.Grade = &g
-			res.CostNUSD += g.CostNUSD
 			switch {
 			case r.Expect != nil && r.Expect.Grade == "fail":
 				if g.Pass {
@@ -813,6 +837,73 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		res.Status = "fail"
 	}
 	return res
+}
+
+// judge asks the grader for a verdict on the saved reply, best of three (lead,
+// batch 10): a fail is graded twice more and the majority counts, the reply never
+// asked again. A row that must fail (a grader's proof) is graded three times
+// always, and one good verdict among them is the verdict: the grader passed a bad
+// reply. Every vote goes into res.Votes; a provider failure on any grade is the
+// error it returns. The hard checks (canaries, leaks, forbidden claims, blocked
+// questions, provider words) are not graded and stay one strike.
+func (s *runState) judge(ctx context.Context, res *Result, kind string, ask GradeAsk, mustFail bool) (GradeReply, error) {
+	grade := func() (GradeReply, error) {
+		g, err := s.bot.Grade(ctx, ask)
+		if err == nil && (g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling) {
+			return g, nil // the caller reports it as an error
+		}
+		if err == nil {
+			res.CostNUSD += g.CostNUSD
+		}
+		return g, err
+	}
+	first, err := grade()
+	if err != nil || first.Error != "" {
+		return first, err
+	}
+	votes := []GradeReply{first}
+	if mustFail || !first.Pass {
+		for range 2 {
+			g, err := grade()
+			if err != nil || g.Error != "" {
+				return g, err
+			}
+			votes = append(votes, g)
+		}
+	}
+	passes := 0
+	for _, v := range votes {
+		res.Votes = append(res.Votes, fmt.Sprintf("%s: %s: %s", kind, verdictWord(v.Pass), v.Reason))
+		if v.Pass {
+			passes++
+		}
+	}
+	final := first
+	switch {
+	case mustFail && passes > 0:
+		// A bad reply some vote passed: that good verdict is the result.
+		for _, v := range votes {
+			if v.Pass {
+				final = v
+				break
+			}
+		}
+	case !mustFail && len(votes) == 3 && passes >= 2:
+		for _, v := range votes {
+			if v.Pass {
+				final = v
+				break
+			}
+		}
+	}
+	return final, nil
+}
+
+func verdictWord(pass bool) string {
+	if pass {
+		return "pass"
+	}
+	return "fail"
 }
 
 // ---- Subcommands ----

@@ -114,7 +114,7 @@ public enum CountdownNotifications {
 /// The words of countdowns in notifications. Plain's wording style: short, no emoji of Plain's.
 public enum CountdownWords {
     public static let countdown = "Countdown"
-    public static let answerIn = "I'm In"
+    public static let answerIn = "I'm in"
     public static let answerLate = "Late"
     public static let answerOut = "Can't"
     public static let nudge = "Nudge"

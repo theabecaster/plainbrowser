@@ -35,6 +35,12 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// Conversation server IDs currently in `.deleted` state, so artifacts carrying `conversationID`
     /// (such as App Group records) identify deleted conversations even without a fold.
     public var deletedConversationIDs: Set<String>
+    /// Conversations left, accounts blocked, and messages hidden ("conversation/message"), by
+    /// ID: the stops a record with no fold is checked against (an extension record Plain has not
+    /// read: `CountdownEffects.keepsUnreadRecord`).
+    public var leftConversationIDs: Set<String> = []
+    public var blockedAccountIDs: Set<String> = []
+    public var hiddenMessages: Set<String> = []
     /// Countdown keys whose sender is blocked in durable state, even when no fold is held
     /// (`13.4#7`, model `Derived.answerable` `!blocked`).
     public var blockedKeys: Set<String>
@@ -472,6 +478,9 @@ public actor CountdownEffectsRunner {
     private var lastDrawnByCardID: [String: LastDrawnKey] = [:]
     private var inFlightRedrawByCardID: [String: LastDrawnKey] = [:]
     private var attemptedCatchUpThisPass = false
+    /// The `nextLc` when each key's extension record without a fold was first seen in this run
+    /// (`CountdownKeyInput.recordSeenLc`; memory only: after a relaunch it is seen anew).
+    private var recordSeenLcByKey: [String: Int64] = [:]
     /// R5: keys with an in-flight local Live Activity start, and FIFO taps queued behind it.
     private var localStartInFlightKeys = Set<String>()
     private var waitingTaps: [String: [WaitingTap]] = [:]
@@ -1669,9 +1678,27 @@ public actor CountdownEffectsRunner {
             }
         }
 
+        // An extension record Plain has not read yet (`keepsUnreadRecord`): one catch-up read, so
+        // it is matched with its message or, once a full read passes it with none, deleted.
+        if !attemptedCatchUpThisPass, !Task.isCancelled, !isStopped,
+           snap.allInputs.contains(where: { CountdownEffects.keepsUnreadRecord($0, snap.ctx) }) {
+            attemptedCatchUpThisPass = true
+            let readBefore = snap.ctx.fullReadLc
+            _ = await facts.requestCatchUp()
+            if !Task.isCancelled, !isStopped {
+                let postSnap = await captureSnapshot()
+                if postSnap.ctx.fullReadLc > readBefore { dirty = true }
+                snap = postSnap
+            }
+        }
+
         // Step 6: reschedule single boundary task for the earliest future effect or retention boundary (F1).
         let effectBoundary = CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config)
-        let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs].compactMap { $0 }.min()
+        // A kept unread extension record goes once it is over: a pass then (its end, server time).
+        let unreadOver = snap.allInputs.compactMap {
+            CountdownEffects.keepsUnreadRecord($0, snap.ctx) ? $0.record?.effectiveOverServerMs : nil
+        }.min()
+        let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs, unreadOver].compactMap { $0 }.min()
         rescheduleBoundary(nextServerMs: nextBoundary, currentServerMs: snap.ctx.serverNowMs)
     }
 
@@ -1962,6 +1989,8 @@ public actor CountdownEffectsRunner {
         } else {
             hiddenKeysBox.replaceIfUnchanged(from: factsSnap.foldsByKey, expectedGeneration: hiddenGenBefore)
         }
+        // A card photo a write could not remove is tried again at every pass.
+        await recordStore.repairOwedPhotos()
         let notifSettings = await notifications.settings()
         let pendingList = await notifications.pendingRequests()
         let deliveredList = await notifications.deliveredNotifications()
@@ -2040,7 +2069,22 @@ public actor CountdownEffectsRunner {
                 conversationDeleted: factsSnap.deletedKeys.contains(key) || ownRecordDeleted,
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
+            if let record = records[key], record.fromExtension, factsSnap.foldsByKey[key] == nil {
+                // Its stops by ID (no fold, maybe no countdown row): left, blocked, hidden.
+                if factsSnap.leftConversationIDs.contains(record.conversationID) { inputsByKey[key]?.conversationLeft = true }
+                if let sender = record.senderID, factsSnap.blockedAccountIDs.contains(where: { $0.lowercased() == sender.lowercased() }) {
+                    inputsByKey[key]?.senderBlocked = true
+                }
+                if factsSnap.hiddenMessages.contains("\(record.conversationID.lowercased())/\(record.messageID.lowercased())") {
+                    inputsByKey[key]?.conversationDeleted = true
+                }
+                if recordSeenLcByKey[key] == nil { recordSeenLcByKey[key] = ctx.nextLc }
+                inputsByKey[key]?.recordSeenLc = recordSeenLcByKey[key]
+            } else {
+                recordSeenLcByKey[key] = nil
+            }
         }
+        recordSeenLcByKey = recordSeenLcByKey.filter { keySet.contains($0.key) }
         // A replaced countdown's card that changes in place to the countdown that replaced it
         // (owner, 2026-12-15): marked on both inputs from this one snapshot, so the replaced one
         // never ends it and the new one never starts a second card. Several replaces read in one
@@ -3156,7 +3200,25 @@ public actor CountdownEffectsRunner {
         // the transform so a stale fold write never overwrites Hide or leaks words (L2 r2 F6 / #13),
         // surfacing disk errors so the pass counts failures and defers (L2 r2 G4).
         do {
-            return try await recordStore.update { revCounter, records -> RecordWriteOutcome in
+            // Show Previews read again right before the write and right after it (never with the
+            // record lock held: SharedFileLock allows no wait on the system inside a hold). A
+            // switch before the write lands nothing; one during it gets the next pass at once,
+            // which takes the words off (owner, 2026-12-15).
+            let allows: @Sendable (CountdownNotificationSettings) -> Bool = { now in
+                guard desired.words == .full else { return true }
+                guard now.showPreviewsAlways || now.showPreviewsWhenUnlocked else { return false }
+                return desired.face.map { $0.sensitive == !now.showPreviewsAlways } ?? true
+            }
+            guard allows(await notifications.settings()) else { return .retryRevisionChanged }
+            defer {
+                if desired.words == .full {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        if !allows(await self.notifications.settings()) { await self.schedulePass() }
+                    }
+                }
+            }
+            guard let written = try await recordStore.updateChecked(precheck: { true }, { revCounter, records -> RecordWriteOutcome in
                 if desired.words == .full {
                     if builtHidden || factsRef.isFoldHiddenSync(for: shownKey) || hiddenBox.isHidden(shownKey) {
                         return .droppedHidden
@@ -3174,7 +3236,11 @@ public actor CountdownEffectsRunner {
                 revCounter = nextRev
                 records[key] = stamped
                 return .wrote
+            }) else {
+                // The setting changed since this pass read it: the next pass decides again.
+                return .retryRevisionChanged
             }
+            return written
         } catch SystemCountdownRecordStore.WriteError.lockTimedOut {
             return .lockTimedOut
         } catch {
@@ -3971,7 +4037,10 @@ public actor CountdownEffectsRunner {
             guard nextFire < (grace.overflow ? UInt64.max : grace.partialValue) else { return nil }
             intervalMs = nextStepMs; fireServerMs = nextFire
         }
-        let redacted = initial.redacted || fold.isHidden
+        // The context of this very submission: under Show Previews Never the neutral words only
+        // (the same rule as `makeReminderPayload`, so the pass sees no difference to replace).
+        let neutral = CountdownEffects.previewsNever(ctx)
+        let redacted = initial.redacted || CountdownEffects.reminderRedacted(fold, ctx)
         return CountdownReminderPayload(
             id: CountdownEffects.reminderID(accountTag: accountTag, key: fold.key),
             key: fold.key,
@@ -3980,9 +4049,9 @@ public actor CountdownEffectsRunner {
             intervalSeconds: Double(intervalMs) / 1_000.0,
             redacted: redacted,
             endServerMs: fold.endServerMs,
-            title: fold.title,
-            subtitle: CountdownEffects.reminderSubtitle(fold, redacted: redacted),
-            body: CountdownEffects.reminderBody(fold, redacted: redacted),
+            title: neutral ? CountdownWords.countdown : fold.title,
+            subtitle: CountdownEffects.reminderSubtitle(fold, redacted: redacted || neutral),
+            body: CountdownEffects.reminderBody(fold, redacted: redacted || neutral, neutral: neutral),
             isMine: fold.isMine,
             conversationID: fold.conversationID,
             thread: fold.thread,

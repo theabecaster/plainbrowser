@@ -357,8 +357,8 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 ```
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
-unchanged), and the build's `chatReadPolicy` is `2026-12-15`. Reading has no switch (lead ruling
+they are in both policy copies, dated December 16, 2026 since the countdown card's sentence (the
+sentences unchanged), and the build's `chatReadPolicy` is `2026-12-16`. Reading has no switch (lead ruling
 2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
 this server, whose policy pages carry those sentences, is promoted.
 
@@ -616,6 +616,20 @@ falls back to the phone's own help, with no error line.
    output names the missing or failing record. The bot keeps running either way: until the gate
    passes, the app answers from its own help, and reports and replies work as before. The start
    log and `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
+
+10. **After every TestFlight cut** (part of the build routine, lead): the cut commits the build's
+   bundle, `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release
+   note). The bot reads both only from its image, so it needs a deploy:
+   - Until then, a question from the new build gets no cloud answer. The bot has no help for
+     that build and sends nothing, so the app answers from its own help: nothing wrong is said,
+     the person only goes without the cloud's answer (and without the device card, which only
+     a cloud answer can bring).
+   - Because `help-dev.json` changed, the production AI gate shuts until the records match it
+     again. So: on dev, run the smoke eval with `-record-smoke` and the retrieval eval with
+     `-retrieval -mode <production's mode> -record` on the new help, commit `last-smoke.json`
+     and `last-retrieval.json`, promote, deploy, and check that `plain-team check-config` exits 0.
+     Until then the AI stays off in production (the app's own help answers), and nothing else
+     waits.
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a

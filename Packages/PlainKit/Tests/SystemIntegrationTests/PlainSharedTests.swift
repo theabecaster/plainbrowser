@@ -8,12 +8,23 @@ import Testing
         .newTab, .newPrivateTab, .showTabs,
         .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: "00000000-0000-4000-8000-000000009005"),
         .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: nil),
+        .openChat(conversationID: "00000000-0000-4000-8000-000000000113", messageID: "00000000-0000-4000-8000-000000009005", accountTag: "AbC-12_x"),
         .openMessages,
     ])
     func everyCommandRoundTrips(_ command: PlainCommand) {
         let url = PlainLink.url(for: command)
         #expect(url.scheme == "plainbrowser")
         #expect(PlainLink.command(from: url) == command)
+    }
+
+    /// A countdown card's tap names its account; a tag of any other shape opens the list, never
+    /// the chat unchecked (countdown-card-closed).
+    @Test func aCardsTapCarriesItsAccount() {
+        let chat = "00000000-0000-4000-8000-000000000113"
+        let url = PlainLink.url(for: .openChat(conversationID: chat, messageID: nil, accountTag: "tag_1"))
+        #expect(PlainLink.command(from: url) == .openChat(conversationID: chat, messageID: nil, accountTag: "tag_1"))
+        #expect(PlainLink.command(from: URL(string: "\(PlainLink.scheme)://chat?c=\(chat)&a=../x")!) == .openMessages)
+        #expect(PlainLink.command(from: URL(string: "\(PlainLink.scheme)://chat?c=\(chat)&a=")!) == .openMessages)
     }
 
     @Test func webLinksOpen() {
@@ -187,5 +198,43 @@ import Testing
             key: "k", conversationID: "c", messageID: "m", label: nil, sender: nil, start: 1_000_000 - 120, canAnswer: false, answer: nil
         )
         #expect(state.ringStart(for: record, now: now) == Date(timeIntervalSince1970: 1_000_000 - 120))
+    }
+}
+
+/// The card draws nothing from a record once its countdown is over, and Plain asks to be woken
+/// when the next record is (privacy policy: deleted after the countdown ends).
+@Suite struct CountdownRecordOverTests {
+    let attributes = CountdownActivityAttributes(c: "k", a: "acct", o: CountdownActivityAttributes.originPushed)
+    func record(offset: Double = 0, over: Double? = nil) -> CountdownActivityRecord {
+        var r = CountdownActivityRecord(
+            key: "k", conversationID: "c", messageID: "m", label: "L", sender: "S", start: 0, canAnswer: true, answer: nil,
+            offset: offset, accountTag: "acct"
+        )
+        r.over = over
+        return r
+    }
+
+    @Test func overAfterTheEndAndTheNowMinutes() {
+        let state = CountdownActivityAttributes.ContentState(e: 1_000, z: 0, w: nil)
+        let settle = 15.0 * 60 // FixedChoices.messagesCountdownSettle
+        #expect(!record().isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle - 1)))
+        #expect(record().isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle)))
+        // The phone runs 60 s behind the server: over 60 s sooner on its own clock.
+        #expect(record(offset: 60).isOver(state, attributes: attributes, now: Date(timeIntervalSince1970: 1_000 + settle - 60)))
+    }
+
+    @Test func nextOverIsTheSoonestStillAhead() {
+        let now = Date(timeIntervalSince1970: 500)
+        let records = ["a": record(over: 400), "b": record(over: 900), "c": record(offset: 100, over: 800), "d": record()]
+        #expect(CountdownActivityRecords.nextOver(in: records, now: now) == Date(timeIntervalSince1970: 700))
+        #expect(CountdownActivityRecords.nextOver(in: ["a": record(over: 400)], now: now) == nil)
+    }
+
+    @Test func theNewFieldsRoundTrip() throws {
+        var r = record(over: 12.5)
+        r.senderID = "s"
+        r.extendSeqs = [3]
+        let back = try JSONDecoder().decode(CountdownActivityRecord.self, from: JSONEncoder().encode(r))
+        #expect(back == r)
     }
 }

@@ -27,7 +27,7 @@ final class CountdownTests: XCTestCase {
         shot("countdown-group")
         capsule.tap()
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm In", in: app).waitFor(timeout: 5), "the answer shows")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm in", in: app).waitFor(timeout: 5), "the answer shows")
         pause(1)
         shot("countdown-answered")
     }
@@ -246,7 +246,7 @@ final class CountdownTests: XCTestCase {
 
         // The answer through the menu dismisses the capsules and adds no reaction.
         XCTAssertTrue(capsule.waitForNonExistence(timeout: 5), "the capsules go once answered")
-        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm In", in: app).waitFor(timeout: 5), "the user's answer shows")
+        XCTAssertTrue(bubble(saying: "Squads in 10", and: "Your answer: I'm in", in: app).waitFor(timeout: 5), "the user's answer shows")
         let reacted = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS %@ AND (label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@)",
             "Squads in 10", "❤️", "👍", "👎", "😆", "😮", "😢"

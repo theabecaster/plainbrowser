@@ -12,6 +12,13 @@ extension FixedChoices {
     public static let messagesCountdownPresets: [Int] = [300, 600, 1200, 1800, 3600]
     /// "Now" becomes the quiet record 15 minutes after zero (§4.1), long enough to see who came.
     public static let messagesCountdownSettle = 15 * 60
+    /// A card's longest life, from its start: a Live Activity's 8 hours (server `countdowns.Life`).
+    /// A record with no end of its own (written before ends were kept) is over after this.
+    public static let messagesCountdownCardLife = 8 * 60 * 60
+    /// One +5 Min (server `countdowns.ExtendStep`): an extension push moves a record's end by it.
+    public static let messagesCountdownExtendStep = 300
+    /// The +5s one countdown takes (server `countdowns.MaxExtensions`).
+    public static let messagesCountdownMaxExtensions = 3
     /// The ring's line, as a share of its side: thin, the bubble's text leads (§4.1).
     public static let messagesCountdownRingLine = 0.14
     /// The most characters of a countdown's message the Live Activity shows (owner, 2026-12-14:
@@ -29,6 +36,18 @@ extension FixedChoices {
     /// How long that press takes to show: the system's own quick press (ui-motion `Motion.quick`,
     /// 0.15 s), so a held finger sees it under it.
     public static let messagesCountdownCardPressSeconds = 0.15
+    /// The first countdown a person can answer (owner, 2026-12-16, countdown-answers-clear): one
+    /// sweep of light crosses its three buttons once, slow enough to follow with the eye (0.9 s,
+    /// about three of ui-motion's content moves) and half a second after the row is on screen,
+    /// so it reads as "these are for you" and never as loading.
+    public static let messagesCountdownIntroSweepSeconds = 0.9
+    public static let messagesCountdownIntroSweepDelay = 0.5
+    /// What the one-time moment is remembered as, in the account's settings record (`taught`):
+    /// once per account, on every phone of it.
+    public static let messagesCountdownIntroTopic = "countdown-answers"
+    /// While the line may show, how often a chat asks again whether the account has had it (another
+    /// phone may have): 30 s, a store read, never a network call.
+    public static let messagesCountdownIntroRecheck: TimeInterval = 30
     /// The Lock Screen card's ring, which holds the sender's photo (owner, 2026-12-15: "in the
     /// middle of the countdown progress circle put the senders plain profile image"): 48 pt, so
     /// the photo inside it is a face at a glance and the ring still reads as the time going.

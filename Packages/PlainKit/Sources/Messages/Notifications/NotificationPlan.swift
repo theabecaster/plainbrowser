@@ -81,6 +81,10 @@ public enum NotificationChoices {
     /// The picture's fetch and download may take this long in all, after the envelope's own
     /// fetch (at most `fetchTimeout`): the row then shows as text, well inside the 30 seconds.
     public static let pictureTimeout: TimeInterval = 8
+    /// The countdown card's record is never waited for past 25 s into the extension's run: its
+    /// 30 s end (`serviceExtensionTimeWillExpire`) would deliver the generic row instead of the
+    /// one already made, so 5 s stay free for the hand-off (countdown-card-closed).
+    public static let countdownRecordDeadlineSeconds: Int64 = 25
     /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
     /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
     public static let picturePixels = 1024
@@ -175,6 +179,9 @@ public struct NotificationPlan: Equatable, Sendable {
     public var madeHidden = false
     /// A countdown on this message, or a change to one (docs/research/chat-timer-plan.md §5.2).
     public var countdown: CountdownPush?
+    /// A countdown's own words, as the card shows them (no sender prefix); nil for a hidden
+    /// message, Hide Media, and every other message.
+    public var countdownWords: String?
     /// A mention card's row (design §3): `<host>/<comment id>`, and the account it was made for.
     /// Nil for every other row, a redacted or degraded one included.
     public var commentRoute: String?
@@ -288,6 +295,7 @@ public enum NotificationComposer {
                     key: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: h.clientID), durationS: c.durationS,
                     senderTs: h.senderTs, sender: h.senderAccount, seq: info.s
                 )
+                if !marked, !conversation.hidesMedia { plan.countdownWords = words }
             } else if let change, let reply = h.reply, reply.clientID == change.target, reply.senderAccount == h.senderAccount {
                 plan.countdown = .change(
                     targetKey: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: change.target),

@@ -65,6 +65,23 @@ public final class PassportHomeModel {
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored let isOnline: @Sendable () -> Bool
     @ObservationIgnored private var codeIssued: ContinuousClock.Instant?
+    @ObservationIgnored private var preparingCode = false
+
+    /// How long the code on hand has left (nil: none issued).
+    public var codeLifeLeft: Duration? {
+        codeIssued.map { .seconds(FixedChoices.metCodeLife) - (ContinuousClock.now - $0) }
+    }
+
+    /// The back's code will be issued anew when the back next comes up (none yet, or its life has
+    /// run out): the card's renderer must not show the one it has (`PassportCardTurn`).
+    public var codeRenewsOnShow: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") {
+            return codeIssued.map { ContinuousClock.now - $0 >= .seconds(2) } ?? true
+        }
+        #endif
+        return codeIssued.map { ContinuousClock.now - $0 >= .seconds(FixedChoices.metCodeLife) } ?? true
+    }
     @ObservationIgnored private var codeTimer: Task<Void, Never>?
     @ObservationIgnored private var codeViews = 0
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -107,6 +124,18 @@ public final class PassportHomeModel {
         Task { await drawCode(force: false) }
     }
 
+    /// A finger is down on the card and the code would be issued anew as the back comes up: it is
+    /// issued now, so a turn to the back finds it ready (the card's renderer waits for it near
+    /// edge-on otherwise). The same moment for its life: the back comes up a tenth of a second on.
+    public func prepareCodeForShow() {
+        guard codeRenewsOnShow, !preparingCode else { return }
+        preparingCode = true
+        Task {
+            await drawCode(force: false, preparing: true)
+            preparingCode = false
+        }
+    }
+
     public func codeDisappeared() {
         codeViews = max(0, codeViews - 1)
         guard codeViews == 0 else { return }
@@ -114,16 +143,24 @@ public final class PassportHomeModel {
         scan = nil
     }
 
-    private func drawCode(force: Bool) async {
+    private func drawCode(force: Bool, preparing: Bool = false) async {
         guard let handle else { return }
         let now = ContinuousClock.now
         let fingerprint = service.codeFingerprint
         // A flip to the front and back keeps the number while it is live.
-        let isLive = codeIssued.map { now - $0 < .seconds(FixedChoices.metCodeLife) } ?? false
+        var isLive = codeIssued.map { now - $0 < .seconds(FixedChoices.metCodeLife) } ?? false
+        #if DEBUG
+        // The card's lane measures the first turn's wait for a code (`PassportFlipTests`): a new
+        // code each time the back comes up.
+        // (One issued in the last two seconds, at the touch-down of this very turn, is the new one.)
+        if ProcessInfo.processInfo.arguments.contains("-PlainCodeEachTime") {
+            isLive = codeIssued.map { now - $0 < .seconds(2) } ?? false
+        }
+        #endif
         if force || !isLive || code?.handle != handle || code?.k != fingerprint {
             // The number travels only beside the fingerprint; without keys the code is the handle.
             let n = fingerprint == nil ? nil : await service.makeCodeNonce()
-            guard codeViews > 0, self.handle == handle else { return }
+            guard codeViews > 0 || preparing, self.handle == handle else { return }
             code = PassportCode(handle: handle, k: fingerprint, n: n)
             codeIssued = ContinuousClock.now
         }

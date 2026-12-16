@@ -1081,6 +1081,11 @@ public enum FixedChoices {
     /// inner screen's portrait would leave 409 pt, and the status corner takes more) the sidebar
     /// opens over the bar's leading end instead, as a drawer does, until a tab is picked.
     public static let topBarMinimumLane: Double = 520
+    /// The longest the bar's changes wait for a press on the bar or one of its menus to end
+    /// (`BarItemGate`): a press or a menu that never reports its end (a missed touch, a menu
+    /// the check cannot see) costs at most this, then the bar is as it would have been anyway.
+    /// Long enough for a menu read at leisure, short enough that a stale bar is never seen long.
+    public static let barChangeHoldLimit: TimeInterval = 8
     /// The sidebar's rail: site tiles only, one 44 pt target plus a 4 pt margin each side, close
     /// to Safari's vertical-tab strip. It is forced while a split shows or the screen is partly
     /// folded, where a wider sidebar would squeeze the pages.

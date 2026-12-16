@@ -572,21 +572,23 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A slow start never uses up a short lock deadline: a journal with a 50 ms lock timeout still
-    /// gets its lock when the assertion takes 300 ms to start (the start has its own bound), and the
-    /// effect lock and the records likewise.
+    /// A slow start never uses up a short lock deadline: a journal with a 400 ms lock timeout still
+    /// gets its lock when the assertion takes 600 ms to start (the start has its own bound), and the
+    /// effect lock and the records likewise. The deadline also covers the hops onto the journal's
+    /// I/O queue before the start is asked; in full runs on loaded Macs those alone went past a
+    /// 50 ms one (0.24 s in all), so the deadline is 400 ms, and the start still half again as long.
     @Test func slowStartDoesNotUseUpTheLockDeadline() async throws {
         let dir = try tempDir("short-deadline")
         defer { try? FileManager.default.removeItem(at: dir) }
         let port = RecordingPort(root: dir)
-        port.startDelay = .milliseconds(300)
+        port.startDelay = .milliseconds(600)
         let journal = CountdownIntakeJournal(directory: dir.appending(path: "j", directoryHint: .isDirectory))
-        journal.setLockTimeoutMs(50)
+        journal.setLockTimeoutMs(400)
         let lock = CountdownEffectLock(lockDirectory: dir.appending(path: "e", directoryHint: .isDirectory))
         try await SharedFileLock.withAssertionPort(port) {
             _ = try await journal.snapshot(for: "a")
             port.hub.lingerMs = 0
-            #expect(try await lock.withLock(key: "a:k", deadlineMs: 50) { 1 } == 1)
+            #expect(try await lock.withLock(key: "a:k", deadlineMs: 400) { 1 } == 1)
         }
         #expect(port.asks >= 1)
         expectBalanced(port.events)

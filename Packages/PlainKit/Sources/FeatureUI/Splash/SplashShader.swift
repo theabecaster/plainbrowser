@@ -129,10 +129,7 @@ fragment float4 sheet_fragment(SheetOut in [[stage_in]], bool front [[front_faci
     float len = length(n);
     n = len > 1e-3 ? n / len : float3(0.0, 0.0, 1.0);
     if (!front) { n = -n; }
-    float3 L = normalize(float3(-0.35, -0.55, 0.75));     // top left, in front
-    const float ka = 0.55, kd = 0.45;
-    // Normalized so the flat sheet gets exactly 1.
-    float lit = (ka + kd * max(dot(n, L), 0.0)) / (ka + kd * L.z);
+\(PaperMetal.lightSource)
     if (front) {
         c *= lit;
         if (in.behind <= 0.0 && u.lip.y > 0.0 && in.lifted > 0.002) {

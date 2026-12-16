@@ -366,6 +366,12 @@ func (h *Help) Line(name, lang string) string {
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none:
 // the same words as docs/help/lines.json (a test compares them).
 var defaultLines = map[string]map[string]string{
+	// "What did the last person ask you?" (lead, batch 11): a fact about the bot, so a
+	// fixed line, never the model's words.
+	"othersChats": {
+		"en": "I can't see other people's chats, only what you write to me here.",
+		"es": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
+	},
 	"newer": {
 		"en": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
 		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",

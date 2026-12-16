@@ -1773,6 +1773,7 @@ extension MessagesEngine {
             let contact = try db.contactID(reactor, nowMs: nowMs)
             let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [messageID, contact])
             guard last.map({ $0 < r.seq }) ?? true else { continue }
+            try Self.keepLegacyAnswer(messageRow: messageID, reactor: contact, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
                 arguments: [messageID, contact, r.emoji, client.bytes, r.seq, r.sentAt]

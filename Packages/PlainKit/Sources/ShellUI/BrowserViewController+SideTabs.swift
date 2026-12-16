@@ -299,6 +299,12 @@ extension BrowserViewController {
     /// The tabs slot's face: the sidebar's toggle on the skinny bar, on the sidebar's side, named
     /// for what a tap does; the pill's clearance follows the groups it sits between.
     func applySidebarToggle() {
+        // The sidebar may be new: its presses hold the bars' changes too (`BarItemGate`).
+        installBarWatchers()
+        barGate.apply(.sidebarToggle) { [weak self] in self?.applySidebarToggleNow() }
+    }
+
+    private func applySidebarToggleNow() {
         let skinny = rules.usesSkinnyBar
         let side: ButtonBar.SidebarToggleSide? = skinny ? (duo.layout?.sidebarOnRight == true ? .trailing : .leading) : nil
         let shown = duo.layout.map { $0.sidebar != .hidden } ?? false

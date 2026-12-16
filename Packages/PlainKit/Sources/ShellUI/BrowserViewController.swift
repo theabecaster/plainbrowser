@@ -78,6 +78,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     private let revealEdge = UIView()
     var barItems: [PageButton: UIBarButtonItem] = [:]
+    /// Every change to the bars' items goes through it: held while a press is on a bar or one of
+    /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
+    let barGate = BarItemGate()
+    private var watchedBars: [ObjectIdentifier] = []
+    private var barWatchers: [BarTouchWatcher] = []
+    private var barGateObserver: NSObjectProtocol?
 
     /// The tab on screen (BrowserCore's `TabStore` owns the list; `EngineTabs` keeps it in step).
     var currentTab: Tab?
@@ -664,6 +670,64 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         toolbarItems = PageButton.allCases.compactMap { barItems[$0] }
     }
 
+    /// Watches presses on the bars (the system's vertical bar, the glass bar) for `barGate`, once
+    /// per bar; the gate also asks whether one of their menus shows, and lets go when the app
+    /// leaves the front.
+    func installBarWatchers() {
+        // On the window: the system keeps its vertical bar in a container of its own, outside
+        // Plain's views and not `navigationController.toolbar` (measured on the Duo, 2026-12-16),
+        // so only the window sees its touches. Touches on the page do not count.
+        if let window = view.window, !watchedBars.contains(ObjectIdentifier(window)) {
+            watchedBars.append(ObjectIdentifier(window))
+            let gate = barGate
+            let watcher = BarTouchWatcher(
+                onBar: { [weak self] touch in MainActor.assumeIsolated { self?.touchIsOnABar(touch) ?? false } },
+                began: { MainActor.assumeIsolated { gate.touchBegan() } },
+                ended: { MainActor.assumeIsolated { gate.touchEnded() } }
+            )
+            barWatchers.append(watcher)
+            window.addGestureRecognizer(watcher)
+        }
+        guard barGate.menuIsVisibleUnset else { return }
+        barGate.menuIsVisible = { [weak self] in self?.aBarMenuIsVisible() ?? false }
+        barGate.resetWatchers = { [weak self] in self?.barWatchers.forEach { $0.forget() } }
+        // Layout that follows the bar's items (the pill's clearance, the skinny bar's reserves)
+        // and the controls held meanwhile: worked out again once, from the rules as they are.
+        barGate.onRelease = { [weak self] in self?.updateButtons() }
+        barGateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.barGate.appLeftFront() }
+        }
+    }
+
+    /// Whether `touch` may be on a bar: anywhere but the page itself. Public means only: the
+    /// system keeps the Duo's vertical bar in a container of its own, out of Plain's view tree, so
+    /// every touch outside a web view counts (the pill, a sheet too: the bar's changes then wait
+    /// as long as that touch, no longer). One walk up the touched view's ancestors, at the touch's
+    /// start only; a touch's moves cost nothing.
+    private func touchIsOnABar(_ touch: UITouch) -> Bool {
+        touch.view.map { !BarItemGate.isOnPage($0) } ?? false
+    }
+
+    /// Whether a menu shows now: any context menu interaction in the window (the bars' and the
+    /// system's), the pages' own left out. Asked only while a press holds the bars' changes,
+    /// every 0.3 s at most.
+    private func aBarMenuIsVisible() -> Bool {
+        guard let window = view.window else { return false }
+        var visible = false
+        func visit(_ v: UIView) {
+            guard !visible, !(v is WKWebView) else { return }
+            for case let interaction as UIContextMenuInteraction in v.interactions {
+                interaction.updateVisibleMenu { menu in visible = true; return menu }
+                if visible { return }
+            }
+            for sub in v.subviews { visit(sub) }
+        }
+        visit(window)
+        return visible
+    }
+
     /// Shows the page buttons in the system's vertical bar where it has one, otherwise in the
     /// glass bar under the pill. Layout follows the traits, never the device.
     private func updateBarMode() {
@@ -674,6 +738,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         usesVerticalBar = vertical
         if changed { updateStatusBarForStart() }
         navigationController?.setToolbarHidden(!vertical, animated: false)
+        installBarWatchers()
         // Nothing is ever pushed; the left edge belongs to the page's swipe back.
         navigationController?.interactivePopGestureRecognizer?.isEnabled = false
         // The bar leaves the glass container rather than hiding in it: a hidden view inside a
@@ -901,11 +966,30 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
-    /// Every sheet, menu and alert the browser presents: the suggestion gives way to it.
+    /// Every sheet, menu and alert the browser presents: the suggestion gives way to it. A surface
+    /// that covers the bar ends the address editing first (fix-hold-keyboard): nothing out of
+    /// sight keeps the keyboard, or it comes back over the next menu (a held message's).
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
+        if isEditingAddress, Self.coversTheBar(viewController) { endAddressEditing() }
         super.present(viewController, animated: animated, completion: completion)
     }
+
+    /// A presentation that takes the screen from the bar: everything but an alert (asked over
+    /// the field, which keeps the keyboard behind it) and a popover beside the field.
+    static func coversTheBar(_ viewController: UIViewController) -> Bool {
+        !(viewController is UIAlertController) && viewController.modalPresentationStyle != .popover
+    }
+
+    /// Something covers the address bar now, so the field must not take the keyboard: the
+    /// full-screen Messages, the post viewer over it, or a presentation over the browser (an
+    /// alert aside). A viewer in the page area leaves the bar to the person; the gallery manages
+    /// its own way in and out of the field.
+    var addressBarIsCovered: Bool {
+        isMessagesSurfaceOpen || postViewerCoversTheBar || (presentedViewController.map(Self.coversTheBar) ?? false)
+    }
+
+    var postViewerCoversTheBar: Bool { isShowingPostViewer && messagesUI.viewer.placement == .overMessages }
 
     override public func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
@@ -950,6 +1034,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     override public func viewDidAppear(_ animated: Bool) {
+        // The window is there now: the bars' touches can be watched (`installBarWatchers`).
+        installBarWatchers()
         super.viewDidAppear(animated)
         // The screenshot editor's Full Page for this window's scene.
         claimScreenshotService()
@@ -1396,6 +1482,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         #endif
         // Locked private tabs open nothing until they are unlocked.
         guard !isPrivateLocked else { return }
+        // Never under a surface that covers the bar (a late launch step under Messages opened by
+        // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
+        guard !addressBarIsCovered else { return }
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
         currentTab?.endAppHandoff()
         // The drawer over the bar steps back: the field and its rows take the screen.

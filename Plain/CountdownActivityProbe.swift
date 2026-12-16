@@ -184,7 +184,16 @@ enum CountdownActivityProbe {
         case "hidden": [Card(label: "", short: nil, sender: nil, mine: false, going: [], answer: nil, seconds: 12 * 60 + 8, zero: false, words: false)]
         // Running, not answered yet (the answers all quiet).
         case "open": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
+        // The first countdown this account can answer: its headline says who started it
+        // (countdown-answers-clear); every other look is drawn as after the moment was had.
+        case "first": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
+        // Drawn just above a digit boundary, so it ticks across it: 10:08 to 9:5x, 1:00:08 to 59:5x
+        // (the island's gradient is sized when drawn; the digits must stay whole at its trailing edge).
+        case "tenmin": [Card(label: "On in 10", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 10 * 60 + 8, zero: false, photo: 0.58)]
+        case "hour": [Card(label: "On in an hour", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 3600 + 8, zero: false, photo: 0.58)]
+        // The narrow island's minutes only: 100:08 to 99:5x.
+        case "hundredmin": [Card(label: "Later", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 100 * 60 + 8, zero: false, photo: 0.58)]
         case "two": [answer, mine]
         default: [answer]
         }
@@ -194,6 +203,11 @@ enum CountdownActivityProbe {
         guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") else {
             return "phase=show style=\(style) error=noAppGroup done"
         }
+        // The probe's own tag only (never a real account's) in or out of the had list.
+        let taughtFile = file.deletingLastPathComponent().appending(path: CountdownIntroFile.name)
+        var taught = CountdownIntroFile.tags(from: taughtFile)
+        if style == "first" { taught.remove(accountTag) } else { taught.insert(accountTag) }
+        try? Data(taught.sorted().joined(separator: "\n").utf8).write(to: taughtFile, options: .atomic)
         var started = 0
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"

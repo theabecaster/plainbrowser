@@ -178,6 +178,42 @@ import Testing
         await stop(ana1, ana2, ana3, ana4, ben)
     }
 
+    /// The countdown's one-time moment (owner, 2026-12-16, countdown-answers-clear) is the
+    /// account's: due on every phone until one of them has it, then had on all of them and on a
+    /// new one; it never comes back, and an older build's record keeps it (unknown members stay).
+    @Test func aOneTimeMomentFollowsTheAccount() async throws {
+        let topic = FixedChoices.messagesCountdownIntroTopic
+        let ana1 = try await signUp("ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        #expect(await ana1.engine.isTaught(topic) == false, "everybody gets it once")
+        #expect(await ana2.engine.isTaught(topic) == false)
+        await ana1.engine.markTaught(topic)
+        #expect(await ana1.engine.isTaught(topic), "at once on the phone that had it")
+        try await eventually("had on ana2") { await ana2.engine.isTaught(topic) }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("had on a new phone") { await ana3.engine.isTaught(topic) }
+        // Another setting written later keeps it: the topics only ever add up.
+        try await ana2.engine.setReadReceipts(false)
+        try await eventually("receipts off on ana1") { await ana1.engine.readReceipts() == false }
+        #expect(await ana1.engine.isTaught(topic))
+        #expect(await ana3.engine.isTaught("another-topic") == false)
+        // The record itself still holds it after that write: a phone added now reads it from the
+        // server (Codex r1: not only the phones' own mirrors).
+        let ana4 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana4 settled") { await ana4.engine.readReceipts() == false }
+        try await eventually("had on a phone added after another write") { await ana4.engine.isTaught(topic) }
+        await stop(ana1, ana2, ana3, ana4)
+    }
+
+    /// The record's merge: a topic is added once, never removed, and other members stay.
+    @Test func taughtMergesIntoTheRecord() {
+        var record: [String: Any] = ["taught": ["older"], "future_member": 7]
+        MessagesEngine.apply(.taught("countdown-answers"), to: &record)
+        MessagesEngine.apply(.taught("countdown-answers"), to: &record)
+        #expect(record["taught"] as? [String] == ["older", "countdown-answers"])
+        #expect(record["future_member"] as? Int == 7)
+    }
+
     /// A deleted chat leaves the other phone's list when the deleting phone's `sync` message gets
     /// there before the settings record does (the record is held back here), and stays gone once
     /// the record follows.

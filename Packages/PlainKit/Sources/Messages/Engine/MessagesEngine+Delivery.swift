@@ -40,6 +40,8 @@ extension MessagesEngine {
         await adoptWaitingReplies()
         // Profile photos owed or about to expire go again; friends' photos still to fetch come.
         await checkProfilePhotos()
+        // Card pictures a passing failure left waiting go once more (the network or Plain is back).
+        await retryWaitingCardImages()
         // Comment mentions waiting for a lost answer, and Deletes waiting for a definite one:
         // off the connect's path.
         Task { await self.commentMentionsUpkeep() }

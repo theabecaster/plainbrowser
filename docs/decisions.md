@@ -18107,7 +18107,10 @@ moved or ended that card.
   the sender's own countdowns in the chat that no longer run but whose end job has not run (past
   zero, which the zero job marks `ended`). Only the nearest card is handed over, by the replace
   rules: the running one replaced, else the latest past zero (the phone keeps that one for the
-  move). The hand-off also drops its zero, update and redraw jobs.
+  move). A card past zero is moved only with 8 minutes left before settle by the clock at the
+  hand-off (the move's update may wait out the start job's retries) and only when no later start of
+  the sender came after it; otherwise it ends as below. The hand-off also drops its zero, update and
+  redraw jobs. A start job's outcome and the end below are written in one transaction.
   A card not handed ends once every device that may hold it shows the new countdown: at once when
   they all got the moved card, else once APNs accepted the new countdown's push-to-start for each
   of them (`endLingeringAfterStart`, run whenever the start job finishes or retries, from what it

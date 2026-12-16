@@ -204,6 +204,40 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-tap-4-full-width")
     }
 
+    /// The side pane back open at launch beside the launch search (no Cancel on the iPad mini):
+    /// one tap on a chat row in the pane's list ends the search AND opens the chat (ship-gaps-2,
+    /// 2026-12-16: the first tap only ended the search).
+    func testOneTapOnAChatRowWithTheLaunchSearchUpOpensTheChat() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the pane lists the chats")
+        row.waitForStableFrame()
+        shot("pane-launch-0-search-up")
+
+        app.tapMiddle(of: row)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "the launch search did not end on the tap"
+        )
+        let chat = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 5), "the tap did not open the chat: it only ended the search")
+        chat.waitForStableFrame()
+        shot("pane-launch-1-chat-open")
+    }
+
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
         app: XCUIApplication,
         searchField: XCUIElement,

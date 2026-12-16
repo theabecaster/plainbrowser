@@ -17,21 +17,27 @@ final class CountdownRealCardDeviceTests: XCTestCase {
         // Which Show Previews this phone has: read only.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
-        let notifications = settings.descendants(matching: .any).matching(identifier: "Notifications").firstMatch
-        _ = notifications.waitFor(timeout: 10)
-        // The root list may need scrolling to reach the row (read only: swipes, no switch).
-        for _ in 0..<4 where notifications.exists && !notifications.isHittable { settings.swipeUp() }
-        if notifications.exists, notifications.isHittable {
-            notifications.tap()
+        // Settings' own search finds the row wherever the list is scrolled (read only: typing in
+        // the search field, a tap on the result, nothing switched).
+        let search = settings.searchFields.firstMatch
+        if search.waitFor(timeout: 10) {
+            search.tap()
+            search.typeText("Show Previews")
             settle(2)
-            // Only the Notifications page: nothing of the account is captured.
-            shot("settings-notifications")
-            let row = settings.descendants(matching: .any).matching(identifier: "Show Previews").firstMatch
-            let value = row.exists ? "\(row.label) = \(String(describing: row.value ?? ""))" : "not found"
-            add(XCTAttachment(string: "Show Previews: \(value)"))
-            print("real-card: Show Previews \(value)")
+            let result = settings.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "Show Previews")).firstMatch
+            if result.waitFor(timeout: 5) {
+                result.tap()
+                settle(2)
+                // Only the Notifications page: nothing of the account is captured.
+                shot("settings-notifications")
+                let row = settings.cells.containing(NSPredicate(format: "label CONTAINS[c] %@", "Show Previews")).firstMatch
+                let labels = row.exists ? row.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ") : "not found"
+                print("real-card: Show Previews \(labels) value=\(String(describing: row.value ?? ""))")
+            } else {
+                print("real-card: Show Previews not read (no search result)")
+            }
         } else {
-            print("real-card: Show Previews not read (no Notifications row)")
+            print("real-card: Show Previews not read (no search field)")
         }
         settings.terminate()
 

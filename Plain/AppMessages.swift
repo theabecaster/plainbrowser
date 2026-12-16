@@ -247,17 +247,13 @@ extension AppServices {
     ) {
         let service = startMessages()
         let target = notificationTargets.begin(browser: browser, ticket: ticket)
-        guard let accountTag else {
-            openFromNotification(conversationID, messageID: messageID, service: service, target: target)
-            return
+        // A countdown card's tap names its account: the chat only under that account (two
+        // accounts can share a chat), checked right before the chat opens, after every wait;
+        // otherwise the list. As the card's answers check it.
+        let sameAccount: (@MainActor () async -> Bool)? = accountTag.map { tag in
+            { CountdownActivityRecord.matchesAccountTag(await service.countdownAccountTag(), cardAccountTag: tag) }
         }
-        // A countdown card's tap: the chat only under the card's own account (two accounts can
-        // share a chat); after an account switch, the list. As the card's answers check it.
-        Task { @MainActor [weak self] in
-            let signedIn = await service.countdownAccountTag()
-            let same = CountdownActivityRecord.matchesAccountTag(signedIn, cardAccountTag: accountTag)
-            self?.openFromNotification(same ? conversationID : nil, messageID: same ? messageID : nil, service: service, target: target)
-        }
+        openFromNotification(conversationID, messageID: messageID, service: service, target: target, sameAccount: sameAccount)
     }
 
     /// A notification's tap (or a Messages link from a Live Activity). On a cold launch the tap
@@ -270,7 +266,8 @@ extension AppServices {
     /// cold launch with no browser yet takes the first window that appears. The conversation still
     /// loads in Messages' model even when the pane effect is dropped.
     private func openFromNotification(
-        _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget
+        _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget,
+        sameAccount: (@MainActor () async -> Bool)? = nil
     ) {
         notificationOpen?.cancel()
         commentMentionRoute?.cancel()
@@ -303,9 +300,12 @@ extension AppServices {
                 try? await Task.sleep(for: .milliseconds(100))
                 if Task.isCancelled { return }
             }
+            // A card's account no longer signed in: the list, never the chat under another one.
+            let accountHolds = await sameAccount?() ?? true
+            if Task.isCancelled { return }
             guard let browser = self?.frontBrowser else { return }
             // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
-            let knownID = matchedConversationID()
+            let knownID = accountHolds ? matchedConversationID() : nil
             let revealMessageID = knownID != nil ? messageID : nil
             // Never capture a fresh ticket after lookup (B2): require the ticket captured at
             // receipt or on the first browser's registration before user input.

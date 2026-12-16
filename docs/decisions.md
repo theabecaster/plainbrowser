@@ -15693,6 +15693,34 @@ image".
   (`computeRecord`), so a card moved in place to a replacing countdown shows that countdown's sender,
   and a hidden replacing message brings no photo back.
 
+## Countdown card while Plain is closed (owner, 2026-12-15, countdown-card-closed)
+
+A countdown that comes while Plain is closed showed only the ring: its record was written only
+by Plain. Facts measured on the test iPhone: docs/research/notes.md, "A countdown card while Plain
+is closed".
+
+- **The notification extension writes the record** from the push it decrypts, under Plain's own
+  rules (Show Previews Always or When Unlocked; never a hidden message, Hide Media or Never). It
+  only adds: a record Plain wrote always wins. Everything that can change between its decision and
+  the write is checked again with the record lock held (the setting, the session, a fresh trust
+  snapshot, its cancel marks). It runs after the notification is ready and waits at most 3 s,
+  never past 25 s into the extension's 30 s. A picture already in the App Group or the initial;
+  nothing is fetched. Under Never it takes the words off every record of the account.
+- **Plain, woken in the background by the card's push-to-start,** starts Messages, writes the
+  record from its own copy and redraws the card, in one pass bounded at 20 s; the extension's
+  Darwin notification asks a running Plain to look again.
+- **Still the ring alone (part 2B):** a card drawn before any record existed. Plain redraws a
+  server-started card only at the server's own stamp, and that update is not drawn; the server's
+  redraw push (countdown-card-redraw) closes it. Rejected: Plain bumping the server's stamp
+  (§13.4: the stamps are the server's).
+- **Show Previews Never while Plain is closed:** iOS tells no process; the extension redacts at
+  its next push, Plain at its next run, and the drawn card changes at its next update.
+- **Reminders under Never** carry only "Countdown" (no name, group or words); a scheduled one is
+  replaced at Plain's next pass. Delivered rows stay: iOS already shows them without content
+  under Never, and removing them would take the person's reminder away.
+- **A card's tap** carries its account tag; the chat opens only under that account (checked right
+  before it opens), otherwise the list.
+
 ## Share sheet: a card sized to its content (owner, 2026-12-09, share-sheet-design)
 
 Owner, 2026-12-09, after using "Plain" in another app's share sheet on his phone: "the share

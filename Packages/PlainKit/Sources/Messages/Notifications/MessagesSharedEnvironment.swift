@@ -128,7 +128,10 @@ public struct MessagesSharedEnvironment: Sendable {
 
     /// The Darwin notification the extension posts after it writes or redacts a countdown card's
     /// record: a running Plain looks again and redraws the card (countdown-card-closed).
-    public var countdownRecordNotification: String { bundlePrefix + ".countdown.record" }
+    public var countdownRecordNotification: String { Self.countdownRecordNotification(bundlePrefix: bundlePrefix) }
+    /// The same name from the app's side (its bundle id is the prefix; `current()` reads keys only
+    /// the extensions' Info.plists carry).
+    public static func countdownRecordNotification(bundlePrefix: String) -> String { bundlePrefix + ".countdown.record" }
     /// The Darwin notification the app posts after each snapshot write (protocol §14).
     public var trustNotification: String { bundlePrefix + ".messages.trust" }
     /// The Darwin notification the Share extension posts after it publishes a handoff record, so a

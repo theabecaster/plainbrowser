@@ -544,4 +544,15 @@ account, screenshots every ~2 s, a log in the App Group's `Library/` that device
   the server; Apple promises no order between them.
 - **Settings:** nothing tells any Plain process that Show Previews changed; the widget's view is
   synchronous and cannot ask `UNUserNotificationCenter` (async) while it draws.
+- **Proofs with countdown-card-closed (When Unlocked, Plain Dev closed, 2026-12-15):**
+  extension first (20:22): the extension wrote the record at +0.2 s, before the card's first
+  draw; the card showed the photo, name and message (island and expanded), and Plain, woken in
+  the background, ran its pass and updated the card. Draw first (20:44, the extension's write held
+  8 s by a probe flag): Plain woke 22 s after the send when the card came, wrote the full record
+  from its own copy of the message at +0.5 s and updated the card twice, yet the card kept the
+  ring alone. Plain redraws a pushed card at the card's own applied stamp (`appliedStamp`, §13.4:
+  a pushed card's stamps are the server's); an update with the same timestamp is evidently not
+  drawn ("Set the `timestamp` ... to allow the system to always display the most recent", ActivityKit).
+- **Server start cap:** the server starts at most 6 cards an hour per device
+  (`DeviceStartsPerHour`); proof runs past it get the message and no card.
 

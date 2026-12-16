@@ -83,17 +83,18 @@ public enum CountdownNSERecord {
         accountTag: String?,
         store: any CountdownRecordStoreLike,
         previews: @escaping @Sendable () async -> Previews,
-        stillSignedIn: @escaping @Sendable () -> Bool,
-        markedKeys: Set<String>,
+        sameSession: @escaping @Sendable () -> Bool,
+        stillShows: @escaping @Sendable () -> Bool,
+        markedKeys: @escaping @Sendable () -> Set<String>,
         avatars: URL?,
         wallNowMs: UInt64
     ) async -> Outcome {
-        guard let tag = accountTag, !tag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(tag), stillSignedIn() else {
+        guard let tag = accountTag, !tag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(tag), sameSession() else {
             return .nothing
         }
         let now = await previews()
         if !now.showsWords {
-            let changed = try? await store.updateChecked(precheck: { await !previews().showsWords && stillSignedIn() }) { rev, records in
+            let changed = try? await store.updateChecked(precheck: { await !previews().showsWords && sameSession() }) { rev, records in
                 var any = false
                 for (key, r) in records where r.accountTag == tag && r.words == .full {
                     any = true
@@ -106,11 +107,17 @@ public enum CountdownNSERecord {
             }
             return changed == true ? .redacted : .nothing
         }
-        guard let plan, let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars),
-              !markedKeys.contains(record.key)
+        guard let plan, let record = content(plan: plan, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars)
         else { return .nothing }
         let key = record.key
-        let wrote = try? await store.updateChecked(precheck: { await previews() == now && stillSignedIn() }) { rev, records in
+        // Everything that can change between the decision and the write, read again with the
+        // lock held: the setting, the session, the plan (hidden, Hide Media, blocked, the chat),
+        // and the extension's own cancel and replace marks.
+        let precheck: @Sendable () async -> Bool = {
+            guard !Task.isCancelled, await previews() == now, sameSession(), stillShows() else { return false }
+            return !markedKeys().contains(key)
+        }
+        let wrote = try? await store.updateChecked(precheck: precheck) { rev, records in
             guard records[key] == nil else { return false }
             rev += 1
             var stamped = record

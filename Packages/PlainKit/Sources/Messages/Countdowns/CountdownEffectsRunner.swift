@@ -3935,7 +3935,10 @@ public actor CountdownEffectsRunner {
             guard nextFire < (grace.overflow ? UInt64.max : grace.partialValue) else { return nil }
             intervalMs = nextStepMs; fireServerMs = nextFire
         }
-        let redacted = initial.redacted || fold.isHidden
+        // The context of this very submission: under Show Previews Never the neutral words only
+        // (the same rule as `makeReminderPayload`, so the pass sees no difference to replace).
+        let neutral = CountdownEffects.previewsNever(ctx)
+        let redacted = initial.redacted || CountdownEffects.reminderRedacted(fold, ctx)
         return CountdownReminderPayload(
             id: CountdownEffects.reminderID(accountTag: accountTag, key: fold.key),
             key: fold.key,
@@ -3944,9 +3947,9 @@ public actor CountdownEffectsRunner {
             intervalSeconds: Double(intervalMs) / 1_000.0,
             redacted: redacted,
             endServerMs: fold.endServerMs,
-            title: fold.title,
-            subtitle: CountdownEffects.reminderSubtitle(fold, redacted: redacted),
-            body: CountdownEffects.reminderBody(fold, redacted: redacted),
+            title: neutral ? CountdownWords.countdown : fold.title,
+            subtitle: CountdownEffects.reminderSubtitle(fold, redacted: redacted || neutral),
+            body: CountdownEffects.reminderBody(fold, redacted: redacted || neutral, neutral: neutral),
             isMine: fold.isMine,
             conversationID: fold.conversationID,
             thread: fold.thread,

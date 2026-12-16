@@ -81,6 +81,10 @@ public enum NotificationChoices {
     /// The picture's fetch and download may take this long in all, after the envelope's own
     /// fetch (at most `fetchTimeout`): the row then shows as text, well inside the 30 seconds.
     public static let pictureTimeout: TimeInterval = 8
+    /// The countdown card's record is never waited for past 25 s into the extension's run: its
+    /// 30 s end (`serviceExtensionTimeWillExpire`) would deliver the generic row instead of the
+    /// one already made, so 5 s stay free for the hand-off (countdown-card-closed).
+    public static let countdownRecordDeadlineSeconds: Int64 = 25
     /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
     /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
     public static let picturePixels = 1024

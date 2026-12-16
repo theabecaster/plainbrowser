@@ -159,7 +159,10 @@ public enum NotificationPresenter {
         // closed Plain, or under Show Previews Never the words off every record (bounded).
         if decision != .untouched {
             let plan: NotificationPlan? = if case .show(let p) = decision { p } else { nil }
-            await writeCountdownCard(plan: plan, accountTag: accountTag, session: session, environment: environment)
+            await writeCountdownCard(
+                plan: plan, accountTag: accountTag, session: session, environment: environment, processor: processor,
+                deadline: startedAt + .seconds(NotificationChoices.countdownRecordDeadlineSeconds)
+            )
         }
         return shown
     }
@@ -168,37 +171,47 @@ public enum NotificationPresenter {
     /// `CountdownChoices.nseRecordBudgetMs`, and lets a running Plain know when it changed a
     /// record (it redraws the card; the extension cannot, it sees no Live Activities).
     private static func writeCountdownCard(
-        plan: NotificationPlan?, accountTag: String?, session: MessagesSessionFile?, environment: MessagesSharedEnvironment
+        plan: NotificationPlan?, accountTag: String?, session: MessagesSessionFile?, environment: MessagesSharedEnvironment,
+        processor: NotificationProcessor, deadline: ContinuousClock.Instant
     ) async {
         #if os(iOS)
         let deps = environment.countdownRemoval ?? .live()
         #else
         guard let deps = environment.countdownRemoval else { return }
         #endif
-        guard let store = deps.recordStore, let accountTag, let accountID = session?.accountID, session?.signedIn == true else { return }
+        guard let store = deps.recordStore, let accountTag, let session, session.signedIn, session.accountID != nil else { return }
         let files = environment.files
         let signal = environment.countdownRecordNotification
         let nseFiles = deps.nseFiles
         let previews = deps.previews
         let wallNowMs = deps.wallNowMs()
-        let stillSignedIn: @Sendable () -> Bool = {
-            guard let now = MessagesSessionFile.read(files.session), now.signedIn, now.accountID == accountID else { return false }
-            return true
-        }
+        // Only a new countdown, or a setting of Never, gives the record anything to do: every
+        // other push returns at once.
+        let isCountdown: Bool = if case .countdown? = plan?.countdown { true } else { false }
+        let now = await previews()
+        guard isCountdown || !now.showsWords else { return }
+        // Checked again with the record lock held: the same session (account, device and
+        // generation) is signed in, and for a write, the plan still shows (the chat, a sender
+        // not blocked, nothing hidden or Hide Media since), with a fresh trust snapshot.
+        let sameSession: @Sendable () -> Bool = { processor.activeSessionGate() == .active(session) }
+        let stillShows: @Sendable () -> Bool = { plan.map { processor.stillShows($0, session: session) } ?? false }
+        let marked: @Sendable () -> Set<String> = { nseFiles.markedKeys(accountTag: accountTag) }
         let done = CountdownNSERecordDone()
-        Task.detached(priority: .userInitiated) {
-            let marked = await CountdownNSEFiles.offMain { nseFiles.markedKeys(accountTag: accountTag) }
+        let work = Task.detached(priority: .userInitiated) {
             let outcome = await CountdownNSERecord.apply(
-                plan: plan, accountTag: accountTag, store: store, previews: previews, stillSignedIn: stillSignedIn,
-                markedKeys: marked, avatars: files.avatars, wallNowMs: wallNowMs
+                plan: plan, accountTag: accountTag, store: store, previews: previews,
+                sameSession: sameSession, stillShows: stillShows, markedKeys: marked, avatars: files.avatars, wallNowMs: wallNowMs
             )
             if outcome != .nothing { DarwinNotification.post(signal) }
             done.finish()
         }
-        let deadline = ContinuousClock.now + .milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs))
-        while !done.isDone, ContinuousClock.now < deadline {
+        // The wait never passes the extension's own deadline (the notification is ready and
+        // waits on nothing else); at the deadline the record's work is cancelled.
+        let bound = min(deadline, ContinuousClock.now + .milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs)))
+        while !done.isDone, ContinuousClock.now < bound {
             try? await Task.sleep(for: .milliseconds(25))
         }
+        if !done.isDone { work.cancel() }
     }
 
     static func accountUpdate(_ original: UNNotificationContent, processor: NotificationProcessor) -> UNNotificationContent {

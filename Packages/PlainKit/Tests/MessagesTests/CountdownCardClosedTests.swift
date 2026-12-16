@@ -33,8 +33,8 @@ import Testing
         signedIn: Bool = true, marked: Set<String> = [], avatars: URL? = nil, tag: String? = tag
     ) async -> CountdownNSERecord.Outcome {
         await CountdownNSERecord.apply(
-            plan: plan, accountTag: tag, store: store, previews: { previews }, stillSignedIn: { signedIn },
-            markedKeys: marked, avatars: avatars, wallNowMs: nowMs
+            plan: plan, accountTag: tag, store: store, previews: { previews }, sameSession: { signedIn }, stillShows: { signedIn },
+            markedKeys: { marked }, avatars: avatars, wallNowMs: nowMs
         )
     }
 
@@ -68,8 +68,8 @@ import Testing
         let ended = Self.plan(durationS: 0)
         // Past the end and its margin: a late push.
         let outcome = await CountdownNSERecord.apply(
-            plan: ended, accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, stillSignedIn: { true },
-            markedKeys: [], avatars: nil, wallNowMs: Self.nowMs + CountdownChoices.nseRecordEndMarginMs + 1
+            plan: ended, accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs + CountdownChoices.nseRecordEndMarginMs + 1
         )
         #expect(outcome == .nothing)
     }
@@ -145,11 +145,42 @@ import Testing
         // When Unlocked when the extension decides, Never when the lock is held.
         let outcome = await CountdownNSERecord.apply(
             plan: Self.plan(), accountTag: Self.tag, store: store,
-            previews: { reads.next() == 0 ? Self.whenUnlocked : .never }, stillSignedIn: { true },
-            markedKeys: [], avatars: nil, wallNowMs: Self.nowMs
+            previews: { reads.next() == 0 ? Self.whenUnlocked : .never }, sameSession: { true }, stillShows: { true },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
         )
         #expect(outcome == .nothing)
         #expect(store.record(for: "k1") == nil)
+    }
+
+    /// Hidden, Hide Media or blocked after the decision (the fresh trust snapshot says so under
+    /// the lock), or the countdown cancelled meanwhile (the extension's mark): nothing lands.
+    @Test func aPlanThatNoLongerShowsLandsNothing() async {
+        let store = FakeRecordStore()
+        let gone = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { false },
+            markedKeys: { [] }, avatars: nil, wallNowMs: Self.nowMs
+        )
+        #expect(gone == .nothing)
+        let marks = Counter()
+        let cancelled = await CountdownNSERecord.apply(
+            plan: Self.plan(), accountTag: Self.tag, store: store, previews: { Self.whenUnlocked }, sameSession: { true }, stillShows: { true },
+            markedKeys: { marks.next() == 0 ? ["k1"] : ["k1"] }, avatars: nil, wallNowMs: Self.nowMs
+        )
+        #expect(cancelled == .nothing)
+        #expect(store.record(for: "k1") == nil)
+    }
+
+    /// A records file that is there but cannot be decoded is never written over (it would drop
+    /// every record in it).
+    @Test func anUnreadableRecordsFileIsNeverWrittenOver() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-bad-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "countdowns.json")
+        try Data("not json".utf8).write(to: url)
+        let store = SystemCountdownRecordStore(url: url)
+        #expect(await Self.apply(Self.plan(), store: store) == .nothing)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "not json")
     }
 
     @Test func anAccountSwitchBeforeTheWriteLandsNothing() async {

@@ -453,10 +453,11 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         do {
             outcome = try await withHeldRecordLock { () async throws -> (value: T, revCounter: Int)? in
                 guard await precheck() else { return nil }
-                let before = try await Self.runOnLockQueue {
-                    let loaded = self.readAllLocked(baseRev: baseRev)
-                    return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
-                }
+                // A file that is there but cannot be read or decoded is never taken for empty: a
+                // write on top of it would drop every record in it. Nothing is written then.
+                guard let before = try await Self.runOnLockQueue({ () -> ReadAllResult? in
+                    self.readAllLockedStrict(baseRev: baseRev)
+                }) else { return nil }
                 var rev = before.revCounter
                 var records = before.records
                 let value = transform(&rev, &records)
@@ -638,6 +639,19 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             }
         }
         return records
+    }
+
+    /// `readAllLocked`, but nil when the file exists and cannot be read or decoded.
+    private nonisolated func readAllLockedStrict(baseRev: Int) -> ReadAllResult? {
+        guard let url else { return ReadAllResult(revCounter: baseRev, records: [:]) }
+        let data: Data
+        do {
+            data = try readFile(url)
+        } catch {
+            return Self.isFileNotFoundError(error) ? ReadAllResult(revCounter: baseRev, records: [:]) : nil
+        }
+        guard let records = Self.decodeRecords(from: data) else { return nil }
+        return ReadAllResult(revCounter: max(baseRev, records.values.map(\.rev).max() ?? 0), records: records)
     }
 
     private nonisolated func readAllLocked(baseRev: Int) -> (revCounter: Int, records: [String: CountdownRecordContent]) {

@@ -220,6 +220,14 @@ public protocol CountdownRecordStoreLike: Sendable {
     func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws
     /// Whether the App Group container is readable (first-unlock status; `true` in L2).
     func isUnlocked() async -> Bool
+    /// `update` with `precheck` run while the record lock is held (declared here so a call
+    /// through `any CountdownRecordStoreLike` reaches the store's own, locked version).
+    func updateChecked<T: Sendable>(
+        precheck: @Sendable () async -> Bool,
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T?
+    /// Photos a write could not remove are tried again (declared for the same reason).
+    func repairOwedPhotos() async
 }
 
 public extension CountdownRecordStoreLike {

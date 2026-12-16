@@ -75,7 +75,8 @@ enum CountdownActivities {
         // The notification extension wrote or redacted a card's record while Plain runs (often
         // woken in the background by the card's push-to-start): one bounded pass redraws the card
         // from it (the extension sees no Live Activities and cannot; countdown-card-closed).
-        if let name = MessagesSharedEnvironment.current()?.countdownRecordNotification {
+        if let prefix = Bundle.main.bundleIdentifier {
+            let name = MessagesSharedEnvironment.countdownRecordNotification(bundlePrefix: prefix)
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetDarwinNotifyCenter(), nil,
                 { _, _, _, _, _ in Task { @MainActor in CountdownActivities.boundedPass(launch: false) } },
@@ -92,15 +93,21 @@ enum CountdownActivities {
     /// that always ends: when the pass settles, or after `CountdownChoices.backgroundPassSeconds`.
     static func boundedPass(launch: Bool) {
         guard let runner else { return }
+        let bg = EffectsBackgroundTask(name: "countdown.effects")
+        // The limit counts from here, the whole of the work included: at it the background task
+        // ends whatever is left (the pass itself stops when iOS suspends Plain).
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(CountdownChoices.backgroundPassSeconds))
+            bg.end()
+        }
         Task {
-            let bg = EffectsBackgroundTask(name: "countdown.effects")
             if launch {
                 await runner.handleLaunch()
             } else {
                 await runner.schedulePass()
             }
             _ = await runner.waitUntilSettled(within: CountdownChoices.backgroundPassSeconds)
-            bg.end()
+            await MainActor.run { bg.end() }
         }
     }
 

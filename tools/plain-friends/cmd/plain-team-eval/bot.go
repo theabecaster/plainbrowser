@@ -85,6 +85,8 @@ type Trace struct {
 	ModelMs          int64    `json:"model_ms,omitempty"`
 	ModOutMs         int64    `json:"mod_out_ms,omitempty"`
 	ModerationFailed []string `json:"moderation_failed,omitempty"`
+	// ModerationScores: each moderation call's category scores ("in", "out").
+	ModerationScores map[string]map[string]float64 `json:"moderation_scores,omitempty"`
 }
 
 // GradeAsk is one team_eval_grade. Check assist.GradeCheckFaith asks for

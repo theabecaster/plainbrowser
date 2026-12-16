@@ -8,7 +8,7 @@
 # that Plain Dev is terminated (and launched again at the end if it was running).
 #
 # Run it through the queue's device host, never by hand:
-#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--out <dir>]'
+#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]'
 #
 # Steps (each PASS, FAIL or NOT OBSERVABLE, with evidence in <out>):
 #   A  Plain Dev terminated, a message: the extension (PlainNotifications) runs.
@@ -20,6 +20,8 @@
 #   E  No crash log of Plain Dev or its extensions since the run began.
 # A run starts two countdowns (B, then D replacing it); the server has no hourly or daily cap.
 #
+# --after-zero: D comes 76 s after B's zero instead of while B runs (TestFlight b84: the owner saw
+#   two cards); B's card then shows Now (B-now.png) and D must take it over all the same.
 # --tap-in: one tap per run. After D the script asks for "I'm In" on B's countdown (notification
 #   button or the Live Activity) and waits 90 s for it; then the reminder and its verification
 #   record are checked (R), and C checks that the cancel removed it (C2).
@@ -33,12 +35,13 @@ env_to=${PLAIN_SMOKE_TO:-} env_device=${PLAIN_DEVICE:-}
 PLAIN_SMOKE_TO=${env_to:-${PLAIN_SMOKE_TO:-}} PLAIN_DEVICE=${env_device:-${PLAIN_DEVICE:-}}
 require_device
 
-TAP_IN=0 OUT="" MIN=2  # --tap-in: 4 (room for the tap before the cancel)
+TAP_IN=0 AFTER_ZERO=0 OUT="" MIN=2  # --tap-in: 4 (room for the tap before the cancel)
 while (( $# )); do
   case $1 in
     --tap-in) TAP_IN=1 ;;
+    --after-zero) AFTER_ZERO=1 ;;
     --out) OUT=${2:?--out needs a folder}; shift ;;
-    *) print -u2 "usage: scripts/phone-smoke.sh [--tap-in] [--out <dir>]"; exit 2 ;;
+    *) print -u2 "usage: scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]"; exit 2 ;;
   esac
   shift
 done
@@ -151,8 +154,8 @@ db_snap() {
   {
     print "# countdown_local: key rem_state(0 none,1 arming,2 armed,3 removing,4 consumed) rem_fire_ms verification_end_ms stop_mark fired"
     sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, rem_state, ifnull(rem_fire_ms,'-'), ifnull(verification_end_ms,'-'), stop_mark, fired from countdown_local order by key"
-    print "# countdown_card_local: key is_local seen verified ending"
-    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, is_local, seen, verified, ending from countdown_card_local order by key"
+    print "# countdown_card_local: key is_local seen verified ending activity_id"
+    sqlite3 -readonly -separator ' ' $d/messages.sqlite "select key, is_local, seen, verified, ending, activity_id from countdown_card_local order by key"
     print "# countdown: client duration_s void unsent_seq"
     sqlite3 -readonly -separator ' ' $d/messages.sqlite "select lower(hex(client_id)), duration_s, void, ifnull(unsent_seq,'-') from countdown order by message_id desc limit 10"
   } >$OUT/$name-db.txt 2>&1
@@ -216,6 +219,11 @@ if [[ -z $KB ]]; then
   result B FAIL "the server did not take the countdown (countdown=$(jget countdown "$b") $(jget error "$b"))"
 else
   seen=$(watch_procs B 20); shot B-activity
+  # Plain opened for one pass and closed again, so its database holds B's card and its activity id
+  # (D compares it with the card after the replace).
+  xcrun devicectl device process launch --device $PLAIN_DEVICE --timeout 60 -q $APP >/dev/null 2>&1; sleep 15
+  terminate_app || log "B: Plain Dev could not be confirmed terminated after its pass"
+  shot B-activity-2
   db_snap B || log "B: no database copy"
   n=$(cards B $KB); all=$(cards B '*')
   if [[ $n == 1 && $all == 1 ]]; then result B PASS "one Live Activity card for $KB (B-db.txt, B-activity.png; processes: $seen)"
@@ -235,6 +243,12 @@ CUR_TEXT="Phone smoke B"
 if [[ -z $KB ]]; then
   result D "NOT OBSERVABLE" "B did not start"
 else
+if (( AFTER_ZERO )); then
+  # The owner's case (TestFlight b84): D 76 s after B's zero, while B's card shows Now.
+  wait_s=$(( BAT / 1000 + MIN * 60 + 76 - $(date +%s) ))
+  (( wait_s > 0 )) && { log "D: waiting ${wait_s}s to 76 s past B's zero"; sleep $wait_s; }
+  shot B-now
+fi
 DMIN=$(( MIN + 2 ))
 d=$(send countdown -min $DMIN -text "Phone smoke D")
 KD=$(jget key "$d")
@@ -249,7 +263,13 @@ else
   shot D-activity-2
   db_snap D || log "D: no database copy"
   n=$(cards D $KB) new=$(cards D $KD) all=$(cards D '*')
-  if [[ $n == 0 && $new == 1 && $all == 1 ]]; then result D PASS "the replace left one card, D's, none for B (D-db.txt; B-activity.png, D-activity.png, D-activity-2.png)"
+  # The same Live Activity before and after (owner, 2026-12-15): B's card id, then D's.
+  idB=$(awk -v k=$KB '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && $1==k && $5==0 {print $6}' $OUT/B-db.txt | head -1)
+  idD=$(awk -v k=$KD '/^# countdown_card_local/{on=1;next} /^#/{on=0} on && $1==k && $5==0 {print $6}' $OUT/D-db.txt | head -1)
+  if [[ -n $idB && $idB == $idD ]]; then log "D: the same activity before and after (in place)"
+  elif [[ -n $idB && -n $idD ]]; then log "D: a new activity after the replace (end + start)"
+  else log "D: activity ids not both read (B: ${idB:-none}, D: ${idD:-none})"; fi
+  if [[ $n == 0 && $new == 1 && $all == 1 ]]; then result D PASS "the replace left one card, D's, none for B; activity ${idB:+$([[ $idB == $idD ]] && print same || print new)} (D-db.txt; B-activity*.png, D-activity*.png)"
   elif [[ $all == 0 ]] && ! stored D ${(L)$(jget client "$d")}; then
     result D "NOT OBSERVABLE" "Plain has not stored D yet, so its database holds no card; look at D-activity*.png (D-db.txt)"
   else result D FAIL "$n cards for B, $new for D, $all live in all (D-db.txt, D-activity*.png)"; fi

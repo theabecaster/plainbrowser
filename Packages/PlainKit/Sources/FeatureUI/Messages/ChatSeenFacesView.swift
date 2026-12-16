@@ -12,11 +12,7 @@ import UIKit
 final class ChatSeenFacesView: UIButton {
     private var faces: [(id: UUID, view: ChatAvatarView)] = []
     private let more = UILabel()
-    /// The people with a face in the strip, in order.
     private(set) var people: [ChatPerson] = []
-    /// Everyone who has read up to here, for the list: under a countdown, those whose answer face
-    /// shows have no face here but are still listed (fix-seen-face-twice).
-    private(set) var listed: [ChatPerson] = []
     /// Faces left out while a moving copy glides to their place (`ConversationViewController`).
     private var waiting: Set<UUID> = []
 
@@ -39,11 +35,9 @@ final class ChatSeenFacesView: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// `people`: the faces' people, in order; `listing`: everyone the list names; `faces`: each
-    /// shown face's frame in this view; `more`: where "+N" goes.
-    func show(_ people: [ChatPerson], listing: [ChatPerson], faces frames: [CGRect], more moreFrame: CGRect?, moreText: String?, font: UIFont) {
+    /// `faces`: each shown face's frame in this view; `more`: where "+N" goes.
+    func show(_ people: [ChatPerson], faces frames: [CGRect], more moreFrame: CGRect?, moreText: String?, font: UIFont) {
         self.people = people
-        listed = listing
         let shown = Array(people.prefix(frames.count))
         var kept = faces
         faces = []
@@ -101,7 +95,6 @@ final class ChatSeenFacesView: UIButton {
     func clear() {
         releaseAll()
         people = []
-        listed = []
         isHidden = true
     }
 
@@ -125,7 +118,7 @@ final class ChatSeenFacesView: UIButton {
     /// Everyone here, by name, with their face. Choosing one does nothing more: the list says
     /// who, as Instagram's does.
     private func menuItems() -> [UIMenuElement] {
-        listed.map { person in
+        people.map { person in
             UIAction(title: person.name, subtitle: person.handleLine, image: Self.menuFace(person, traits: traitCollection)) { _ in }
         }
     }
@@ -150,7 +143,7 @@ final class ChatSeenFacesView: UIButton {
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
-        Signposts.signposter.emitEvent(Signposts.messagesSeenList, "\(self.listed.count)")
+        Signposts.signposter.emitEvent(Signposts.messagesSeenList, "\(self.people.count)")
         // The list gets the screen, never the keys over it (design round: on the Duo's outer
         // screen a field took the keyboard back under the menu). Every window of the scene, now
         // and once the menu has landed.

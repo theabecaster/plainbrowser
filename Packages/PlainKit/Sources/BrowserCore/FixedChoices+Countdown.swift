@@ -46,6 +46,9 @@ extension FixedChoices {
     /// The gap between the ring and the photo inside it: 1.5 pt keeps the photo off the moving
     /// line, so the ring still reads as progress, not a frame.
     public static let messagesCountdownCardPhotoGap = 1.5
+    /// The card's outline, points: 2, the address bar's focus rim (its mask's line), so the card
+    /// and the focused pill read as one mark (owner, 2026-12-15: "I like the outline").
+    public static let messagesCountdownCardOutlineLine = 2.0
     /// The card's photo, a square thumbnail in the App Group: 120 px is the biggest photo the
     /// card draws (the 48 pt ring less its line and gap, 39 pt) at 3x, rounded up. Nothing larger:
     /// ActivityKit may refuse a Live Activity whose image is bigger than its presentation, and the

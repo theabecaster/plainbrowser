@@ -776,6 +776,20 @@ public actor CountdownEffectsRunner {
         triggerPass("launch")
     }
 
+    /// The cards' look changed outside their records (the person picked another app icon, whose
+    /// colors the card wears): every card Plain started draws once more, with its own content and
+    /// stamp (an unchanged content at the same stamp redraws a local card, chat-timer-plan C14).
+    /// A card the server started is left alone: its stamps are the server's and ActivityKit does
+    /// not draw an update at the same stamp on it (docs/research/notes.md, "A countdown card while
+    /// Plain is closed"), so it takes the new colors at its next push. No push, no new state.
+    public func redrawLiveCards() async {
+        guard !isStopped else { return }
+        let localCards = await activityKit.liveActivities().filter { !$0.isPushed }
+        guard !localCards.isEmpty else { return }
+        for card in localCards { redrawPendingCardIDs.insert(card.id) }
+        triggerPass("look")
+    }
+
     public func handleForeground() async {
         startRefused = false
         let workLive = await facts.isCountdownWorkLive()
@@ -2034,17 +2048,19 @@ public actor CountdownEffectsRunner {
         // of them still has a card, the nearest to it wins (its channel is the one a server
         // moves: a fallback ended the earlier ones' channels).
         var offers: [(depth: Int, from: String, to: String)] = []
+        var laterByKey: [String: [String]] = [:]
         for key in sortedKeys {
             guard var to = inputsByKey[key]?.fold?.replacedByKey else { continue }
             var visited: Set<String> = [key]
-            var depth = 1
-            while !visited.contains(to), let f = inputsByKey[to]?.fold, f.state == .replaced, let next = f.replacedByKey {
+            var later = [to]
+            while !visited.contains(to), let f = inputsByKey[to]?.fold, let next = f.replacedByKey {
                 visited.insert(to)
                 to = next
-                depth += 1
+                later.append(to)
             }
             guard !visited.contains(to) else { continue }
-            offers.append((depth, key, to))
+            offers.append((later.count, key, to))
+            laterByKey[key] = later
         }
         for offer in offers.sorted(by: { ($0.depth, $0.from) < ($1.depth, $1.from) }) {
             guard let a = inputsByKey[offer.from], let b = inputsByKey[offer.to], b.inheritedCard == nil,
@@ -2053,6 +2069,24 @@ public actor CountdownEffectsRunner {
             inputsByKey[offer.from]?.handoffCardID = card.id
             if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
             inputsByKey[offer.to]?.inheritedCard = card
+        }
+        // A card past zero whose sender's later countdown in the chat shows a card
+        // now ends at once instead of at settle (TestFlight b84): a card of its own that its rules
+        // keep (a pushed one the server moved there counts as its own), or a local card Plain is
+        // moving there. Never before: a later one with no card (not answered, refused, cancelled
+        // first) leaves this card as it was, and a pushed card that only waits for its server's
+        // move does not count, since the server may move another card or end that one.
+        for (key, later) in laterByKey where inputsByKey[key]?.handoffCardID == nil {
+            let shown = later.contains { k in
+                guard let b = inputsByKey[k] else { return false }
+                if let inherited = b.inheritedCard, !inherited.isPushed { return true }
+                return CountdownEffects.cardsForSignedInAccount(b, ctx).contains { c in
+                    (!c.isPushed && c.id == b.handoffCardID)
+                        || (CountdownEffects.cardKept(b, pushed: c.isPushed, ctx, config)
+                            && (c.isPushed || b.local.verifiedCardIDs.contains(c.id)))
+                }
+            }
+            if shown { inputsByKey[key]?.successorHasCard = true }
         }
         var snapStopLcs: [String: Int64] = [:]
         snapStopLcs.reserveCapacity(sortedKeys.count)
@@ -3732,6 +3766,20 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
+        // A card planned to end for this countdown that a move has since made another one's (a
+        // replace or a new countdown after zero took it in place) is not ended: the next pass
+        // decides for it under its new countdown. Account-wide ends and stops go on regardless.
+        let accountWide: Set<String> = [
+            CountdownEffectsRule.cardWrongAccountOrStop, CountdownEffectsRule.cardConversationLeft, CountdownEffectsRule.signOutEnd,
+        ]
+        if !stop, !accountWide.contains(rule),
+           let fresh = freshSnap.liveCards.first(where: { $0.id == cardID }), fresh.key != key {
+            return
+        }
+        // A card past zero ends for its sender's later card only while that card is still there.
+        if rule == CountdownEffectsRule.cardSuperseded {
+            guard let input = freshSnap.inputsByKey[key], input.successorHasCard, input.handoffCardID != cardID else { return }
+        }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })
             ?? fallbackCards.first(where: { $0.id == cardID })
@@ -3816,6 +3864,9 @@ public actor CountdownEffectsRunner {
         // in the same actor turn as the call (zero `await` between check and call; L2 r2 F2 / B2).
         let preStartFacts = await facts.snapshot()
         guard !isStopped, ownership.matchesSignedIn(preStartFacts) else { return }
+        // The effect lock was dropped mid-op (background time out): no card now; the saved start
+        // intent leaves it owed for the next pass.
+        guard CountdownEffectLock.holdIntact else { return }
 
         guard let started = try? await activityKit.start(req) else {
             guard !isStopped else { return }

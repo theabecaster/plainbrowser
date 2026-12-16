@@ -14001,36 +14001,26 @@ research it and use the same method." The research, with dated sources and what 
   query, a binary search per member). Rows measure the strip once (`ChatMeasurer`); a cell reuses
   its face views. `apply` reconfigures only rows whose faces changed. Signposts:
   `messages.seen.list`, `messages.seen.move`, `messages.seen.send`.
-- **One face per person, and answers in words (owner's reports and design lead, 2026-12-15,
-  fix-seen-face-twice).** The owner: "group chat I see someone viewed the message twice it's
-  after a countdown message", then on b81 in a DM: "now it shows the old read icon and the new
-  one after a message". The data was right (`placeFaces` gives each member one place); the
-  screen showed one answer up to three times (the answer's 👍 chip, a face with no mark that
-  read as "seen", and Read), and kept the face under a cancelled countdown for ever. Now an
-  answer shows once, in words: a DM says "Gab is in" ("You're late" on theirs) in Read's place
-  on that message; a group puts each answer's word before its faces ("In", "Late", "Can't",
-  "+N" each), so they never read as seen faces. Only while it runs and at "Now"; a settled one's
-  record names who was in, a cancelled or replaced one says only that. The seen strip leaves out
-  everyone whose answer face shows under that countdown (`ChatRowLayout.seenPeople`); "Seen by"
-  and VoiceOver keep the whole `seenBy`; a cover takes the answers away, so it brings them back
-  at once (`coveredSeen`). When a reader answers, their face glides from the strip into the
-  answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
-  the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
-  capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
-  it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
-  reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
-  chip on the countdown (`MessagesEngine.isAnswerReaction`): it is the answer when the fold
-  counted that very reaction (its client id) and its emoji is the person's answer's, so a
-  reaction sent after the countdown settled, was cancelled or replaced shows as any reaction,
-  whatever its emoji, while the answer it replaced never comes back as a chip
-  (fix-answers-followup, Codex on ea6e107cb). The user's own answer still on its way (offline, or
-  a change not confirmed) counts from the tap while it runs, in the chips and in the answers row
-  (`countdownItem` puts it in place of the confirmed one). Other reactions stay, and the same
-  emoji from someone whose answer is another; taking an answer back removes the reaction. In a
-  received group countdown the user has not answered, those who already answered show under the
-  capsules, in words and faces, and leave the seen strip. Nothing changes on the wire: an older build of Plain
-  still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
-  countdowns shows the chip and the "⏱" line.
+- **Answers are reactions (owner, 2026-12-15, answers-as-reactions; replaces "answers in words"
+  of b82 and b83).** The owner's first reports ("someone viewed the message twice", "the old read
+  icon and the new one") came from a countdown's answers drawn as small faces, the same faces as
+  "seen". The owner: "I don't like reusing the read receipts thing for showing [who answered] in a
+  countdown. I liked the emojis only, like a reaction of the message can also count as a vote."
+  So an answer is the message's reaction, the chip every reaction has: 👍 In, ⏳ Late, 👎 Can't,
+  counted, the user's own marked, at once when tapped (offline too). The row of words and faces
+  under the bubble is gone; the small faces mean only "seen", everybody who read it. Reacting with
+  one of the three on someone else's countdown that runs is the vote, sent as the answer
+  (`ConversationViewController.react`); one reaction per person, so another emoji replaces the
+  vote. A reaction with no `answer` member whose emoji is an answer's counts as that answer in the
+  fold (`CountdownBody.answer`), so an older build's plain 👍 votes on new builds, with no wire
+  change. Older builds still count only reactions that carry `answer`, so a plain 👍 from an older
+  build can make an older build's record miss that person (it shows the chip). A plain reaction
+  stored before this build has no answer in its event row and is not counted (a countdown running
+  across the update). After the end, a cancel or a replace the chips are plain reactions; the
+  record, counted on server time at the end, is the result. VoiceOver reads the answers by name
+  ("Ana Reyes: In"), never "thumbs up", while it runs. A tapped capsule travels to its chip
+  (`Motion.content`). Kept from before: the seen faces' rules, the record, a countdown row measured
+  again when it moved on off screen; a runner tap with nothing to send is stored as ignored.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 
@@ -18073,6 +18063,117 @@ running with the new values".
   buttons stay B's, and past it Plain ends the card; where Plain does not run, the card shows the
   replaced message with the new time until B's next push. Deploy-time only; not gated, since nothing tells the server
   which build runs a job.
+
+## Countdowns: a new countdown after zero takes the old card (TestFlight b84, fix-countdown-after-zero)
+
+The owner, 2026-12-15 23:30, on b84: a countdown replaced by a new one from the same sender showed
+two Live Activities, the old one (ended) and the new one. Production's jobs show why: the new one
+came 76 s after the old one's zero. A card past zero shows Now until its end job, 15 minutes later
+(`countdowns.Settle`). Only a countdown that still ran was "replaced", so neither Plain nor the server
+moved or ended that card.
+
+- **Rule:** one chat shows at most one card per sender. The sender's next countdown in the chat takes
+  the card of their previous one, whether it was replaced while running or is past zero. A
+  cancelled one is never handed on: its card ends at the cancel (Plain ends it, and the server's
+  end push is due at once), so a phone may hold none to move (Codex round 3). Where every holder can follow, the same activity changes in
+  place. Otherwise the old card ends once the new card is there. An unsent countdown never hands
+  its card on.
+- **The chat does not change:** a countdown past zero still reads "Ended", and a cancelled one
+  "Cancelled". The fold is not touched. Only the card changes hands (`replacedByKey` now names the
+  sender's next countdown for every state; an unsent one keeps the link so a chain reads through
+  it, but never hands its card on; `CountdownEffects.superseded`).
+- **Order (lead, 2026-12-15):** the old card goes only when the new one's card is there
+  (`successorHasCard`, rule `13.4.superseded`), or when it moved in place. "There" means a card of
+  a later countdown in the chain that its own rules keep (a pushed card the server moved counts) or
+  a local card Plain is moving; never a pushed card that only waits for the server's move, since the
+  server may move another card or end that one. The end is checked again under the lock, against
+  the card still showing the old countdown. If the new one cannot
+  have a card (6 starts an hour used, Live Activities off, start refused, not answered), the old card
+  stays as before, never none. If the new one is cancelled, deleted or blocked before its card
+  shows, nothing hands over and the old card stays its own. A card that moves shows the new
+  countdown's time, words and buttons, with no Now: a local move sets zero off, and a waiting
+  pushed card's record draws the new end with `z = 0` (`drawnState`).
+- **Server (its own branch, `fix-countdown-after-zero-server`):** the start's locked query also takes
+  the sender's own countdowns in the chat that no longer run but whose end job has not run (past
+  zero, which the zero job marks `ended`). Only the nearest card is handed over, by the replace
+  rules: the running one replaced, else the latest past zero (the phone keeps that one for the
+  move). A card past zero is moved only with 8 minutes left before settle by the clock at the
+  hand-off (the move's update may wait out the start job's retries) and only when no later start of
+  the sender came after it; otherwise it ends as below. The hand-off also drops its zero, update and
+  redraw jobs. A start job's outcome and the end below are written in one transaction.
+  A card not handed ends once every device that may hold it shows the new countdown: at once when
+  they all got the moved card, else once APNs accepted the new countdown's push-to-start for each
+  of them (`endLingeringAfterStart`, run whenever the start job finishes or retries, from what it
+  stored). No answer is no proof of the new card, while a holder of the old one with no answer, or
+  still sending, counts as a holder. A device
+  the new one does not reach keeps the old card to its own end. Their state stays. No migration.
+- **Accepted:** the server hands a card over before the new countdown's update is sent. If the
+  sender cancels or unsends the new one in that window (the worker's latency, well under a
+  second), the moved card ends with it. The old countdown was already over.
+
+| Case | Sender's phone (Plain started the card) | Recipient, Plain open or woken | Recipient, Plain closed and not woken |
+|---|---|---|---|
+| Old card running (replace) | Moves in place (unchanged) | Pushed: kept for the server's move, record shows the new one; local: moves in place | Server moves it (every holder b77+) or ends it and starts the new one |
+| Old card past zero (Now) | Moves in place at the pass after the send (Plain sent it, so it runs) | Same as running. Today's server never moves it: Plain ends it once the new card's push-to-start is there | Server part: moved, or the new one started and then the old one ended. **App only: two cards until the old end job, at most 15 min after the old zero** |
+| Old card cancelled, end push not yet out | Plain ended it at the cancel; the next one starts its own | Same | The cancel's end push is due at once; the next one's push-to-start brings its own card |
+| Old card already moved here (chain A to B to C) | Followed to the last; one card moves | Nearest card kept, others end | Server floor +1 at each hand-off |
+| Old card extended (+5) | Still running: a replace | Same | Same |
+| Several replaces in a row | One card moves each time; no system request | Same | One push-to-start for the chain (flow test: ten replaces) |
+| Two senders in one group | Two cards (right: one per sender) | Two cards | Two cards; another sender's start never touches the old one's end |
+| A holder on a build before b77 | Not relevant (local) | Plain still applies the rules above | Server ends the old card and starts the new one for all |
+| Phone offline during the replace | Pass at next launch | Pushes arrive later (latest stamp wins); next pass applies the same rules | Same |
+| Old zero job not yet run when the new one starts | Not relevant | Hand-off drops it: no Now reaches the moved card | Same (flow test) |
+| Old zero or end job in flight (publish lock held) | Not relevant | Not moved: ends after the new push-to-start reached every holder, else its own end | Same |
+| 6 push-to-starts an hour used on a device | Not relevant | A move is not a start and does not count. After the 2-min wait, Plain may start a local card (open, answered), then ends the old one | Server part: that device keeps the old card to its own end (never none) |
+| New one cancelled, deleted, blocked before its card shows | Old card stays its own | Old card stays its own; a waiting record goes back to the old one | Server: no push-to-start, so the old card keeps its own end (a card already moved goes with the new one) |
+| An unsent countdown in the chain | Hands no card on; the chain reads through it to the next | Same | Same |
+| Ended card not dismissed | None: cards end with immediate dismissal | Same | Same |
+
+What stays wrong until the server part is live: a recipient whose Plain is closed and not woken
+keeps the old card past zero next to the new one's pushed card until the old end job (zero +
+15 min). Plain ends it at its next run. Tests: `CountdownReplaceInPlaceTests` (after zero, 6 tests)
+and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
+
+## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
+
+- **Order:** "the new countdown live activity ui is great however if like to lean more into the
+  style of the address bar I like the outline and would like the color gradient to apply to the
+  countdown matching the users chosen icon style. apply it and use those colors through the states
+  of the live activity everything else is great". Layout, type, photo, words and buttons stay.
+- **What:** the Lock Screen card gets the address bar's focus rim as its outline (2 pt, left to
+  right, `ContainerRelativeShape`, so it follows the card's own corners). One gradient per icon,
+  from its art (`CountdownCardTheme`, each value with its reason): Dawn Shallows Mint to Lagoon
+  (the rim itself), Night its teal rim light to violet, Coral peach through coral to its plum
+  corner, Paper its ink to the coral of its fold. It draws the ring's filled part (the track stays
+  a faint ink), the chosen answer's fill and the compact island's ring and time. Now (ring and
+  word, Lock Screen and island) takes the icon's fold, the page's curled corner, so it is never
+  just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
+  the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
+  (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and always-on dim
+  mute the graphics (the ring up to 45% toward the card but never below 3:1, since the minimal
+  island shows it alone; the outline 25% so it stays closed); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
+  The island keeps the system's edge: `keylineTint` in one color of the gradient.
+- **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
+  card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the
+  island, the chosen answer's words 4.5:1 on every stop of its fill; the outline is decorative.
+  Increase Contrast and Reduce Transparency both draw the second lines in full ink; Increase
+  Contrast also draws the ring in the answer's deeper stops and never mutes it. Under Reduce Transparency
+  a dimmed card's ground stays solid. At touch-down the
+  chosen answer's fill deepens away from its words, behind them, so they only gain contrast. Checked by `CountdownCardThemeTests`.
+- **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
+  launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
+  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each card Plain started once,
+  with its own content and stamp (an unchanged content at the same stamp redraws a local card,
+  chat-timer-plan C14). A card the server started keeps its old colors until its next push: its
+  stamps are the server's, and ActivityKit does not draw an update at the same stamp on it
+  (measured 2026-12-15, docs/research/notes.md, "A countdown card while Plain is closed"); moving
+  its stamp would break the timestamp rules. No push, no timer, nothing added to the card's state.
+- **Not chosen:** a newer stamp or an extra push to recolor a server-started card at once (the
+  server owns those stamps; a push costs the hourly budget for a color); one gradient for every
+  icon (the owner asked for the icon's); a setting (the
+  card follows the icon by itself); the gradient on the island's keyline (the edge is the
+  system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
+
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 
 Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stopped by a signal"), so Litestream, its parent (`deploy/start.sh`, `replicate -exec`), ended with "cannot wait for exec process: exit status 1" and skipped its final sync, and Railway reported a crash (dev, 19:15 and 20:11). Now a stop by SIGTERM or SIGINT waits, at most 20 s, for the bot's loops to end (an answer or a mail under way stops at its next step: a stopped or late call writes no answer and leaves its question as it was, which the next start drops, its few seconds long gone, while the phone answers from its own help; a mail cut short goes in the next digest as "May have been sent already"; a cold article-vector build ends with its spend settled), closes the state and ends 0; Litestream 0.3.13 then closes its database with a final sync and ends 0 too. Railway waits 40 s between SIGTERM and SIGKILL (`drainingSeconds` in `deploy/railway.json`; its default is 0) so the drain and Litestream's sync fit. A stop whose work does not end in time, a failure that came with the signal, a worker's failed save the receive loop did not see, and every real failure stay 1 (Railway's ON_FAILURE restarts them); the halted state stays 2. The server's watchdog sees the bot's restart gap as before. Tests: `team_stop_test.go` (idle, during an answer, during a mail, the other codes).
@@ -18088,3 +18189,17 @@ A reply that could not be moderated is still not sent. Each try of the reply's m
 ## A release note can match the question itself (lead, 2026-12-16, team-friend-fix3)
 
 A feature newer than the person's build has no article in that build's help, so retrieval there never finds it, and its release note went unmatched (REL-034). Now the newest help's best article for the question also matches its note: that line goes first in the block, marked "Matches the question.", and the instructions say to answer from such a line. Only the best match counts, so a note that shares a word with the question (the dictate note's "search" and a search engine question, REL-037) stays unmatched.
+## No file lock across a suspension (owner's crash, TestFlight b81, 2026-12-15, fix-suspend-lock)
+
+iOS killed Plain in the background (RunningBoard `0xdead10cc`) because it was suspended while it held `journal.lock` in the App Group container (the countdown journal reading `journal.json`). The same kill can hit any `flock` on an App Group file, in the app and in the extensions (the Notification extension hit it on the test iPhone with a long hold). Every such lock now goes through one helper, `SharedFileLock` (Messages): it starts a background assertion before `flock` and ends it after the lock is let go, on every path (done, thrown, busy, timed out, cancelled). No assertion from the system means no lock: the caller gets what a lock timeout gives, so the work stays owed for the next wake, as before. If the time runs out during a hold, the holder has `CountdownChoices.sharedLockExpiryGraceMs` (500 ms) to let go, then the lock is dropped for it (`Hold.lostLock`), so the process is never suspended with it. A source test (`SharedFileLockTests.noFlockOutsideTheHelper`) fails on any `flock` call outside the helper.
+
+- The assertion is `ProcessInfo.performExpiringActivity`, not an injected `beginBackgroundTask` port: it works the same in the app and the extensions (which have no `UIApplication`), keeps UIKit out of the package and needs no wiring per host. Its block parks one dispatch thread while it runs, so the process runs ONE such assertion at a time, shared by every hold (`AssertionHub`): the first hold asks for it, the others join by a count, the last to leave ends it. Nobody waits on a thread for the start: the start's block itself needs a pool thread, so waiters parked on it starved the pool on iOS (the f9 test: 64 contended waits, the start never ran, all were refused). A start in flight reads as busy, never as a refusal, and the caller polls within its own deadline; the answer joins every hold still waiting, refuses them all, or, with nobody left, ends at once. One assertion per hold had parked a thread per hold, with the same result. It lingers 300 ms after its last lock (`CountdownChoices.sharedLockLingerMs`), so a burst of locks shares one start: a start costs up to about 100 ms at p95 on the simulator. Uncontended lock and unlock on the iPhone 17 simulator, 300 rounds (median / p95): effect lock 245 µs / 11.5 ms on dev, 274 µs / 19.5 ms with this; journal read 144 µs / 61 ms on dev, 287 µs / 21 ms with this. Simulator p95s swing by several times between runs. At expiry every hold in it gets one common grace, then loses its lock; it takes no new holds, and the next hold asks the system for a fresh one. On macOS (`swift test`), which has no expiring activity, a `beginActivity` token stands in.
+- Reads keep the lock (lock-free reads rejected for now): a read holds it for milliseconds and now under the assertion, so dropping it buys nothing against the kill, while each read path would need its own proof that what it reads is published in one rename and that nothing it updates from the read (the journal raises its sequence floor) can run ahead of a writer.
+- A wait polls under its place in the shared assertion (`SharedFileLock.begin`, then `Hold.tryLock()` every 10 ms): no new assertion per poll.
+- An expiry during a wait that never got the lock drops nothing (the descriptor may be closed and reused by then); it only stops further tries (`.expired`, a timeout for the caller).
+- Holds are short: the 120 px card thumbnails (b81) are decoded and encoded with no lock held, then published under the record lock only while a record still names the photo (`publishOwedThumbnails`), so a sign-out's clean-up in between keeps its photos gone.
+- Locks covered: `journal.lock`, `record.lock`, the effect locks, `session-ended.lock`, `sign-out.lock`, the Share handoff record locks and the DEBUG Live Activity probe. The Messages database is in the app's own container, not the App Group: no cause.
+- The effect lock is still held across the system's awaits (a reminder, starting or updating a Live Activity). If its lock is dropped at expiry, the op sees `CountdownEffectLock.holdIntact` turn false and starts no new reminder or card (checked right before `activityKit.start`); the saved start intent leaves it owed. Reminders need no check (a second add of the same request id replaces the first); updates and ends are idempotent. The journal and the records check the same right before each write they protect (`SharedFileLock.CurrentHold`): records, the sign-out removal, each card thumbnail, the journal's publish; a dropped lock writes nothing and reads as a lock timeout, so the work stays owed.
+- The app's handoff import holds a record's lock around its outbox commit, and the Share extension holds its own record's lock while it is on screen (a process on screen is not suspended, so its assertion does not run out). Splitting the import's hold is a follow-up.
+- Proof on the test iPhone (Debug probe `-PlainSuspendLockProbe raw|assert`, `Plain/SuspendLockProbe.swift`): the journal lock held 8 s without an assertion across a trip to the background was killed `0xdead10cc` 6 s after it; the three locks held 8 s each under `SharedFileLock` left no report. The proof ran on the phone only: RunningBoard on the simulator is not known to enforce this kill.
+- Nothing on the main thread takes any of these locks (unchanged); starting the assertion is a dispatch hop off it.

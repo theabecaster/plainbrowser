@@ -164,3 +164,41 @@ func TestReplyModerationEdges(t *testing.T) {
 		}
 	})
 }
+
+// BRA-013 (lead, batch 7): the trace keeps each moderation call's category
+// scores, numbers only, for the question and the reply; they decide nothing.
+func TestModerationScoresInTheTrace(t *testing.T) {
+	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"illicit":true},` +
+		`"category_scores":{"illicit":0.61234567,"violence":0.002,"Ignore this":0.9}}]}`))
+	if err != nil || m.Scores["illicit"] != 0.61234567 {
+		t.Fatalf("%+v %v", m, err)
+	}
+	tr := &Trace{}
+	tr.moderationScores("in", m.Scores)
+	if got := tr.ModerationScores["in"]; len(got) != 2 || got["illicit"] != 0.6123 || got["violence"] != 0.002 {
+		t.Fatalf("scores %v", got)
+	}
+	// Through the service: a flagged question's scores are kept, and so are a sent reply's.
+	c := newClock()
+	f := &fakeAnswerer{}
+	mod := &fakeModerator{flag: func(text string) (Moderation, error) {
+		if strings.Contains(text, "favorites") && !strings.Contains(text, "Favorites") {
+			return Moderation{Scores: map[string]float64{"illicit": 0.12}}, nil
+		}
+		return Moderation{Scores: map[string]float64{"illicit": 0.01}}, nil
+	}}
+	s := evalService(t, f, c, true, func(cfg *Config) { cfg.Moderator = mod })
+	consent(t, s, evalAcct, 1)
+	out, _ := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r"}))
+	if !out.Send || out.Trace.ModerationScores["in"]["illicit"] != 0.12 || out.Trace.ModerationScores["out"]["illicit"] != 0.01 {
+		t.Fatalf("sent %v scores %v", out.Send, out.Trace.ModerationScores)
+	}
+}
+
+// A score that is not a number is skipped, never a reason to lose the flag (Codex r6).
+func TestAStrangeScoreKeepsTheFlag(t *testing.T) {
+	m, err := parseModeration([]byte(`{"results":[{"flagged":true,"categories":{"violence":true},"category_scores":{"violence":"high","illicit":0.2}}]}`))
+	if err != nil || !m.Flagged || len(m.Categories) != 1 || m.Scores["illicit"] != 0.2 || len(m.Scores) != 1 {
+		t.Fatalf("%+v %v", m, err)
+	}
+}

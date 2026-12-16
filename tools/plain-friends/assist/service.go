@@ -781,7 +781,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 		modStart := time.Now()
-		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr, ModerationBudget)
+		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr, ModerationBudget, "in")
 		tr.timed(timeModIn, modStart)
 		switch {
 		case merr != nil:

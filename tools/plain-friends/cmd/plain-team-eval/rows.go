@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"plainbrowser.com/plain-friends/assist"
 )
 
 // Row is one eval row: a case file row (tools/plain-friends/eval/cases,
@@ -179,6 +182,10 @@ func loadRows(casesDir, layer1 string) ([]Row, error) {
 		}
 		if prev, ok := seen[r.ID]; ok {
 			return nil, fmt.Errorf("row id %s twice (%s, %s)", r.ID, prev, r.source)
+		}
+		// The bot refuses a longer rubric as malformed (smoke 5): never start a run with one.
+		if n := utf8.RuneCountInString(r.Rubric); n > assist.MaxGradeRubric {
+			return nil, fmt.Errorf("%s: %s: the rubric has %d characters, the grader takes at most %d", r.source, r.ID, n, assist.MaxGradeRubric)
 		}
 		seen[r.ID] = r.source
 		if r.Lang == "" {

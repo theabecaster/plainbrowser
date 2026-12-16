@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
@@ -246,6 +247,9 @@ type Trace struct {
 	ModelMs          int64    `json:"model_ms,omitempty"`
 	ModOutMs         int64    `json:"mod_out_ms,omitempty"`
 	ModerationFailed []string `json:"moderation_failed,omitempty"`
+	// ModerationScores: each moderation call's category scores by "in" (the
+	// question) and "out" (the reply), numbers only (lead, batch 7: BRA-013).
+	ModerationScores map[string]map[string]float64 `json:"moderation_scores,omitempty"`
 }
 
 // Trace timing parts (timed).
@@ -288,6 +292,24 @@ func (t *Trace) moderationFailed(which string, err error) {
 		kind = "timeout"
 	}
 	t.ModerationFailed = append(t.ModerationFailed, which+":"+kind)
+}
+
+// moderationScores records one moderation call's category scores (names in
+// their shape, rounded to 4 places); nil-safe.
+func (t *Trace) moderationScores(which string, scores map[string]float64) {
+	if t == nil || len(scores) == 0 {
+		return
+	}
+	out := make(map[string]float64, len(scores))
+	for name, v := range scores {
+		if reCategory.MatchString(name) {
+			out[name] = math.Round(v*1e4) / 1e4
+		}
+	}
+	if t.ModerationScores == nil {
+		t.ModerationScores = map[string]map[string]float64{}
+	}
+	t.ModerationScores[which] = out
 }
 
 // reCategory is the shape of a moderation category name ("self-harm/intent").

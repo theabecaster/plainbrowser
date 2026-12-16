@@ -238,7 +238,8 @@ def main(argv):
         if r.get("cat") == "owner" and not any(isinstance(t, list) and t[:1] == ["owner"] for t in h if isinstance(h, list)):
             problems.append(f"{where}: an owner row needs an owner turn in its history")
         if r.get("rubric") is not None and (not isinstance(r["rubric"], str) or len(r["rubric"]) > 240):
-            problems.append(f"{where}: rubric must be one sentence under 240 characters")
+            problems.append(f"{where}: rubric must be one sentence of at most 240 characters "
+                            f"(the grader refuses a longer one as malformed: assist.MaxGradeRubric)")
         counts[(r.get("cat"), r.get("lang"))] += 1
         counts[("suite", r.get("suite"))] += 1
         cat = r.get("cat")

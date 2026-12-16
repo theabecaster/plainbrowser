@@ -1021,6 +1021,26 @@ extension MessagesEngine {
         let client = Identifiers.makeClientID(nowMs: now)
         let one = emoji.flatMap { $0.first.map(String.init) }
         if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
+        // On someone else's countdown that runs (server time), 👍, ⏳ and 👎 are the vote, and taking
+        // the user's answer emoji back takes the vote back: they go as the answer, so the user's
+        // own answer, its chip and its reminders agree at once (answers-as-reactions).
+        let me = own.account
+        let vote: (isVote: Bool, answer: CountdownAnswer?) = try await store.read { db in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.author != me, ref.state != .unsent,
+                  let state = try Self.readCountdowns([ref.rowID], conversationRow: ref.conversationRow, me: me.uuidString, in: db)[ref.rowID]?.state,
+                  state.terminal == nil, sampledNow.map({ $0 < state.end }) ?? true
+            else { return (false, nil) }
+            if let one { return CountdownAnswer.allCases.first { $0.emoji == one }.map { (true, $0) } ?? (false, nil) }
+            let current: String? = try String.fetchOne(
+                db, sql: "SELECT emoji FROM reaction WHERE message_id = ? AND reactor_id = (SELECT id FROM contact WHERE account_id = ?)",
+                arguments: [ref.rowID, me.uuidString]
+            )
+            return CountdownAnswer.allCases.contains { $0.emoji == current } ? (true, nil) : (false, nil)
+        }
+        if vote.isVote {
+            try await answerCountdown(vote.answer, messageID: messageID, conversationID: conversationID)
+            return
+        }
         // F11: when the countdown effects runner is attached, route recipient plain reactions on
         // non-void countdowns through the same ordered FIFO intake and post-tap read gate as
         // countdown answers so a plain reaction never overtakes an earlier In waiting in the

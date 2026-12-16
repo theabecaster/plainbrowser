@@ -892,7 +892,36 @@ test_killed_run() {
   [[ -d $nest ]] && { chmod -R u+w $nest; rm -rf $nest; } 2>/dev/null
 }
 
-all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run)
+# The Linux test box (host linux): a job runs here in the worktree with PLAIN_ON_LINUX=1 and the
+# box's ssh host, one at a time; when the box does not answer, the same command goes to a test Mac
+# at once, without PLAIN_ON_LINUX.
+test_linux() {
+  mkdir -p $T/hosts/fakelinux/home/plain-linux-sim/bin $T/hosts/fakelinux/tmp
+  print '#!/bin/sh' >$T/hosts/fakelinux/home/plain-linux-sim/bin/x86sim
+  chmod +x $T/hosts/fakelinux/home/plain-linux-sim/bin/x86sim
+  export PLAIN_LINUX_HOST=fakelinux PLAIN_LINUX_FALLBACK=mac1
+  job x1 linux PRE="echo \"\$PLAIN_ON_LINUX \$PLAIN_LINUX_HOST\" >$T/env.x1"
+  check "a linux job starts" wait_for "started x1" 20
+  job x2 linux
+  sleep 3
+  check "a second linux job waits for the first" eval "! started x2"
+  go x1
+  check "the first ends" wait_for "finished x1 && [[ \$(rc_of x1) == 0 ]]" 20
+  check "it ran with PLAIN_ON_LINUX=1 and the box's host" eval "[[ \"\$(cat $T/env.x1)\" == '1 fakelinux' ]]"
+  go x2
+  check "then the second runs" wait_for "finished x2 && [[ \$(rc_of x2) == 0 ]]" 40
+  : >$T/down.fakelinux
+  go x3
+  job x3 linux PRE="echo \"\${PLAIN_ON_LINUX:-none}\" >$T/env.x3"
+  check "a job for an away box ends" wait_for "finished x3 && [[ \$(rc_of x3) == 0 ]]" 60
+  check "it says the box is away" grep -q "Linux box is away" $T/out.x3
+  check "it ran on the fallback test Mac" grep -q "mac1 slot" $T/out.x3
+  check "without PLAIN_ON_LINUX" eval "[[ \"\$(cat $T/env.x3)\" == none ]]"
+  rm -f $T/down.fakelinux
+  unset PLAIN_LINUX_HOST PLAIN_LINUX_FALLBACK
+}
+
+all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

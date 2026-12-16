@@ -1,0 +1,21 @@
+# Which UI tests may run on the Linux test box (x86sim). Read by scripts/linux-ui.sh for every job.
+#
+#   linux <id>   may run there: it gave the test Mac's result in 3 of 3 runs (date and runs below)
+#   mac <id>     never there, with the reason
+#
+# <id> is a class (PlainUITests/Class, PlainTests/Class) or one test (.../Class/test). A mac line
+# wins over a linux line. Anything with no line runs on a Mac. A red result on the box counts only
+# after the same job reruns it on a Mac (docs/testing.md, "The Linux test box").
+#
+# Add a linux line only after 3 runs on the box gave the Mac's result for every test of the class,
+# compared with scripts/linux-sim/compare.py. Remove it at the first wrong green.
+
+# The hand-off to another app (an app link) does not happen under x86sim.
+mac PlainUITests/AppLinkTests
+# Measure frames: x86sim's display samples fewer frames per animation than a Mac (5-6, need 8).
+mac PlainTests/SidePaneSlideTests
+# A memory budget: x86sim's processes use more memory than a Mac's (25.2 MB, budget 24 MB).
+mac PlainTests/ShareSheetTests/testACrowdOfPhotosStaysLight
+# Speed and cost: never measured on the box.
+mac PlainUITests/PerfTests
+mac PlainUITests/PlainProofUITests

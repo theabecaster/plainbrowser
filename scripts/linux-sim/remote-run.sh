@@ -227,9 +227,12 @@ size = {h: sum(1 for t in expected if t == h or t.startswith(h + '/')) or 1 for 
 shares, load = [[] for _ in range(n)], [0] * n
 for h in sorted(here, key=lambda h: -size[h]):
     k = load.index(min(load)); shares[k].append(h); load[k] += size[h]
-for k in range(n):
-    share = shares[k]
-    if not share: continue
+# Each phone's share runs in chunks of at most CHUNK selections, the phone restarted between
+# chunks: a phone's darlingserver can grow past its 12 GB cap during a long run (twice on
+# 2026-12-16, after 11 and 45 minutes of UI tests), and a restart lets it start small again. A
+# phone lost that way costs one chunk, which then counts as not run (to a Mac).
+CHUNK = int(os.environ.get('PLAIN_LINUX_CHUNK', '5'))
+for k, j, share in ((k, j, shares[k][j:j + CHUNK]) for k in range(n) for j in range(0, len(shares[k]), CHUNK)):
     p = plistlib.load(open(xr, 'rb'))
     for c in p.get('TestConfigurations', []):
         keep = []
@@ -245,22 +248,33 @@ for k in range(n):
             keep.append(t)
         c['TestTargets'] = keep
     # Beside the original: its __TESTROOT__ paths stay right.
-    plistlib.dump(p, open(os.path.join(os.path.dirname(xr), '.linux-p%d-%s' % (k, os.path.basename(xr))), 'wb'))
-    open(os.path.join(out, 'p%d.share' % k), 'w').write(''.join(x + '\n' for x in share))
+    c = 'p%dc%d' % (k, j // CHUNK)
+    plistlib.dump(p, open(os.path.join(os.path.dirname(xr), '.linux-%s-%s' % (c, os.path.basename(xr))), 'wb'))
+    open(os.path.join(out, c + '.share'), 'w').write(''.join(x + '\n' for x in share))
+    open(os.path.join(out, 'p%d.chunks' % k), 'a').write(c + '\n')
 PY
 t0=$(date +%s)
 for k in $(seq 0 $((n - 1))); do
-  pxr=$(dirname "$xr")/.linux-p$k-$(basename "$xr")
-  [ -f "$out/p$k.share" ] || continue
-  # The hang guard per test: 240 s, not test.sh's 120 s, as a test here takes about 1.6 times a
-  # Mac's time and up to 4 times with 6 phones busy (2026-12-16); never over the 300 s cap.
-  ( $X test "${booted[$k]}" --xctestrun "$pxr" \
-      --test-timeouts-enabled YES --default-test-execution-time-allowance 240 \
-      --maximum-test-execution-time-allowance 300 --out "$out/p$k" >"$out/p$k.log" 2>&1
-    echo "$?" >"$out/p$k.rc" ) 8>&- &
+  [ -f "$out/p$k.chunks" ] || continue
+  ( first=1
+    while read -r c; do
+      if [ $first = 0 ]; then
+        # A fresh phone for the next chunk; one that does not come back ends this phone's work
+        # (its chunks left have no results: not run).
+        $X restart "${booted[$k]}" >/dev/null 2>&1 && timeout 600 $X --phone "${booted[$k]}" wait home 500 >/dev/null 2>&1 || break
+      fi
+      first=0
+      # The hang guard per test: 240 s, not test.sh's 120 s, as a test here takes about 1.6
+      # times a Mac's time and up to 4 times with 6 phones busy (2026-12-16); never over the
+      # 300 s cap.
+      $X test "${booted[$k]}" --xctestrun "$(dirname "$xr")/.linux-$c-$(basename "$xr")" \
+        --test-timeouts-enabled YES --default-test-execution-time-allowance 240 \
+        --maximum-test-execution-time-allowance 300 --out "$out/$c" >"$out/$c.log" 2>&1
+      echo "$?" >"$out/$c.rc"
+    done <"$out/p$k.chunks" ) 8>&- &
 done
 wait
-rm -f "$(dirname "$xr")"/.linux-p*-"$(basename "$xr")"
+rm -f "$(dirname "$xr")"/.linux-p*c*-"$(basename "$xr")"
 say "ran $(wc -l <"$out/here.txt") selections on $n phones in $(( $(date +%s) - t0 )) s"
 
 # Every expected test by result. A phone whose run did not end normally (exit other than 0 or 1,
@@ -272,9 +286,9 @@ out, n = sys.argv[1], int(sys.argv[2])
 expected = [l.strip() for l in open(os.path.join(out, 'expected.txt')) if l.strip()]
 got = {}
 order = {'pass': 0, 'skip': 1, 'fail': 3}
-for k in range(n):
-    rcf, f = os.path.join(out, 'p%d.rc' % k), os.path.join(out, 'p%d' % k, 'results.json')
-    if not os.path.exists(rcf): continue
+import glob
+for rcf in sorted(glob.glob(os.path.join(out, 'p*c*.rc'))):
+    f = os.path.join(rcf[:-3], 'results.json')
     try:
         rc = int(open(rcf).read().strip())
         d = json.load(open(f))

@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import ImageIO
+import PlainShared
 import UniformTypeIdentifiers
 
 /// The countdown card's photo: a square thumbnail of a profile photo, no larger than the ring
@@ -19,18 +20,14 @@ public enum CountdownCardThumbnail {
     @discardableResult
     public static func write(_ bytes: Data, to destination: URL) -> Bool {
         guard let data = make(from: bytes) else { return false }
-        let fm = FileManager.default
-        do {
-            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            #if os(iOS)
-            try data.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            #else
-            try data.write(to: destination, options: [.atomic])
-            #endif
-            return true
-        } catch {
-            return false
-        }
+        return (try? publish(data, to: destination)) != nil
+    }
+
+    /// Puts made thumbnail bytes at `destination` (`photos/<account>/<id>.jpg`): atomic through a
+    /// temp file of our own, and neither it nor the thumbnails' folder in a backup.
+    static func publish(_ data: Data, to destination: URL) throws {
+        try CountdownCardFiles.writeAtomically(data, to: destination)
+        CountdownCardFiles.excludeFromBackup(destination.deletingLastPathComponent().deletingLastPathComponent())
     }
 
     /// The thumbnail's JPEG bytes: the source's center square, scaled to fit the side.

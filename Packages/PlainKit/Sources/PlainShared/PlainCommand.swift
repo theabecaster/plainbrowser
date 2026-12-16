@@ -17,7 +17,9 @@ public enum PlainCommand: Hashable, Sendable {
     /// The tab switcher.
     case showTabs
     /// Messages on a conversation, scrolled to `messageID` when given (a countdown Live Activity tap).
-    case openChat(conversationID: String, messageID: String?)
+    /// `accountTag`, from a countdown card: the chat opens only under that account (two accounts
+    /// can share a chat); the list otherwise.
+    case openChat(conversationID: String, messageID: String?, accountTag: String? = nil)
     /// The Messages list.
     case openMessages
 }
@@ -60,10 +62,11 @@ public enum PlainLink {
         case .newTab: components.host = "new-tab"
         case .newPrivateTab: components.host = "private-tab"
         case .showTabs: components.host = "tabs"
-        case .openChat(let conversationID, let messageID):
+        case .openChat(let conversationID, let messageID, let accountTag):
             components.host = "chat"
             var items = [URLQueryItem(name: "c", value: conversationID)]
             if let messageID { items.append(URLQueryItem(name: "m", value: messageID)) }
+            if let accountTag { items.append(URLQueryItem(name: "a", value: accountTag)) }
             components.queryItems = items
         case .openMessages: components.host = "messages"
         }
@@ -102,11 +105,15 @@ public enum PlainLink {
         case "tabs": return .showTabs
         case "chat":
             guard let conversationID = value("c"), UUID(uuidString: conversationID) != nil else { return nil }
+            // A card's account tag (base64url); one of any other shape is no tag, so the chat
+            // never opens on an account it was not checked against.
+            let tag = value("a").flatMap { $0.isEmpty || $0.count > 64 || !$0.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) ? nil : $0 }
+            if value("a") != nil, tag == nil { return .openMessages }
             if let messageItem = components.queryItems?.first(where: { $0.name == "m" }) {
                 guard let messageID = messageItem.value, UUID(uuidString: messageID) != nil else { return nil }
-                return .openChat(conversationID: conversationID, messageID: messageID)
+                return .openChat(conversationID: conversationID, messageID: messageID, accountTag: tag)
             }
-            return .openChat(conversationID: conversationID, messageID: nil)
+            return .openChat(conversationID: conversationID, messageID: nil, accountTag: tag)
         case "messages": return .openMessages
         default: return nil
         }

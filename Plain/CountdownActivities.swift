@@ -72,13 +72,70 @@ enum CountdownActivities {
             }
         }
 
+        // The notification extension wrote or redacted a card's record while Plain runs (often
+        // woken in the background by the card's push-to-start): one bounded pass redraws the card
+        // from it (the extension sees no Live Activities and cannot; countdown-card-closed).
+        if let prefix = Bundle.main.bundleIdentifier {
+            let name = MessagesSharedEnvironment.countdownRecordNotification(bundlePrefix: prefix)
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), nil,
+                { _, _, _, _, _ in Task { @MainActor in CountdownActivities.boundedPass(launch: false) } },
+                name as CFString, nil, .deliverImmediately
+            )
+        }
+
         // Trigger 1 (l2-design-plan §5.2): launch seeds redrawPendingCardIDs for all live cards
         // and runs the recovery pass (open intents, signOutOpen, legacy 2-part notification IDs).
-        Task {
-            let bg = EffectsBackgroundTask(name: "countdown.effects")
-            await runner.handleLaunch()
-            await runner.waitUntilIdle()
+        boundedPass(launch: true)
+    }
+
+    /// One pass (the launch's, or a redraw after the extension's record), under a background task
+    /// that always ends: when the pass settles, or after `CountdownChoices.backgroundPassSeconds`.
+    static func boundedPass(launch: Bool) {
+        guard let runner else { return }
+        let bg = EffectsBackgroundTask(name: "countdown.effects")
+        // The limit counts from here, the whole of the work included: at it the background task
+        // ends whatever is left (the pass itself stops when iOS suspends Plain).
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(CountdownChoices.backgroundPassSeconds))
             bg.end()
+        }
+        Task {
+            if launch {
+                await runner.handleLaunch()
+            } else {
+                await runner.schedulePass()
+            }
+            _ = await runner.waitUntilSettled(within: CountdownChoices.backgroundPassSeconds)
+            // iOS is asked to wake Plain when a record left is over (deleted at that pass).
+            MessagesBackgroundRefresh.schedule(forCards: true)
+            // A card file's temp copy left by a write cut short goes after 2 minutes (a write takes milliseconds).
+            await Task.detached(priority: .utility) { CountdownCardLeftovers.remove() }.value
+            await MainActor.run { bg.end() }
+        }
+    }
+
+    /// A launch in the background while a countdown card is up (the card's push-to-start wakes
+    /// Plain, Apple: "wakes up your app, and grants it background runtime"): Messages starts, so
+    /// the launch pass writes the card's record and redraws it. Measured: docs/research/notes.md,
+    /// "A countdown card while Plain is closed".
+    static var cardsAreLive: Bool {
+        !Activity<CountdownActivityAttributes>.activities.isEmpty
+    }
+
+    /// A background launch can come before its card is listed (measured: the launch saw no card,
+    /// the card came a moment later): Messages starts when a countdown card appears within
+    /// `CountdownChoices.backgroundCardWaitSeconds`, then the wait ends.
+    static func startMessagesWhenACardAppears(_ start: @escaping @MainActor () -> Void) {
+        let watch = Task { @MainActor in
+            for await _ in Activity<CountdownActivityAttributes>.activityUpdates {
+                start()
+                return
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(CountdownChoices.backgroundCardWaitSeconds))
+            watch.cancel()
         }
     }
 

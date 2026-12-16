@@ -357,8 +357,8 @@ cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev
 ```
 
 **Plain Team, chat reading:** the owner approved the reading-log policy sentences on 2026-12-11;
-they are in both policy copies, dated December 15, 2026 since the merge with dev (the sentences
-unchanged), and the build's `chatReadPolicy` is `2026-12-15`. Reading has no switch (lead ruling
+they are in both policy copies, dated December 16, 2026 since the countdown card's sentence (the
+sentences unchanged), and the build's `chatReadPolicy` is `2026-12-16`. Reading has no switch (lead ruling
 2026-12-15): the bot keeps the reading log from its first start, so deploy `plain-team` only after
 this server, whose policy pages carry those sentences, is promoted.
 

@@ -150,8 +150,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   same card changes to the new message and time on the sender's phone and on recipients' (no end,
   no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
   changes the Live Activity in place").
-- **Countdown card photos and taps (Codex review of the merge of lanes `countdown-replace-in-place`
-  and `countdown-card-person`, 2026-12-15, not from the merge, not blockers):** the card photos'
+- **DONE (countdown-card-closed, 2026-12-15): a folder that cannot be listed is never pruned and
+  its photos are owed and retried at every pass; a card's tap carries its account tag and opens the
+  chat only under that account, else the list.** Countdown card photos and taps (Codex review of
+  the merge of lanes `countdown-replace-in-place` and `countdown-card-person`, 2026-12-15, not from
+  the merge, not blockers): the card photos'
   prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
   removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
   card's tap opens `openChat` with no account, so after an account switch a chat both accounts

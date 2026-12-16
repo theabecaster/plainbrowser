@@ -138,7 +138,9 @@ public enum CountdownEffects {
     /// Reminder body text for a countdown: the sender's own reads "You: " so it never reads as a
     /// message from themselves, group recipients see the sender's name, and redacted replaces the
     /// message words with "Countdown" (§4.2, §13.3, §14.8 R17).
-    static func reminderBody(_ fold: CountdownFoldSnapshot, redacted: Bool) -> String {
+    static func reminderBody(_ fold: CountdownFoldSnapshot, redacted: Bool, neutral: Bool = false) -> String {
+        // Show Previews Never: the neutral word only, no name of anyone.
+        if neutral { return CountdownWords.countdown }
         let words = redacted ? CountdownWords.countdown : fold.label
         if fold.isMine { return CountdownWords.you + ": " + words }
         return fold.isGroup ? fold.senderName + ": " + words : words
@@ -151,6 +153,17 @@ public enum CountdownEffects {
             return CountdownWords.senderNow(names: fold.goingNames)
         }
         return CountdownWords.now
+    }
+
+    /// Show Previews is Never: nothing of the message goes anywhere iOS could show it.
+    static func previewsNever(_ ctx: CountdownPhoneContext) -> Bool {
+        !ctx.showPreviewsAlways && !ctx.showPreviewsWhenUnlocked
+    }
+
+    /// A reminder carries no words for a hidden message, and none under Show Previews Never
+    /// (owner's rule, 2026-12-15: under Never nothing of the message is written).
+    static func reminderRedacted(_ fold: CountdownFoldSnapshot, _ ctx: CountdownPhoneContext) -> Bool {
+        fold.isHidden || previewsNever(ctx)
     }
 
     /// Computes the App Group record for one held countdown (ports `Derived.computeRecord`, §13.4,
@@ -206,11 +219,37 @@ public enum CountdownEffects {
     /// its server to move it to the replacing countdown, that countdown's (with its end).
     static func recordContent(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, rev: Int) -> CountdownRecordContent? {
         if let shown = input.recordFold {
-            var r = computeRecord(shown, ctx, rev: rev)
+            var r = withEnd(computeRecord(shown, ctx, rev: rev), shown)
             r.shownEndServerMs = shown.endServerMs
             return r
         }
-        return input.fold.map { computeRecord($0, ctx, rev: rev) }
+        return input.fold.map { withEnd(computeRecord($0, ctx, rev: rev), $0) }
+    }
+
+    /// A record the notification extension wrote that Plain has not been able to read yet: no
+    /// fold for it, no stop (chat left or deleted, sender blocked, a stop of the key), not over,
+    /// and no full read of the queue since Plain first saw it (`recordSeenLc`). Its
+    /// push-to-start card can come before the message, so it is kept, not deleted; once a full
+    /// read passes it with no fold, or any stop, it goes at once (lead, 2026-12-16).
+    static func keepsUnreadRecord(_ input: CountdownKeyInput, _ ctx: CountdownPhoneContext) -> Bool {
+        guard let record = input.record, record.fromExtension, input.fold == nil, input.recordFold == nil,
+              belongsToSignedInAccount(record.accountTag, ctx), ctx.signOutOpenForAccountTag == nil,
+              !record.isOver(wallNowMs: ctx.wallNowMs),
+              !CountdownOrder.stopActive(local: input.local), !conversationLeft(input),
+              !input.conversationDeleted, !input.senderBlocked,
+              let seen = input.recordSeenLc, ctx.fullReadLc < seen
+        else { return false }
+        return true
+    }
+
+    /// The record with its end and sender (for the deletion at the next run once it is over, and
+    /// the extension's replace), from the fold it shows; written with every record Plain writes.
+    static func withEnd(_ record: CountdownRecordContent, _ fold: CountdownFoldSnapshot) -> CountdownRecordContent {
+        var r = record
+        r.overServerMs = CountdownRecordContent.overServerMs(endServerMs: fold.endServerMs)
+        r.senderID = fold.senderAccountID.lowercased()
+        r.extendSeqs = []
+        return r
     }
 
     /// True when the stored App Group record matches the newly computed record ignoring `rev`
@@ -220,6 +259,8 @@ public enum CountdownEffects {
         _ input: CountdownKeyInput, _ ctx: CountdownPhoneContext, offsetToleranceMs: Int64 = 0
     ) -> Bool {
         guard let r = input.record, let desired = recordContent(input, ctx, rev: r.rev) else { return false }
+        // Not its end (`overServerMs`, not drawn): a change of end alone writes nothing; the
+        // extension moves it at each +5, and any write for another reason carries the fold's.
         return r.matchesIgnoringRev(desired, offsetToleranceMs: offsetToleranceMs)
     }
 
@@ -558,9 +599,9 @@ public enum CountdownEffects {
             }
             d.request = .none(why, atOnce: atOnce)
         } else if let n, let f {
-            d.request = .ring(redacted: f.isHidden, late: n >= f.endServerMs)
+            d.request = .ring(redacted: reminderRedacted(f, ctx), late: n >= f.endServerMs)
         } else {
-            d.request = .unknown(redacted: f?.isHidden ?? false)
+            d.request = .unknown(redacted: f.map { reminderRedacted($0, ctx) } ?? false)
         }
         d.add = why == nil && inReminderBudget && input.local.rem == .none && armable(input, ctx, cfg)
 
@@ -831,7 +872,7 @@ public enum CountdownEffects {
             if desired.add, inReminderBudget, let n = ctx.serverNowMs, let f = input.fold, let accountTag = ctx.signedInAccountTag {
                 let payload = makeReminderPayload(
                     fold: f, accountTag: accountTag, fireServerMs: f.endServerMs, serverNowMs: n,
-                    redacted: f.isHidden, minIntervalMs: 0
+                    redacted: reminderRedacted(f, ctx), neutral: previewsNever(ctx), minIntervalMs: 0
                 )
                 return .begin(.remAdd(payload), rule: CountdownEffectsRule.add)
             }
@@ -868,7 +909,7 @@ public enum CountdownEffects {
                         let targetFire = saturatingAdd(n, nextStepMs)
                         let payload = makeReminderPayload(
                             fold: f, accountTag: accountTag, fireServerMs: targetFire, serverNowMs: n,
-                            redacted: redacted, minIntervalMs: nextStepMs
+                            redacted: redacted, neutral: previewsNever(ctx), minIntervalMs: nextStepMs
                         )
                         return .begin(
                             .remRemove(key: input.key, id: req.id, readback: CountdownRemoval.replace.readback, stop: false, delivered: false, andThen: payload),
@@ -888,7 +929,7 @@ public enum CountdownEffects {
             // a due request is left untouched unless it would ring early.
             let payload = makeReminderPayload(
                 fold: f, accountTag: accountTag, fireServerMs: f.endServerMs, serverNowMs: n,
-                redacted: redacted, minIntervalMs: cfg.dueWindowMs
+                redacted: redacted, neutral: previewsNever(ctx), minIntervalMs: cfg.dueWindowMs
             )
             let fireDiffMs = fv >= f.endServerMs ? fv - f.endServerMs : f.endServerMs - fv
             let timeMoved = fireDiffMs > cfg.dueWindowMs
@@ -928,7 +969,8 @@ public enum CountdownEffects {
         // leftover foreign-account record immediately even while an own unmatched pushed card
         // waits for a drain (`Properties.swift:245-250` `signedOutClean`, G12).
         if !desired.needRecord, let existing = input.record,
-           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx) {
+           mine.isEmpty || !belongsToSignedInAccount(existing.accountTag, ctx),
+           !keepsUnreadRecord(input, ctx) {
             return .deleteRecord(key: input.key)
         }
         // The replaced countdown's card changes in place to this one (its record is written first).
@@ -1318,12 +1360,13 @@ public enum CountdownEffects {
         return overflow ? UInt64.max : sum
     }
 
-    private static func makeReminderPayload(
+    static func makeReminderPayload(
         fold: CountdownFoldSnapshot,
         accountTag: String,
         fireServerMs: UInt64,
         serverNowMs: UInt64,
         redacted: Bool,
+        neutral: Bool = false,
         minIntervalMs: UInt64
     ) -> CountdownReminderPayload {
         let rawIntervalMs = fireServerMs > serverNowMs ? fireServerMs - serverNowMs : 0
@@ -1336,9 +1379,10 @@ public enum CountdownEffects {
             intervalSeconds: Double(intervalMs) / 1_000.0,
             redacted: redacted,
             endServerMs: fold.endServerMs,
-            title: fold.title,
-            subtitle: reminderSubtitle(fold, redacted: redacted),
-            body: reminderBody(fold, redacted: redacted),
+            // Under Show Previews Never the title is the neutral word too: no group or name.
+            title: neutral ? CountdownWords.countdown : fold.title,
+            subtitle: reminderSubtitle(fold, redacted: redacted || neutral),
+            body: reminderBody(fold, redacted: redacted || neutral, neutral: neutral),
             isMine: fold.isMine,
             conversationID: fold.conversationID,
             thread: fold.thread,

@@ -1294,20 +1294,8 @@ public actor CountdownEffectsRunner {
             for key in hiddenKeys {
                 hiddenKeysBox.noteHideChange(true, for: key)
             }
-            let hiddenSet = Set(hiddenKeys)
-            try? await recordStore.update { revCounter, records in
-                revCounter += 1
-                for key in hiddenSet {
-                    if var existing = records[key], existing.words != .redacted {
-                        existing.words = .redacted
-                        existing.label = nil
-                        existing.senderName = nil
-                        existing.goingNames = []
-                        existing.rev = revCounter
-                        records[key] = existing
-                    }
-                }
-            }
+            // Every record that shows a hidden countdown, a waiting handoff record included.
+            await redactRecordsShowing(Set(hiddenKeys), alwaysBumpRev: true)
             await removeFirst(keys: hiddenKeys, reach: .hide)
         }
 
@@ -3959,7 +3947,14 @@ public actor CountdownEffectsRunner {
         resetPassGuards()
         // A blocked sender's, a left or deleted chat's words leave every card at once, a waiting
         // handoff record included (the pass then ends the cards and deletes the records).
-        if let keys { await redactRecordsShowing(Set(keys)) }
+        // Callers often name no keys (the whole chat or sender): the facts say which countdowns
+        // are now in a deleted or left chat or from a blocked sender.
+        if let keys {
+            await redactRecordsShowing(Set(keys))
+        } else {
+            let f = await facts.snapshot()
+            await redactRecordsShowing(f.deletedKeys.union(f.blockedKeys).union(f.leftKeys))
+        }
         await removeFirst(keys: keys, reach: .owned)
         schedulePass()
     }

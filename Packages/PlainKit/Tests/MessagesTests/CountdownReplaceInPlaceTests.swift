@@ -502,7 +502,17 @@ import Testing
             await ben.runner.handleHide(key: secondKey)
             #expect(clean())
         case .delete:
-            await ben.runner.handleDeleteConversation(keys: [firstKey, secondKey])
+            // As the engine calls it: no keys; the facts name the deleted chat's countdowns.
+            await ben.runner.stop()
+            try await ben.device.engine.deleteConversation(conversationID: conversationID)
+            try await eventually("the delete is folded") { await ben.facts.snapshot().deletedKeys.contains(secondKey) }
+            #expect(!clean())
+            let next = CountdownEffectsRunner(
+                notifications: ben.notifications, activityKit: ben.activityKit, recordStore: ben.recordStore, clock: clock,
+                lock: CountdownEffectLock(), facts: ben.facts, scheduleBoundaryTimer: false
+            )
+            defer { Task { await next.stop() } }
+            await next.handleDeleteConversation()
             #expect(clean())
         case .unsend:
             try await anaDevice.engine.unsend(messageID: secondID, conversationID: conversationID)

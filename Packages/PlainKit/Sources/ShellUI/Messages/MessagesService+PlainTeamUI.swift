@@ -102,7 +102,6 @@ extension MessagesServiceModel {
 
     /// One id for the notice, so it stays one row as the chat changes.
     static let untrustedNoticeID = UUID(uuidString: "5E1F0000-7EA4-4000-8000-0000000000A1")!
-    static let untrustedNoticeFirstID = UUID(uuidString: "5E1F0000-7EA4-4000-8000-0000000000A0")!
 }
 
 /// The service as Plain Team's chat reaches it.

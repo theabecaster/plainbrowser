@@ -405,11 +405,8 @@ final class MessagesServiceModel: MessagesUIModel {
             messages = plainTeamMessages(messages, items: items)
             if let peer = service.conversations.first(where: { $0.id == Self.string(conversation) })?.peer,
                let notice = untrustedNotice(in: messages, plainTeam: Self.person(peer)) {
-                // First and last: whatever part of the chat shows, the notice is in it.
-                var first = notice
-                first.id = Self.untrustedNoticeFirstID
-                first.date = (messages.first?.date ?? notice.date).addingTimeInterval(-0.001)
-                messages.insert(first, at: 0)
+                // Once, at the bottom, where the chat opens and the person writes; higher up,
+                // "Not verified" says it (lead, 2026-12-16).
                 messages.append(notice)
             }
         }

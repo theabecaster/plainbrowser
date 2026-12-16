@@ -67,7 +67,18 @@ final class CountdownAnswersTests: XCTestCase {
     /// The moment's frame strip at a quarter speed: the line, then the one sweep of light across
     /// the buttons.
     func testCaptureFirstTimeStrip() throws {
+        try strip(.light)
+    }
+
+    func testCaptureFirstTimeStripDark() throws {
+        try strip(.dark)
+    }
+
+    private func strip(_ appearance: XCUIDevice.Appearance) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .light }
+        let mode = appearance == .dark ? "dark" : "light"
         let app = launch(["-PlainCountdownIntro", "-PlainAnimationSpeed", "0.25"])
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
@@ -75,7 +86,7 @@ final class CountdownAnswersTests: XCTestCase {
         let start = Date()
         var index = 0
         while Date().timeIntervalSince(start) < 6 {
-            shot(String(format: "countdown-intro-%02d", index))
+            shot(String(format: "countdown-intro-\(mode)-%02d", index))
             index += 1
         }
     }

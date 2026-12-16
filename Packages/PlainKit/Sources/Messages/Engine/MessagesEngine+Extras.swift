@@ -787,18 +787,21 @@ extension MessagesEngine {
         let wait = max(delays[entry.attempts], retryAfter ?? 0) * Double.random(in: (1 - jitter)...(1 + jitter))
         entry.attempts += 1
         let sleep = config.sleep
-        entry.task = Self.$bound.withValue(s.key) {
-            Task { [weak self, weak s] in
+        let key = s.key
+        entry.task = Self.$bound.withValue(key) {
+            Task { [weak self] in
                 await sleep(wait)
-                guard !Task.isCancelled, let self, let s, s.live else { return }
-                await self.cardImageRetryWoke(messageID: messageID, conversation: conversation, scope: s)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) {
+                    await self.cardImageRetryWoke(messageID: messageID, conversation: conversation)
+                }
             }
         }
         s.cardImageRetries[messageID] = entry
     }
 
-    private func cardImageRetryWoke(messageID: Int64, conversation: ID16, scope s: AccountSession) async {
-        guard s.live, scope === s, s.cardImageRetries[messageID] != nil else { return }
+    private func cardImageRetryWoke(messageID: Int64, conversation: ID16) async {
+        guard let s = scope, s.live, s.cardImageRetries[messageID] != nil else { return }
         s.cardImageRetries[messageID]?.task = nil
         // Gone to the background meanwhile: the next connect tries it.
         guard active else { return }

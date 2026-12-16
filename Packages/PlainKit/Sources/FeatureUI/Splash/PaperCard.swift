@@ -71,7 +71,57 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
         faceIndexCount = faces.count
         shadowIndices = try buffer(shadows)
         shadowIndexCount = shadows.count
+        warmUp()
         buildTime = CACurrentMediaTime() - start
+    }
+
+    /// One tiny frame with every pipeline, drawn here, off the main thread: Metal finishes a
+    /// pipeline's compile on its first use, and that first use must not be the first frame of a
+    /// turn, drawn on the main thread (it held the Duo's first turn of a launch for a second).
+    private func warmUp() {
+        func target(_ format: MTLPixelFormat, samples: Int) -> MTLTexture? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: 16, height: 16, mipmapped: false)
+            d.textureType = samples > 1 ? .type2DMultisample : .type2D
+            d.sampleCount = samples
+            d.usage = .renderTarget
+            d.storageMode = .private
+            return device.makeTexture(descriptor: d)
+        }
+        guard let color = target(.bgra8Unorm, samples: SplashKit.sampleCount), let resolve = target(.bgra8Unorm, samples: 1),
+              let depth = target(.depth32Float, samples: SplashKit.sampleCount),
+              let outline = device.makeBuffer(length: 64 * MemoryLayout<SIMD4<Float>>.stride, options: .storageModeShared),
+              let cb = queue.makeCommandBuffer() else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = color
+        pass.colorAttachments[0].resolveTexture = resolve
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var u = PaperCardUniforms(view: SIMD4(16, 16, 100, 0.5), card: SIMD4(8, 5, 0.1, 0), turn: SIMD4(1, 0, 0, 0),
+                                  sheen0: .zero, sheen1: .zero, glint: .zero, ground: .zero, edge: .zero,
+                                  shadowFront: .zero, shadowBack: .zero, shadow: SIMD4(1, 1, 1, 0), codeRect: .zero, code: .zero)
+        let stride = MemoryLayout<PaperCardUniforms>.stride
+        enc.setVertexBytes(&u, length: stride, index: 0)
+        enc.setFragmentBytes(&u, length: stride, index: 0)
+        enc.setFragmentSamplerState(smooth, index: 0)
+        enc.setFragmentSamplerState(blur, index: 1)
+        for i in 0...5 { enc.setFragmentTexture(noCode, index: i) }
+        enc.setRenderPipelineState(shadow)
+        enc.setDepthStencilState(shadowDepth)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: shadowIndexCount, indexType: .uint16, indexBuffer: shadowIndices, indexBufferOffset: 0)
+        enc.setDepthStencilState(faceDepth)
+        enc.setRenderPipelineState(edge)
+        enc.setVertexBuffer(outline, offset: 0, index: 1)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 8)
+        enc.setRenderPipelineState(face)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: faceIndexCount, indexType: .uint16, indexBuffer: faceIndices,
+                                  indexBufferOffset: 0, instanceCount: 2)
+        enc.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
     }
 
     private static let shared = Mutex<PaperCardKit?>(nil)

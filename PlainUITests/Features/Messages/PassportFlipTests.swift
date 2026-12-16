@@ -297,10 +297,16 @@ final class PassportFlipTests: XCTestCase {
     /// `-PlainProfileMe` lets a profiler find the app; the shots show the turn.
     func testTheFirstTurnOfALaunch() {
         let (app, card) = launch(["-PlainFlipProbe", "-PlainProfileMe"])
-        pause(2)
+        let state = app.descendants(matching: .any)["flipProbe"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { state.label.contains("STATE card=drawn") }, "the card is not drawn by its renderer")
+        pause(1)
         card.tap()
         for i in 0..<4 { attachMainScreen("first-turn-\(i)") }
         waitForFace(card, "Code", "the first tap did not turn the card")
         assertTheRendererDrew(app)
+        // As smooth as every other turn: no main-thread frame over 16 ms in it, no hold for the code.
+        let turn = printProbe(app).first { $0.contains("kind=tap") } ?? ""
+        let longest = turn.components(separatedBy: "max=").dropFirst().first.flatMap { Double($0.prefix { $0 == "." || $0.isNumber }) } ?? 999
+        XCTAssertLessThanOrEqual(longest, 16, "a main-thread frame over 16 ms in the first turn: \(turn)")
     }
 }

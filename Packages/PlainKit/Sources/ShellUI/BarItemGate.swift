@@ -92,13 +92,19 @@ final class BarItemGate {
         guard menuIsVisible() else { return release() }
         let scheduled = generation
         menuCheck = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { return timer.invalidate() }
-                guard self.touches == 0, self.generation == scheduled else { return timer.invalidate() }
-                guard !self.menuIsVisible() else { return }
-                self.release()
-            }
+            // An orphaned timer (the gate is gone) stops itself.
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.checkMenu(scheduled) }
         }
+    }
+
+    private func checkMenu(_ scheduled: Int) {
+        guard touches == 0, generation == scheduled else {
+            menuCheck?.invalidate(); menuCheck = nil
+            return
+        }
+        guard !menuIsVisible() else { return }
+        release()
     }
 
     /// Applies the held changes one key at a time, still held: a change that brings newer ones

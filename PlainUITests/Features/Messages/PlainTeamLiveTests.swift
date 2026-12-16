@@ -156,7 +156,10 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(plainTeamRow(app).waitForAbsence(timeout: 10), "the chat is gone")
         shot("09-deleted")
         app.buttons["messages.new"].firstMatch.tap()
-        app.typeText("plain.team")
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
+        search.tap()
+        search.typeText("plain.team")
         let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
         XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
         found.tap()

@@ -18112,7 +18112,7 @@ moved or ended that card.
 | Case | Sender's phone (Plain started the card) | Recipient, Plain open or woken | Recipient, Plain closed and not woken |
 |---|---|---|---|
 | Old card running (replace) | Moves in place (unchanged) | Pushed: kept for the server's move, record shows the new one; local: moves in place | Server moves it (every holder b77+) or ends it and starts the new one |
-| Old card past zero (Now) | Moves in place at the pass after the send (Plain sent it, so it runs) | Same as running. Today's server never moves it: Plain ends it once the new card's push-to-start is there | Server part: moved, or ended at once and the new one started. **App only: two cards until the old end job, at most 15 min after the old zero** |
+| Old card past zero (Now) | Moves in place at the pass after the send (Plain sent it, so it runs) | Same as running. Today's server never moves it: Plain ends it once the new card's push-to-start is there | Server part: moved, or the new one started and then the old one ended. **App only: two cards until the old end job, at most 15 min after the old zero** |
 | Old card cancelled, end push not yet out | Plain ended it at the cancel (not kept), unless the next one came first: then it moves | Same as past zero | Server part: handed if the end push has not gone, else already ending |
 | Old card already moved here (chain A to B to C) | Followed to the last; one card moves | Nearest card kept, others end | Server floor +1 at each hand-off |
 | Old card extended (+5) | Still running: a replace | Same | Same |

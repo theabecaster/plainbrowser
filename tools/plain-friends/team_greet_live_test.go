@@ -50,7 +50,30 @@ func TestTeamGreetLive(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			me, err := newFriend(cfg, dir, n, 90+i)
 			if err == nil {
-				err = me.signIn(ctx)
+				// The app's own test accounts sign in under their bare name
+				// (PLAIN_TEAM_GREET_LIVE_RAW=1), this test's under friend_<name>.
+				if os.Getenv("PLAIN_TEAM_GREET_LIVE_RAW") == "1" {
+					// Signed in directly, to say whether the name found an
+					// existing account (a new one is deleted at once too).
+					secret, serr := cfg.Secret()
+					if serr != nil {
+						cancel()
+						t.Errorf("%s: %v", n, serr)
+						continue
+					}
+					out, derr := me.c.DevSignIn(ctx, secret, n)
+					if derr == nil {
+						me.c.Token, me.st.AccountID = out.SessionToken, out.Account.ID
+						h := ""
+						if out.Account.Handle != nil {
+							h = *out.Account.Handle
+						}
+						t.Logf("%s: existing account %v, handle %q", n, !out.Created, h)
+					}
+					err = derr
+				} else {
+					err = me.signIn(ctx)
+				}
 			}
 			cancel()
 			if err != nil {

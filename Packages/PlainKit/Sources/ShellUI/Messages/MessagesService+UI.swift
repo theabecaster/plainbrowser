@@ -1083,7 +1083,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 }
                 if let existing = conversations.first(where: { $0.isHelpChat })?.id { return existing }
                 let friend = Friend(id: Self.string(team.id), handle: team.handle, name: team.name)
-                return UUID(uuidString: try await service.openConversation(with: friend))
+                return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
             }
             guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
                 // Never silent: the sheet that asked says it did not go through.
@@ -1091,11 +1091,23 @@ final class MessagesServiceModel: MessagesUIModel {
                 return nil
             }
             if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
-            return UUID(uuidString: try await service.openConversation(with: friend))
+            return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
         } catch {
             failure = (error as? MessagesError) == .offline ? .offline : .other
             return nil
         }
+    }
+
+    /// A DM just made is opened only once the list has it (the screen opens what the list knows):
+    /// the engine answers with its id before the list's next publish. Waits for that publish, a
+    /// few seconds at most (live run, 2026-12-16: Plain Team's chat made again did not open).
+    private func listed(_ id: UUID?) async -> UUID? {
+        guard let id else { return nil }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while summary(id) == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return id
     }
 
     func rename(_ conversation: UUID, to name: String) {

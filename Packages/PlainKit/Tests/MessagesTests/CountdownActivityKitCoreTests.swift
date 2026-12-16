@@ -923,4 +923,80 @@ struct CountdownActivityKitCoreTests {
         #expect(unlistedHandle.isLive == false)
         #expect(unlistedHandle.endCallCount == 1)
     }
+
+    // Owner, 2026-12-15 (countdown replace in place): a card moved in place to countdown B (its
+    // content's `k`) is B's card. A start for B reuses it, never a second request; an update keeps
+    // the pointer; the snapshot names B and remembers the key it started for.
+    @Test func aCardMovedInPlaceIsTheNewCountdownsCard() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
+        let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: FakeRecordStore())
+        let endMs = Self.nowMs + 600_000
+        let handle = LaggingActivityHandle(
+            id: "moved-card",
+            attributes: CountdownActivityAttributes(c: "key-A", a: Self.account, o: CountdownActivityAttributes.originPushed),
+            state: CountdownActivityAttributes.ContentState(
+                e: CountdownActivityMapping.unixSeconds(fromMilliseconds: endMs), z: 0, w: 700, k: "key-B"
+            ),
+            staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs),
+            lagUpdates: false
+        )
+        await core.adopt(handle)
+        let live = await core.liveActivities()
+        #expect(live.map(\.key) == ["key-B"])
+        #expect(live.first?.startKey == "key-A")
+        #expect(live.first?.content.shownKey == "key-B")
+
+        let reused = try await core.start(CountdownActivityStartRequest(
+            accountTag: Self.account, key: "key-B", endServerMs: endMs, staleWallMs: endMs, initialStamp: 800
+        ))
+        #expect(reused.id == "moved-card")
+        #expect(system.totalRequests == 0)
+        // Another account's start never takes it.
+        _ = try await core.start(CountdownActivityStartRequest(
+            accountTag: "acctOther", key: "key-B", endServerMs: endMs, staleWallMs: endMs, initialStamp: 800
+        ))
+        #expect(system.totalRequests == 1)
+
+        var content = try #require(live.first?.content)
+        content.endServerMs = endMs + 60_000
+        content.stamp = 701
+        let updated = try await core.update(cardID: "moved-card", content: content, staleWallMs: endMs + 60_000, timestampSeconds: 701)
+        #expect(updated?.key == "key-B")
+        #expect(handle.state.k == "key-B")
+    }
+
+    // Old builds (b68 to b76) decode the content state with no `k`: their decoder must read a
+    // state that carries one, and this build must read theirs.
+    @Test func theContentStatePointerIsSafeAcrossBuilds() throws {
+        struct OldContentState: Codable {
+            var e: Double
+            var z: Int?
+            var w: Int64?
+            enum CodingKeys: String, CodingKey { case e, z, w }
+            init(from decoder: any Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                e = try c.decode(Double.self, forKey: .e)
+                z = try c.decodeIfPresent(Int.self, forKey: .z)
+                w = try c.decodeIfPresent(Int64.self, forKey: .w)
+            }
+        }
+        let pushed = Data(#"{"e":1796401200,"z":0,"w":1796400000,"k":"2IjN394M6ZDurAcUIrF4gA"}"#.utf8)
+        let old = try JSONDecoder().decode(OldContentState.self, from: pushed)
+        #expect(old.e == 1796401200 && old.w == 1796400000)
+        let new = try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: pushed)
+        #expect(new.k == "2IjN394M6ZDurAcUIrF4gA")
+        let attributes = CountdownActivityAttributes(c: "first", a: "acct", o: "p")
+        #expect(new.key(for: attributes) == "2IjN394M6ZDurAcUIrF4gA")
+        // A pointer of the wrong shape, or empty, is ignored: the card shows its own countdown.
+        for bad in [#"{"e":1,"k":5}"#, #"{"e":1,"k":""}"#, #"{"e":1,"k":null}"#, #"{"e":1}"#] {
+            let state = try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: Data(bad.utf8))
+            #expect(state.k == nil)
+            #expect(state.key(for: attributes) == "first")
+        }
+        // A card with no pointer encodes none (what the app writes for its own countdown's card).
+        let plain = CountdownActivityMapping.contentState(for: CountdownCardContent(endServerMs: 1_000, zero: false, stamp: 1))
+        let json = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        #expect(!json.contains("\"k\""))
+    }
 }

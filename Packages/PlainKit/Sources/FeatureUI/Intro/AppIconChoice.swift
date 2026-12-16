@@ -97,6 +97,9 @@ public enum AppIcons {
     /// The icon an isolated run has "set", starting from the default.
     private static var isolatedChoice = AppIconChoice.dawn
 
+    /// Posted on the main thread after the icon changed (the countdown card wears its colors).
+    public static let didChange = Notification.Name("PlainAppIconDidChange")
+
     /// Switches the icon. Returns false when the system refused (it then keeps the old icon).
     @discardableResult
     public static func set(_ choice: AppIconChoice) async -> Bool {
@@ -104,12 +107,16 @@ public enum AppIcons {
         guard isSupported else { return false }
         if TestIsolation.isActive {
             isolatedChoice = choice
-            guard changesRealIcon else { return true }
+            guard changesRealIcon else {
+                NotificationCenter.default.post(name: didChange, object: nil)
+                return true
+            }
         }
         let interval = Signposts.signposter.beginInterval(Signposts.appIconChange)
         defer { Signposts.signposter.endInterval(Signposts.appIconChange, interval) }
         do {
             try await UIApplication.shared.setAlternateIconName(choice.alternateIconName)
+            NotificationCenter.default.post(name: didChange, object: nil)
             return true
         } catch {
             return false

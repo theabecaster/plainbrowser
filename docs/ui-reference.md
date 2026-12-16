@@ -399,7 +399,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Visual and motion
 
 - One accent color (Lagoon Blue, from `Brand/identity.md`) and semantic colors from `DesignSystem`. No hard-coded colors in features.
-- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the load-progress bar run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those two things; mint appears nowhere else as a control color. A change that adds mint or a second gradient to a control breaks this rule. Checked by `FocusCaptureTests`.
+- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the load-progress bar run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those things; mint appears nowhere else as a control color. The third place, by the owner's order of 2026-12-15, is the countdown's Live Activity: its outline, ring, chosen answer and island time wear the same kind of gradient in the chosen app icon's colors (Dawn's is the rim itself), and Now takes the color of the icon's fold (`CountdownCardTheme`, docs/decisions.md, "The countdown card wears the app icon's colors"). A change that adds mint or a second gradient to any other control breaks this rule. Checked by `FocusCaptureTests` and `CountdownCardThemeTests`.
 - A tab is shown by its site's icon on a small lifted tile (the sidebar, the strip, the switcher's cards), the same tile for every site; a site without an icon shows its first letter in New York on that tile. The tab on screen is marked in Lagoon.
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
@@ -707,6 +707,8 @@ comparison: docs/research/chat-gallery-design.md.
   + › Countdown, whose pick waits above the field as a chip with ×. No custom time, no setting.
 - **One running per chat; your own is replaced** (owner, 2026-12-15): while your own runs,
   Countdown is offered as usual and a new one replaces it (the old one's record says "Replaced").
+  The Live Activity is not ended and started again: the same card changes to the new message and
+  time on every phone (phones before b77: end + start).
   While someone else's runs, both ways in stay, dimmed, with one line of state and no dialog:
   + › Countdown is one dimmed row whose second line is "Ana · 18:32 left" (their first name, the
   time left as the menu opens); Hold Send opens its presets dimmed under the same line. No hourly

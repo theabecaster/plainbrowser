@@ -9,13 +9,14 @@
 #   --skip <id>     never these; repeatable
 #
 # What a job does:
-# 1. Builds for testing on a test Mac's build slot, through the queue, and archives the products in
-#    that same job: the box compiles nothing.
+# 1. Builds for testing in the first build slot that frees (this Mac's or a test Mac's), through the
+#    queue, and archives the products in that same job: the box compiles nothing.
 # 2. Copies the products and the lane's tracked sources to the box (tests read fixtures by
 #    #filePath). Only git-tracked files go: nothing local, no key, no scripts/local.env.
 # 3. Runs there, split over the box's phones, only what scripts/linux-sim/tests.txt allows.
-# 4. Reruns on a Mac, through the queue in the same job: every red, every test the box did not
-#    reach, and everything tests.txt keeps on the Macs.
+# 4. Runs on a Mac, through the queue in the same job: everything tests.txt keeps on the Macs, from
+#    the moment the box has split the work (at the same time as the box), then every red and every
+#    test the box did not reach.
 # 5. Writes build/test/summary.txt with test.sh's lines. A test red on the box counts as LINUX-ONLY
 #    (listed, not a failure) only when the Mac ran it and it passed there; red on both is a
 #    failure; red on the box with no Mac result is a failure too. Exit 0 only when nothing failed.
@@ -50,7 +51,9 @@ fi
 lane=${PLAIN_LANE:-${ROOT:t}}
 L=${PLAIN_LINUX_HOST:?the queue sets PLAIN_LINUX_HOST}
 queue=${PLAIN_REMOTE_QUEUE:-$HOME/.claude/scripts/plain-remote.zsh}
-build_host=${PLAIN_LINUX_BUILD_HOST:-mac2}
+# The build takes whichever build slot frees first, this Mac's included (auto:mac2: this Mac,
+# then test Mac 2, then the others).
+build_host=${PLAIN_LINUX_BUILD_HOST:-auto:mac2}
 fallback=${PLAIN_LINUX_FALLBACK:-auto:mac1}
 label="UI $plan on iPhone 17 (linux)"
 mkdir -p build/test
@@ -71,18 +74,27 @@ perl -e 'alarm shift; exec @ARGV' 20 $ssh_l 'test -x "$HOME/plain-linux-sim/bin/
   || to_mac "the Linux box is away"
 
 # 1. Build on a Mac; the products are archived in the same job, so no later build of the lane can
-#    change them before they are copied.
+#    change them before they are copied. The queue's own last line says which Mac built them.
+blog=build/test/linux-build-$token.log
 if ! PLAIN_REMOTE_KIND=build zsh $queue $build_host $lane \
-    "scripts/build.sh && tar -cf build/linux-products-$token.tar --exclude='*.dSYM' -C build/sim/Build/Products ."; then
-  note "FAIL $label: the build failed on $build_host"
+    "scripts/build.sh && tar -cf build/linux-products-$token.tar --exclude='*.dSYM' -C build/sim/Build/Products ." 2>&1 | tee $blog; then
+  note "FAIL $label: the build failed ($blog)"
   print -l -- $lines >$summary
   exit 1
 fi
-read -r _ bssh <<<"$(zsh $queue --resolve $build_host)"
+built_on=$(sed -n 's/^plain-remote: \([A-Za-z0-9._-]*\) slot .*/\1/p' $blog | tail -1)
+rm -f $blog
+tarball=build/linux-products-$token.tar
+case $built_on in
+  local) fetch=(cat $tarball) cleanup=(rm -f $tarball) ;;   # this Mac's slot ran in this worktree
+  '') to_mac "the build's host is unknown" ;;
+  *) read -r _ bssh <<<"$(zsh $queue --resolve $built_on)" || to_mac "the build's host $built_on is no test Mac"
+     fetch=(ssh $bssh "cat plain-lanes/$lane/$tarball") cleanup=(ssh $bssh "rm -f plain-lanes/$lane/$tarball") ;;
+esac
 
 # 2. Products and tracked sources to the box (each replaces the old copy whole).
 d=plain-linux-sim/products/$lane
-ssh $bssh "cat plain-lanes/$lane/build/linux-products-$token.tar; rm -f plain-lanes/$lane/build/linux-products-$token.tar" \
+{ $fetch; local_rc=$?; $cleanup >/dev/null 2>&1; exit $local_rc; } \
   | $ssh_l "rm -rf $d.new && mkdir -p $d.new && tar -xf - -C $d.new && test -n \"\$(ls $d.new/*.xctestrun 2>/dev/null)\" && rm -rf $d && mv $d.new $d" \
   || to_mac "the products could not be copied to the box"
 $ssh_l "rm -rf plain-lanes/$lane && mkdir -p plain-lanes/$lane plain-linux-sim/jobs/$lane" || to_mac "the box stopped answering"
@@ -97,7 +109,21 @@ scp -q -o ConnectTimeout=10 -o BatchMode=yes scripts/linux-sim/remote-run.sh $jo
 rm -f $job
 out=build/test/linux-$plan.txt
 rc=0
-$ssh_l "bash plain-linux-sim/jobs/$lane/remote-run.sh $lane $plan plain-linux-sim/jobs/$lane/${job:t}" >$out 2>build/test/linux-$plan.err || rc=$?
+$ssh_l "bash plain-linux-sim/jobs/$lane/remote-run.sh $lane $plan plain-linux-sim/jobs/$lane/${job:t}" >$out 2>build/test/linux-$plan.err &
+boxpid=$!
+# The Mac's part (what tests.txt keeps on the Macs) starts as soon as the box has split the work,
+# at the same time as the box's part: the job then ends with the slower of the two.
+while kill -0 $boxpid 2>/dev/null && ! grep -q -x -E 'PLANNED|END' $out; do sleep 2; done
+mac_cmd() { print -r -- "scripts/test.sh $1; rc=\$?; python3 scripts/linux-sim/mac-results.py build/test/$plan-17.xcresult build/test/$plan-17-rerun.xcresult; exit \$rc"; }
+first_ids=(${${(f)"$(awk '$1 == "MAC" {print $2}' $out)"}:#})
+mac_a=build/test/linux-$plan-mac-a.txt mac_b=build/test/linux-$plan-mac-b.txt
+: >$mac_a; : >$mac_b
+apid=""
+if grep -q -x PLANNED $out && (( ${#first_ids} )); then
+  { env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$(mac_args $first_ids)")" >$mac_a 2>&1; print $? >$mac_a.rc; } &
+  apid=$!
+fi
+wait $boxpid || rc=$?
 grep '^NOTE ' $out | sed 's/^NOTE /linux: /' || true
 typeset -A res rank=(pass 0 skip 1 notrun 2 fail 3)
 mac_ids=() complete=0
@@ -127,23 +153,30 @@ for i in ${(ko)res}; do
   esac
 done
 
-# 4. A Mac reruns the reds, the tests the box did not reach, and the Mac-only ones; it reports each
-#    test's own outcome (scripts/linux-sim/mac-results.py) for the reds.
-again=($red $notrun ${(o)mac_ids})
-mac_rc=0 mac_out=build/test/linux-$plan-mac.txt
-: >$mac_out
-typeset -A macres
-mac_end=0
+# 4. A Mac runs the reds and the tests the box did not reach, after the Mac-only part (both are
+#    the lane's jobs, so they never share a Mac's lane folder at once); each reports every test's
+#    own outcome (scripts/linux-sim/mac-results.py).
+mac_rc=0
+if [[ -n $apid ]]; then
+  wait $apid || true
+  mac_rc=$(cat $mac_a.rc 2>/dev/null || print 1)
+  rm -f $mac_a.rc
+fi
+again=($red $notrun)
+# Mac-only ids the first Mac part did not take (it never started) go now.
+[[ -n $apid ]] || again+=(${(o)mac_ids})
 if (( all_on_mac || ${#again} )); then
   if (( all_on_mac )); then margs=$(mac_args); else margs=$(mac_args $again); fi
-  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane \
-    "scripts/test.sh $margs; rc=\$?; python3 scripts/linux-sim/mac-results.py build/test/$plan-17.xcresult build/test/$plan-17-rerun.xcresult; exit \$rc" \
-    >$mac_out 2>&1 || mac_rc=$?
-  while read -r w a b; do
-    [[ $w == MACRESULT ]] && macres[$b]=$a
-    [[ $w == MACEND ]] && mac_end=1
-  done <$mac_out
+  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$margs")" >$mac_b 2>&1 || mac_rc=$(( mac_rc ? mac_rc : $? ))
 fi
+mac_out=build/test/linux-$plan-mac.txt
+cat $mac_a $mac_b >$mac_out
+typeset -A macres
+mac_end=0
+while read -r w a b; do
+  [[ $w == MACRESULT ]] && macres[$b]=$a
+  [[ $w == MACEND ]] && mac_end=1
+done <$mac_b
 
 # 5. The summary, written once (a test.sh run on this Mac may have written to it meanwhile).
 secs=$(( EPOCHSECONDS - t0 ))

@@ -416,10 +416,11 @@ Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only
 - Use it by name: `~/.claude/scripts/plain-remote.zsh linux <lane> 'scripts/linux-ui.sh --plan
   Check'` (also `--plan Smoke`, `--only`, `--skip`). `auto:` never picks it. One job at a time,
   split over the box's 6 phones (iPhone 17, iOS 27.2).
-- A job builds on a test Mac's build slot (the box compiles nothing), copies the products and the
-  lane's sources there (tests read fixtures by `#filePath`), runs what `scripts/linux-sim/tests.txt`
-  allows, and reruns on a Mac, in the same job, every red result, every test the box did not
-  reach and everything that list keeps on the Macs. **A red on the box counts only after the Mac
+- A job builds in the first build slot that frees, this Mac's included (the box compiles nothing),
+  copies the products and the lane's tracked sources there (tests read fixtures by `#filePath`),
+  runs what `scripts/linux-sim/tests.txt` allows, and runs on a Mac, in the same job, everything
+  that list keeps on the Macs (at the same time as the box) and then every red result and every
+  test the box did not reach. **A red on the box counts only after the Mac
   rerun.** `build/test/summary.txt` has test.sh's lines, plus `LINUX-ONLY` for a test red on the
   box and green on the Mac (listed, not a failure).
 - A class runs on the box only after 3 runs there gave the Mac's result for every test

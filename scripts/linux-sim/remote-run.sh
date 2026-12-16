@@ -15,6 +15,7 @@
 #   RESULT pass|fail|skip|notrun <id> <seconds>   every test that was meant to run here, by id
 #   MAC <id>                                     a test or class that must run on a Mac instead
 #   NOTE <text>                                  for the job's log
+#   PLANNED                                      every MAC line is out: the Mac's part may start
 #   END                                          last line, only when everything above is complete
 # The caller trusts nothing without END. Exit 0 with END; 3 when the box could not run the job.
 set -uo pipefail
@@ -199,6 +200,8 @@ for t in sorted(mac_tests):
     print('MAC', t)
 PY
 
+# The caller can start the Mac's part now, at the same time as this one.
+echo PLANNED
 # Each phone gets its own copy of the plan's .xctestrun with its share as OnlyTestIdentifiers and
 # what must not run as SkipTestIdentifiers: x86sim does not narrow a plan that already lists its
 # tests with --only-testing (every phone ran all of Check's UI tests, 2026-12-16).

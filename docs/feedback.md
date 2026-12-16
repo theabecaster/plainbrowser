@@ -27,7 +27,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
      comes from the link's known aspect, so the outline holds. Fine.
   4. Typing: the typing bubble is not a message and cannot be held. Inline audio or video: none
      in a bubble (they play in the viewer). Nothing to check.
-  5. Not fixed, not the same cause, read from the code and not reproduced yet: a reaction that arrives while the menu is up grows the pill
+  5. Fixed here (seen in the recordings, dev the same): a link's card over its words went blank
+     for the length of the menu, since the lifted outline was the bubble alone; the outline now
+     holds the card too (`ChatMessageLiftTests.aLinksCardLiftsWithItsWords`).
+  6. Not the hold, found on the way (own lane): after zero, someone else's countdown still offers
+     In, Late, Can't beside "Now" in the chat, while state-rules shows them only while it runs.
+     The tick at zero asks for a measure, but `ChatMeasureCache` keys a row on its message, not
+     on time, so the unchanged message keeps its cached layout with the capsules.
+  7. Not fixed, not the same cause, read from the code and not reproduced yet: a reaction that arrives while the menu is up grows the pill
      past the outline the menu took at the press, so the new part of the pill is cut until the
      message lands. Same for an edit that changes the bubble's size under the menu. Needs the
      preview's outline to follow the row (a new targeted preview), its own lane.

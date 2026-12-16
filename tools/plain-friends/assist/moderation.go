@@ -139,13 +139,31 @@ func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline 
 	}
 	mctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
-	return s.mod.Moderate(mctx, text)
+	m, err := s.mod.Moderate(mctx, text)
+	switch {
+	case err != nil && errors.Is(mctx.Err(), context.DeadlineExceeded):
+		return Moderation{}, &moderationTimeout{err}
+	case err == nil && !time.Now().Before(end):
+		// A result after the limit (a moderator that ignored its context) is no result.
+		return Moderation{}, &moderationTimeout{context.DeadlineExceeded}
+	}
+	return m, err
 }
+
+// moderationTimeout is a moderation call that ran out of its time limit (the
+// trace's "timeout"); any other failure, a cancellation included, is "error".
+type moderationTimeout struct{ err error }
+
+func (e *moderationTimeout) Error() string { return "assist: moderation timed out: " + e.err.Error() }
+func (e *moderationTimeout) Unwrap() error { return e.err }
 
 // moderateReply moderates the reply: one try of up to ReplyModerationTry, and
 // a second when the first failed and the deadline still allows it. A flag is
 // never tried again. Each failed call is in the trace by kind.
-func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace) (Moderation, error) {
+//
+// stillOn runs right before the second try: a withdrawal or a delete since the
+// first ends it, and the reply goes to no provider (ok false, or its error).
+func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace, stillOn func() (bool, error)) (Moderation, error) {
 	m, err := s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry)
 	if err == nil {
 		return m, nil
@@ -154,11 +172,25 @@ func (s *Service) moderateReply(ctx context.Context, ev *Eval, text string, dead
 	if ctx.Err() != nil || deadline.Sub(s.now()) < ModerationRetryMinimum {
 		return m, err
 	}
+	if on, onErr := stillOn(); onErr != nil || !on {
+		return Moderation{}, errModerationStopped{onErr}
+	}
+	if ctx.Err() != nil || deadline.Sub(s.now()) < ModerationRetryMinimum {
+		return m, err
+	}
 	m, err = s.moderate(ctx, ev, text, deadline, tr, ReplyModerationTry)
 	if err != nil {
 		tr.moderationFailed("out", err)
 	}
 	return m, err
+}
+
+// errModerationStopped: consent or the chat ended between the reply's tries;
+// err is stillOn's own error, if it had one.
+type errModerationStopped struct{ err error }
+
+func (e errModerationStopped) Error() string {
+	return "assist: moderation stopped: the chat or consent ended"
 }
 
 // moderatedOutcome is a flagged question's fixed line (moderationLine). The

@@ -446,6 +446,12 @@ func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 			t.Fatalf("%q matched %v", q, got)
 		}
 	}
+	// A retrieved article with a newer note of its own does not push the question's match
+	// down: the asked line still goes first (Codex r5).
+	r := s.releasesFor(old, base, 2600000100, true, []Article{{ID: "translate"}}, "can i search by talking instead of typing")
+	if len(r.Lines) < 2 || r.Lines[0].Article != "dictate" || !r.Lines[0].Asked || r.Lines[1].Article != "translate" {
+		t.Fatalf("want dictate (asked), then translate (retrieved): %+v", r.Lines)
+	}
 	// No newest help, or no question: nothing is marked.
 	if r := s.releasesFor(old, nil, 2600000100, true, nil, "can i search by talking instead of typing"); strings.Contains(releasesBlock(r), "Matches the question") {
 		t.Fatal("marked without a newest help")

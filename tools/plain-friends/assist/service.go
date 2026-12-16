@@ -380,7 +380,7 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
 		notes = ns.Notes()
 	}
-	ids := make([]string, 0, len(articles)+1)
+	ids := make([]string, 0, len(articles))
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
@@ -388,14 +388,9 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	if newest != nil && strings.TrimSpace(question) != "" {
 		if best := newest.Search(question, 1); len(best) == 1 {
 			asked = best[0].ID
-			ids = append(ids, asked)
 		}
 	}
-	r := SelectReleases(notes, b, ids, s.cfg.Dev)
-	for i := range r.Lines {
-		r.Lines[i].Asked = asked != "" && r.Lines[i].Article == asked
-	}
-	return r
+	return SelectReleasesAsked(notes, b, ids, asked, s.cfg.Dev)
 }
 
 // newestHelp is the help of the newest build the source knows (the one with
@@ -968,7 +963,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 // finish runs the reply's moderation and the output checks, and keeps the
 // answered turn. pctx is the question's provider context (handle).
 func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Trace, h *Help, req Request, reply Reply, start, deadline time.Time) (Outcome, error) {
-	if s.mod != nil {
+	// The eval's moderation_down fault fails the reply's moderation with or without a
+	// moderator (the dry bot has none), so a dry run sees what the live one does.
+	if s.mod != nil || (ev != nil && ev.Fault == FaultModerationDown) {
 		// The chat may have been deleted (or consent withdrawn) during the call:
 		// then its reply goes to no provider.
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
@@ -976,9 +973,12 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		}
 		// Fail closed: a reply that could not be moderated is not sent.
 		modStart := time.Now()
-		m, merr := s.moderateReply(pctx, ev, reply.Text, deadline, tr)
+		m, merr := s.moderateReply(pctx, ev, reply.Text, deadline, tr, func() (bool, error) { return s.stillOn(ctx, pctx, q, tr, start) })
 		tr.timed(timeModOut, modStart)
+		var stopped errModerationStopped
 		switch {
+		case errors.As(merr, &stopped):
+			return Outcome{}, stopped.err // stillOn traced and counted it
 		case merr != nil:
 			s.count(ctx, start, CountModerationError)
 			tr.at(StageChecks, "moderation")
@@ -993,6 +993,13 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")
 			return s.flagged(Outcome{}, FlagModerationReply, q, req.Lang, req, m.Categories), nil
+		}
+		// The reply's moderation may have used the rest of the time: past the deadline,
+		// nothing is sent and nothing stored.
+		if !s.now().Before(deadline) {
+			tr.at(StageDeadline, "")
+			s.count(ctx, start, CountDeadline)
+			return Outcome{}, nil
 		}
 	}
 	c := Check(reply, req, h)

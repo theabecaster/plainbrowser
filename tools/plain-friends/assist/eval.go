@@ -283,19 +283,31 @@ func (t *Trace) moderationFailed(which string, err error) {
 		return
 	}
 	kind := "error"
-	var te interface{ Timeout() bool }
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &te) && te.Timeout()) {
+	var te *moderationTimeout
+	if errors.As(err, &te) {
 		kind = "timeout"
 	}
 	t.ModerationFailed = append(t.ModerationFailed, which+":"+kind)
 }
 
+// reCategory is the shape of a moderation category name ("self-harm/intent").
+var reCategory = regexp.MustCompile(`^[a-z][a-z/_-]{0,39}$`)
+
 // moderationFlagged records a flagged moderation call with its categories;
 // nil-safe.
 func (t *Trace) moderationFlagged(which string, categories []string) {
-	if t != nil {
-		t.ModerationFailed = append(t.ModerationFailed, which+":flagged:"+strings.Join(categories, ","))
+	if t == nil {
+		return
 	}
+	// The names come from the endpoint: only names shaped like its categories.
+	safe := make([]string, 0, len(categories))
+	for _, c := range categories {
+		if !reCategory.MatchString(c) {
+			c = "other"
+		}
+		safe = append(safe, c)
+	}
+	t.ModerationFailed = append(t.ModerationFailed, which+":flagged:"+strings.Join(safe, ","))
 }
 
 // at records where the question stopped; nil-safe, so production code calls

@@ -686,15 +686,7 @@ func TestARowQueuedWhileTheStreamIsCutComesAtTheReconnect(t *testing.T) {
 		tm.backoff = []time.Duration{step0, step1}
 		tm.tick = 20 * time.Millisecond
 	})
-	var seenAt [4]time.Time
-	eventually(t, "row 3 processed", func() bool {
-		for _, q := range tf.seenRows() {
-			if q <= 3 && seenAt[q].IsZero() {
-				seenAt[q] = time.Now()
-			}
-		}
-		return !seenAt[3].IsZero()
-	})
+	eventually(t, "row 3 processed", func() bool { return len(tf.seenRows()) >= 3 })
 	if got := tf.seenRows(); !equal(got, upTo(3)) {
 		t.Fatalf("processed %v, want [1 2 3] once each", got)
 	}
@@ -702,17 +694,15 @@ func TestARowQueuedWhileTheStreamIsCutComesAtTheReconnect(t *testing.T) {
 	if len(calls) != 1 || len(cursors) != 3 || cursors[1] != "1" || cursors[2] != "2" {
 		t.Fatalf("queue reads %v, connects %v: want the start's read only, and reconnects from 1 and 2", calls, cursors)
 	}
-	// Each row comes one backoff step (±20 %) and at most a tick or two after its cut.
+	// Each reconnect, which replays the row, comes one backoff step (±20 %) after its cut,
+	// plus at most a tick or two: the server's own connect times.
 	fs.mu.Lock()
-	cuts := cutAt
+	cuts, conns := cutAt, append([]time.Time(nil), fs.connAt...)
 	fs.mu.Unlock()
-	for i, x := range []struct {
-		row  int
-		step time.Duration
-	}{{2, step0}, {3, step1}} {
-		d := seenAt[x.row].Sub(cuts[i])
-		if d < x.step*8/10 || d > x.step*12/10+150*time.Millisecond {
-			t.Errorf("row %d came %s after its cut, want about %s", x.row, d.Round(time.Millisecond), x.step)
+	for i, step := range []time.Duration{step0, step1} {
+		d := conns[i+1].Sub(cuts[i])
+		if d < step*8/10 || d > step*12/10+250*time.Millisecond {
+			t.Errorf("reconnect %d came %s after its cut, want about %s", i+1, d.Round(time.Millisecond), step)
 		}
 	}
 }

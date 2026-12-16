@@ -101,6 +101,13 @@ func (r Release) order() int64 {
 // names and that is not on the yyMMddHHmm scale has no place among the notes:
 // no block.
 func SelectReleases(notes []Release, build int64, retrieved []string, dev bool) Releases {
+	return SelectReleasesAsked(notes, build, retrieved, "", dev)
+}
+
+// SelectReleasesAsked is SelectReleases with the article that best matches
+// the question itself (asked, "" for none): its lines are marked Asked and go
+// first, before the budget is counted.
+func SelectReleasesAsked(notes []Release, build int64, retrieved []string, asked string, dev bool) Releases {
 	var shipped []Release
 	var pending *Release
 	for i := range notes {
@@ -151,16 +158,20 @@ func SelectReleases(notes []Release, build int64, retrieved []string, dev bool) 
 			if !newer && l.Kind != LineRemoved {
 				continue
 			}
-			cands = append(cands, cand{NoteLine{ReleaseLine: l, Version: r.Version, Yours: !newer}, r.order(), hit[l.Article]})
+			cands = append(cands, cand{NoteLine{ReleaseLine: l, Version: r.Version, Yours: !newer, Asked: asked != "" && l.Article == asked}, r.order(), hit[l.Article]})
 		}
 	}
 	if pending != nil {
 		for _, l := range pending.Lines {
-			cands = append(cands, cand{NoteLine{ReleaseLine: l, Unreleased: true}, 1 << 62, hit[l.Article]})
+			cands = append(cands, cand{NoteLine{ReleaseLine: l, Unreleased: true, Asked: asked != "" && l.Article == asked}, 1 << 62, hit[l.Article]})
 		}
 	}
-	// Matched first, then the newest; a note's own lines keep their order.
+	// The question's own match first, then those of the retrieved articles, then the newest;
+	// a note's own lines keep their order.
 	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].line.Asked != cands[j].line.Asked {
+			return cands[i].line.Asked
+		}
 		if cands[i].match != cands[j].match {
 			return cands[i].match
 		}

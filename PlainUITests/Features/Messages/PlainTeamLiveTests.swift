@@ -185,7 +185,11 @@ final class PlainTeamLiveTests: XCTestCase {
         let app = launch(handle, extra: ["-AppleLanguages", "(es)", "-AppleLocale", "es_ES"])
         signUp(app, handle: handle)
         XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the Plain Team thread arrives")
+        // The welcome in the app's language, in the row and in the chat (owner, 2026-12-16).
+        XCTAssertTrue(waitUntil(timeout: 10) { plainTeamRow(app).label.contains("Hola, soy Abe") }, "the row's welcome in Spanish: \(plainTeamRow(app).label)")
         XCTAssertTrue(open(app), "Plain Team opens")
+        XCTAssertTrue(text(containing: "Hola, soy Abe", in: app).waitFor(timeout: 10), "the welcome in Spanish")
+        XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "not the English")
         shot("11-es-welcome")
         ask("¿cómo cambio el buscador?", in: app)
         // The first question meets the consent card (§10.5); No Thanks answers it on the phone.

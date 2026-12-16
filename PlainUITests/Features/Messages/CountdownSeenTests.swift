@@ -35,7 +35,10 @@ final class CountdownSeenTests: XCTestCase {
         XCTAssertTrue(games.label.contains("Seen by"), "the message still says who saw it")
 
         // DMs: the answer in words in Read's place, once.
-        for (title, words, name) in [("Ana Reyes", "Ana is in", "countdown-dm-in"), ("Mia Chen", "Mia is late", "countdown-dm-late"), ("Dad", "Dad can't", "countdown-dm-cant")] {
+        for (title, words, name) in [
+            ("Ana Reyes", "Ana is in", "countdown-dm-in"), ("Mia Chen", "Mia is late", "countdown-dm-late"), ("Dad", "Dad can't", "countdown-dm-cant"),
+            ("Noor Haddad", "You're in", "countdown-dm-received"), ("Board games", "Your answer", "countdown-group-six"),
+        ] {
             app.buttons["chat.back"].firstMatch.tap()
             XCTAssertTrue(open(title, in: app), "\(title) opens")
             let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch

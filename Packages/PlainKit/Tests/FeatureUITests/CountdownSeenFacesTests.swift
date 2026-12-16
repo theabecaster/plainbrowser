@@ -277,8 +277,8 @@ import UIKit
         let endedRow = try #require(layout(of: old, in: [old]))
         let endedCell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: endedRow.height))
         endedCell.configure(endedRow, fonts: fonts, pictures: ChatPictures())
-        let record = try #require(endedRow.countdownRecord)
-        #expect((endedCell.accessibilityLabel ?? "").contains(record), "the record, with who was in")
+        let spoken = endedCell.accessibilityLabel ?? ""
+        #expect(spoken.contains("Countdown ended, \(ana.name) in"), "ended, and who was in")
         #expect((endedCell.accessibilityLabel ?? "").components(separatedBy: ana.name).count == 2, "Ana once")
     }
 

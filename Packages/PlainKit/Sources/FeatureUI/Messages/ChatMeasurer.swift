@@ -991,8 +991,10 @@ nonisolated enum ChatMeasurer {
             }
         }
 
-        if !message.reactions.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
-            let text = message.reactions.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
+        // A count of 0: the user's own answer's reaction, kept for the menus only (no chip).
+        let chips = message.reactions.filter { $0.count > 0 }
+        if !chips.isEmpty, let focus = layout.bubble ?? layout.text ?? layout.media ?? layout.card {
+            let text = chips.map { $0.count > 1 ? "\($0.emoji) \($0.count)" : $0.emoji }.joined(separator: "  ")
             let size = (text as NSString).size(withAttributes: fonts.reactionAttrs)
             let pill = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 8)
             // On the bubble's lower edge, toward the middle of the conversation.
@@ -1075,7 +1077,8 @@ nonisolated enum ChatMeasurer {
             layout.coveredSeen = Self.seenStrip(message.seenBy, top: answers.minY, fonts: fonts, width: width, margin: margin)
         }
         if !seenPeople.isEmpty {
-            let strip = Self.seenStrip(seenPeople, top: y + 3, fonts: fonts, width: width, margin: margin)
+            // A little more room under an answers row: the two rows of faces never read as one.
+            let strip = Self.seenStrip(seenPeople, top: y + (layout.answers == nil ? 3 : 8), fonts: fonts, width: width, margin: margin)
             layout.seen = strip.strip
             layout.seenPeople = strip.people
             layout.seenFaces = strip.faces

@@ -903,7 +903,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         games.countdown = ChatCountdown(
             key: "games", phase: .running, start: start, end: start.addingTimeInterval(3600), answers: [.init(person: leo, answer: .going)], isMine: true
         )
-        games.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false)]
+        // Leo's 👍 is his In, shown in words, not as a chip (`MessagesEngine.withoutAnswers`).
         games.seenBy = [leo, sam]
         // A cancelled one before it: "Cancelled" alone, no answers.
         var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
@@ -924,8 +924,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
             m.countdown = ChatCountdown(
                 key: "dm-\(id)", phase: phase, start: at, end: at.addingTimeInterval(phase == .running ? 1800 : 600), answers: [answer], isMine: true
             )
-            // The answer's own emoji, as the answer arrives (its reaction, for older builds).
-            if phase == .running { m.reactions = [ChatReaction(emoji: answer.answer.emoji, count: 1, isMine: false)] }
+            // No chip: the answer's own reaction (what older builds show) is the answer, shown
+            // once in words (`MessagesEngine.withoutAnswers`).
             return m
         }
         if let dad = people["ramon"] {
@@ -936,6 +936,25 @@ public final class MessagesFixtureModel: MessagesUIModel {
             history[Conversation.mia, default: []].append(own(9512, "Leaving now", ago: 50, .init(person: mia, answer: .late)))
             history[Conversation.dad, default: []].append(own(9513, "Call at 7?", ago: 40, .init(person: dad, answer: .out)))
             for conversation in [Conversation.ana, Conversation.mia, Conversation.dad] { refreshSummary(conversation) }
+        }
+        // Received ones the user answered: Noor's DM ("You're in"), and a group of six whose
+        // countdown is Ivy's (the user In among others; Noor only saw it).
+        if let ivy = people["ivy"], let noor = people["noor"] {
+            func theirs(_ id: Int, from: ChatPerson, _ text: String, ago: TimeInterval, answers: [ChatCountdown.Answer], mine: CountdownAnswer) -> ChatMessage {
+                let at = real.addingTimeInterval(-ago)
+                var m = ChatMessage(id: Self.id(id), sender: from, isOwn: false, text: text, date: at)
+                m.countdown = ChatCountdown(key: "r-\(id)", phase: .running, start: at, end: at.addingTimeInterval(1800), answers: answers, myAnswer: mine, isMine: false)
+                return m
+            }
+            add(Conversation.noorDM, title: noor.name, people: [noor], messages: [
+                theirs(9520, from: noor, "Lunch?", ago: 45, answers: [.init(person: me, answer: .going, isMe: true)], mine: .going),
+            ])
+            var board = theirs(9521, from: ivy, "Board games at mine", ago: 30, answers: [
+                .init(person: ana, answer: .going), .init(person: leo, answer: .going), .init(person: me, answer: .going, isMe: true),
+                .init(person: sam, answer: .late), .init(person: mia, answer: .out),
+            ], mine: .going)
+            board.seenBy = [ana, leo, noor]
+            add(Conversation.boardGames, title: "Board games", people: [ivy, ana, leo, sam, mia, noor], group: true, messages: [board])
         }
         conversations.sort { $0.date > $1.date }
     }
@@ -1691,6 +1710,9 @@ extension MessagesFixtureModel {
         public static let gameNight = MessagesFixtureModel.id(113)
         /// The countdownSeen scenario's group of three.
         public static let games = MessagesFixtureModel.id(118)
+        /// The countdownSeen scenario's DM with Noor and its group of six.
+        public static let noorDM = MessagesFixtureModel.id(119)
+        public static let boardGames = MessagesFixtureModel.id(120)
     }
 
     public func team(in conversation: UUID) -> TeamChat? { conversation == Conversation.plainTeam ? teamChat : nil }

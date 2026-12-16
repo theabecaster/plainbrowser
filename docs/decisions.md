@@ -14017,7 +14017,15 @@ research it and use the same method." The research, with dated sources and what 
   answers row (`SeenGlide.answer`); any other new answer face fades in. Kept: the filter is in
   the measure, not in `placeFaces`, since whether the answers show depends on the screen (the
   capsules, the cover, the phase). A badge on each face was tried first and dropped: a word says
-  it at a glance where a 10 pt mark did not.
+  it at a glance where a 10 pt mark did not. The answer's own reaction (an answer travels as a
+  reaction with its emoji, 👍 In, ⏳ Late, 👎 Can't, so older builds see it) leaves that person's
+  chip on the countdown (`MessagesEngine.withoutAnswers`): matched by each person's answer, not
+  by the stored `reaction.answer` column, so a reaction restored from the history log (which
+  carries no answer) counts the same. Other reactions stay, and the same emoji from someone whose
+  answer is another. Changing the answer swaps the reaction, so the new one is left out the same
+  way; taking it back removes the reaction. Nothing changes on the wire: an older build of Plain
+  still shows the chip, and its own answers row (faces, Late's clock) as before; a build without
+  countdowns shows the chip and the "⏱" line.
 
 ## Default page zoom: left as it is, 100% unless the site has its own (2026-12-09, shell-fixes)
 

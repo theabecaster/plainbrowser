@@ -77,8 +77,12 @@ struct HiddenVoiceOverTests {
     @Test func aCoverSaysWhoAndWhenNeverWhatAndOffersItsActions() async throws {
         let (controller, window, model) = try await open()
         defer { withExtendedLifetime(window) {} }
-        // The header (back, name, its word) is read before the history, the composer last, and
-        // what comes later (the reactions picker) is read too (Codex code round 11).
+        // The header (back, name, its word) is read before the history, the composer last. A
+        // modal card over the conversation (the quick reactions here, the reactions' card too) is
+        // the only element while it is open: the fixed order used to lead VoiceOver past it to the
+        // header and the composer (reaction-who, 2026-12-16; it replaces Codex code round 11's
+        // "what comes later is read too"). Its escape gesture closes it, the one way out, and the
+        // full order is back.
         func order() -> [String] {
             (controller.view.accessibilityElements ?? []).map { "\(type(of: $0))" }
         }
@@ -86,9 +90,12 @@ struct HiddenVoiceOverTests {
         let focus = try #require(covered(controller).first)
         let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: nil)
         picker.show(over: focus, in: controller.view, own: false)
-        #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatTapbackView", "ChatComposerView"], "\(order())")
+        #expect(order() == ["ChatTapbackView"], "\(order())")
         #expect(picker.accessibilityViewIsModal, "VoiceOver stays in the picker while it is open")
-        picker.dismiss(animated: false)
+        UIView.performWithoutAnimation {
+            #expect(picker.accessibilityPerformEscape(), "the escape gesture closes the picker")
+        }
+        try await until("the picker is gone") { picker.superview == nil }
         #expect(order() == ["ChatHeaderView", "UICollectionView", "JumpToLatestButton", "ChatComposerView"], "\(order())")
         for cover in covered(controller) {
             let label = try #require(cover.accessibilityLabel)

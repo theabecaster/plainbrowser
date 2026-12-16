@@ -43,6 +43,8 @@
         "BarWhilePageSettlesTests/testTheSwitcherOpensWhileThePageSettles()",
         "MenuAcrossLoadEndTests/testTheTabsMenuStaysOpenAsThePageFinishesLoading()",
         "MenuAcrossLoadEndTests/testMoreStaysOpenAsThePageFinishesLoading()",
+        "MenuAcrossLoadEndTests/testTheTabsMenuStaysOpenAsTheFirstPageFinishesLoading()",
+        "MenuAcrossLoadEndTests/testTheTabsMenuStaysWhenThePageFinishesDuringThePress()",
         "TabsTests/testPrivateTabLeavesNoHistory()",
         "PrivateLockTests/testLocksAfterLeavingAndUnlocks()",
         "HiddenMessagesTests/testShowOneAsksOnceThenShowsTheNextAtOnce()",

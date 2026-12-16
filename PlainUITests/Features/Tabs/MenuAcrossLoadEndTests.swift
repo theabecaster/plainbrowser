@@ -23,6 +23,12 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         try menuStaysOpenAsTheLoadEnds(item: "menu.newTab") { $0.openTabsMenu() }
     }
 
+    /// The same from Start: the first page of a new tab, whose end turns Start's bar into a
+    /// page's (LaunchTests' case: Page A typed on Start, Tabs held while it loaded).
+    func testTheTabsMenuStaysOpenAsTheFirstPageFinishesLoading() throws {
+        try menuStaysOpenAsTheLoadEnds(item: "menu.newTab", fromStart: true) { $0.openTabsMenu() }
+    }
+
     /// More's menu (on the phone bar: its page sheet) stays while the page finishes.
     func testMoreStaysOpenAsThePageFinishesLoading() throws {
         try menuStaysOpenAsTheLoadEnds(item: "menu.settings") { app in
@@ -55,11 +61,13 @@ final class MenuAcrossLoadEndTests: XCTestCase {
         XCTAssertEqual(lost, [], "the tabs menu closed when the load ended this long into the press (s)")
     }
 
-    private func menuStaysOpenAsTheLoadEnds(item identifier: String, open: (XCUIApplication) -> Void,
+    private func menuStaysOpenAsTheLoadEnds(item identifier: String, fromStart: Bool = false,
+                                            open: (XCUIApplication) -> Void,
                                             file: StaticString = #filePath, line: UInt = #line) throws {
         let app = try launch()
-        // A page first, so the bar is a page's bar, then one whose answer the server holds.
-        app.go(to: server.address("/a"), heading: "Page A")
+        // A page first, so the bar is a page's bar (or Start's, `fromStart`), then one whose
+        // answer the server holds.
+        if !fromStart { app.go(to: server.address("/a"), heading: "Page A") }
         app.submit(server.address("/held"))
         defer { server.releaseHeld() }
         XCTAssertFalse(app.webViews.staticTexts["Slow Page"].exists, "the page is still loading", file: file, line: line)

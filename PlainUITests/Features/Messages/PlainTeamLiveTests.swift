@@ -144,7 +144,8 @@ final class PlainTeamLiveTests: XCTestCase {
         let moreForDelete = app.buttons["chat.info.more"].firstMatch
         XCTAssertTrue(moreForDelete.waitFor(timeout: 5), "Info's More")
         moreForDelete.tap()
-        let delete = app.buttons["chat.info.delete"].firstMatch
+        // A menu's item keeps its label, not its identifier.
+        let delete = app.buttons["Delete Conversation"].firstMatch
         XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
         delete.tap()
         let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch

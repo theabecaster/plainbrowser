@@ -230,7 +230,7 @@ func TestANewerVersionWithoutUpdateGetsTheNewerLine(t *testing.T) {
 		{"es", "Plain 0.8 no traduce páginas; eso llega en una versión más nueva."},
 		// Notes run 20261216-161646, REL-036-en: "can't … yet".
 		{"en", "In your version, Plain can’t translate pages yet. Change your search engine in Settings › Search Engine."},
-		{"es", "En tu versión, Plain todavía no puede traducir páginas."},
+		{"es", "En tu versión, Plain todavía no tiene Translate."},
 	} {
 		got := check(c.lang, c.text)
 		if !got.Send || !strings.HasPrefix(got.Text, h.Line("newer", c.lang)+" ") || !reNewerUpdate.MatchString(got.Text) {

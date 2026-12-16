@@ -1002,6 +1002,8 @@ extension MessagesEngine {
                 let parkedActive = active
                 let parkedVisibleConv = visibleConversation
                 let parkedWaits = waitsSQL()
+                let parkedTeam = config.plainTeam
+                let parkedTeamKey = config.plainTeamKey
                 #if DEBUG
                 let beforeCommitHook = historyBatchBeforeCommitForTest
                 #endif
@@ -1029,7 +1031,8 @@ extension MessagesEngine {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
                                     visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys,
-                                    countdownAccountTag: batchCountdownAccountTag
+                                    countdownAccountTag: batchCountdownAccountTag,
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conv, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, conv))
@@ -1044,7 +1047,8 @@ extension MessagesEngine {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: now,
                                     visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys,
-                                    countdownAccountTag: batchCountdownAccountTag
+                                    countdownAccountTag: batchCountdownAccountTag,
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: snap.conversation, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, snap.conversation))
@@ -1068,7 +1072,7 @@ extension MessagesEngine {
                         if result.changed {
                             batchTouched.insert(conv)
                             committed.insert(conv.uuidString)
-                            if case .sync(.deleteConversation(let target, _)) = prepared.body {
+                            if case .sync(.deleteConversation(let target, _, _)) = prepared.body {
                                 committed.insert(target.uuidString)
                             }
                             for (cid, ids) in result.removed {

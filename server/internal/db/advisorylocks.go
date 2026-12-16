@@ -65,7 +65,7 @@ import (
 //   - AdvisoryPrefixJob ("plain-job\x00"): jobs (runJob), SHA-256 first 8 bytes
 //     of prefix || jobName, session try-lock / unlock.
 //   - AdvisoryPrefixIdentity ("plain.identity\x00"): devices (lockIdentity,
-//     lockIdentities), SHA-256 first 8 bytes of prefix || accountID[16],
+//     lockIdentities) and auth (Plain Team sign-in, shared), SHA-256 first 8 bytes of prefix || accountID[16],
 //     xact exclusive/shared.
 //   - AdvisoryPrefixHistory ("history\x00"): devices (HandleHistoryPost,
 //     HandleHistoryForget), SHA-256 first 8 bytes of prefix || accountID[16],

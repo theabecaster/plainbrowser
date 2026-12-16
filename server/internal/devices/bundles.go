@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,7 @@ const (
 	// pingsPerHour caps the messages one sender's pings can break a mute with, per conversation
 	// and per clock hour (group mentions, docs/research/group-mentions-design.md §4.6).
 	pingsPerHour     = 10
+	teamRateFactor   = 10
 	commitsPageLimit = 100
 )
 
@@ -463,6 +465,13 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if b.class != protocol.ClassMessage {
 		kind, limit = "bundle_other", otherPerMin
 	}
+	// Plain Team answers every asker from one account: its rates are ten
+	// times a person's, so a launch burst at ten times today's sign-ups (200
+	// answers a minute, design §8.5) never meets them. It signs in only with
+	// its own secret (team.go).
+	if team := s.team(); team != ids.Nil && sender == team {
+		limit *= teamRateFactor
+	}
 	if err := ratelimit.Count(ctx, tx, now, sender, kind, limit, 1, ratelimit.Minute); err != nil {
 		return fail(err)
 	}
@@ -558,6 +567,21 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		plan.passive, b.countdownAnswer = passive, answer
 		if _, err := tx.Exec(ctx, `UPDATE sent_bundles SET countdown = $4 WHERE account_id = $1 AND device_id = $2 AND client_id = $3`,
 			sender, device, b.ClientID, answer); err != nil {
+			return fail(err)
+		}
+	}
+	// Plain Team's message bundle in a DM (team.go): its first is not
+	// pushed, and it completes the other member's greeting.
+	if team := s.team(); team != ids.Nil && sender == team && c.Kind == "dm" && b.class == protocol.ClassMessage {
+		first, err := s.teamBundle(ctx, tx, c.ID, accounts, now)
+		if err != nil {
+			return fail(err)
+		}
+		if first {
+			pushes = nil
+		}
+	} else if team != ids.Nil && sender != team && c.Kind == "dm" && b.class == protocol.ClassMessage && slices.Contains(accounts, team) {
+		if err := s.teamPersonWrote(ctx, tx, sender, now); err != nil {
 			return fail(err)
 		}
 	}

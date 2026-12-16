@@ -611,6 +611,7 @@ extension BrowserViewController {
                 view.setNeedsLayout()
             }
             // A capture of a layout shows the page, not the search field a launch may open.
+            if PlaceMark.leavesProbe { Self.traceHelpPlace("setUp ends editing \(isEditingAddress)") }
             endAddressEditing()
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4

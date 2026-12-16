@@ -26,8 +26,8 @@ type Message struct {
 	Text    string
 	// HTML is the same message as simple HTML; empty sends text only.
 	HTML string
-	// IdempotencyKey, when set, lets the provider drop a second send of
-	// the same message (a retry after a lost answer).
+	// IdempotencyKey, when set, makes a resend of the same message within
+	// 24 hours a no-op at Resend (its Idempotency-Key header).
 	IdempotencyKey string
 }
 
@@ -106,12 +106,17 @@ func (r Resend) Send(ctx context.Context, m Message) error {
 }
 
 // Recorder keeps every message, for tests. Fail, when set, is returned
-// instead of keeping the message.
+// instead of keeping the message. LoseReply keeps the message and still
+// answers an error: a send whose answer was lost.
 type Recorder struct {
-	mu   sync.Mutex
-	sent []Message
-	Fail error
+	mu        sync.Mutex
+	sent      []Message
+	Fail      error
+	LoseReply bool
 }
+
+// errReplyLost is LoseReply's answer.
+var errReplyLost = errors.New("mail: the answer was lost")
 
 // Send records the message.
 func (r *Recorder) Send(_ context.Context, m Message) error {
@@ -121,7 +126,17 @@ func (r *Recorder) Send(_ context.Context, m Message) error {
 		return r.Fail
 	}
 	r.sent = append(r.sent, m)
+	if r.LoseReply {
+		return errReplyLost
+	}
 	return nil
+}
+
+// SetLoseReply sets or clears LoseReply.
+func (r *Recorder) SetLoseReply(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.LoseReply = on
 }
 
 // SetFail sets or clears the failure.

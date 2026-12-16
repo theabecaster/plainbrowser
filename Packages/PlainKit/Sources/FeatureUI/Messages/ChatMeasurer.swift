@@ -404,6 +404,11 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var seenFaces: [CGRect] = []
     var seenMore: CGRect?
     var seenMoreText: String?
+    /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
+    var teamCard: CGRect?
+    /// The quiet line under a run of Plain Team's messages: "AI" or "Automatic" (design §2.1).
+    var byline: CGRect?
+    var bylineText: String?
     /// A countdown (chat-timer-plan §4.1): the line inside the bubble under the text (the ring
     /// and the time, or the settled record), and the answers row under the bubble: three
     /// capsules for a recipient who has not answered while it runs, else the answerers' faces.
@@ -822,7 +827,9 @@ nonisolated enum ChatMeasurer {
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
         if !text.isEmpty || message.quote != nil {
             if layout.card != nil || layout.media != nil { y += 3 }
-            let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && ChatMetrics.isEmojiOnly(text)
+            // A Plain Team answer with a card is a bubble with its card, whatever its words.
+            let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && message.team?.hasCard != true
+                && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
             let baseAttrs: [NSAttributedString.Key: Any] = if emojiOnly {
                 own ? fonts.ownEmojiAttrs : fonts.theirEmojiAttrs
@@ -834,7 +841,11 @@ nonisolated enum ChatMeasurer {
             let foundLinks: [(range: NSRange, url: URL)]
             let shownMentions: [MentionDisplay.Span]
             if !isWaiting, !emojiOnly {
-                foundLinks = shown?.links ?? links(in: text)
+                // An automatic answer is plain text: nothing in it is tappable, whatever the
+                // server's checks let through (assistant guardrails, point A). Abe's words keep
+                // their links.
+                let automatic = message.team?.byline == .automatic || message.team?.byline == .ai
+                foundLinks = automatic ? [] : shown?.links ?? links(in: text)
                 shownMentions = shown?.mentions ?? []
             } else {
                 foundLinks = []
@@ -895,8 +906,14 @@ nonisolated enum ChatMeasurer {
                 let countdown = message.countdown.map { Self.countdownLine($0, fonts: fonts, maxWidth: maxText) }
                 if let countdown { contentWidth = max(contentWidth, countdown.size.width) }
                 textSize.width = min(textSize.width, contentWidth)
+                // Plain Team's cards are part of the bubble (design §6.3): the bubble takes the
+                // full width and grows by the cards, so the answer and its card arrive as one.
+                let teamCards = message.team.map { TeamCardMetrics.height($0, width: maxText, fonts: fonts) } ?? 0
+                if teamCards > 0 { contentWidth = maxText }
                 let countdownHeight = countdown.map { $0.size.height + ChatRowLayout.countdownGap } ?? 0
-                let bubbleSize = CGSize(width: contentWidth + insets.left + insets.right, height: top + textSize.height + countdownHeight + insets.bottom)
+                let bubbleSize = CGSize(
+                    width: contentWidth + insets.left + insets.right, height: top + textSize.height + teamCards + countdownHeight + insets.bottom
+                )
                 let frame = place(bubbleSize, at: y)
                 layout.bubble = frame
                 if let countdown {
@@ -915,6 +932,9 @@ nonisolated enum ChatMeasurer {
                 }
                 if !text.isEmpty {
                     layout.text = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                }
+                if teamCards > 0 {
+                    layout.teamCard = CGRect(x: frame.minX + insets.left, y: frame.minY + top + textSize.height, width: maxText, height: teamCards)
                 }
                 if var quote = layout.quote {
                     quote.origin.x += frame.minX
@@ -955,6 +975,10 @@ nonisolated enum ChatMeasurer {
             footerParts.append(MessagesWording.couldNotSend)
             footerParts.append(MessagesWording.tryAgain)
             layout.footerRetries = true
+        case .refused:
+            // In the failed red, as any send that did not go; no action in it.
+            footerParts.append(MessagesWording.notSent)
+            layout.footerWarns = true
         case .retrying:
             footerParts.append(MessagesWording.sendingAgain)
             layout.footerBusy = true
@@ -1019,6 +1043,19 @@ nonisolated enum ChatMeasurer {
                 layout.seenMoreText = moreText
             }
             y = strip.maxY
+        }
+        // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
+        if bubble.endsRun, let byline = message.team?.byline {
+            let text = switch byline {
+            case .ai: TeamWording.ai
+            case .automatic: TeamWording.automatic
+            }
+            let size = (text as NSString).size(withAttributes: [.font: fonts.footer])
+            var frame = place(CGSize(width: ceil(size.width) + 2, height: ceil(fonts.footer.lineHeight)), at: y + 3)
+            if !own { frame.origin.x += insets.left }
+            layout.byline = frame
+            layout.bylineText = text
+            y = frame.maxY
         }
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
             let bottom = (layout.bubble ?? layout.text ?? layout.media ?? layout.cover ?? focus).maxY

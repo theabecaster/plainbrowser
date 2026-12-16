@@ -16,6 +16,9 @@ extension MessagesEngine {
         let waits: String
         let keys: AccountData.Keys?
         let countdownAccountTag: String?
+        /// Plain Team's account and shipped key (`MessagesEngineConfig`), for its marks and answers.
+        let plainTeam: ID16?
+        let plainTeamKey: Data?
 
         init(
             own: OwnIdentity,
@@ -24,7 +27,9 @@ extension MessagesEngine {
             visible: Bool,
             waits: String,
             keys: AccountData.Keys?,
-            countdownAccountTag: String? = nil
+            countdownAccountTag: String? = nil,
+            plainTeam: ID16?,
+            plainTeamKey: Data?
         ) {
             self.own = own
             self.ownShownName = ownShownName
@@ -33,6 +38,8 @@ extension MessagesEngine {
             self.waits = waits
             self.keys = keys
             self.countdownAccountTag = countdownAccountTag
+            self.plainTeam = plainTeam
+            self.plainTeamKey = plainTeamKey
         }
     }
 
@@ -83,7 +90,9 @@ extension MessagesEngine {
             visible: active && visibleConversation == fields.conversationID,
             waits: waitsSQL(),
             keys: preloadedKeys ?? accountDataKeys(),
-            countdownAccountTag: tag
+            countdownAccountTag: tag,
+            plainTeam: config.plainTeam,
+            plainTeamKey: config.plainTeamKey
         )
         return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
@@ -102,11 +111,25 @@ extension MessagesEngine {
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
+        let plainTeam = context.plainTeam
+        let plainTeamKey = context.plainTeamKey
+        /// The sender is Plain Team with the shipped key (design §6.2), read in the transaction.
+        @Sendable func isTrustedPlainTeam(_ db: Database) throws -> Bool {
+            guard let plainTeam, let plainTeamKey, fields.senderAccount == plainTeam else { return false }
+            return try Data.fetchOne(db, sql: "SELECT account_key FROM contact WHERE account_id = ?", arguments: [plainTeam.uuidString]) == plainTeamKey
+        }
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         // One read of the account's keys, for the record and for what the effect erases.
         let keys = context.keys
-        let record = history == nil && heldID != -1 ? Self.historyRecord(opened, fields: fields, keys: keys) : nil
+        let isTeamAnswer = if case .unknown(TeamBodies.answerKind) = body { true } else { false }
+        let record = history == nil && heldID != -1 && !isTeamAnswer ? Self.historyRecord(opened, fields: fields, keys: keys) : nil
+        // A text from Plain Team keeps its `team` mark (design §6.2); whether it is honoured is
+        // decided when it shows (the account key must still be the shipped one).
+        let candidateMark: String? = if case .text = body, let team = plainTeam, fields.senderAccount == team,
+            let mark = TeamMark.of(textBody: opened.plaintext.body), let data = try? JSONEncoder().encode(mark) {
+            String(decoding: data, as: UTF8.self)
+        } else { nil }
         let waits = context.waits
         let received = ReceivedMentions(opened, own: own, ownName: context.ownShownName)
         let countdownAccountTag = context.countdownAccountTag
@@ -247,6 +270,13 @@ extension MessagesEngine {
             }
 
             switch body {
+            case .unknown(let kind) where kind == TeamBodies.answerKind && header.envelopeClass == .control:
+                // Plain Team's answer to a question this device asked: never a message, never
+                // in the history log; the service shows it only if it still waits (§18).
+                if history == nil, try isTrustedPlainTeam(db) {
+                    result.teamAnswer = TeamAnswer.parse(opened.plaintext.body)
+                }
+                return result
             case .unknown where header.envelopeClass != .message:
                 // An unknown `t` outside class `message` is dropped; its replay record is written
                 // (protocol §9). Builds before 2026-12-09 showed it as a message that needs a
@@ -418,8 +448,8 @@ extension MessagesEngine {
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                           body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                          notify, mentions_me, counted, author_device, mentions)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          notify, mentions_me, counted, author_device, mentions, team)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
@@ -429,6 +459,7 @@ extension MessagesEngine {
                         replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
                         fields.senderDevice.uuidString,
                         try Self.storedMentions(received, words: text, sender: fields.senderAccount, conversationRow: conversationID, in: db),
+                        candidateMark != nil && (try isTrustedPlainTeam(db)) ? candidateMark : nil,
                     ]
                 )
                 let messageID = db.lastInsertedRowID
@@ -924,8 +955,13 @@ extension MessagesEngine {
                     if try db.engineValue("settings.restored") == nil {
                         try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
                     }
-                case .deleteConversation(let target, let throughSeq):
+                case .deleteConversation(let target, let throughSeq, let deleteID):
                     if let id = try db.conversationRowID(target) {
+                        if try Self.oweTeamHelpErase(
+                            id, through: throughSeq, team: plainTeam, nowMs: now, repeated: true, deleteID: deleteID?.uuidString, in: db
+                        ) {
+                            result.teamHelpErase = true
+                        }
                         let cleared = try Self.applyClear(id, server: target, through: throughSeq, in: db)
                         result.forget += cleared
                         let removed = cleared.filter { $0.seq != nil }.map(\.client)
@@ -960,7 +996,7 @@ extension MessagesEngine {
             // Publish the invalidation immediately after this transaction commits, before attachment
             // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
             var committed = [fields.conversationID.uuidString]
-            if case .sync(.deleteConversation(let target, _)) = body, target != fields.conversationID {
+            if case .sync(.deleteConversation(let target, _, _)) = body, target != fields.conversationID {
                 committed.append(target.uuidString)
             }
             emit(.messagesCommitted(conversationIDs: committed, removedMessages: Self.removedMessageUUIDs(result.removed)))
@@ -978,6 +1014,12 @@ extension MessagesEngine {
         }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
+        // Never during a sign-out's quarantine (no account event then); an erase stays owed in
+        // the store and runs when an account is ready again (`eraseTeamHelpIfOwed`).
+        if !signOutQuarantined {
+            if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
+            if result.teamHelpErase { emit(.teamChatCleared) }
+        }
         if let account = result.acceptedBy {
             noteAccept(fields.conversationID)
             didAccept(fields.conversationID, by: account)
@@ -1203,6 +1245,8 @@ extension MessagesEngine {
 
     struct ApplyResult: Sendable {
         var changed = false
+        /// Plain Team's AI answer (`team_a`), for the device that asked (design §18).
+        var teamAnswer: TeamAnswer?
         /// A friend's new photo to fetch (an attachment row).
         var photoFetch: Int64?
         /// A group's new photo to fetch (an attachment row).
@@ -1223,6 +1267,9 @@ extension MessagesEngine {
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false
+        /// The DM with Plain Team was deleted on another phone: this phone's help log is owed an
+        /// erase (`oweTeamHelpErase`).
+        var teamHelpErase = false
         /// A received card's picture, its pending row written (`recordCardImage`): fetched after the batch.
         var image: Int64?
         /// Attachment rows to load after the batch: photos and small videos load by themselves.

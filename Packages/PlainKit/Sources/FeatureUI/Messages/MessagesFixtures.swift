@@ -69,6 +69,19 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
         /// key change waits, so nothing reaches him and he reads nothing.
         case seen
+        /// Plain Team (docs/research/team-friend-design.md): the standard world with Plain Team's
+        /// chat, its welcome from Abe and a help log with every answer state: a place card, the
+        /// one-question form with two cards, a report card ready, a report sent, Abe's reply.
+        case team
+        /// Plain Team with cloud answers offered: the first question shows the consent card;
+        /// Continue answers from the "cloud" a moment later.
+        case teamAI = "team-ai"
+        /// Plain Team whose key is not the shipped one: plain text, no bylines, nothing sent.
+        case teamUntrusted = "team-untrusted"
+        /// Plain Team asking for the device details (docs/research/team-assistant-next.md §2):
+        /// cloud answers already on, an earlier ask answered Not Now, and every question asked
+        /// gets the device card; Share or Not Now gets the answer a moment later.
+        case teamDevice = "team-device"
         /// Countdowns (chat-timer-plan §4.1): Game night (a group) with Ana's countdown running
         /// (the capsules), the user's own with answers (faces, a late one, a can't), one at "Now"
         /// and a settled one; Leo's DM with a countdown about to reach zero (the flip, for the
@@ -213,6 +226,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryVideoFile: URL?
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
+    /// Plain Team's help chat in the team scenarios.
+    @ObservationIgnored private var teamChat: TeamChat?
     /// Uploads and downloads in progress, by message.
     var transfers: [UUID: Double] = [:]
     var membership: [UUID: [ChatMember]] = [:]
@@ -282,6 +297,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
+        if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted || scenario == .teamDevice { buildTeam(scenario) }
         if scenario == .countdown || scenario == .countdownKinds { buildCountdowns(kinds: scenario == .countdownKinds) }
         if scenario == .arrival {
             // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
@@ -1583,8 +1599,106 @@ extension MessagesFixtureModel {
         public static let previews = MessagesFixtureModel.id(111)
         /// The seen scenario's nine-person group.
         public static let trailCrew = MessagesFixtureModel.id(112)
+        /// The team scenarios' chat with Plain Team.
+        public static let plainTeam = MessagesFixtureModel.id(114)
         /// The countdown scenario's group.
         public static let gameNight = MessagesFixtureModel.id(113)
+    }
+
+    public func team(in conversation: UUID) -> TeamChat? { conversation == Conversation.plainTeam ? teamChat : nil }
+
+    /// A message from Plain Team with a link in it (`-PlainFixtureTeamLink`, and tests).
+    func addTeamLink(_ team: ChatPerson, at date: Date, to messages: inout [ChatMessage]) {
+        var link = ChatMessage(id: Self.id(1302), sender: team, isOwn: false, text: "More on that here: https://plainbrowser.com/help", date: date)
+        link.team = ChatTeamMark(byline: nil, isLocal: false)
+        messages.append(link)
+    }
+
+    private func buildTeam(_ scenario: Scenario) {
+        let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
+        let trusted = scenario != .teamUntrusted
+        func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
+        var welcome = ChatMessage(
+            id: Self.id(1300), sender: team, isOwn: false,
+            text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
+            date: at(60 * 24)
+        )
+        if trusted { welcome.team = ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice) }
+        var messages = [welcome]
+        var entries: [TeamEntry] = []
+        if scenario == .team {
+            entries = [
+                TeamEntry(date: at(40), role: .me, text: "can I save my card so I don't type it every time"),
+                TeamEntry(
+                    date: at(40), role: .assistant,
+                    text: "Yes, in Settings › AutoFill. A card stays on this iPhone and asks for Face ID, Touch ID or your passcode each time.",
+                    places: [HelpPlace.settingsAutofill.id]
+                ),
+                TeamEntry(date: at(30), role: .me, text: "make plain dark"),
+                TeamEntry(
+                    date: at(30), role: .assistant, text: "Plain's own colors, or websites?",
+                    places: [HelpPlace.settingsAppearance.id, HelpPlace.pageAppearance.id]
+                ),
+                TeamEntry(date: at(20), role: .me, text: "the page goes blank when I rotate my phone"),
+                TeamEntry(
+                    date: at(20), role: .assistant, text: "Ah, sorry about that. Want me to pass it to Abe?",
+                    report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001301", subject: "The page goes blank when I rotate my phone",
+                                            words: "the page goes blank when I rotate my phone")
+                ),
+                TeamEntry(date: at(10), role: .me, text: "tell Abe the share sheet is slow"),
+            ]
+            var sent = TeamEntry(
+                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to Abe.",
+                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell Abe the share sheet is slow",
+                                        words: "tell Abe the share sheet is slow")
+            )
+            sent.reportState = .sent
+            entries.append(sent)
+            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Done, it's with Abe. He reads these himself."))
+            var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
+            reply.team = ChatTeamMark(byline: nil, isLocal: false)
+            messages.append(reply)
+        }
+        // `-PlainFixtureTeamLink`: Plain Team sent a link, so Info's gallery has Links to show
+        // (its heading over them); without it the help chat's gallery is empty.
+        if trusted, ProcessInfo.processInfo.arguments.contains("-PlainFixtureTeamLink") { addTeamLink(team, at: at(1), to: &messages) }
+        let deviceFacts = TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en")
+        let deviceModel = "iPhone 17 Pro"
+        if scenario == .teamDevice {
+            let question = "the video goes black in full screen"
+            let details = TeamDeviceDetails(version: deviceFacts.version, build: deviceFacts.build, ios: deviceFacts.ios, model: deviceModel,
+                                            device: deviceFacts.device, lang: "en")
+            entries = [
+                TeamEntry(date: at(20), role: .me, text: question),
+                TeamEntry(
+                    date: at(20), role: .assistant, text: TeamWording.deviceAsk(.problem, lang: "en"), layer: 2,
+                    device: TeamDeviceCard(questionID: "00000000-0000-4000-8000-000000001310", question: question, reason: .problem,
+                                           details: details, choice: .declined)
+                ),
+                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Want me to pass it to Abe?",
+                          layer: 2, ai: true),
+            ]
+        }
+        add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
+        if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
+        // A made-up provider id: the app never names a real one (owner, 2026-12-10).
+        let provider = "fixture"
+        let offer = scenario == .teamAI || scenario == .teamDevice ? TeamAssistOffer(assist: "on", provider: provider) : nil
+        let transport = FixtureTeamTransport(trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice)
+        // The device scenario has said yes to cloud answers already.
+        let consent = scenario == .teamDevice
+            ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
+        teamChat = TeamChat(
+            conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
+            logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
+        )
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-PlainTeamAnswerDelay"), index + 1 < arguments.count,
+           let seconds = Double(arguments[index + 1]) {
+            teamChat?.debugAnswerDelay = seconds
+        }
+        #endif
     }
 
     /// The previews scenario's links: public posts of every platform a card is built for.

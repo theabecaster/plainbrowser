@@ -45,6 +45,11 @@ enum MessagesBackendEvent: Sendable {
     case transfer(conversationID: String, messageID: String, fraction: Double?)
     /// Who is typing in a conversation now, the first to start first; empty when nobody is.
     case typing(conversationID: String, people: [Friend])
+    /// Plain Team answered a question this device asked (`team_a`, design §18).
+    case teamAnswer(TeamAnswer)
+    /// The DM with Plain Team was deleted on another phone: this phone's help log goes too
+    /// (`teamHelpEraseOwed`).
+    case teamChatCleared
     /// The comments whose Delete is still being repeated (comment mentions, design §2.2 step 5).
     case commentsDeleting(Set<UUID>)
     /// A pending Delete was refused in the end: the comment is still there.
@@ -305,6 +310,25 @@ protocol MessagesBackend: Sendable {
     /// True when this device's store took the change: until then a hide is not proof of anything.
     @discardableResult func setHidesMedia(_ on: Bool, conversationID: String) async -> Bool
     @discardableResult func setHidden(_ hidden: Bool, messageID: String, conversationID: String) async -> Bool
+
+    // Plain Team (docs/research/team-friend-design.md §18).
+    /// Queues a typed body for Plain Team's devices only; returns its client id.
+    func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String
+    /// Where each of `clientIDs` stands (`TeamSendState`); an id it does not know is missing.
+    func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState]
+    /// Plain Team's pinned account key (base64url), nil before it is known.
+    func plainTeamAccountKey() async -> String?
+    /// The cloud provider while the server lets cloud answers run, else nil.
+    func teamAssist() async -> TeamAssistOffer?
+    /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the
+    /// store cannot say now). `teamHelpErased` once the file is gone.
+    func teamHelpEraseState() async -> TeamHelpEraseState
+    /// The token of `teamHelpEraseState`, nil for none or unknown.
+    func teamHelpEraseOwed() async -> String?
+    func teamHelpErased(_ token: String) async
+    /// Who may open the help log (`TeamLogGate`), when the backend removes an account's files
+    /// itself; nil: the service keeps its own, always open.
+    nonisolated var teamLogGate: TeamLogGate? { get }
     /// A chat's gallery (docs/research/chat-gallery-design.md): a page of a tab, newest first;
     /// the tab's pinned items; a pin for the user on every device of the account.
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) async -> GalleryPage
@@ -376,4 +400,15 @@ extension MessagesBackend {
     func commentMentionCatchUp() async -> Bool { true }
 
     func clearCommentMentions() async -> Bool { true }
+}
+
+extension MessagesBackend {
+    func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String { throw MessagesError.notAllowed }
+    func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
+    func plainTeamAccountKey() async -> String? { nil }
+    func teamAssist() async -> TeamAssistOffer? { nil }
+    func teamHelpEraseState() async -> TeamHelpEraseState { .none }
+    func teamHelpEraseOwed() async -> String? { nil }
+    func teamHelpErased(_ token: String) async {}
+    nonisolated var teamLogGate: TeamLogGate? { nil }
 }

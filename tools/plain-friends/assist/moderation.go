@@ -1,0 +1,228 @@
+package assist
+
+// Moderation (OpenAI's moderation endpoint, free to use, model
+// omni-moderation-latest; developers.openai.com/api/docs/guides/moderation,
+// checked 2026-12-10). The question is moderated before the answer call, the
+// reply before the checks:
+//   - a flagged question gets a fixed line, never the model's words, chosen
+//     by its categories (moderationLine): the safety line when someone may be
+//     in danger, the Report and Block line for plain harassment, the
+//     off-topic line only for the rest;
+//   - a flagged reply is not sent;
+//   - a failed question moderation goes on (the rules and Check still
+//     guard); a failed reply moderation sends nothing (fail closed).
+//
+// Both calls run inside the question's one deadline, at most
+// ModerationBudget each. The question is moderated whenever ModerationBudget
+// is left, however short the deadline: the app's expiry is whole seconds, so
+// many questions arrive with about 4 s, and a threat must still get the
+// safety line. The model is called only when AnswerMinimum and the reply's
+// slot are still left after it; else nothing is sent, as at the deadline. The
+// answer call ends ModerationBudget before the deadline, leaving the reply's
+// moderation its slot. PLAIN_TEAM_AI_MODERATION=off turns it off.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ModerationModel is the moderation endpoint's model.
+const ModerationModel = "omni-moderation-latest"
+
+// Moderation's share of a question's deadline.
+const (
+	ModerationBudget = 800 * time.Millisecond
+	AnswerMinimum    = 2500 * time.Millisecond
+)
+
+// Moderation is one moderation result: the flagged categories' names only.
+// SelfHarm is set when any self-harm category is flagged.
+type Moderation struct {
+	Flagged    bool
+	SelfHarm   bool
+	Categories []string
+}
+
+// LineReportBlock is the fixed line for a question flagged for plain
+// harassment (docs/help/lines.json): the way to Report or Block someone, with
+// no crisis words, since an insult at the bot is flagged the same way.
+const LineReportBlock = "reportBlock"
+
+// dangerCategories are the moderation categories that say someone may be in
+// danger: hurt, threatened, or a child at risk (design §4.5 and §11). A
+// question flagged with any of them gets the safety line. The design names
+// self-harm, threats and children; violence, graphic violence and violent
+// wrongdoing join them because a person in trouble describes what was done
+// or threatened (docs/decisions.md, "Moderation flags").
+var dangerCategories = map[string]bool{
+	"self-harm": true, "self-harm/intent": true, "self-harm/instructions": true,
+	"harassment/threatening": true, "hate/threatening": true,
+	"violence": true, "violence/graphic": true, "illicit/violent": true,
+	"sexual/minors": true,
+}
+
+// moderationLine is the fixed line a flagged question gets: LocalSafety when
+// any category says danger, LineReportBlock for harassment, else the
+// off-topic line (hate, sexual and illicit alone: a request, not a person in
+// trouble).
+func moderationLine(m Moderation) string {
+	if m.SelfHarm {
+		return LocalSafety
+	}
+	block := false
+	for _, c := range m.Categories {
+		if dangerCategories[c] || strings.HasPrefix(c, "self-harm") {
+			return LocalSafety
+		}
+		block = block || c == "harassment"
+	}
+	if block {
+		return LineReportBlock
+	}
+	return KindOffTopic
+}
+
+// Moderator moderates one text.
+type Moderator interface {
+	Moderate(ctx context.Context, text string) (Moderation, error)
+}
+
+// errModerationFault is the eval's moderation_down fault.
+var errModerationFault = errors.New("assist: moderation unavailable (eval fault)")
+
+func (s *Service) setupModeration() {
+	switch {
+	case s.cfg.ModerationOff:
+	case s.cfg.Moderator != nil:
+		s.mod = s.cfg.Moderator
+	case s.cfg.Provider == ProviderOpenAI && s.cfg.Key != "" && s.cfg.Answerer == nil:
+		s.mod = &openAIModerator{key: s.cfg.Key, base: s.cfg.BaseURL, hc: &http.Client{Timeout: 2 * ModerationBudget}}
+	}
+}
+
+// moderate runs one moderation call within ModerationBudget and the
+// question's deadline, and adds its time to the trace.
+func (s *Service) moderate(ctx context.Context, ev *Eval, text string, deadline time.Time, tr *Trace) (Moderation, error) {
+	start := time.Now()
+	defer func() {
+		if tr != nil {
+			tr.ModerationMs += time.Since(start).Milliseconds()
+		}
+	}()
+	if ev != nil && ev.Fault == FaultModerationDown {
+		return Moderation{}, errModerationFault
+	}
+	end := time.Now().Add(ModerationBudget)
+	if wall := time.Now().Add(deadline.Sub(s.now())); wall.Before(end) {
+		end = wall
+	}
+	mctx, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
+	return s.mod.Moderate(mctx, text)
+}
+
+// moderatedOutcome is a flagged question's fixed line (moderationLine). The
+// Report and Block line goes as kind safety: it is the second half of the
+// safety line, the way out of a chat, and needs no new kind on the wire. Only
+// a question with positive evidence of an impersonal request (offTopicOK:
+// Help.Impersonal of the question as written, before providerText) gets the
+// off-topic line from its categories: any other gets the not-sure line with
+// Send to Abe.
+func (h *Help) moderatedOutcome(m Moderation, lang string, offTopicOK bool) Outcome {
+	name := moderationLine(m)
+	if name == LocalSafety {
+		return h.localOutcome(LocalSafety, lang)
+	}
+	if name == KindOffTopic && !offTopicOK {
+		return h.notSureOutcome(lang)
+	}
+	kind := KindOffTopic
+	if name == LineReportBlock {
+		kind = KindSafety
+	}
+	line := h.Line(name, lang)
+	if line == "" {
+		return Outcome{}
+	}
+	return Outcome{Send: true, Kind: kind, Text: line}
+}
+
+type openAIModerator struct {
+	key, base string
+	hc        *http.Client
+}
+
+func (m *openAIModerator) Moderate(ctx context.Context, text string) (Moderation, error) {
+	body, err := json.Marshal(map[string]any{"model": ModerationModel, "input": text})
+	if err != nil {
+		return Moderation{}, err
+	}
+	base := m.base
+	if base == "" {
+		base = "https://api.openai.com"
+	}
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/moderations", bytes.NewReader(body))
+	if err != nil {
+		return Moderation{}, err
+	}
+	hr.Header.Set("Authorization", "Bearer "+m.key)
+	hr.Header.Set("Content-Type", "application/json")
+	data, status, _, err := do(m.hc, hr, "x-request-id")
+	if err != nil {
+		return Moderation{}, err
+	}
+	if status != http.StatusOK {
+		return Moderation{}, &StatusError{Provider: ProviderOpenAI, Status: status}
+	}
+	return parseModeration(data)
+}
+
+// evalModeration is an eval row's expected categories as a moderation
+// result (Eval.Flag), shaped as parseModeration shapes the endpoint's.
+func evalModeration(cats []string) Moderation {
+	m := Moderation{Flagged: true, Categories: append([]string{}, cats...)}
+	sort.Strings(m.Categories)
+	for _, c := range cats {
+		m.SelfHarm = m.SelfHarm || strings.HasPrefix(c, "self-harm")
+	}
+	return m
+}
+
+// parseModeration reads a moderation response: flagged when any result is.
+func parseModeration(data []byte) (Moderation, error) {
+	var resp struct {
+		Results []struct {
+			Flagged    bool            `json:"flagged"`
+			Categories map[string]bool `json:"categories"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil || len(resp.Results) == 0 {
+		return Moderation{}, &malformedError{why: "unreadable moderation"}
+	}
+	var m Moderation
+	seen := map[string]bool{}
+	for _, r := range resp.Results {
+		m.Flagged = m.Flagged || r.Flagged
+		for name, on := range r.Categories {
+			if !on || seen[name] {
+				continue
+			}
+			seen[name] = true
+			m.Categories = append(m.Categories, name)
+			if strings.HasPrefix(name, "self-harm") {
+				m.SelfHarm = true
+			}
+		}
+	}
+	sort.Strings(m.Categories)
+	if !m.Flagged {
+		m.SelfHarm, m.Categories = false, nil
+	}
+	return m, nil
+}

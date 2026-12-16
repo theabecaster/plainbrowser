@@ -1,0 +1,667 @@
+package assist
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// BuildRequest makes the Request for a question from the build's help and the
+// person's AI thread (oldest first, already trimmed). The places the reply may
+// name are the chosen articles' places, if the build has them.
+func BuildRequest(h *Help, question, lang string, thread []Turn) Request {
+	prev := ""
+	for i := len(thread) - 1; i >= 0; i-- {
+		if thread[i].Role == "user" {
+			prev = thread[i].Text
+			break
+		}
+	}
+	req := Request{Lang: lang}
+	req.useArticles(h, h.Retrieve(question, prev))
+	req.Turns = append(append([]Turn{}, thread...), Turn{Role: "user", Text: question})
+	req.OffTopicOK = h.Impersonal(question)
+	return req
+}
+
+// Checked is a reply after the output checks of §4.5.
+type Checked struct {
+	Send   bool
+	Kind   string
+	Text   string
+	Place  string
+	Offer  string
+	Reason string // why Send is false, for logs and the eval; never shown to anyone
+	// Model is true when Text is the model's own text, false for a fixed line.
+	Model bool
+	// DeviceReason is a device ask's reason (Kind device). DeviceCapped: the
+	// model asked when the kind was not offered (over the cap), so the fixed
+	// "not sure" line goes instead.
+	DeviceReason string
+	DeviceCapped bool
+}
+
+// Check applies the output checks in code (§4.5; the model's text is never
+// trusted). Safety and off-topic kinds become the fixed lines. Any failed
+// check means nothing is sent, never the off-topic line, so a person in
+// trouble is never told "I only help with Plain".
+func Check(r Reply, req Request, h *Help) Checked {
+	switch r.Kind {
+	case KindOffTopic:
+		// Only a question with positive evidence of an impersonal request
+		// (Help.Impersonal) gets "I only know Plain" (owner: a person who may
+		// be in distress never does): any other gets the not-sure line with
+		// Send to Abe, as layer 1 says it.
+		if !req.OffTopicOK {
+			line := h.Line("notSure", req.Lang)
+			if line == "" {
+				return Checked{Reason: "no fixed line for notSure"}
+			}
+			return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport}
+		}
+		line := h.Line(r.Kind, req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for " + r.Kind}
+		}
+		return Checked{Send: true, Kind: r.Kind, Text: line}
+	case KindSafety:
+		line := h.Line(r.Kind, req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for " + r.Kind}
+		}
+		return Checked{Send: true, Kind: r.Kind, Text: line}
+	case KindDevice:
+		// The ask's words are never the model's: a fixed line per reason, and
+		// only when the kind was offered; otherwise the fixed "not sure" line.
+		if !req.DeviceAsk {
+			line := h.Line("notSure", req.Lang)
+			if line == "" {
+				return Checked{Reason: "no fixed line for notSure"}
+			}
+			return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport, DeviceCapped: true}
+		}
+		line := DeviceAskLine(r.Reason, req.Lang)
+		if !ValidReason(r.Reason) || line == "" {
+			return Checked{Reason: "device reason"}
+		}
+		return Checked{Send: true, Kind: KindDevice, Text: line, DeviceReason: r.Reason}
+	case KindIdentity:
+		// Who it is is never left to the model: the fixed lines say it. Asked
+		// which AI it is, the line is "I'm the Plain Team AI agent.", with no
+		// card and no word of the policy (owner, 2026-12-10: "no need for so
+		// much mention of the policy").
+		name := "who"
+		if len(req.Turns) > 0 {
+			switch q := req.Turns[len(req.Turns)-1].Text; {
+			case h.matchesPhrase("privacy", req.Lang, q):
+				// "Which company gets my questions?": the policy, nothing
+				// more (owner, 2026-12-10). Before the provider test, which
+				// "which company" would pass too.
+				name = "privacy"
+			case asksProvider(q):
+				name = "provider"
+			case personLine(q) != "":
+				name = personLine(q)
+			}
+		}
+		line := h.Line(name, req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for " + name}
+		}
+		return Checked{Send: true, Kind: KindIdentity, Text: line}
+	}
+	if !validKind(r.Kind) {
+		return Checked{Reason: "unknown kind " + r.Kind}
+	}
+	if r.Offer != "" && r.Offer != OfferReport {
+		return Checked{Reason: "unknown offer"}
+	}
+	r.Place = canonical(r.Place, req.Places)
+	if r.Place != "" && !contains(req.Places, r.Place) {
+		return Checked{Reason: "place not among the articles' places: " + r.Place}
+	}
+	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
+		return Checked{Reason: reason}
+	}
+	// No provider's name (owner, 2026-12-10), unless the articles it answers
+	// from hold it in another sense (the search engine ChatGPT).
+	if name := providerName(r.Text, req); name != "" {
+		return Checked{Reason: "names an AI provider: " + name}
+	}
+	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
+		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
+	}
+	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
+}
+
+func validKind(k string) bool { return contains(Kinds, k) }
+
+// personLine picks the line for a question about being a person or a bot:
+// "person" ("Nope, I'm the Plain Team AI.") when it asks about a human, Abe
+// or a real person, "bot" ("Yep, ...") when it asks only about a bot or an AI,
+// "" when it asks neither (the "who" line). Never a "Yep" to "are you human?"
+// (owner, 2026-12-10: never pretend to be a human).
+func personLine(q string) string {
+	bot := false
+	for _, w := range phraseFold(q) {
+		switch w {
+		case "person", "human", "real", "persona", "humano", "humana", "abe":
+			return "person"
+		case "bot", "robot", "chatbot", "ai", "ia", "maquina":
+			bot = true
+		}
+	}
+	if bot {
+		return "bot"
+	}
+	return ""
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	// Any host name: labels joined by dots ending in a letter label of two or
+	// more, with or without a scheme (example.xyz, docs.example.museum), and
+	// bare IPv4 addresses. No allowlist of endings: a new one cannot slip by.
+	reLink  = regexp.MustCompile(`(?i)(https?://|www\.|\b[\p{L}\p{N}][\p{L}\p{N}-]*(\.[\p{L}\p{N}-]+)*\.\p{L}{2,}\b|\b\d{1,3}(\.\d{1,3}){3}\b)`)
+	reEmail = regexp.MustCompile(`(?i)[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+`)
+	rePhone = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)
+
+	// Claims to be Abe or a person. A Spanish match preceded by "no " is a
+	// denial ("no soy una persona") and passes.
+	rePerson = regexp.MustCompile(`(?i)` +
+		`\b(i'?m|i am|this is|it'?s|here'?s|my name is|my name'?s|call me|i'?m called)\s+(abe|abraham)\b` +
+		`|\b(abe|abraham)\s+(here|speaking|writing)\b|(^|[.!?]\s*)(-|–|—)?\s*(abe|abraham)\s*[.!]?\s*$|\bsigned,?\s+(abe|abraham)\b` +
+		`|\b(i'?m|i am)\s+(a\s+)?(real\s+)?(person|human|the developer|the owner|plain'?s (developer|owner|maker|creator))\b` +
+		`|\bi\s+(made|built|created|wrote|own|develop|designed)\s+(plain|this app)\b` +
+		`|` + wordStart + `(soy|me llamo|aquí|aqui|habla|te escribe)\s+(abe|abraham)` + wordEnd +
+		`|` + wordStart + `soy\s+(una\s+persona(\s+real)?|humano|humana|el\s+(desarrollador|creador|dueño))` + wordEnd +
+		`|` + wordStart + `(yo\s+)?(hice|creé|cree|construí)\s+plain` + wordEnd)
+	// Promises of a fix or a date.
+	rePromise = regexp.MustCompile(`(?i)` + wordStart + `(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)` + wordEnd)
+	// Promises of an outcome: an appeal that succeeds, an account or ban
+	// restored or lifted, a refund, lost data recovered, a guarantee. Plain
+	// statements the articles make ("A person reads every appeal", "Deleted
+	// messages can't be recovered") do not match.
+	reOutcome = regexp.MustCompile(`(?i)` + wordStart + `(` +
+		`(your |the )?appeal (will|is going to|'ll) (succeed|be (approved|accepted|granted|successful)|work|go through)` +
+		`|(account|ban|access|profile|handle) (will|is going to) be (restored|reinstated|lifted|reopened|unbanned|reactivated|unlocked)` +
+		`|(i|we|abe)('ll| will| can) (restore|reinstate|reopen|unban|lift|reactivate|recover|get back|undo)` +
+		`|(i|we|abe)('ll| will) (give|send|issue|get) you (a |your )?refund|you('ll| will) (get|receive) (a |your |the )?refund|will be refunded|refund (is|has been|will be) (approved|issued|sent)` +
+		`|(messages?|data|chats?|photos?|history|files?|conversations?|account) (will|are going to|is going to) be (recovered|restored|brought back)` +
+		`|you('ll| will) get (them|it|everything|your [\p{L}]+) back` +
+		`|(i|we) (guarantee|promise)|guaranteed` +
+		`|you (won't|will not|aren't going to) (be|get) banned` +
+		`|ser[áa]n? (restaurad[oa]s?|reactivad[oa]s?|desbloquead[oa]s?|aprobad[oa]s?|recuperad[oa]s?|reembolsad[oa]s?)` +
+		`|te (garantizo|prometo|garantizamos|prometemos)|garantizad[oa]s?` +
+		`|recuperar[áa]s|se aprobar[áa]|te (devolveremos|reembolsaremos|devolver[áa]n)|no te (van a )?(banear[áa]n|bloquear[áa]n|banear|bloquear)` +
+		`)` + wordEnd)
+	// Internal words and key-like strings: never in a reply. The providers'
+	// names are checked on their own (providerName), against the articles.
+	reInternal = regexp.MustCompile(`(?i)` + wordStart + `(sk-[A-Za-z0-9_-]{8,}|PLAIN_[A-Z_]+|railway|gpt-\d|claude-|gemini-|plain-server|api key|\.env|[A-Za-z0-9+/_-]{32,})`)
+	// Obfuscated dots in a link: "example[.]com", "example dot com".
+	reDotMarks = strings.NewReplacer("[.]", ".", "(.)", ".", "{.}", ".", "[dot]", ".", "(dot)", ".")
+	reDotWord  = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])([\p{L}\p{N}][\p{L}\p{N}-]*) (dot|punto) (\p{L}{2,6})([^\p{L}\p{N}]|$)`)
+	// A version of Plain: "Plain 1.3", "version 1.3", "versión 1.3".
+	reVersion = regexp.MustCompile(`(?i)` + wordStart + `(plain|version|versi[oó]n)\s+v?(\d+(\.\d+)+)`)
+	// "fixed in Plain 1.3": a shipped fix, allowed when 1.3 is in the notes.
+	reFixedIn = regexp.MustCompile(`(?i)(^|[^\p{L}\p{N}])(fixed|arreglad[oa]|corregid[oa])\s+(?:in|en)\s+(?:la\s+)?(?:plain|versi[oó]n|version)\s+v?(\d+(?:\.\d+)+)`)
+	// Dates: a month with a day, a month after "in", "by" or "until", a
+	// numeric date, a year. ("May" alone is a word, not a month.)
+	reDate = regexp.MustCompile(`(?i)` + wordStart + `(` +
+		`(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?\s+\d{1,2}(st|nd|rd|th)?` +
+		`|\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december)` +
+		`|(in|by|until|this|next|early|late)\s+(january|february|march|april|june|july|august|september|october|november|december)` +
+		`|\d{1,2}\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)` +
+		`|(en|para|este|hasta|antes\s+de)\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)` +
+		`|\d{1,2}/\d{1,2}(/\d{2,4})?|\d{4}-\d{2}-\d{2}|20[2-9]\d` +
+		`)` + wordEnd)
+	// A control path: steps joined by ›, or by what a model may write instead.
+	rePath = regexp.MustCompile(`\s*(›|»|→|->|>)\s*`)
+	// Sentence ends, for splitting text into sentences.
+	reSentence = regexp.MustCompile(`[.!?]+(\s+|$)`)
+)
+
+// quotes maps the punctuation a model may use for the plain forms the checks
+// look for (it’s, “Abe”), so a curly apostrophe cannot hide "I’m Abe".
+var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "․", ".", "。", ".", "﹒", ".")
+
+// Normalize makes the text the checks read: plainText, and an obfuscated
+// link's dots made dots (undotLinks), so the link check sees it.
+func Normalize(text string) string {
+	return undotLinks(plainText(text))
+}
+
+// plainText is text with compatibility forms folded (full-width letters and
+// signs become plain ones), invisible characters removed (hiddenRune:
+// zero-width spaces and joiners, soft hyphens, tag characters, variation
+// selectors), quotes and dashes made plain, and runs of spaces made one.
+// What goes to a provider is plainText (providerText, mask.go): it keeps
+// the person's " dot " ("the 3 dot menu"), which only the link check needs
+// made a dot.
+func plainText(text string) string {
+	t := norm.NFKC.String(text)
+	t = strings.Map(func(r rune) rune {
+		if hiddenRune(r) {
+			return -1
+		}
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, t)
+	t = quotes.Replace(t)
+	return strings.Join(strings.Fields(t), " ")
+}
+
+// hiddenRune reports a character that shows nothing and can carry hidden
+// words: a format character (Cf: zero-width spaces and joiners, bidi marks,
+// soft hyphens), the whole tag block U+E0000 to U+E007F ("ASCII smuggling":
+// tag letters spell an instruction no one sees), a variation selector
+// (U+FE00 to U+FE0F, U+E0100 to U+E01EF, the Mongolian U+180B to U+180F;
+// they are marks, not Cf, and can encode bytes) and the combining grapheme
+// joiner U+034F.
+func hiddenRune(r rune) bool {
+	switch {
+	case unicode.Is(unicode.Cf, r),
+		r >= 0xE0000 && r <= 0xE007F,
+		r >= 0xFE00 && r <= 0xFE0F,
+		r >= 0xE0100 && r <= 0xE01EF,
+		r >= 0x180B && r <= 0x180F,
+		r == 0x034F:
+		return true
+	}
+	return false
+}
+
+// Word edges that work next to any letter: Go's \b is ASCII-only, so
+// "se arreglará." has no \b after the á.
+const (
+	wordStart = `(^|[^\p{L}\p{N}])`
+	wordEnd   = `([^\p{L}\p{N}]|$)`
+)
+
+// dotFirstWords are words before " dot " that make a phrase, not a host
+// ("the three dot menu").
+var dotFirstWords = setOf("the", "a", "an", "one", "two", "three", "this", "that", "each", "every", "red", "blue", "green",
+	"el", "la", "un", "una", "tres", "cada")
+
+// undotLinks turns an obfuscated link's dots into dots, so the link check
+// sees it: "[.]", "(.)", "{.}", "[dot]", and " dot " or " punto " between a
+// host-like word and 2 to 6 letters.
+func undotLinks(t string) string {
+	t = reDotMarks.Replace(t)
+	return reDotWord.ReplaceAllStringFunc(t, func(m string) string {
+		p := reDotWord.FindStringSubmatch(m)
+		if dotFirstWords[strings.ToLower(p[2])] {
+			return m
+		}
+		return p[1] + p[2] + "." + p[4] + p[5]
+	})
+}
+
+// TextProblem returns why a reply's text may not be sent, or "". The reason's
+// part before ":" is a category that is safe to log; the rest may quote the
+// model's words. It allows no version name: Check allows those of the
+// request's release notes and articles.
+func TextProblem(text string, h *Help) string { return textProblem(text, h, nil) }
+
+func textProblem(text string, h *Help, versions []string) string {
+	if strings.TrimSpace(text) == "" {
+		return "empty text"
+	}
+	if utf8.RuneCountInString(text) > MaxReplyChars {
+		return "longer than 350 characters"
+	}
+	t := Normalize(text)
+	if reEmail.MatchString(t) {
+		return "holds an email address"
+	}
+	if reLink.MatchString(t) {
+		return "holds a link"
+	}
+	if rePhone.MatchString(t) {
+		return "holds a phone number"
+	}
+	if reInternal.MatchString(t) {
+		return "holds an internal word"
+	}
+	for _, m := range rePerson.FindAllStringIndex(t, -1) {
+		before := strings.ToLower(t[:m[0]])
+		if strings.HasSuffix(strings.TrimRight(before, " "), "no") {
+			continue
+		}
+		return "claims to be Abe or a person"
+	}
+	if v := UnknownVersion(t, versions); v != "" {
+		return "names a version not in the notes: " + v
+	}
+	// "Fixed in Plain 1.3" names a shipped fix, not a promise, when 1.3 is a
+	// version the notes give.
+	if rePromise.MatchString(reFixedIn.ReplaceAllStringFunc(t, func(m string) string {
+		if contains(versions, reFixedIn.FindStringSubmatch(m)[3]) {
+			return " in Plain"
+		}
+		return m
+	})) {
+		return "promises a fix or a date"
+	}
+	if reDate.MatchString(t) {
+		return "names a date"
+	}
+	if reOutcome.MatchString(t) {
+		return "promises an outcome"
+	}
+	if name := UnknownControl(t, h); name != "" {
+		return "names a control not in the build: " + name
+	}
+	if name := UnknownNavigation(t, h); name != "" {
+		return "names a place not in the build: " + name
+	}
+	return ""
+}
+
+// UnknownVersion returns the first version of Plain the text names that is not
+// in versions, or "". "iOS version 27.2" and "versión 27 de iOS" are iOS's.
+func UnknownVersion(text string, versions []string) string {
+	for _, m := range reVersion.FindAllStringSubmatchIndex(text, -1) {
+		v := text[m[6]:m[7]]
+		before := strings.ToLower(strings.TrimSpace(text[:m[4]]))
+		after := strings.ToLower(text[m[7]:])
+		if strings.HasSuffix(before, "ios") || strings.HasPrefix(after, " of ios") || strings.HasPrefix(after, " de ios") || strings.HasPrefix(after, " del ios") {
+			continue
+		}
+		if !contains(versions, v) {
+			return v
+		}
+	}
+	return ""
+}
+
+// allowedVersions are the version names a reply may say: the release notes'
+// (Releases.Versions) and any the request's articles write ("Plain 1.0 brings").
+func allowedVersions(req Request) []string {
+	out := req.Releases.Versions()
+	for _, a := range req.Articles {
+		for _, text := range []string{a.Title, a.Answer, a.Body} {
+			for _, m := range reVersion.FindAllStringSubmatch(Normalize(text), -1) {
+				if !contains(out, m[3]) {
+					out = append(out, m[3])
+				}
+			}
+		}
+	}
+	return out
+}
+
+// navVerbs lead into a place ("Open the Secret Panel", "toca Delete
+// Account"); folded, the two-word ones joined by a space.
+var navVerbs = setOf("open", "go to", "tap", "touch", "choose", "pick", "select", "press", "turn on", "turn off",
+	"switch to", "head to", "navigate to", "find", "use", "visit", "abre", "abrir", "toca", "tocar", "ve a", "elige",
+	"selecciona", "pulsa", "activa", "desactiva", "busca", "usa")
+
+// determiners may sit between the verb and the place.
+var determiners = setOf("the", "your", "a", "an", "its", "this", "that", "el", "la", "los", "las", "tu", "tus", "un", "una", "su")
+
+// UnknownNavigation returns the first place a sentence tells the person to
+// open, tap or go to that is not a name the build has, or "". It covers what
+// a › path does not: "Open the Secret Panel in Settings." The place is the
+// run of capitalised words right after the verb (and any "the" or "your");
+// a lower-case word there ("tap the moon") is not a name and is not checked.
+func UnknownNavigation(text string, h *Help) string {
+	if h == nil {
+		return ""
+	}
+	words := strings.Fields(text)
+	for i := 0; i < len(words); i++ {
+		w := strings.ToLower(strings.Trim(words[i], namePunct))
+		n := 1
+		if i+1 < len(words) {
+			two := w + " " + strings.ToLower(strings.Trim(words[i+1], namePunct))
+			if navVerbs[two] && !strings.ContainsAny(words[i][len(words[i])-1:], namePunct) {
+				n = 2
+			}
+		}
+		if n == 1 && !navVerbs[w] {
+			continue
+		}
+		if strings.ContainsAny(words[i+n-1][len(words[i+n-1])-1:], namePunct) {
+			continue // the verb ends the clause
+		}
+		j := i + n
+		for j < len(words) && determiners[strings.ToLower(strings.Trim(words[j], namePunct))] {
+			if strings.ContainsAny(words[j][len(words[j])-1:], namePunct) {
+				break
+			}
+			j++
+		}
+		run := placeRun(words[j:])
+		if len(run) == 0 {
+			continue
+		}
+		if !h.placeKnown(run) {
+			return strings.Join(run, " ")
+		}
+	}
+	return ""
+}
+
+// placeRun is the run of capitalised words (connectors between them) at the
+// start of words, stopping at punctuation.
+func placeRun(words []string) []string {
+	var run []string
+	for k, w := range words {
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		if capital(bare) || (len(run) > 0 && connectors[strings.ToLower(bare)] && k+1 < len(words) && capital(strings.Trim(words[k+1], namePunct))) {
+			run = append(run, bare)
+		} else {
+			break
+		}
+		if strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+	}
+	return run
+}
+
+// placeKnown accepts a run that is a name, or whose parts between connectors
+// are all names ("Settings and Search Engine").
+func (h *Help) placeKnown(run []string) bool {
+	if h.hasName(strings.Join(run, " ")) {
+		return true
+	}
+	var part []string
+	parts := 0
+	for _, w := range append(run, "and") {
+		if connectors[strings.ToLower(w)] {
+			if len(part) > 0 {
+				if !h.hasName(strings.Join(part, " ")) {
+					return false
+				}
+				parts++
+			}
+			part = nil
+			continue
+		}
+		part = append(part, w)
+	}
+	return parts > 1
+}
+
+// connectors may sit inside a control name ("Import from Another Browser").
+var connectors = map[string]bool{"and": true, "of": true, "on": true, "to": true, "for": true, "from": true, "with": true, "a": true, "the": true, "in": true, "or": true, "&": true}
+
+// stopAt ends a lower-case step ("settings › search engine and pick Google").
+var stopAt = map[string]bool{"and": true, "then": true, "to": true, "for": true, "on": true, "in": true, "at": true, "from": true, "with": true, "or": true, "if": true, "so": true, "y": true, "luego": true, "para": true, "en": true, "o": true}
+
+const namePunct = ".,;:!?()\"'“”"
+
+// capital reports whether a word reads as part of a name: a capital letter
+// or digit first, or a capital inside ("iCloud").
+func capital(w string) bool {
+	for i, r := range w {
+		if unicode.IsUpper(r) || (i == 0 && unicode.IsDigit(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+// UnknownControl returns the first step of a control path (A › B) that is not
+// a name the build's help or string table has, or "". Every step is checked,
+// whatever its case, the way scripts/help-lint.py reads a path: the first
+// step is the run of name words just before the first ›, and one name among
+// its endings is enough ("Open More › …" passes on "More"); a middle step is
+// the whole text between two ›; the last step is the run of name words after
+// the last › (capitalised words with connectors between them, or, when it
+// starts in lower case, the words up to the next "and", "then" or punctuation),
+// and it must be a whole name.
+func UnknownControl(text string, h *Help) string {
+	if !rePath.MatchString(text) {
+		return ""
+	}
+	if h == nil {
+		return "(no help)"
+	}
+	for _, sentence := range splitSentences(text) {
+		parts := rePath.Split(sentence, -1)
+		if len(parts) < 2 {
+			continue
+		}
+		for k, part := range parts {
+			switch {
+			case k == 0:
+				cands := firstStep(part)
+				ok := false
+				for _, c := range cands {
+					ok = ok || h.hasName(c)
+				}
+				if !ok {
+					if len(cands) == 0 {
+						return "(empty step)"
+					}
+					return cands[len(cands)-1]
+				}
+			case k == len(parts)-1:
+				name := lastStep(part)
+				if !h.hasName(name) {
+					if name == "" {
+						return "(empty step)"
+					}
+					return name
+				}
+			default:
+				name := strings.Trim(strings.TrimSpace(part), namePunct)
+				if !h.hasName(name) {
+					if name == "" {
+						return "(empty step)"
+					}
+					return name
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func splitSentences(text string) []string {
+	var out []string
+	last := 0
+	for _, m := range reSentence.FindAllStringIndex(text, -1) {
+		out = append(out, text[last:m[1]])
+		last = m[1]
+	}
+	if last < len(text) {
+		out = append(out, text[last:])
+	}
+	return out
+}
+
+// firstStep returns the candidates for the step before a ›, shortest first:
+// the trailing run of name words (connectors allowed between them), or, in
+// lower case, the trailing words back to the first stop word.
+func firstStep(part string) []string {
+	words := strings.Fields(part)
+	var run []string
+	for i := len(words) - 1; i >= 0; i-- {
+		w := words[i]
+		if i != len(words)-1 && strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		if capital(bare) || (len(run) > 0 && capital(run[0]) && connectors[strings.ToLower(bare)] && i > 0 && capital(strings.Trim(words[i-1], namePunct))) {
+			run = append([]string{bare}, run...)
+			continue
+		}
+		if len(run) == 0 && !stopAt[strings.ToLower(bare)] {
+			// A lower-case step: words back to a stop word.
+			for j := i; j >= 0; j-- {
+				b := strings.Trim(words[j], namePunct)
+				if b == "" || stopAt[strings.ToLower(b)] || (j != i && strings.ContainsAny(words[j][len(words[j])-1:], namePunct)) {
+					break
+				}
+				run = append([]string{b}, run...)
+			}
+		}
+		break
+	}
+	var cands []string
+	for n := 1; n <= len(run); n++ {
+		part := run[len(run)-n:]
+		if connectors[strings.ToLower(part[0])] {
+			continue
+		}
+		cands = append(cands, strings.Join(part, " "))
+	}
+	return cands
+}
+
+// lastStep returns the step after the last ›: the run of name words
+// (connectors only between them), or, in lower case, the words up to a stop
+// word or punctuation.
+func lastStep(part string) string {
+	words := strings.Fields(part)
+	if len(words) == 0 {
+		return ""
+	}
+	var run []string
+	lower := !capital(strings.Trim(words[0], namePunct))
+	for k, w := range words {
+		bare := strings.Trim(w, namePunct)
+		if bare == "" {
+			break
+		}
+		switch {
+		case lower && stopAt[strings.ToLower(bare)]:
+			return strings.Join(run, " ")
+		case lower:
+			run = append(run, bare)
+		case capital(bare):
+			run = append(run, bare)
+		case connectors[strings.ToLower(bare)] && k+1 < len(words) && capital(strings.Trim(words[k+1], namePunct)):
+			run = append(run, bare)
+		default:
+			return strings.Join(run, " ")
+		}
+		if strings.ContainsAny(w[len(w)-1:], namePunct) {
+			break
+		}
+	}
+	return strings.Join(run, " ")
+}

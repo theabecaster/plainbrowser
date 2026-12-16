@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/wordlist"
 )
 
@@ -150,6 +151,9 @@ type Config struct {
 	// the code works only once `plain-server review setup` marked the
 	// address's account (auth §4A "Review sign-in"). Empty: none.
 	Review []ReviewSignIn
+	// Team is Plain Team, everyone's first friend
+	// (docs/research/team-friend-design.md §7, §8.2, §13.2).
+	Team Team
 	// BlockedWords is the Site Comments word list
 	// (docs/research/private-tuning-design.md §2): PLAIN_BLOCKED_WORDS,
 	// the base64 of the gzip of a list that replaces the built-in one;
@@ -157,6 +161,30 @@ type Config struct {
 	// dev, and prod refuses to start. A malformed value is refused in
 	// every environment. Load always fills it.
 	BlockedWords wordlist.List
+}
+
+// Team is Plain Team's settings. Account zero: no Plain Team (nothing
+// befriends, greets, watches or signs in as it).
+type Team struct {
+	// Account is PLAIN_TEAM_ACCOUNT: the account id of Plain Team.
+	Account ids.ID
+	// Secret is PLAIN_TEAM_SECRET decoded: 32 random bytes, base64url, the
+	// bot's sign-in (POST /v1/auth/team). Nil: that sign-in is off.
+	Secret []byte
+	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER> (team_ai.go): the
+	// company that processes the questions for each cloud provider, as the
+	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
+	// Processors[Provider] is required with an account.
+	Processors map[string]string
+	// Provider is PLAIN_TEAM_AI_PROVIDER: the cloud provider Plain Team's
+	// answers come from, the same value as the bot's. Required with an
+	// account: there is no switch that keeps answers to the phone's help
+	// (lead ruling 2026-12-15), so a missing one is a configuration error.
+	Provider string
+	// RetentionDays is PLAIN_TEAM_AI_RETENTION_DAYS: within how many days the
+	// provider deletes what it gets, as the privacy policy says it ("{N}").
+	// Required with an account.
+	RetentionDays int
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is
@@ -508,6 +536,9 @@ func Load(get Getenv) (Config, error) {
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review
 	errs = append(errs, reviewErrs...)
+	team, teamErrs := loadTeam(get)
+	c.Team = team
+	errs = append(errs, teamErrs...)
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -588,6 +619,34 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 		errs = append(errs, "PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_TEAM_EMAIL, and their codes, must differ")
 	}
 	return out, errs
+}
+
+// loadTeam reads Plain Team's settings. The secret needs the account; the secret is exactly 32 bytes of base64url, so it
+// cannot be guessed. Errors name the variable, never its value.
+func loadTeam(get Getenv) (Team, []string) {
+	var t Team
+	var errs []string
+	if v := strings.TrimSpace(get("PLAIN_TEAM_ACCOUNT")); v != "" {
+		id, err := ids.Parse(strings.ToLower(v))
+		if err != nil || id == ids.Nil {
+			errs = append(errs, "PLAIN_TEAM_ACCOUNT must be an account id")
+		} else {
+			t.Account = id
+		}
+	}
+	if v := strings.TrimSpace(get("PLAIN_TEAM_SECRET")); v != "" {
+		b, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(v, "="))
+		if err != nil || len(b) != 32 {
+			errs = append(errs, "PLAIN_TEAM_SECRET must be 32 random bytes in base64url")
+		} else {
+			t.Secret = b
+		}
+	}
+	if t.Account == ids.Nil && t.Secret != nil {
+		errs = append(errs, "PLAIN_TEAM_SECRET needs PLAIN_TEAM_ACCOUNT")
+	}
+	errs = append(errs, loadTeamAI(get, &t)...)
+	return t, errs
 }
 
 // reviewAddress is a plain address (the shape auth's NormalizeEmail

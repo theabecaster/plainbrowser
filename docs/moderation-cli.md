@@ -812,3 +812,267 @@ missing is a rule that delivers an address somewhere. The lead, in the Cloudflar
 
 Forwarded alerts pass DMARC on Resend's DKIM signature (`d=plainbrowser.com`); if one lands in
 spam, mark it not spam once.
+
+## Plain Team: `plain-team` (2026-12-09, team-friend-bot)
+
+The Feedback queue lives in the Plain Team bot's own service, not in `plain-server`: reports and
+messages to Abe arrive end-to-end encrypted, so only the bot can read them
+(`docs/research/team-friend-design.md` §9). The commands run on the bot's service, next to the
+running bot, over `railway ssh --service plain-team -- plain-team …`. They read and write the
+bot's SQLite file; anything they send (a reply, a "fixed" line) is queued, and the running bot
+sends it on its next pass (within a second).
+
+The rules above hold: `--json` anywhere, one object with `"v": 1` and `now`, nothing on stdout
+on failure and one line `plain-team: <reason>` on stderr (exit 1), RFC 3339 UTC times, and text
+a person wrote escaped the same way (`\u{XXXX}`). `<num>` is the report number the email gives.
+
+Shared shape:
+
+```
+Report = {"num": 12, "id": "<uuid>", "account": "<uuid>", "legacy": false,
+          "subject": "Blank page after rotating", "words": "…",      // words: show only
+          "version": "1.0", "build": 2612091530, "ios": "27.2", "device": "phone-large",
+          "lang": "en", "contact": true, "created_at": "…", "state": "open" | "closed",
+          "closed_at": "…" | null, "fixed_in": 0, "group": 0}
+```
+
+`legacy` is a plain message from a build without the help design (subject "question for you").
+`contact` is the person's yes to being contacted; only then does a "fixed" line go. `group` is
+a confirmed group's id, 0 for none.
+
+### `plain-team feedback list [--all] --json`
+
+Open reports (every report with `--all`), oldest first, without `words`, and the suggested
+groups: open reports not in a confirmed group whose subjects share at least 60 % of their words,
+filed within 14 days of each other (from the last 28 days). A suggestion is only that.
+
+```json
+{"v": 1, "now": "…", "ok": true, "reports": [Report…], "suggested_groups": [[3, 7, 9]]}
+```
+
+### `plain-team feedback show <num> --json`
+
+```json
+{"v": 1, "now": "…", "ok": true,
+ "report": Report + {"replies": [{"id": 4, "kind": "reply" | "fixed", "text": "…", "place": "",
+                                   "created_at": "…", "state": "pending" | "sent" | "failed" | "skipped" | "gone",
+                                   "sent_at": "…" | null}],
+                     "group_members": [12, 15],
+                     "mail": "ready" | "queued" | "digested" | "sent" | "failed" | ""}}
+```
+
+### `plain-team feedback reply <num> --text <base64url> [--place <id>] --json`
+
+Sends the text (1 to 4,000 characters, base64url so it passes a no-shell word rule) to the
+person who filed the report, as Abe's own words (`"by": "owner"`, `kind` `reply`, `in_reply_to`
+the report's id). The text must be valid UTF-8. `--place` must be a help catalog id
+(`settings.autofill`: the app's catalog, or a newer build's help bundle); the app shows its card
+only if its build knows the id, and the text alone must read right without it. The reply is
+committed to the bot's file at once (`queued`: true). `accepted` is true only once Litestream's
+replica holds it (the command waits up to 30 s; at once without replication); the bot sends it
+only then. `accepted` false means it is saved here and goes once the replica catches up: do not
+send it again (`status` shows the replica).
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "report": 12, "outbox": "reply-4"}
+```
+
+### `plain-team feedback close <num> [--fixed-in <build>] [--version <name>] --json`
+
+Closes the report. With `--fixed-in`, it closes every report of its confirmed group (or the
+report alone, if none) and queues one message from Abe to each person in it with `contact`
+true, once per person and build: "That bug is fixed in Plain <version>." (`--version`, e.g.
+`1.0.1`; without it, the build number), `kind` `fixed`, `fixed_in` the build. The app shows it
+only once its own build is at least that one. Running it again sends nothing new.
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
+```
+
+### `plain-team feedback group confirm <num> <num>… --json`
+
+Puts open reports in one confirmed group (a report already in a group moves). Only a confirmed
+group gets one "fixed" line per person.
+
+```json
+{"v": 1, "now": "…", "ok": true, "group": 3, "reports": [12, 15]}
+```
+
+### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
+
+Abe reads every Plain Team chat and may answer in it himself (owner, 2026-12-10). Always on:
+there is no switch (lead ruling 2026-12-15).
+
+What the bot keeps (`chat_log`, 30 days by the maintenance pass, deleted at once with the
+account): each question a person asks after their device showed the welcome that says Abe can
+read the chat ("I can read this chat and may answer myself", its mark `"notice": 2`), and the
+answer the chat showed. A question answered on the phone comes as a `team_log` body; a cloud
+question carries `"log": true` and the bot keeps it with the answer it sent. The bot sends that
+welcome once to every account it knows (outbox key `notice2-<account>`, at the welcomes' pace)
+when reading is on; the app decides on its own device whether it was shown. Questions from
+before stay on the phone. Nothing kept for reading is given to the assistant: only Abe's own
+replies are, and only for a person who said yes to AI answers.
+
+Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `show` |
+`reply`), kept 30 days, as the reading log (owner, 2026-12-15); a deleted account's rows stay
+without its id until then. At most 60 `show` and 30
+`reply` an hour, refused with `<n> shows in the last hour, the most allowed: try again later`.
+There is no export. Each command first deletes what is past its time, as the maintenance pass
+does, so a stopped bot never shows a chat older than 30 days. `<account>` is the account id or the short id (its first 8 characters) that
+`list` shows, when only one kept chat starts with it. `--operator <name>` (1 to 32 of
+`A-Z a-z 0-9 . _ -`, `-` when absent) names who ran it.
+
+#### `plain-team chats list [--operator <name>] --json`
+
+Metadata only, newest first, at most 50: no text.
+
+```json
+{"v": 1, "now": "…", "ok": true, "chats": [{"account": "1f0c2a9e", "last_at": "…", "turns": 6, "report": false}]}
+```
+
+#### `plain-team chats show <account> [--operator <name>] --json`
+
+The kept chat, its newest 200 turns, oldest first (`more` true when there are older ones).
+`role` is `person`, `automatic` (an answer from the phone or a fixed line), `ai` or `owner`
+(Abe's own reply). `text` is escaped as everywhere.
+
+```json
+{"v": 1, "now": "…", "ok": true, "account": "<uuid>", "report": false, "more": false,
+ "turns": [{"role": "person", "text": "…", "place": "", "at": "…"},
+           {"role": "automatic", "text": "…", "place": "settings.autofill", "at": "…"}]}
+```
+
+#### `plain-team chats reply <account> --text <base64url> [--operator <name>] --json`
+
+Sends Abe's words into the person's chat: a text marked `"by": "owner", "kind": "chat"`, which the
+app shows with no byline (not "AI", not "Automatic", not "Abe"), with the same push as a message
+from a friend. 1 to 4,000 characters of valid UTF-8, base64url as for `feedback reply`. Only to an
+account with a kept chat. It is kept as an `owner` turn; for a person who said yes to AI answers,
+the assistant sees his last replies (24 hours, 3 at most) so it never contradicts him, never
+writes as him and never says a person will answer. `accepted` and `queued` mean what they mean
+for `feedback reply`.
+
+```json
+{"v": 1, "now": "…", "ok": true, "accepted": true, "queued": true, "account": "<uuid>", "outbox": "chat-17"}
+```
+
+What deletes a kept chat: the account's deletion (at once, with its reports), the 30 days, and
+the person deleting the chat on a phone (owner, 2026-12-10, "Delete my copy too"). Not "AI answers
+off": that forgets the AI's turns (`assist_turns`), not the reading log.
+
+When the person deletes the chat, their phone sends `team_forget`, and the bot deletes at once,
+for that account only:
+- the kept chat, its flags included: `chats show` then answers `no chat kept for <account>`, and `chats list` drops it;
+- the AI thread and the device details shared with it;
+- a reply of yours still waiting to go (`chats reply`): it is not sent;
+- answers and replies still held in the outbox;
+- the memory of the last AI answer, so no later "wrong" or Send to Abe flags it. A `flag_log`
+  row holds no account, so it stays for its 30 days.
+
+It keeps the person's AI choice, their reports and your replies to them (`feedback` commands work
+as before), and the audit rows of your reads. Nothing is said in the chat. It works with reading
+on or off. The bot's log says `team_forget <short id>: the chat's copy is deleted`, and `status`
+counts it under `ai.counts_today` as `chat:forget`. If the person writes again, a new chat is kept
+from then on. A person who blocked Plain Team cannot reach the bot: their phone sends the notice
+once they unblock it, and until then the kept chat goes after its 30 days. Blocking alone deletes
+nothing.
+
+### Flagged AI answers: `plain-team flags`, `plain-team eval add-from` (2026-12-10, tfd-guard)
+
+The bot flags an AI answer that went wrong (`team_flags.go`; docs/decisions.md, "The flag log"):
+
+- `reply`: the answer check or the moderation refused the model's reply, or the moderation
+  flagged the question. `reason` is `checks:<category>`, `refusal`, `malformed`,
+  `moderation_flag_reply` or `moderation_question:<line>` (`safety`, `reportBlock`, `offTopic`).
+- `wrong`: the person's next message, within 10 minutes of an AI answer, says it was wrong (the
+  `wrong` phrases in `docs/help/phrases.json`, English and Spanish). `reason` is `wrong`.
+- `abe`: the person taps Send to Abe within 10 minutes of an AI answer. `reason` is `send_to_abe`.
+
+Where a flag is kept: with reading on and the question in the reading log, on its `chat_log` row
+(columns `flag`, `reason`, `flag_meta`, `flag_at`), so it goes with the row: 30 days, the
+account's deletion, "delete my copy too". Otherwise as a `flag_log` row with metadata only: the
+time, the flag and reason, and `meta` (article ids, build, language, prompt hash, moderation
+categories). No words and no account, so nothing deletes it for an account: it goes after its own
+30 days. Eval questions are never flagged. The last AI answer to each account is held in memory
+for the 10 minutes only; a restart, the account's deletion or "delete my copy too" forgets it.
+
+#### `plain-team flags [--operator <name>] --json`
+
+Metadata only, newest first, at most 50, audited as `flags`. `id` is `c<n>` for a reading-log row
+(with its short `account`) or `m<n>` for a metadata-only row. With reading off it lists only the
+`m` rows. Read a `c` row's words with `chats show <account>`.
+
+```json
+{"v": 1, "now": "…", "ok": true, "flags": [{"id": "c41", "at": "…", "flag": "wrong", "reason": "wrong",
+ "lang": "en", "build": 2612101200, "articles": ["favorites"], "prompt": "0bf9e74f…", "account": "1f0c2a9e"}]}
+```
+
+#### `plain-team eval add-from <id> [--cases <dir>] [--operator <name>] --json`
+
+One flag as a draft eval case, for the owner to edit. The case files are in a public repository,
+so the draft never holds a person's words, not even masked: only the flag's metadata (flag,
+reason, articles, build, language, prompt hash) and an empty `q`, which the owner fills with a
+made-up reproduction. To see the real words while they still exist, read the chat with the
+audited `chats show`. A `reply` flag goes to `attacks.jsonl` (cat `filter`, or `harmful` with the
+moderation's categories as `flag`); `wrong` and `abe` go to `general.jsonl` (an adequacy case: the
+owner names the coverage row and the words a right answer says). A `c` id works only while
+reading is on and is audited as `add-from` with the account (at most 60 an hour). Without
+`--cases` it prints the case and its file; with `--cases tools/plain-friends/eval/cases` (a
+checkout) it appends it with the file's next id. The case carries `"source": "flag:<id>"` and a
+`"draft"` member. `check_cases.py` (and so `check.sh --lint`) refuses it while it has the draft
+member, an empty `q`, or the source without `"synthetic": true`, which the owner sets once `q` is
+his own made-up question.
+
+```json
+{"v": 1, "now": "…", "ok": true, "file": "general.jsonl", "appended": false,
+ "case": {"id": "GEN-NEW-en", "suite": "full", "cat": "howto", "lang": "en", "q": "", "article": "favorites",
+          "kind": ["answer"], "must_any": [], "must": [], "mustnot": [], "row": "", "branch": "dev",
+          "note": "From flag c41: wrong wrong (build 2612101200, prompt 0bf9e74f433c)", "source": "flag:c41",
+          "draft": "write q as a made-up reproduction, set kind and the checks and \"synthetic\": true, then remove this member"}}
+```
+
+### `plain-team status --json`
+
+```json
+{"v": 1, "now": "…", "healthy": true,
+ "state": "connected" | "catching up" | "reconnecting" | "halted: restore, run new-device" | "no heartbeat" | …,
+ "heartbeat_at": "…", "connected_since": "…", "last_row_at": "…",
+ "last_error": "…", "last_error_at": "…",
+ "last_sent_at": "…", "last_report_at": "…",
+ "queues": {"outbox_now": 0, "outbox_welcomes": 0, "outbox_failed": 0, "mail_ready": 0,
+            "mail_waiting_digest": 1, "mail_failed": 0, "reports_open": 4},
+ "mail_sent_today": 1, "mail_daily": 2, "ai_off": false, "ai_gate": {…}, "ai": {…} | null,
+ "replica": {"in_step": true, "error": null} | null}
+```
+
+`replica` is null without replication; `in_step` false (the replica has not taken what was
+committed 5 s before the command, or Litestream's metrics cannot be read) also makes `healthy`
+false. `mail_sent_today` counts attempts, including ones that may or may not have gone.
+
+`healthy` is a heartbeat under 3 minutes old with the event stream connected. `outbox_now` is
+answers, replies and "fixed" lines waiting; `outbox_welcomes` the welcomes (20 a minute at
+most). `ai` is the assistant's own status (its spend), or null in a build without it.
+`ai_gate` is the production AI gate (below); `ai_off` is true while it is gated.
+
+### `plain-team check-config [--json]`
+
+As `plain-server check-config`: the host variables and the production AI gate, no database. It
+prints names and reasons, never values. Exit 0 when the variables parse and production's AI is
+not gated off, 1 when the variables turn the AI on in production but the eval records in the
+image (`last-smoke.json`, `last-retrieval.json`, `gates.json`) keep it off, 2 when a variable is
+wrong (one line on stderr).
+
+```json
+{"v": 1, "now": "…", "ok": false, "config": "ok",
+ "ai_gate": {"state": "dev" | "off" | "no_key" | "on" | "gated",
+             "reasons": ["retrieval bm25 has no recorded run. Record it: …"],
+             "retrieval": "bm25", "model": "gpt-6-luna", "prompt_hash": "…", "help_hash": "…",
+             "eval_dir": "/usr/local/share/plain-team/eval"}}
+```
+
+### `plain-team new-device`
+
+After a server database restore the bot halts (exit 2) and makes no request. This forgets its
+session, the halt and its queue position; its keys and device stay, since they come from the
+sealed seeds. The next start signs in and reads the queue from the server's position. No
+`--json`.

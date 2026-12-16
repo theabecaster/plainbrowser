@@ -116,6 +116,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
     /// The next measure's change in place glides (a stack opening, edits showing) rather than jumps.
     var animateNextLayout = false
+    /// A Plain Team card folds in the next layout (a device card's choice): its cell's own
+    /// frames move with the rows, on the same spring.
+    var teamFolds = false
     /// Moves the visible countdowns' times once a second while one counts (`updateCountdownTicker`).
     var countdownTicker: Timer?
     /// Countdowns from the last history loaded on screen, so `updateCountdownTicker` never
@@ -543,6 +546,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var sceneObservers: [any NSObjectProtocol] = []
 
     var summary: ChatSummary? { model.summary(conversationID) }
+    /// Where a help card opens its place, and what it shows: the window's shell, handed down by
+    /// `MessagesViewController` (design §6).
+    weak var helpPlaces: (any HelpPlaceOpening)?
+    /// Counts Plain Team card actions and departures: an Open still checking its key goes only
+    /// if nothing came after it (`teamAction`).
+    var teamActions = 0
+    /// What Plain Team's cards on screen showed when last checked (`helpPlacesMayHaveChanged`).
+    var teamShown: TeamCardsShown?
+    var teamContextCheckPending = false
+    /// What this screen's Plain Team cards read their places from (`teamCardPlaces`).
+    var teamPlacesBridge: TeamPlacesBridge?
+    /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
+    /// found: at a cold launch the screen can open before the list knows its conversation.
+    var team: TeamChat? {
+        if let resolvedTeam { return resolvedTeam }
+        resolvedTeam = model.team(in: conversationID)
+        if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
+        // A failed message there offers no Retry (`takesRetries`): the rows change.
+        if resolvedTeam != nil { inputsVersion &+= 1 }
+        return resolvedTeam
+    }
+    private var resolvedTeam: TeamChat?
+
+    /// Whether a failed message can go again here: never in the chat with Plain Team, which
+    /// refuses every message for good (the outbox's `plain_team`); Delete alone is offered.
+    var takesRetries: Bool { team == nil }
+
+    /// What the conversation shows: the model's messages, and in Plain Team's chat the help log
+    /// on this phone between them, in time order.
+    func chatMessages() -> [ChatMessage] {
+        let raw = model.messages(in: conversationID)
+        guard let team else { return raw }
+        return team.merged(raw, me: model.me, plainTeam: summary?.people.first)
+    }
     var isGroup: Bool { summary?.isGroup ?? false }
     /// The faces' move under way (`ConversationViewController+Seen`).
     var activeSeenGlide: SeenGlide?
@@ -608,6 +645,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startHiddenObservers()
 
         composer.onSend = { [weak self] message, card in self?.send(message, card: card) }
+        if team != nil { composer.setHelpChat() }
         composer.onSendCountdown = { [weak self] message, card, seconds in self?.send(message, card: card, countdown: seconds) }
         composer.onSendAttachments = { [weak self] message, attachments in self?.send(message, attachments: attachments) }
         // The suggestions take a share of what the conversation shows between its header and
@@ -652,7 +690,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.onTextChange = { [weak self] text in self?.draftChanged(text) }
         composer.onCancelContext = { [weak self] in self?.cancelContext() }
         composer.cardProvider = { [weak self] url, textReady in
-            await self?.model.card(for: url, textReady: textReady)
+            // Plain Team's chat takes words only: a link stays text (design §2.1).
+            guard self?.team == nil else { return nil }
+            return await self?.model.card(for: url, textReady: textReady)
         }
         updateMentionPeople()
         composer.setText(model.draft(in: conversationID), mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
@@ -729,10 +769,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         isInNavigation = true
         updateVisibility()
         reloadDraft()
+        // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
+        if let team {
+            team.update(facts: deviceFacts())
+            Task { await team.refresh() }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Back from a place (Settings, a sheet): the cards show its value and state as they are
+        // now (a value is not part of the context, so they redraw whatever it says).
+        helpPlacesMayHaveChanged(force: true)
+        noteTeamNotice()
+        team?.update(facts: deviceFacts())
         updateCountdownTicker()
         #if DEBUG
         startMediaWalkIfAsked()
@@ -743,6 +793,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        teamActions += 1
         header.crossfade(with: transitionCoordinator, appearing: false)
     }
 
@@ -775,6 +826,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
             if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
+            // Hidden (the surface kept, not removed): an Open still checking Plain Team's key is
+            // outdated, even if the chat shows again before the check ends.
+            if !isSurfaceShown { teamActions += 1 } else { noteTeamNotice() }
             updateCountdownTicker()
         }
     }
@@ -818,6 +872,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(shownMessages(), width: width)
+            // A device card made from now on says this window's kind of device.
+            resolvedTeam?.update(facts: deviceFacts())
         }
         let height = collectionView.bounds.height
         let taken = lastBoundsHeight > 0 ? lastBoundsHeight - height : 0
@@ -927,7 +983,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func refreshComposerCountdowns(for summary: ChatSummary? = nil) {
         guard let summary = summary ?? self.summary else { return }
-        let start: CountdownStart = summary.isReadOnly || summary.isWaitingForAccept ? .unavailable : model.countdownStart(in: conversationID)
+        // Plain Team's chat takes questions only: no countdown (its send would drop it).
+        let start: CountdownStart = team != nil || summary.isReadOnly || summary.isWaitingForAccept
+            ? .unavailable : model.countdownStart(in: conversationID)
         if composer.countdownStart != start { composer.countdownStart = start }
     }
 
@@ -943,7 +1001,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
             return
         }
-        titleButton.show(summary, animated: viewIfLoaded?.window != nil)
+        titleButton.show(summary, animated: viewIfLoaded?.window != nil, helpLine: team?.label)
+        if let team {
+            // The cloud's real typing dots while an answer is written (§2.4); none otherwise.
+            typingChanged(team.isWriting ? summary.people : [])
+        }
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         if summary.isReadOnly { dropDraft() }
         // Countdowns only in a chat that can take them: not a request, not read-only; dimmed with
@@ -952,7 +1014,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
-        typingChanged(summary.isReadOnly ? [] : summary.typing)
+        if team == nil { typingChanged(summary.isReadOnly ? [] : summary.typing) }
         let (messages, patches) = hiddenModelChanged()
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
@@ -1140,6 +1202,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let retrying = Set(self.retrying.keys), failedAgain = self.failedAgain
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         let acceptName = acceptName
+        let takesRetries = takesRetries
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows {
@@ -1150,7 +1213,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let recent = HiddenPatch.apply(patches, to: messages.suffix(firstWindow))
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1175,7 +1238,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let shownHere = HiddenPatch.apply(patches, to: messages)
             latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1229,7 +1292,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 // Covers and covered quotes put in place here, off the main thread.
                 let shownAll = HiddenPatch.apply(patches, to: messages)
-                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName)
+                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
@@ -1468,7 +1531,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
         let suffix = HiddenPatch.apply(patches, to: messages[contextStart..<messages.count])
         let timeline = ChatTimeline(
-            messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName
+            messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
+            takesRetries: takesRetries
         )
         let firstTailMessage = messages[tailStart].id
         guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
@@ -1799,6 +1863,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
+            let folds = teamFolds && moves.isEmpty
+            teamFolds = false
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
                 // same change too: no crossfade ever draws a covered message).
@@ -1816,6 +1882,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         self.cancelAutomaticOffsetAnimation()
                         settle()
                     }
+                }
+            } else if settles, folds {
+                // A Plain Team card folding (a device card's choice): the bubble and the card
+                // shrink in the same spring as the rows close up, so no edge jumps.
+                Motion.animate(Motion.content) {
+                    self.reconfigureVisible()
+                    self.collectionView.layoutIfNeeded()
+                    self.cancelAutomaticOffsetAnimation()
+                    settle()
                 }
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
@@ -2339,6 +2414,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if team != nil { teamNoticeWillDisplay(cell) }
         guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
               !transferWatch.ids.contains(id) else { return }
         transferWatch.ids.insert(id)
@@ -2411,6 +2487,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let cell = cell as? ChatMessageCell, rows.indices.contains(indexPath.item) {
             // The frame comes from the layout before the row is filled in.
             if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
+            if team != nil {
+                cell.teamPlaces = teamCardPlaces
+                cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
+            }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }
@@ -3227,6 +3307,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { noteTeamNotice() }
         guard var held = hold else { return }
         held.dragging = false
         held.coasting = decelerate
@@ -3235,6 +3316,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        noteTeamNotice()
         guard var held = hold else { return }
         held.coasting = false
         hold = held
@@ -3669,7 +3751,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composer.setSeparated(distanceFromEnd > 1)
     }
 
-    private func scroll(to message: UUID, flash: Bool) {
+    func scroll(to message: UUID, flash: Bool) {
         intents += 1
         // A tap's jump whose finger is still on the history (UIKit reports the tap before the
         // lift), or one found under a finger: it goes on the release.
@@ -3856,6 +3938,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The chat turned read-only between the tap and here: nothing goes (review N11).
         guard summary?.isReadOnly != true else { return dropDraft() }
         let text = message.trimmed
+        // Plain Team's chat: a question, answered on this phone (or, after a yes, by the cloud).
+        // It is not a message: nothing is sent until Send to Abe (design §2.1).
+        if let team {
+            draftTask?.cancel()
+            draftTask = nil
+            composer.reset()
+            model.setDraft("", in: conversationID)
+            team.update(facts: deviceFacts())
+            // The welcome on screen while this was written counts as shown (TeamChat+Log.swift).
+            noteTeamNotice()
+            team.ask(text)
+            return
+        }
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
             // The field empties, then the draft that waited behind the edit comes back.
@@ -3983,8 +4078,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func draftChanged(_ text: String) {
         guard editingMessage == nil, summary?.isReadOnly != true else { return }
-        // Writing a message (not editing a sent one): the other side may be told.
-        model.setTyping(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, in: conversationID)
+        // Writing a message (not editing a sent one): the other side may be told. Plain Team is
+        // never told: what is typed there goes nowhere (design §2.1).
+        if team == nil { model.setTyping(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, in: conversationID) }
         draftTask?.cancel()
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
@@ -4096,8 +4192,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func retry(_ message: ChatMessage) {
         let id = message.id
-        // A second tap while it goes again does nothing more.
-        guard retrying[id] == nil else { return }
+        // A second tap while it goes again does nothing more; a chat that never takes it, none.
+        guard retrying[id] == nil, takesRetries else { return }
         Signposts.signposter.emitEvent(Signposts.messagesRetry)
         // Answered at once: a light tap and "Sending…", before the engine says anything.
         Haptic.tap.play(in: view)
@@ -4126,6 +4222,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
     private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
         guard message.kind != .notice else { return [] }
+        // Plain Team's chat: Copy only, as its menu (nothing else may send to it).
+        if team != nil {
+            return [UIAccessibilityCustomAction(name: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in
+                self?.copy(message)
+                return true
+            }]
+        }
         var out: [UIAccessibilityCustomAction] = countdownAccessibilityActions(for: message) + links.map { url in
             UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
                 guard let self else { return false }
@@ -4224,6 +4327,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func menu(for message: ChatMessage) -> UIMenu {
         if message.isCovered { return coverMenu(for: message) }
+        // Plain Team's chat: Copy only. A reply, a reaction or a forward would send to Plain Team
+        // by another door (design §2.1); the text alone is copied, never the card.
+        if team != nil {
+            let copy = UIAction(title: MessagesWording.copy, image: UIImage(glyph: .copy)) { [weak self] _ in self?.copy(message) }
+            // Plain Team's own messages can be reported like anyone's (§11); the help log's cannot.
+            let more = message.team?.isLocal == true || message.isOwn ? [] : host?.conversation(self, menuItemsFor: message) ?? []
+            return UIMenu(children: [copy] + (more.isEmpty ? [] : [UIMenu(options: .displayInline, children: more)]))
+        }
         var sections: [UIMenuElement] = []
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
@@ -4635,6 +4746,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // holds (a card, a photo, a link). Its footer's Retry stays one tap.
         if message.isOwn, message.delivery == .failed {
             switch part {
+            // A chat that never takes it again: its footer has no Retry, so the footer opens the
+            // menu too (Delete).
+            case .footer where !takesRetries: return showFailedMenu(for: message, at: point)
             case .footer, .none: break
             default: return showFailedMenu(for: message, at: point)
             }
@@ -4825,7 +4939,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let point = tap.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point),
               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message,
-              message.kind == .message, message.delivery != .failed, let focus = cell.focusView else { return }
+              message.kind == .message, message.delivery != .failed, team == nil, let focus = cell.focusView else { return }
         Signposts.signposter.emitEvent(Signposts.messagesTapback)
         showTapback(for: message, over: focus)
     }
@@ -4889,6 +5003,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var panKind: ChatSwipeStart?
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // A card's own control (Open, Send to Abe, Continue) takes its tap.
+        if touch.view is UIControl, gestureRecognizer !== pan { return false }
         if gestureRecognizer === pan { panStart = swipeTouch(at: touch.location(in: collectionView)) }
         return true
     }
@@ -4902,7 +5018,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let inCell = collectionView.convert(point, to: cell)
         var onPile = false
         if message.media.count > 1, !expandedStacks.contains(message.id), case .media(.item) = cell.part(at: inCell) { onPile = true }
-        let onMessage = message.kind == .message && message.delivery != .failed && !message.isCovered && cell.isOnMessage(at: inCell)
+        let onMessage = team == nil && message.kind == .message && message.delivery != .failed && !message.isCovered && cell.isOnMessage(at: inCell)
         return .init(onMessage: onMessage, onPile: onPile, at: indexPath)
     }
 
@@ -5255,15 +5371,23 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
-        let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
-        retry.accessibilityIdentifier = "chat.failed.retry"
-        let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
-            guard let self else { return }
-            Signposts.signposter.emitEvent(Signposts.messagesDiscard)
-            self.model.discard(message.id, in: self.conversationID)
+        let children = ChatTimeline.failedActions(takesRetries: takesRetries).map { action -> UIMenuElement in
+            switch action {
+            case .retry:
+                let retry = UIAction(title: retryTitle(for: message), image: UIImage(glyph: .retry)) { [weak self] _ in self?.retry(message) }
+                retry.accessibilityIdentifier = "chat.failed.retry"
+                return retry
+            case .delete:
+                let delete = UIAction(title: MessagesWording.delete, image: UIImage(glyph: .delete), attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    Signposts.signposter.emitEvent(Signposts.messagesDiscard)
+                    self.model.discard(message.id, in: self.conversationID)
+                }
+                delete.accessibilityIdentifier = "chat.failed.delete"
+                return delete
+            }
         }
-        delete.accessibilityIdentifier = "chat.failed.delete"
-        return UIMenu(children: [retry, delete])
+        return UIMenu(children: children)
     }
 
     /// The menu points at the message itself (its bubble, card or photos), not at the finger.
@@ -5331,11 +5455,12 @@ final class ConversationTitleButton: UIControl {
 
     /// - Parameter animated: the line under the name arrives or leaves in place (`Motion.content`;
     ///   Reduce Motion: a crossfade), as when the other person accepts while the user looks.
-    func show(_ summary: ChatSummary, animated: Bool = false) {
+    /// - Parameter helpLine: Plain Team's "Automatic answers" (design §2.1), always under its name.
+    func show(_ summary: ChatSummary, animated: Bool = false, helpLine: String? = nil) {
         avatar.show(summary)
         name.text = summary.title
         // A DM the other person has not accepted says so here, once: no banner, nothing to do.
-        let line = summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil
+        let line = helpLine ?? (summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil)
         if animated, (line == nil) != detail.isHidden, window != nil {
             if line != nil { detail.text = line }
             Motion.animate(Motion.content, crossfading: self) {

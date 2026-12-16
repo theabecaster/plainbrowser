@@ -38,9 +38,15 @@ extension MessagesService {
         )
         configuration.shared = shared?.files
         configuration.trustNotification = shared?.trustNotification
+        let anchor = FixedChoices.plainTeam(for: server)
+        configuration.plainTeam = anchor.flatMap { ID16(uuidString: $0.accountID) }
+        configuration.plainTeamKey = anchor.flatMap { Base64URL.decode($0.accountKey) }
         configuration.countdownLabelShortener = countdownLabelShortener
         let engine = MessagesEngine(configuration)
-        return MessagesService(backend: engine)
+        let service = MessagesService(backend: engine)
+        service.plainTeamAnchor = anchor
+        service.teamHelpDirectory = directory.appending(path: "PlainTeam", directoryHint: .isDirectory)
+        return service
     }
 
     /// The app's Keychain store for this build's server, alone: what `live` reads its secrets

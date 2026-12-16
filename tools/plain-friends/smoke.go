@@ -459,9 +459,9 @@ func (s *smoke) countdown(ctx context.Context, words string, minutes int) int {
 	client = proto.NewV7(time.Now())
 	key := countdownKey(s.dm, f.st.AccountID, client)
 	body := mustJSON(map[string]any{"t": "text", "text": text, "countdown": map[string]any{"duration_s": minutes * 60, "line": line}})
-	seq, err := f.sendAs(ctx, client, Send{Conv: s.dm, Body: body, Class: proto.ClassMessage,
+	_, seq, err := f.sendAs(ctx, Send{Conv: s.dm, Body: body, Class: proto.ClassMessage,
 		Notify:    func(proto.ID) uint8 { return proto.NotifyNormal },
-		Countdown: map[string]any{"key": key, "duration_s": minutes * 60}, Result: &res})
+		Countdown: map[string]any{"key": key, "duration_s": minutes * 60}, Result: &res}, client)
 	if err != nil {
 		return s.fail(err)
 	}

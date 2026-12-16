@@ -66,6 +66,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `pins` | ordered conversation ids, at most 9 | per op: pin moves to the front, unpin removes |
 | `unread_marks` | conversation ids | per op: add or remove |
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
+| `cleared_by` | conversation id → the id of its latest delete (the `sync` message's `delete_id`) | last writer |
 | `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
@@ -86,7 +87,11 @@ record's `cleared` and the deleting phone's `sync` message. Both run the same st
 `through_seq` is above the conversation's `cleared_seq`, the messages through it go, and the chat
 leaves the list when nothing past them is left (`last_seq <= cleared_seq`) and no message of this
 device is still on its way there. Whichever comes first, the other then changes nothing; a new
-phone gets the same from the record.
+phone gets the same from the record. The delete's id (`delete_id` in the sync, `cleared_by` in the
+record) tells a device that the two are one delete: the Plain Team help log on it is erased once
+per delete, never twice for one, and two deletes with the same cutoff stay two (review r28,
+decisions.md). A sender without ids leaves the old rule: the sync always owes that erase, the
+record only when it clears more.
 
 **Sign Out with changes not taken yet.** Sign Out first sends what the account does not have yet:
 pending settings operations, history records and forgets, a saved name. What could not go

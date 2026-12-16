@@ -26,6 +26,7 @@ import (
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/wordlist"
 )
@@ -91,6 +92,11 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	}
 	fmt.Fprintln(out, "config ok")
 	fmt.Fprintln(out, cfg.BlockedWords.Summary())
+	// Plain Team's cloud answers, when there is a Plain Team: a provider
+	// with no processor name never gets them, and the line says so.
+	if cfg.Team.Account != ids.Nil {
+		fmt.Fprintln(out, cfg.Team.AISummary())
+	}
 	return 0
 }
 
@@ -200,7 +206,8 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 		NoBucket: cfg.Bucket.Endpoint == "",
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
-		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg)},
+		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg),
+			TeamAccount: cfg.Team.Account},
 			BanStep: comments.BanTx, UnbanStep: comments.UnbanTx},
 		Ready: func(ctx context.Context) ([]string, error) {
 			addr := cfg.Addr

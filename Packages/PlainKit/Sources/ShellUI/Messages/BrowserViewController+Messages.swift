@@ -146,6 +146,8 @@ final class MessagesShellState: Observable {
     let surfaceDriver = SpringDriver(spring: Motion.surfaceArriveSpring, value: 0, restDistance: 0.0005)
     /// The newest move of the surface: an older one's end does nothing.
     var surfaceGeneration = 0
+    /// What waits for the surface's next rest (a Plain Team card's place opens after Messages left).
+    var afterSurfaceRest: [() -> Void] = []
     /// How the next draw moves it. `.animated` except inside `setMessagesOpen(_:motion:)`.
     var surfaceMotion = MessagesSurfaceMotion.animated
     var surfaceInterval: OSSignpostIntervalState?
@@ -454,6 +456,8 @@ extension BrowserViewController {
         guard let model = messagesModel else { return nil }
         let controller = MessagesViewController(model: model, style: style)
         controller.onDone = { [weak self] in self?.hideMessagesSurface(animated: true, cause: .user) }
+        // Plain Team's cards open their places in this window (`+HelpPlaces`).
+        controller.helpPlaces = self
         controller.onOpenPost = { [weak self, weak controller] post in
             guard let controller else { return }
             self?.messagesOpenPost(post, from: controller, cause: .user)
@@ -859,6 +863,14 @@ extension BrowserViewController {
         surface.view.isHidden = !state.surfaceTarget
         layoutMessagesSurface()
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
+        runAfterSurfaceRest()
+    }
+
+    /// Runs what waited for the surface to come to rest (`hideMessagesSurface(completion:)`).
+    func runAfterSurfaceRest() {
+        let waiting = messagesUI.afterSurfaceRest
+        messagesUI.afterSurfaceRest = []
+        for run in waiting { run() }
     }
 
     /// Builds and attaches the hidden full-screen Messages surface once, matching dev's creation
@@ -931,13 +943,24 @@ extension BrowserViewController {
 
     /// Asks for the page back from the full-screen Messages. Beside the page (the pane) Messages
     /// stays: the pane has its own close.
+    /// - Parameter completion: runs once Messages has come to rest (at once when it was not on
+    ///   screen or could not leave): a Plain Team card's place opens after it.
     @discardableResult
-    func hideMessagesSurface(animated: Bool, cause: PaneCause) -> Bool {
-        guard sidePaneUI.allows(cause) else { return false }
+    func hideMessagesSurface(animated: Bool, cause: PaneCause, completion: (() -> Void)? = nil) -> Bool {
+        guard sidePaneUI.allows(cause) else {
+            completion?()
+            return false
+        }
         // Messages leaves the screen: the viewer over it goes first.
         dismissPostViewer()
-        guard isMessagesSurfaceOpen, messagesUI.zoom == nil else { return true }
-        return setMessagesOpen(false, motion: animated ? .animated : .instant, cause: cause)
+        guard isMessagesSurfaceOpen, messagesUI.zoom == nil else {
+            completion?()
+            return true
+        }
+        if let completion { messagesUI.afterSurfaceRest.append(completion) }
+        let applied = setMessagesOpen(false, motion: animated ? .animated : .instant, cause: cause)
+        if !applied { runAfterSurfaceRest() }
+        return applied
     }
 
     /// The window's width changed sides (a fold, an unfold, an iPad resize), or a card's zoom
@@ -1450,6 +1473,9 @@ extension BrowserViewController {
             surface.view.layer.removeAnimation(forKey: "opacity")
             Self.offsetMessagesSurface(surface.view, by: 0)
             state.surfaceShield.removeFromSuperview()
+            // What waited for that move's rest (a card's place) is dropped: Back is the newer
+            // intent, and a place opening under its zoom would cover it (Codex r34).
+            state.afterSurfaceRest = []
         }
         surface.view.isHidden = false
         surface.view.alpha = 1

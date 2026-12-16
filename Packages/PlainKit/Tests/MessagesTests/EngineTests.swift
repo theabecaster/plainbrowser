@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice", "m6.history-wait", "m5.key-notice-quiet", "m7.name-versions", "m8.profile-photos", "m9.media-send", "m10.deleted-for-me", "m11.accept-proof", "m12.hidden", "m13.group-photo", "m14.mentions", "m15.list-time", "m16.comment-mentions", "m17.comment-mention-client-at-enqueue", "perf_message_indexes", "m18.countdowns", "m19.countdown-effects", "countdown-journal", "m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -76,6 +76,22 @@ import Testing
     /// Upgrading from dev's last migration (`countdown-journal`) applies `m20.gallery` and
     /// `m21.gallery-pin-time` once, creates `gallery_pin` with `pinned_at`, and preserves
     /// pre-existing rows.
+    /// A development build of the Plain Team branch added `message.team` and `team_send` under an
+    /// older migration name: m24.plain-team finds them and adds nothing twice.
+    @Test func plainTeamsMigrationIsIdempotent() throws {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try MessagesStore.migrator.migrate(db, upTo: "m23.countdown-short-label")
+        try db.bootstrapWrite { db in
+            try db.execute(sql: "ALTER TABLE message ADD COLUMN team TEXT")
+            try db.execute(sql: "CREATE TABLE team_send (client_id BLOB PRIMARY KEY, state INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID")
+        }
+        try MessagesStore.migrator.migrate(db)
+        let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
+        #expect(applied.last == "m24.plain-team")
+    }
+
     @Test func upgradesFromDevsLastMigrationToTheGalleryOnes() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
@@ -93,7 +109,7 @@ import Testing
         }
         try MessagesStore.migrator.migrate(db)
         let after = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label"])
+        #expect(after == before + ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team"])
         // Running the full migrator again changes nothing: the gallery migrations apply once.
         try MessagesStore.migrator.migrate(db)
         #expect(try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) } == after)
@@ -131,7 +147,7 @@ import Testing
     @Test func migrationsEndWithTheGalleryOnes() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(Array(applied.suffix(4)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label"])
+        #expect(Array(applied.suffix(5)) == ["m20.gallery", "m21.gallery-pin-time", "m22.countdown-unsent-seq", "m23.countdown-short-label", "m24.plain-team"])
     }
 
     /// Lead ruling 2026-12-11 (3): a store at the last messages migration without countdowns takes
@@ -291,7 +307,8 @@ import Testing
         }
         #expect(avatar.id == a && avatar.w == 320 && avatar.type == .jpeg)
         #expect(try Body.parse(BodyEncoder.syncPrefs(readReceipts: false)) == .sync(.prefs(readReceipts: false)))
-        #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9)) == .sync(.deleteConversation(conversation: a, throughSeq: 9)))
+        #expect(try Body.parse(BodyEncoder.syncDeleteConversation(a, throughSeq: 9, deleteID: a))
+            == .sync(.deleteConversation(conversation: a, throughSeq: 9, deleteID: a)))
         guard case .card(let card, let text) = try Body.parse(
             BodyEncoder.card(.init(url: "https://www.youtube.com/watch?v=x", title: "T", caption: "C", author: "A", handle: "h", video: true, durationMs: 4000), text: "look")
         ) else {

@@ -231,6 +231,21 @@ import Testing
         #expect(mark()?.reportFailed == true, "a refused send says so too")
     }
 
+    /// A subject made from the words follows the words when only they are edited: it is never
+    /// shown as the person's own, and keeps nothing they removed (Codex, 2026-12-16).
+    @Test func aMadeSubjectFollowsEditedWords() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        let made = card.report!.subject
+        chat.sendReport(entry: card.id, subject: made, words: "Video stops when I lock the phone.")
+        await until("sent") { !recorder.sent.isEmpty }
+        #expect(recorder.sent[0]["subject"] as? String == TeamReportDraft.subject(from: "Video stops when I lock the phone."))
+        #expect(chat.entries.first { $0.id == card.id }?.report?.showsSubject == false)
+    }
+
     /// The report card shows the message once, as its quote: a subject made from the words is
     /// their cut first words, so it is not shown over them; one the person wrote is.
     @Test func theReportCardShowsTheMessageOnce() {

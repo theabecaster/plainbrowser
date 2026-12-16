@@ -16,7 +16,13 @@ struct SurfaceShieldSignalTests {
         shield.arrive(over: surface)
         surface.addSubview(shield)
         #expect(surface.accessibilityValue == nil, "arriving: nothing said")
+        // The arrival's first frame never lets it go, however near (a reopen keeps the close's
+        // outward speed); moving out never does; within 1 pt and coming in, it goes.
         shield.drawn(away: 0.5)
+        #expect(shield.superview != nil, "the first frame: it stays")
+        shield.drawn(away: 2)
+        #expect(shield.superview != nil, "moving out: it stays")
+        shield.drawn(away: 0.8)
         #expect(shield.superview == nil, "within 1 pt and coming in, the shield goes")
         #expect(surface.accessibilityValue == nil, "settled: nothing said")
     }

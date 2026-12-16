@@ -42,6 +42,9 @@ type Result struct {
 	// more after a pause; what each try met ("age 2300 ms", "expired on
 	// arrival", "no delivery", "ok"). Never set for a content failure.
 	Infra []string `json:"infra,omitempty"`
+	// Votes: every grader verdict on this row's reply, "faith: fail: why" (best of
+	// three, main.go judge). A split (2:1) is listed in the summary.
+	Votes []string `json:"votes,omitempty"`
 }
 
 // InfraAge is the age on arrival (the server's queue time to the bot's start)

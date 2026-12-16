@@ -218,7 +218,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "countdowns.json").path))
     }
 
-    // MARK: Effect lock
+    /// The record lock dropped at expiry mid-update: the update writes nothing and reports a lock
+    /// timeout (the write stays owed).
+    @Test func recordStoreWritesNothingAfterALostLock() async throws {
+        let dir = try tempDir("record-lost")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let port = RecordingPort(root: dir)
+        let file = dir.appending(path: "countdowns.json")
+        let store = SystemCountdownRecordStore(url: file)
+        await SharedFileLock.withAssertionPort(port) {
+            await #expect(throws: SystemCountdownRecordStore.WriteError.lockTimedOut) {
+                try await store.update { rev, _ in
+                    // The system's time runs out while the update holds the lock (it returns after the grace).
+                    port.expiries.last?()
+                    rev += 1
+                }
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+        // MARK: Effect lock
 
     @Test func effectLockSuccessFailureCancellationAndRefusal() async throws {
         let dir = try tempDir("effect")

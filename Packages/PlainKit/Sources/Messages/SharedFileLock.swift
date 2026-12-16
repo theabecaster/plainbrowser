@@ -146,6 +146,17 @@ public enum SharedFileLock {
         }
     }
 
+    /// The hold a lock's owner works under, for checks right before each write the lock protects:
+    /// a hold whose lock was dropped at expiry must write nothing more (the work stays owed).
+    public final class CurrentHold: @unchecked Sendable {
+        private let mutex = NSLock()
+        private var hold: Hold?
+        public init() {}
+        public func set(_ hold: Hold?) { mutex.withLock { self.hold = hold } }
+        /// False once the current hold lost its lock.
+        public var intact: Bool { mutex.withLock { !(hold?.lostLock ?? false) } }
+    }
+
     /// A place in the process's background assertion for locking `fd` (nothing is locked yet):
     /// it joins the running one, or asks the system for one without waiting for its answer.
     public static func begin(fd: Int32, reason: String) -> Hold {

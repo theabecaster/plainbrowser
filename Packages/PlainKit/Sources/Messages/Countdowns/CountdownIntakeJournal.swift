@@ -536,6 +536,8 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
     }
 
     private let gateLock = NSLock()
+    /// The journal lock's hold while it is held (one holder at a time: the in-process gate).
+    private let currentHold = SharedFileLock.CurrentHold()
     private var gateHeld = false
     private var gateWaiters: [GateWaiter] = []
     private let floorLock = NSLock()
@@ -1658,7 +1660,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
         dataURL: URL,
         _ body: (_ dir: URL, _ dataURL: URL) throws -> T
     ) throws -> T {
+        currentHold.set(hold)
         defer {
+            currentHold.set(nil)
             hold.release()
             _ = close(hold.fd)
         }
@@ -1798,7 +1802,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             _ = close(fd)
             throw Failure.lockUnavailable
         }
+        currentHold.set(hold)
         defer {
+            currentHold.set(nil)
             hold.release()
             _ = close(fd)
         }
@@ -1860,6 +1866,9 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
             hook()
         }
         #endif
+        // The lock was dropped at the background assertion's expiry: another process may own the
+        // journal now; write nothing, the work stays owed (a lock timeout to the caller).
+        guard currentHold.intact else { throw Failure.lockTimedOut }
         do {
             try DurableFile.publish(data, at: dataURL)
         } catch {

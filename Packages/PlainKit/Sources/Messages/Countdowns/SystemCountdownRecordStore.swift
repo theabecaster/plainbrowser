@@ -47,6 +47,14 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated let owedThumbnails = OwedThumbnails()
+    /// The record lock's hold while it is held: every write checks it is still intact first.
+    private nonisolated let currentHold = SharedFileLock.CurrentHold()
+
+    /// Throws (the write stays owed) when the record lock was dropped at the background
+    /// assertion's expiry: another process may own the files now.
+    private nonisolated func ensureLockIntact() throws {
+        guard currentHold.intact else { throw LockError(posixCode: ETIMEDOUT) }
+    }
 
     /// Thumbnails found missing under the record lock, made after it is let go.
     private final class OwedThumbnails: @unchecked Sendable {
@@ -378,6 +386,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
             return try await body()
         }
         let hold = try await acquireRecordLockFD(at: targetLockURL, deadline: deadline)
+        currentHold.set(hold)
         #if DEBUG
         let nextLevels = CountdownLockOrder.recordAcquire(.record)
         #endif
@@ -397,6 +406,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         #if DEBUG
         CountdownLockOrder.recordRelease(.record)
         #endif
+        currentHold.set(nil)
         await Self.releaseRecordLockAsync(hold)
         return try result.get()
     }
@@ -506,6 +516,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         keepingAccountTag: String?,
         baseRev: Int
     ) throws -> Int {
+        try ensureLockIntact()
         guard FileManager.default.fileExists(atPath: url.path) else {
             return baseRev + 1
         }
@@ -638,6 +649,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     }
 
     private nonisolated func writeLocked(revCounter: Int, records: [String: CountdownRecordContent]) throws {
+        try ensureLockIntact()
         guard let url else {
             throw WriteError.missingContainerURL
         }
@@ -742,7 +754,8 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     let named = records.values.contains {
                         $0.words == .full && $0.accountTag == item.accountTag && $0.face?.photo?.id == item.photoID
                     }
-                    guard named, !FileManager.default.fileExists(atPath: item.file.path) else { continue }
+                    guard named, !FileManager.default.fileExists(atPath: item.file.path),
+                          self.currentHold.intact else { continue }
                     try? FileManager.default.createDirectory(at: item.file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     #if os(iOS)
                     try? data.write(to: item.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -757,6 +770,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
     /// The card photos of the accounts a sign-out targets leave with their records; throws when
     /// one is still there, so the sign-out's clean-up is not counted done (it is retried).
     private nonisolated func removePhotosForSignOut(signOutTag: String, keepingAccountTag: String?) throws {
+        try ensureLockIntact()
         guard let photosURL else { return }
         let fm = FileManager.default
         let tags: [String]

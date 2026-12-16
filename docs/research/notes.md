@@ -517,3 +517,31 @@ Platform Security "WidgetKit security", read 2026-12-15) and developer forums 74
   a truly locked phone was not seen: the rule there is the code's (words and face are written under
   Always and When Unlocked, never under Never or for a hidden message; `CountdownCardPersonTests`).
 
+## A countdown card while Plain is closed (measured 2026-12-15, test iPhone 14 Pro, iOS 27.2.1)
+
+Probe build (throwaway, not on any branch): Plain Dev terminated, one countdown from another
+account, screenshots every ~2 s, a log in the App Group's `Library/` that devicectl can copy.
+
+- **What starts the card:** the server's push-to-start (`attributes.o == "p"`). The message's own
+  push still runs the notification extension (passive, §5.3).
+- **Order seen (one run each):** the extension started 0.6 s after the send and its record write
+  finished 13 ms later; the island's first draw (the push-to-start's expanded presentation) came
+  after it and showed the extension's words, name and face. With the extension's write delayed
+  8 s (draw first), the card drew "Countdown" and the ring alone and stayed so for the 75 s
+  watched: a record written after the first draw is not drawn until something updates the card.
+- **The extension cannot redraw:** `Activity<CountdownActivityAttributes>.activities` is empty in
+  the extension (0 both runs, with the card live), so it cannot call `update`.
+- **Plain is woken:** a `Plain` process launched in the background (`applicationState` 2) 1.5 s
+  after the send, with no launch options, and stayed running for the whole run (over 50 s). Apple
+  documents it: on a push-to-start "the system starts a new Live Activity, wakes up your app, and
+  grants it background runtime" (ActivityKit, "Starting and updating Live Activities with
+  ActivityKit push notifications"). Today that launch writes no record and redraws nothing.
+- **What redraws a drawn card:** an update from the app (`Activity.update`), or an ActivityKit
+  update push ("the system wakes the widget extension to render the UI of your Live Activity").
+  Priority-5 update pushes do not count toward the hourly push budget; priority 10 does.
+- **Order is not promised:** the message push and the push-to-start are separate APNs pushes (the
+  start is a server job after the message's commit) and the extension first fetches the row from
+  the server; Apple promises no order between them.
+- **Settings:** nothing tells any Plain process that Show Previews changed; the widget's view is
+  synchronous and cannot ask `UNUserNotificationCenter` (async) while it draws.
+

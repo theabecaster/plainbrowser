@@ -1485,6 +1485,11 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
   only when the record holds that very note; any other note is left out of every answer, never
   told unchecked, and the gate stays open. A cut that only adds a note needs that short run, not
   the smoke and retrieval runs.
+- **The bot hash** (lead, 2026-12-16): every record also names `assist.BotHash()`, a hash over the
+  assist package's files whose code decides or changes an answer (the checks, the newer line, the
+  fixed lines and their order, local answers, retrieval, moderation, masking, the provider calls,
+  the eval fixtures; `assist/bothash.go`). A change there shuts the gate as a prompt change does.
+  A test fails on a new file of the package that is in neither its list nor the harmless one.
 - If either is missing or fails, the AI stays off: on-phone answers only; reports, replies and the
   rest work. The bot never exits or restarts over it. It logs the reason once at start,
   `plain-team status` shows it, and `plain-team check-config [--json]` exits 1

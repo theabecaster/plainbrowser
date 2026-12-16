@@ -44,6 +44,7 @@ type LastSmoke struct {
 	Model      string `json:"model"`
 	HelpHash   string `json:"help_hash"`   // the whole help-dev.json, for the record only
 	AnswerHash string `json:"answer_hash"` // what the gate compares
+	BotHash    string `json:"bot_hash"`    // the code that decides an answer (assist.BotHash)
 	Run        string `json:"run"`
 	Date       string `json:"date"`
 	Passed     int    `json:"passed"`
@@ -65,6 +66,7 @@ type RetrievalRecord struct {
 	K          int                 `json:"k"`
 	HelpHash   string              `json:"help_hash"`   // the whole help-dev.json, for the record only
 	AnswerHash string              `json:"answer_hash"` // what the gate compares
+	BotHash    string              `json:"bot_hash"`    // the retrieval code (assist.BotHash)
 	Run        string              `json:"run"`
 	Date       string              `json:"date"`
 }
@@ -96,6 +98,7 @@ func ReadLastRetrieval(path string) (LastRetrieval, error) {
 // LastNotes is last-notes.json: the last passing notes run.
 type LastNotes struct {
 	AnswerHash string            `json:"answer_hash"` // the help it ran on, without its notes
+	BotHash    string            `json:"bot_hash"`    // the code it ran on (assist.BotHash)
 	Notes      map[string]string `json:"notes"`       // build → that build's note hash (assist.Release.Hash)
 	Run        string            `json:"run"`
 	Date       string            `json:"date"`
@@ -125,9 +128,9 @@ const NotesRun = "on dev, go -C tools/plain-friends run ./cmd/plain-team-eval -s
 // NoteAllowed answers, for one build's note, whether production may tell
 // it: the record was made at this answer hash and checked this very note.
 // A nil record, or one at another answer hash, allows none.
-func NoteAllowed(n *LastNotes, answerHash string) func(build int64, hash string) bool {
+func NoteAllowed(n *LastNotes, answerHash, botHash string) func(build int64, hash string) bool {
 	return func(build int64, hash string) bool {
-		if n == nil || n.AnswerHash == "" || n.AnswerHash != answerHash {
+		if n == nil || n.AnswerHash == "" || n.AnswerHash != answerHash || n.BotHash != botHash {
 			return false
 		}
 		return n.Notes[fmt.Sprint(build)] == hash
@@ -182,13 +185,15 @@ const SmokeRun = "on dev, go -C tools/plain-friends run ./cmd/plain-team-eval -s
 // rate is at or above bar; otherwise why not. The retrieval index holds the
 // articles only, never the notes (assist.Help.prepare), so the notes cannot
 // change what it finds.
-func RetrievalReason(last LastRetrieval, mode, answerHash string, bar float64) string {
+func RetrievalReason(last LastRetrieval, mode, answerHash, botHash string, bar float64) string {
 	rec, ok := last.Modes[mode]
 	switch {
 	case !ok:
 		return fmt.Sprintf("retrieval %s has no recorded run. Record it: %s.", mode, RetrievalRun(mode))
 	case rec.AnswerHash == "" || rec.AnswerHash != answerHash:
 		return fmt.Sprintf("the help's articles, places or lines changed since retrieval %s was last measured (%s). Measure it again: %s.", mode, rec.Date, RetrievalRun(mode))
+	case rec.BotHash == "" || rec.BotHash != botHash:
+		return fmt.Sprintf("the bot's answer code changed since retrieval %s was last measured (%s). Measure it again: %s.", mode, rec.Date, RetrievalRun(mode))
 	case rec.Rate < bar-1e-9:
 		return fmt.Sprintf("retrieval %s finds the needed article for %.1f %% of questions (%d of %d, %s); the bar is %.0f %%.",
 			mode, 100*rec.Rate, rec.Hit, rec.Rows, rec.Date, 100*bar)
@@ -198,7 +203,7 @@ func RetrievalReason(last LastRetrieval, mode, answerHash string, bar float64) s
 
 // SmokeReason is "" when the last passing smoke run saw this prompt, model
 // and answer hash; otherwise why not. s is nil when there is no record.
-func SmokeReason(s *LastSmoke, promptHash, model, answerHash string) string {
+func SmokeReason(s *LastSmoke, promptHash, model, answerHash, botHash string) string {
 	switch {
 	case s == nil:
 		return "no passing smoke eval is recorded. Record it: " + SmokeRun + "."
@@ -208,6 +213,8 @@ func SmokeReason(s *LastSmoke, promptHash, model, answerHash string) string {
 		return fmt.Sprintf("the model (%s) is not the one the last passing smoke eval ran (%s). Run it again: %s.", model, s.Model, SmokeRun)
 	case s.AnswerHash == "" || s.AnswerHash != answerHash:
 		return "the help's articles, places or lines changed since the last passing smoke eval. Run it again: " + SmokeRun + "."
+	case s.BotHash == "" || s.BotHash != botHash:
+		return "the bot's answer code (checks, fixed lines, fixtures) changed since the last passing smoke eval. Run it again: " + SmokeRun + "."
 	}
 	return ""
 }

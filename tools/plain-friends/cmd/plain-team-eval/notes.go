@@ -78,6 +78,8 @@ func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code
 		return n, "the bot reports no answer_hash (an older bot on dev)"
 	case first.AnswerHash != h.AnswerHash:
 		return n, "the bot's help is not this checkout's help-dev.json (answer_hash differs)"
+	case first.BotHash != assist.BotHash():
+		return n, "the bot's answer code is not this checkout's (bot_hash differs)"
 	}
 	passed, rows := st.count()
 	if rows == 0 || passed != rows {
@@ -87,14 +89,14 @@ func notesRecord(h *assist.Help, helpDir string, first *Trace, only string, code
 		if r.Cached {
 			return n, "a result came from the cache"
 		}
-		if r.Trace != nil && r.Trace.AnswerHash != h.AnswerHash {
-			return n, "row " + r.ID + " ran on another help (answer_hash differs)"
+		if r.Trace != nil && (r.Trace.AnswerHash != h.AnswerHash || r.Trace.BotHash != first.BotHash) {
+			return n, "row " + r.ID + " ran on another help or answer code (answer_hash, bot_hash)"
 		}
 	}
 	if p := notesPlaceProblems(h, helpDir); len(p) > 0 {
 		return n, fmt.Sprintf("%d note lines fail the place test, first: %s", len(p), p[0])
 	}
-	n = evalgate.LastNotes{AnswerHash: h.AnswerHash, Notes: map[string]string{}, Run: run, Date: now.UTC().Format("2006-01-02"),
+	n = evalgate.LastNotes{AnswerHash: h.AnswerHash, BotHash: first.BotHash, Notes: map[string]string{}, Run: run, Date: now.UTC().Format("2006-01-02"),
 		Passed: passed, Rows: rows}
 	for _, r := range h.Releases {
 		if r.Build > 0 {

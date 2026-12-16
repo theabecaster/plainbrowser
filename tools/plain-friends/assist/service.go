@@ -583,7 +583,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		return out, err
 	}
 	wall := time.Now()
-	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), BotHash: BotHash(), Articles: []string{}, Places: []string{}}
 	if !q.Received.IsZero() {
 		tr.QueueMs = max(0, wall.Sub(q.Received).Milliseconds())
 	}

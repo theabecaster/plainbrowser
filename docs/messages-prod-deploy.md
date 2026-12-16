@@ -655,8 +655,9 @@ falls back to the phone's own help, with no error line.
    notes eval with `-suite notes -record-notes` (`go -C tools/plain-friends run
    ./cmd/plain-team-eval …`), commit `last-smoke.json`, `last-retrieval.json` and
    `last-notes.json`, deploy, then `railway ssh --service plain-team -- plain-team check-config`
-   must exit 0. The smoke and retrieval records name the **answer hash**: the help without its
-   release notes. Exit 1 means the bot's production AI gate keeps the AI off; the output names
+   must exit 0. The smoke and retrieval records name the **answer hash** (the help without its
+   release notes) and the **bot hash** (the code that decides or changes an answer:
+   `assist/bothash.go`), so any change to the checks, fixed lines or fixtures needs them again too. Exit 1 means the bot's production AI gate keeps the AI off; the output names
    the missing or failing record. The bot keeps running either way: until the gate passes, the
    app answers from its own help, and reports and replies work as before. The start log and
    `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.

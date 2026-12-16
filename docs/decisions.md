@@ -18510,3 +18510,11 @@ Every TestFlight cut changed `help-dev.json` (its release note), so the gate shu
 - Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
 - Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
 - The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
+
+## The gate's records name the bot's answer code too (lead, 2026-12-16, team-friend-fix3)
+
+The records named the prompt, the help (answer hash), the model and the retrieval mode, but not the code that changes an answer after the model: the checks, the newer line, the fixed lines and their order, the eval fixtures. Smoke 16 to the notes run showed such code changing between records. Now each record also names `assist.BotHash()`, over the assist files that decide or change an answer (`assist/bothash.go`); a change there shuts the gate until the records are made on that code. Every file of the package is named as answer code or as harmless (counters, prices, graders, the flag log), and a test fails on a file that is in neither list.
+
+## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
+
+Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).

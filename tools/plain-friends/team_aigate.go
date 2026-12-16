@@ -47,6 +47,7 @@ type aiGateVerdict struct {
 	PromptHash string   `json:"prompt_hash"`
 	HelpHash   string   `json:"help_hash"`
 	AnswerHash string   `json:"answer_hash"`
+	BotHash    string   `json:"bot_hash"`
 	EvalDir    string   `json:"eval_dir"`
 	// Notes are the builds whose notes production tells (checked by
 	// last-notes.json); NotesLeftOut the image's other notes, never told,
@@ -95,7 +96,8 @@ func (v aiGateVerdict) line() string {
 // and the records in PLAIN_TEAM_EVAL_DIR (default defaultEvalDir).
 func aiGate(getenv func(string) string) aiGateVerdict {
 	trim := func(k string) string { return strings.TrimSpace(getenv(k)) }
-	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), Reasons: []string{}}
+	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), BotHash: assist.BotHash(),
+		Reasons: []string{}}
 	provider := trim("PLAIN_TEAM_AI_PROVIDER")
 	v.Model = trim("PLAIN_TEAM_AI_MODEL")
 	if v.Model == "" {
@@ -135,7 +137,7 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	if last, err := evalgate.ReadLastRetrieval(filepath.Join(v.EvalDir, evalgate.LastRetrievalFile)); err != nil {
 		why(fmt.Sprintf("cannot read last-retrieval.json (%v).", err))
 	} else if bar > 0 && v.AnswerHash != "" {
-		if r := evalgate.RetrievalReason(last, v.Retrieval, v.AnswerHash, bar); r != "" {
+		if r := evalgate.RetrievalReason(last, v.Retrieval, v.AnswerHash, v.BotHash, bar); r != "" {
 			why(r)
 		}
 	}
@@ -145,7 +147,7 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	} else if smoke, err := evalgate.ReadLastSmoke(filepath.Join(v.EvalDir, evalgate.LastSmokeFile)); err != nil {
 		why(fmt.Sprintf("cannot read last-smoke.json (%v).", err))
 	} else if v.AnswerHash != "" {
-		if r := evalgate.SmokeReason(smoke, v.PromptHash, v.Model, v.AnswerHash); r != "" {
+		if r := evalgate.SmokeReason(smoke, v.PromptHash, v.Model, v.AnswerHash, v.BotHash); r != "" {
 			why(r)
 		}
 	}
@@ -162,12 +164,14 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 		v.NotesWhy = "no notes record. Record it: " + evalgate.NotesRun
 	case notes.AnswerHash != v.AnswerHash:
 		v.NotesWhy = "the notes record was made on other articles. Record it again: " + evalgate.NotesRun
+	case notes.BotHash != v.BotHash:
+		v.NotesWhy = "the notes record was made on other answer code. Record it again: " + evalgate.NotesRun
 	default:
 		v.NotesWhy = "not checked by the notes record. Record it again: " + evalgate.NotesRun
 	}
-	v.noteAllowed = evalgate.NoteAllowed(notes, v.AnswerHash)
+	v.noteAllowed = evalgate.NoteAllowed(notes, v.AnswerHash, v.BotHash)
 	if err != nil {
-		v.noteAllowed = evalgate.NoteAllowed(nil, v.AnswerHash)
+		v.noteAllowed = evalgate.NoteAllowed(nil, v.AnswerHash, v.BotHash)
 	}
 	v.Notes, v.NotesLeftOut = []int64{}, []int64{}
 	for _, r := range v.notesOf {

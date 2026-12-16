@@ -885,7 +885,8 @@ nonisolated enum ChatMeasurer {
                 // An automatic answer is plain text: nothing in it is tappable, whatever the
                 // server's checks let through (assistant guardrails, point A). Abe's words keep
                 // their links.
-                let automatic = message.team?.byline == .automatic || message.team?.byline == .ai
+                // Not verified (Plain Team's key not the shipped one): nothing in it is tappable either.
+                let automatic = message.team?.byline != nil
                 foundLinks = automatic ? [] : shown?.links ?? links(in: text)
                 shownMentions = shown?.mentions ?? []
             } else {
@@ -1092,6 +1093,7 @@ nonisolated enum ChatMeasurer {
             let text = switch byline {
             case .ai: TeamWording.ai
             case .automatic: TeamWording.automatic
+            case .notVerified: TeamWording.notVerified
             }
             let size = (text as NSString).size(withAttributes: [.font: fonts.footer])
             var frame = place(CGSize(width: ceil(size.width) + 2, height: ceil(fonts.footer.lineHeight)), at: y + 3)

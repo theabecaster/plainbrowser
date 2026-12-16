@@ -73,6 +73,8 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Plain Team's help chats by conversation and the account they belong to (design §2), made
     /// the first time one opens.
     @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
+    /// How Plain Team's cloud answers did lately, for every help chat of this run.
+    @ObservationIgnored let teamCloudHealth = TeamCloudHealth()
 
     #if DEBUG
     /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
@@ -134,10 +136,19 @@ final class MessagesServiceModel: MessagesUIModel {
         return ChatPerson(id: account.flatMap { UUID(uuidString: $0.id) } ?? Self.nobody, name: name, handle: handle)
     }
 
+    /// Whether Plain Team's row shows in the list (lead, 2026-12-16): once its trust is known, so
+    /// its chat never opens with anything left to pop in, and with its first message, never empty.
+    /// A chat holding only questions asked here (after a delete, opened from New Message) shows.
+    nonisolated static func showsPlainTeamRow(hasMessage: Bool, trust: Bool?, askedHere: Bool) -> Bool {
+        trust != nil && (hasMessage || askedHere)
+    }
+
     var conversations: [ChatSummary] {
         movePinsToAccount()
         return service.conversations.compactMap { summary in
             guard let id = UUID(uuidString: summary.id) else { return nil }
+            // Plain Team's row comes with its first message, and once its trust is known: never an
+            // empty row, and its chat never opens with anything left to pop in (lead, 2026-12-16).
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
             var row = ChatSummary(
@@ -151,6 +162,12 @@ final class MessagesServiceModel: MessagesUIModel {
             row.isReadOnly = summary.isReadOnly
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
             row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
+            // Plain Team's row waits for its trust and its first message; the chat itself stays
+            // reachable (New Message, a link), so only the list leaves it out.
+            if row.isHelpChat {
+                let asked = teamChats[id].map { !$0.chat.entries.isEmpty } ?? false
+                row.hidesFromList = !Self.showsPlainTeamRow(hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: asked)
+            }
             // With the Hide and Unhide made on this phone that the store has not taken yet, so the
             // chat's other window (its gallery) agrees with this one at once (Codex round 52).
             var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
@@ -382,8 +399,20 @@ final class MessagesServiceModel: MessagesUIModel {
             readsForTests.convertMs += Self.ms(ContinuousClock.now - started)
             #endif
         }
-        // Plain Team's chat: its marks (bylines, cards, the notice) while its key is the shipped one.
-        if team(in: conversation) != nil { messages = plainTeamMessages(messages, items: items) }
+        // Plain Team's chat: its labels always; its cards and places while its key is the shipped
+        // one; not shipped, it ends with the changed-key notice.
+        if team(in: conversation) != nil {
+            messages = plainTeamMessages(messages, items: items)
+            if let peer = service.conversations.first(where: { $0.id == Self.string(conversation) })?.peer,
+               let notice = untrustedNotice(in: messages, plainTeam: Self.person(peer)) {
+                // First and last: whatever part of the chat shows, the notice is in it.
+                var first = notice
+                first.id = Self.untrustedNoticeFirstID
+                first.date = (messages.first?.date ?? notice.date).addingTimeInterval(-0.001)
+                messages.insert(first, at: 0)
+                messages.append(notice)
+            }
+        }
         let chat = Self.string(conversation)
         // Only this conversation's marks: a Hide waiting in another chat never sends this one's
         // whole history through the copy below (Codex review on c18035c3d).

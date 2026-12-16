@@ -55,6 +55,18 @@ extension FixedChoices {
     /// the question, and never past the question's expiry below.
     public static let teamCloudAnswerWait: Duration = .seconds(9)
 
+    /// When cloud answers keep failing (lead, 2026-12-16): this many ran out of time within the
+    /// window, and the phone answers at once until one works again. Two in ten minutes: one is a
+    /// slow moment; two is a bot or provider that is down, and nobody should watch 9 s of dots
+    /// for each question then.
+    public static let teamCloudFailuresToSkip = 2
+    public static let teamCloudFailingWindow: TimeInterval = 10 * 60
+
+    /// How long an empty Plain Team chat shows its welcome's place as loading (lead, 2026-12-16):
+    /// the bot greets within seconds of the friendship; a chat that stays empty past this gets no
+    /// welcome (it was deleted and opened again), so the dots stop rather than promise one.
+    public static let teamWelcomeWait: TimeInterval = 15
+
     /// What a question to the cloud may hold (§4.5): a help question is a sentence or two, and a
     /// cap keeps one person's paste from costing more than an answer.
     public static let teamQuestionMaxScalars = 500

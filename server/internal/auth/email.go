@@ -296,9 +296,19 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	default:
 		return errBadRequest
 	}
+	// The Plain Team account's address (PLAIN_TEAM_ACCOUNT): only the bot's
+	// own sign-in (POST /v1/auth/team) reaches that account, never a code.
+	// It is answered as an address nobody reads: the same limits are taken,
+	// a random code is stored and never sent, and the answer is the same 204,
+	// so nothing tells it apart from outside (team.go).
+	teamAddr, err := s.teamAddress(ctx, s.Pool, email)
+	if err != nil {
+		return err
+	}
 	// A review address (review.go) never gets an email or a random code,
 	// and answers like any address when its account is not a review one.
 	review, isReview := s.reviewSignIn(email)
+	isReview = isReview && !teamAddr
 	if isReview {
 		marked, err := reviewMarked(ctx, s.Pool, email)
 		if err != nil {
@@ -355,7 +365,7 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		code = review.Code
 	}
 	var replaced bool
-	err := s.Pool.QueryRow(ctx, `INSERT INTO email_purpose_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
+	err = s.Pool.QueryRow(ctx, `INSERT INTO email_purpose_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 0, $5, $6)
 		ON CONFLICT (email, purpose) DO UPDATE SET code_hash = $2, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
 		WHERE email_purpose_codes.created_at <= $5 - $7::interval
@@ -375,6 +385,11 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	}
 	if isReview {
 		s.reviewLog(slog.LevelInfo, "review sign-in code ready", review, purpose)
+		noContent(w)
+		return nil
+	}
+	if teamAddr {
+		s.Log.Warn("a code was asked for the Plain Team account's address: none sent", slog.String("purpose", purpose))
 		noContent(w)
 		return nil
 	}
@@ -530,9 +545,15 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	if err := s.check(ctx, limEmailFailTo, key); err != nil {
 		return nil, err
 	}
+	// The Plain Team account's address takes no code (HandleEmailStart).
+	teamAddr, err := s.teamAddress(ctx, s.Pool, email)
+	if err != nil {
+		return nil, err
+	}
 	// A review address also has one day's budget of wrong codes, whoever
 	// sends them (review.go).
 	review, isReview := s.reviewSignIn(email)
+	isReview = isReview && !teamAddr
 	if isReview {
 		if err := s.check(ctx, limReviewFail, s.reviewFailKey(email)); err != nil {
 			s.reviewLog(slog.LevelError, "review sign-in locked for the day: too many wrong codes", review, wantPurpose)
@@ -579,6 +600,17 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				}
 				_, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
+			}
+			// The Plain Team account never signs in with a code: a right one
+			// (stored before this rule, or guessed) is answered as an expired
+			// code, as for an account that is not a review one.
+			if teamAddr {
+				return errEmailCodeExpired
+			}
+			if marked, err := s.teamAddress(ctx, tx, email); err != nil {
+				return err
+			} else if marked {
+				return errEmailCodeExpired
 			}
 			// Only an account the review command made takes a review code.
 			if isReview {

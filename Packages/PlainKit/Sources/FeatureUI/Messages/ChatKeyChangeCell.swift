@@ -38,7 +38,9 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
     var reasonText: String { MessagesWording.keyChangeReason(devicesOnly: isDevicesOnly) }
     var settledText: String { MessagesWording.keyAccepted(name, devicesOnly: isDevicesOnly) }
     var quietText: String { MessagesWording.keyChangedQuiet(name, devicesOnly: isDevicesOnly) }
-    var quietReasonText: String { MessagesWording.keyChangeQuietReason(devicesOnly: isDevicesOnly) }
+    var quietReasonText: String { quietReasonOverride ?? MessagesWording.keyChangeQuietReason(devicesOnly: isDevicesOnly) }
+    /// The quiet notice's own second line (`ChatKeyChange.reason`); no Check Code with it.
+    var quietReasonOverride: String?
     /// What the row says, as one line anywhere it is read whole (VoiceOver, the settled state).
     var spokenText: String { isQuiet ? "\(quietText) \(quietReasonText)" : settledText }
 
@@ -76,6 +78,7 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
         isPending = change.isPending
         isDevicesOnly = change.isDevicesOnly
         isQuiet = !change.isPending && change.isQuiet
+        quietReasonOverride = change.reason
         name = message.sender.name
         let margin = ChatMetrics.margin
         if isQuiet {
@@ -89,7 +92,7 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
             let reasonHeight = ChatMeasurer.height(of: quietReasonText, font: fonts.footer, width: textWidth)
             quietReason = CGRect(x: x, y: line.maxY + 1, width: textWidth, height: reasonHeight)
             var bottom = quietReason.maxY
-            if !isDevicesOnly {
+            if !isDevicesOnly, quietReasonOverride == nil {
                 let words = (MessagesWording.checkCode as NSString).size(withAttributes: [.font: fonts.footerStrong])
                 let side = CGSize(width: min(ceil(words.width) + 24, textWidth), height: max(44, ceil(fonts.footerStrong.lineHeight) + 8))
                 // The words sit a short step under the reason; the touch target grows around them.

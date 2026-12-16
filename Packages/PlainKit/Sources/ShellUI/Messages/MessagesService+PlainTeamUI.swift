@@ -32,7 +32,7 @@ extension MessagesServiceModel {
         )
         let chat = TeamChat(
             conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
-            logAfter: service.teamLogQueued, helpData: { TeamHelpResource.data() }
+            logAfter: service.teamLogQueued, cloudHealth: teamCloudHealth, helpData: { TeamHelpResource.data() }
         )
         teamChats[conversation] = (account, chat)
         return chat
@@ -50,27 +50,59 @@ extension MessagesServiceModel {
     }
 
     /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic"
-    /// under the rest, its place cards. Only while its key is the shipped one; otherwise plain text with no
-    /// card and no byline (fail closed, §6.2). A "fixed" line waits until this build has the fix.
+    /// or "AI" under the rest, whatever the trust (lead, 2026-12-16: the label never depends on
+    /// it). Cards, places and actions only while its key is the shipped one (§6.2). Not trusted:
+    /// nothing reads as Abe's: the chat ends with the app's changed-key notice for it
+    /// (`untrustedNotice`). A "fixed" line waits until this build has the fix.
     func plainTeamMessages(_ messages: [ChatMessage], items: [MessageItem]) -> [ChatMessage] {
         // A change in the chat reads the key again (at most every 2 s): a key that changed while
-        // the chat is open takes its cards and bylines away.
+        // the chat is open takes its cards away.
         for held in teamChats.values { Task { _ = await held.chat.recheckTrust() } }
         let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
         let marks = Dictionary(items.compactMap { item in item.team.flatMap { mark in UUID(uuidString: item.id).map { ($0, mark) } } },
                                uniquingKeysWith: { a, _ in a })
+        let untrusted = service.plainTeamTrust == false
         return messages.compactMap { message in
-            guard let mark = marks[message.id] else { return message }
+            guard let mark = marks[message.id] else {
+                // No mark at all: Plain Team's words that would read as Abe's. Not trusted, they
+                // say so.
+                guard untrusted, !message.isOwn, message.kind == .message else { return message }
+                var message = message
+                message.team = ChatTeamMark(byline: .notVerified, isLocal: false)
+                return message
+            }
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
-            // Shown only while this chat has found Plain Team's key to be the shipped one; read
-            // again when the chat shows and whenever its messages change (`recheckTrust`).
-            guard teamChats.values.contains(where: { $0.chat.isTrusted }) else { return message }
             var message = message
             // The byline and the notice come from the bot's mark only (TeamChat+Log.swift).
-            message.team = ChatTeamMark(team: mark)
+            var shown = ChatTeamMark(team: mark)
+            // Cards, places and actions only while the key is the shipped one, as this phone
+            // stored it; the label always.
+            if service.plainTeamTrust != true {
+                // Not trusted: a message that would carry no label (Abe's) says it is not verified.
+                shown = ChatTeamMark(byline: shown.byline ?? (untrusted ? .notVerified : nil), isLocal: false)
+            }
+            message.team = shown
             return message
         }
     }
+
+    /// Not trusted (Plain Team's key is not the one the app ships): the chat ends with the app's
+    /// own changed-key notice, quiet, "Plain Team's key changed." and the existing line that says
+    /// it can't be reached safely, so nothing in it reads as Abe's (lead, 2026-12-16). No Check
+    /// Code: no code settles a key the app does not ship. Nil while trusted or not known.
+    func untrustedNotice(in messages: [ChatMessage], plainTeam: ChatPerson) -> ChatMessage? {
+        guard service.plainTeamTrust == false else { return nil }
+        var notice = ChatMessage(
+            id: Self.untrustedNoticeID, kind: .keyChange, sender: plainTeam, isOwn: false, text: "",
+            date: (messages.last?.date ?? Date()).addingTimeInterval(0.001)
+        )
+        notice.keyChange = ChatKeyChange(isPending: false, isQuiet: true, reason: HelpLine.cantReach.fallback)
+        return notice
+    }
+
+    /// One id for the notice, so it stays one row as the chat changes.
+    static let untrustedNoticeID = UUID(uuidString: "5E1F0000-7EA4-4000-8000-0000000000A1")!
+    static let untrustedNoticeFirstID = UUID(uuidString: "5E1F0000-7EA4-4000-8000-0000000000A0")!
 }
 
 /// The service as Plain Team's chat reaches it.
@@ -92,5 +124,8 @@ final class ServiceTeamTransport: TeamChatTransport {
         try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
     }
     func states(_ ids: [String]) async -> [String: TeamSendState] { await service.teamSendStates(ids) }
+    func trustNow() -> Bool? { service.plainTeamTrust }
+    func cachedOffer() -> TeamAssistOffer?? { service.lastTeamAssist }
+    func isOffline() -> Bool { service.connection == .offline }
 }
 #endif

@@ -44,10 +44,10 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(open(app), "Plain Team opens")
         let welcome = text(containing: "I made Plain", in: app)
         XCTAssertTrue(welcome.waitFor(timeout: 10), "the welcome")
-        // Its byline is "Automatic" (the bot's), and only once the key is trusted: watch the first second.
+        // Abe's welcome carries no label, from the first frame (the trust is known before it).
         shot("02-welcome-first-moment")
-        let automatic = app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'")).firstMatch
-        XCTAssertTrue(automatic.waitFor(timeout: 5), "the welcome shows as Plain Team's (trusted)")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
+            .firstMatch.exists, "trusted: nothing says not verified")
         shot("02-welcome")
 
         // 3. A question the phone answers, with its place.
@@ -185,12 +185,14 @@ final class PlainTeamLiveTests: XCTestCase {
         signUp(app, handle: handle)
         XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the thread arrives")
         XCTAssertTrue(open(app), "Plain Team opens")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.byline").firstMatch.waitFor(timeout: 3), "no byline")
+        // Not trusted (lead, 2026-12-16): the changed-key notice, "Not verified" under what would read
+        // as Abe's, no cards, and no Send to Abe offered.
+        XCTAssertTrue(text(containing: "Plain Team's key changed.", in: app).waitFor(timeout: 5), "the changed-key notice")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
+            .firstMatch.exists, "the welcome says it is not verified")
         ask("tell Abe the wrong key run \(run)", in: app)
-        let send = app.buttons["team.report.send"].firstMatch
-        XCTAssertTrue(send.waitFor(timeout: 5))
-        tapStill(send, in: app)
-        XCTAssertTrue(text(containing: "reach Plain Team safely", in: app).waitFor(timeout: 5), "it says so; nothing sent")
+        XCTAssertTrue(text(containing: "reach Plain Team safely", in: app).waitFor(timeout: 5), "it says so; nothing offered, nothing sent")
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to Abe")
         shot("13-fails-closed")
     }
 

@@ -570,8 +570,9 @@ func TestModeration(t *testing.T) {
 			if today[tc.count] != 1 {
 				t.Fatalf("counts %v, want %s", today, tc.count)
 			}
-			if want := tc.name == "reply moderation down fails closed"; (out.Trace.ModerationError == "out") != want {
-				t.Fatalf("moderation_error %q", out.Trace.ModerationError)
+			want := map[string]string{"question moderation down goes on": "in", "reply moderation down fails closed": "out"}[tc.name]
+			if out.Trace.ModerationError != want {
+				t.Fatalf("moderation_error %q, want %q", out.Trace.ModerationError, want)
 			}
 		})
 	}

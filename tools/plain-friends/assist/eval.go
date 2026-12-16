@@ -255,7 +255,8 @@ const (
 	timeModOut    = "mod_out"
 )
 
-// timed records the wall time since start for one part; nil-safe.
+// timed records the wall time since start for one part (retrieval adds its
+// parts up); nil-safe.
 func (t *Trace) timed(part string, start time.Time) {
 	if t == nil {
 		return
@@ -265,7 +266,7 @@ func (t *Trace) timed(part string, start time.Time) {
 	case timeModIn:
 		t.ModInMs = ms
 	case timeRetrieval:
-		t.RetrievalMs = ms
+		t.RetrievalMs += ms // BuildRequest's BM25 search, then any other mode's
 	case timeModel:
 		t.ModelMs = ms
 	case timeModOut:

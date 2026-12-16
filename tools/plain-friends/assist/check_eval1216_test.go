@@ -142,7 +142,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")+" ") || !strings.Contains(c.Text, "Settings › Search Engine") {
 		t.Fatalf("REL-036: want the newer-version line first and both answers: %+v", c)
 	}
-	c = check("es", "Traducir páginas está en Plain 0.9. El buscador está en Settings › Search Engine.")
+	c = check("es", "Translate está en Plain 0.9. El buscador está en Settings › Search Engine.")
 	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "es")+" ") {
 		t.Fatalf("Spanish: want the newer-version line first: %+v", c)
 	}
@@ -160,7 +160,21 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	removedOnly := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",
 		Text: "Teleport is gone."}, Version: "0.9"}}}
 	text := "Teleport is gone in Plain 0.9. Change your search engine in Settings › Search Engine."
-	if c := Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: removedOnly}, h); c.Send && c.Text != text {
-		t.Fatalf("a Removed-only version got the update line: %+v", c)
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: removedOnly}, h); !c.Send || c.Text != text {
+		t.Fatalf("a Removed-only version: want the reply sent unchanged: %+v", c)
+	}
+	// One version that brings something and removes another (the 0.8 fixture's 1.0): a sentence
+	// about what it removes never gets the update line (Codex r4), one about what it brings does.
+	text = "Archived Tabs is gone in Plain 1.0. Change your search engine in Settings › Search Engine."
+	if c := check("en", text); !c.Send || c.Text != text {
+		t.Fatalf("a removal got the update line: %+v", c)
+	}
+	if c := check("en", "Plain 1.0 has Settings › App Icon, but your version doesn't."); c.Send && !strings.HasPrefix(c.Text, h.Line("newer", "en")) {
+		t.Fatalf("what 1.0 brings, sent without the update line: %+v", c)
+	}
+	// A newer version named with nothing it brings: unchanged.
+	text = "Plain 0.9 is out. Change your search engine in Settings › Search Engine."
+	if c := check("en", text); !c.Send || c.Text != text {
+		t.Fatalf("a version named alone got the update line: %+v", c)
 	}
 }

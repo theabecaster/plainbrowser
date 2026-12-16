@@ -827,18 +827,44 @@ func addNewerUpdate(text string, h *Help, req Request) string {
 	return out
 }
 
-// namesNewerVersion reports whether text names ("Plain 0.9", "version 0.9",
-// "versión 0.9") a version newer than the person's with a New or Changed note.
+// namesNewerVersion reports whether a sentence of text names ("Plain 0.9",
+// "version 0.9", "versión 0.9") a version newer than the person's together
+// with something that version's New or Changed notes name, and nothing its
+// Removed notes name: "Archived Tabs is gone in Plain 1.0" never gets the
+// update line (Codex r4).
 func namesNewerVersion(text string, r Releases) bool {
-	newer := map[string]bool{}
+	brings, removes := map[string][]string{}, map[string][]string{}
 	for _, l := range r.Lines {
-		if l.Version != "" && !l.Unreleased && !l.Yours && l.Version != r.Version && l.Kind != LineRemoved {
-			newer[l.Version] = true
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version {
+			continue
 		}
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) {
+			k := nameKey(n)
+			if commonWord(k) || reVersionName.MatchString(k) {
+				return
+			}
+			if l.Kind == LineRemoved {
+				removes[l.Version] = append(removes[l.Version], k)
+			} else {
+				brings[l.Version] = append(brings[l.Version], k)
+			}
+		})
 	}
-	for _, m := range reVersion.FindAllStringSubmatch(Normalize(text), -1) {
-		if newer[m[3]] {
-			return true
+	says := func(sentence string, keys []string) bool {
+		for _, k := range keys {
+			if regexp.MustCompile(`(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(k) + `([^\p{L}\p{N}]|$)`).MatchString(sentence) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, sentence := range splitSentences(text) {
+		norm := Normalize(sentence)
+		lower := strings.ToLower(norm)
+		for _, m := range reVersion.FindAllStringSubmatch(norm, -1) {
+			if v := m[3]; says(lower, brings[v]) && !says(lower, removes[v]) {
+				return true
+			}
 		}
 	}
 	return false

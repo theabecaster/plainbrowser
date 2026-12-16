@@ -449,7 +449,8 @@ func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 		cost += int64(in)*max(p.In, p.CacheWrite) + int64(assist.GraderMaxOutput)*p.Out
 	}
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
-		if r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device") {
+		// A faithfulness proof's canned reply is graded too (faithful in checks.go).
+		if (r.Expect != nil && r.Expect.Faith != "") || (r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device")) {
 			// The faithfulness grade: its sources are the articles, the
 			// release notes and the owner's replies.
 			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +

@@ -700,7 +700,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.
 	thread = maskTurns(thread)
-	req := BuildRequest(h, q.Text, lang, thread)
+	buildStart := time.Now()
+	req := BuildRequest(h, q.Text, lang, thread) // its BM25 search is the retrieval's first part
+	tr.timed(timeRetrieval, buildStart)
 	req.OffTopicOK = offTopicOK
 	req.Abe = ownerTurns(maskAll(abe))
 	req.SafetyID = s.safetyID(q.Account)

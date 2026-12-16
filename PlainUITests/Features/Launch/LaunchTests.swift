@@ -33,7 +33,7 @@ final class LaunchTests: XCTestCase {
 
     /// Opens the strong-colored page in a fresh test store, leaves the app (which remembers the
     /// page and its picture) and ends it.
-    private func leaveWithLaunchPage() throws {
+    private func leaveWithLaunchPage(_ path: String = "/launch") throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
         app.waitForPage("Page A")
@@ -41,7 +41,7 @@ final class LaunchTests: XCTestCase {
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        type(app, "/launch")
+        type(app, path)
         app.waitForPage("Launch Page")
         keep(XCUIScreen.main.screenshot(), "left on")
         XCUIApplication.leaveForAnotherApp()
@@ -91,6 +91,45 @@ final class LaunchTests: XCTestCase {
         pill.swipeRight(velocity: .fast)
         app.waitForPage("Page A")
         keep(XCUIScreen.main.screenshot(), "live page")
+    }
+
+    /// A relaunch over a slow network (fix-relaunch-white, b91): the page answers 5 s late. From
+    /// the first frame until the live page is there, every screen shows the page, as its picture
+    /// (full, or eased back past 3 s) or live: never a blank screen between them. Read from shots
+    /// every quarter second, not from one picture.
+    func testSlowRelaunchNeverShowsABlankPage() throws {
+        try leaveWithLaunchPage("/launch-slow")
+        let app = try launch(["-PlainTestStore"])
+        let start = Date()
+        var blank: [String] = []
+        var shots = 0
+        let live = app.webViews.staticTexts["Launch Page"].firstMatch
+        while Date().timeIntervalSince(start) < 12 {
+            let shot = XCUIScreen.main.screenshot()
+            shots += 1
+            let color = pageColor(shot)
+            let t = String(format: "%.2f", Date().timeIntervalSince(start))
+            print("RELAUNCH t=\(t) r=\(color.red) g=\(color.green) b=\(color.blue)")
+            // Blue in some measure (the picture, eased or not, or the page); never a bare light
+            // or dark ground with no blue cast.
+            if color.blue < color.red + 0.08 {
+                blank.append("t=\(t)s \(color)")
+                keep(shot, "blank at \(t)")
+            }
+            if shots % 8 == 0 { keep(shot, "t=\(t)") }
+            if live.exists, Date().timeIntervalSince(start) > 1 {
+                // A few more after the page is in: the handoff itself.
+                for _ in 0..<4 {
+                    let after = pageColor(XCUIScreen.main.screenshot())
+                    if after.blue < after.red + 0.08 { blank.append("after the page: \(after)") }
+                    pause(0.25)
+                }
+                break
+            }
+            pause(0.25)
+        }
+        XCTAssertTrue(live.exists, "the slow page arrives")
+        XCTAssertTrue(blank.isEmpty, "never a blank page between the picture and the page: \(blank)")
     }
 
     func testRelaunchWithNoTabsOpensSearch() throws {

@@ -84,6 +84,9 @@ final class TestServer: @unchecked Sendable {
     private var loads = 0
     /// Requests for `/long?reload=slow` so far: the first answers at once, later ones slowly.
     private var slowReloads = 0
+    /// Requests for `/launch-slow` so far: the first answers at once, later ones after 5 s (a
+    /// relaunch over a slow network, fix-relaunch-white).
+    private var slowLaunches = 0
     private var freshLoads = 0
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
@@ -170,6 +173,10 @@ final class TestServer: @unchecked Sendable {
             // `/slow` answers after a few seconds: a page that stays loading (Stop, the progress bar).
             // `/long?reload=slow` loads at once and reloads slowly: a pull to refresh keeps spinning.
             var delay: Double = path.hasPrefix("/slow") ? 8 : 0
+            if path.hasPrefix("/launch-slow") {
+                self.slowLaunches += 1
+                if self.slowLaunches > 1 { delay = 5 }
+            }
             if path.contains("reload=slow") {
                 self.slowReloads += 1
                 if self.slowReloads > 1 { delay = 3 }
@@ -592,7 +599,7 @@ final class TestServer: @unchecked Sendable {
                 + "<p><button \(later("history.back()"))>Back later</button></p>"))
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
-        case "/launch":
+        case "/launch", "/launch-slow":
             // A page in one strong color, so a screenshot tells it from Plain's paper at a glance
             // (the launch tests: the last tab's picture must be on the very first screen).
             return ("200 OK", html("Plain Launch", "<style>html,body{background:#2973FF;color:#fff;min-height:100%}</style>"

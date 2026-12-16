@@ -157,4 +157,39 @@ import Testing
         #expect(!CountdownIntroFile.isTaught("tag-c", from: url))
         #expect(CountdownIntroFile.tags(from: url) == ["tag-a", "tag-b"])
     }
+
+    /// The island's time is one color with 4.5:1 on the island's black, the ring stop nearest the
+    /// leading edge that reads (b84 to b88: a gradient froze the time at its last render).
+    @Test(arguments: CountdownCardIcon.allCases) func theIslandTimeIsOneReadableRingColor(_ icon: CountdownCardIcon) {
+        let time = CountdownCardTheme.islandTime(icon)
+        #expect(CountdownCardTheme.contrast(time, 0x000000) >= 4.5)
+        let ring = CountdownCardTheme.colors(icon, on: .island).ring
+        let first = ring.first { CountdownCardTheme.contrast($0, 0x000000) >= 4.5 }
+        #expect(time == (first ?? CountdownCardStyle.inkNight))
+    }
+
+    /// No timer text in the widget takes a gradient (nor a mask, a drawing group or a compositing
+    /// group): iOS draws such a text as a still picture, and the time stops ticking (owner's test
+    /// iPhone, 2026-12-16). Checked on the source of every `Text(timerInterval:` and
+    /// `Text(…, style: .timer/.relative)`: the statement it starts, to its end.
+    @Test func noTimerTextTakesAGradient() throws {
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../..").standardizedFileURL
+        let folder = repo.appending(path: "PlainWidgets")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        #expect(!files.isEmpty)
+        var offenders: [String] = []
+        let banned = ["Gradient", "gradient", ".mask", "drawingGroup", "compositingGroup"]
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (n, line) in lines.enumerated() where line.contains("Text(timerInterval:") || line.contains("style: .timer") || line.contains("style: .relative") {
+                // The statement: this line and the modifier lines that follow it (they start with ".").
+                var statement = [line]
+                var k = n + 1
+                while k < lines.count, lines[k].trimmingCharacters(in: .whitespaces).hasPrefix(".") { statement.append(lines[k]); k += 1 }
+                let text = statement.joined(separator: "\n")
+                if banned.contains(where: { text.contains($0) }) { offenders.append("\(file.lastPathComponent):\(n + 1)") }
+            }
+        }
+        #expect(offenders.isEmpty, "timer text under a gradient, mask or group: \(offenders)")
+    }
 }

@@ -290,10 +290,9 @@ struct CountdownTime: View {
     }
 
     /// The compact island's time in the icon's ring gradient, never muted (text).
-    private var islandGradient: LinearGradient {
-        let stops = CountdownColors.stops(CountdownColors.theme(look, onIsland: true, dark: true).ring, muted: false, onIsland: true, dark: true)
-        return LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing)
-    }
+    /// The island's time in one solid color (`CountdownCardTheme.islandTime`): a gradient on a
+    /// timer text froze it at its last render (b84 to b88). The ring and the outline keep the gradient.
+    private var islandTimeColor: Color { CountdownColors.color(CountdownCardTheme.islandTime(look.icon)) }
 
     var body: some View {
         if style == .compact, limited {
@@ -330,7 +329,7 @@ struct CountdownTime: View {
                     }
             } else {
                 Text(timerInterval: now...end, countsDown: true)
-                    .foregroundStyle(style == .compact ? AnyShapeStyle(islandGradient) : AnyShapeStyle(ink))
+                    .foregroundStyle(style == .compact ? islandTimeColor : ink)
             }
         }
         .font(font)
@@ -354,7 +353,7 @@ struct CountdownTime: View {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else {
-                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(islandGradient)
+                Text(timerInterval: now...end, countsDown: true, showsHours: false).foregroundStyle(islandTimeColor)
             }
         }
         .font(.system(size: 17, weight: .semibold).monospacedDigit())

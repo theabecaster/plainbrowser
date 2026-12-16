@@ -17,6 +17,7 @@
 #   D  The sender starts another while it runs: it replaces B (owner, 2026-12-15) and the card
 #      changes in place; Plain, opened for a pass, holds exactly one card, D's, none for B.
 #   C  Plain Dev terminated, the sender cancels B: the extension runs; past B's end, no reminder.
+#   T  B's card on the island: its time moves (+5/+15/+25 s, OCR); TD the same after D.
 #   E  No crash log of Plain Dev or its extensions since the run began.
 # A run starts two countdowns (B, then D replacing it); the server has no hourly or daily cap.
 #
@@ -125,6 +126,29 @@ shows() {
   [[ -n $OCR && -s $OUT/$1.png ]] || return 1
   $OCR $OUT/$1.png >$OUT/$1.txt 2>/dev/null && grep -qiF -- "$2" $OUT/$1.txt
 }
+# The time the island shows in screenshot <name>.png ("3:59"), read off its right half (the status
+# bar's clock is left of the island); empty when it cannot be read (no OCR, no ImageMagick, Now).
+island_time() {
+  [[ -n $OCR && -s $OUT/$1.png ]] && command -v magick >/dev/null || return 0
+  magick $OUT/$1.png -crop 40%x5%+600+20 +repage $OUT/$1-island.png 2>/dev/null || return 0
+  $OCR $OUT/$1-island.png 2>/dev/null | grep -Eo '[0-9]{1,3}:[0-9]{2}(:[0-9]{2})?' | head -1
+}
+# The time moves (TestFlight b84 to b88: a gradient froze the island's time at its last render):
+# shots of the island at +5, +15 and +25 s after <t0> (epoch s), their times must all differ.
+# A FAIL when two read the same, NOT OBSERVABLE when fewer than two can be read.
+time_moves() {
+  local step=$1 t0=$2 at times=() t
+  for at in 5 15 25; do
+    (( $(date +%s) < t0 + at )) && sleep $(( t0 + at - $(date +%s) ))
+    shot $step-t$at
+    t=$(island_time $step-t$at); times+=(${t:--})
+  done
+  log "$step: island times at +5/+15/+25 s: ${times[*]}"
+  local read=(${times:#-})
+  if (( ${#read} < 2 )); then result $step "NOT OBSERVABLE" "the island's time could not be read (${times[*]}; $step-t*.png)"
+  elif (( ${#${(u)read}} < ${#read} )); then result $step FAIL "the island's time did not move: ${times[*]} ($step-t*.png)"
+  else result $step PASS "the island's time moves: ${times[*]} ($step-t*.png)"; fi
+}
 # Two screenshots while a banner shows; 0 when either shows <text>.
 banner() {
   sleep 2; shot $1-1; sleep 2; shot $1-2
@@ -218,7 +242,9 @@ if [[ $(jget countdown "$b") == accepted ]]; then KB=$(jget key "$b") BAT=$(jget
 if [[ -z $KB ]]; then
   result B FAIL "the server did not take the countdown (countdown=$(jget countdown "$b") $(jget error "$b"))"
 else
-  seen=$(watch_procs B 20); shot B-activity
+  bt0=$(date +%s)
+  time_moves T $bt0
+  seen=$(watch_procs B 5); shot B-activity
   # Plain opened for one pass and closed again, so its database holds B's card and its activity id
   # (D compares it with the card after the replace).
   xcrun devicectl device process launch --device $PLAIN_DEVICE --timeout 60 -q $APP >/dev/null 2>&1; sleep 15
@@ -257,7 +283,9 @@ if [[ $(jget ok "$d") != true ]]; then
 elif [[ $(jget countdown "$d") != accepted ]]; then
   result D FAIL "the server did not take the sender's replace (countdown=$(jget countdown "$d"))"
 else
-  seen=$(watch_procs D 15); shot D-activity
+  # The moved (or new) card's time moves too, with Plain still closed.
+  time_moves TD $(date +%s)
+  seen=$(watch_procs D 5); shot D-activity
   xcrun devicectl device process launch --device $PLAIN_DEVICE --timeout 60 -q $APP >/dev/null 2>&1; sleep 15
   terminate_app || log "D: Plain Dev could not be confirmed terminated after its pass"
   shot D-activity-2
@@ -351,6 +379,6 @@ fi
 # --- Summary --------------------------------------------------------------------------------------------
 print ""
 print "Phone smoke, Plain Dev $BUILD, $(( $(date +%s) - START )) s, evidence in $OUT"
-for k in A B D R C C2 E; do [[ -n ${RES[$k]:-} ]] && printf "  %-3s %-15s %s\n" $k "${RES[$k]}" "${EVID[$k]}"; done | tee $OUT/summary.txt
+for k in A B T D TD R C C2 E; do [[ -n ${RES[$k]:-} ]] && printf "  %-3s %-15s %s\n" $k "${RES[$k]}" "${EVID[$k]}"; done | tee $OUT/summary.txt
 for k in ${(k)RES}; do [[ ${RES[$k]} == FAIL ]] && exit 1; done
 exit 0

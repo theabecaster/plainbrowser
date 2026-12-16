@@ -917,11 +917,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// Something covers the address bar now, so the field must not take the keyboard: the
-    /// full-screen Messages, the post viewer, or a presentation over the browser (an alert
-    /// aside). The gallery manages its own way in and out of the field.
+    /// full-screen Messages, the post viewer over it, or a presentation over the browser (an
+    /// alert aside). A viewer in the page area leaves the bar to the person; the gallery manages
+    /// its own way in and out of the field.
     var addressBarIsCovered: Bool {
-        isMessagesSurfaceOpen || isShowingPostViewer || (presentedViewController.map(Self.coversTheBar) ?? false)
+        isMessagesSurfaceOpen || postViewerCoversTheBar || (presentedViewController.map(Self.coversTheBar) ?? false)
     }
+
+    var postViewerCoversTheBar: Bool { isShowingPostViewer && messagesUI.viewer.placement == .overMessages }
 
     override public func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)

@@ -57,13 +57,13 @@ struct CoveredBarKeyboardTests {
         browser.duo.layout = Self.narrowLayout()
         _ = await browser.session.tabs.restoreSession()
 
-        // The launch search has the keyboard; Messages opens over it and ends it.
+        // The launch search has the keyboard; Messages opens over it through its own way in (a
+        // notification, a link, the button) and ends it.
         browser.beginAddressEditing()
         #expect(browser.pill.textField.isFirstResponder)
-        browser.setMessagesOpen(true, motion: .instant, cause: .user)
+        _ = browser.showMessages(opening: nil, cause: .user)
         #expect(browser.isMessagesSurfaceOpen)
-        browser.endAddressEditing()
-        #expect(!browser.pill.textField.isFirstResponder)
+        #expect(!browser.pill.textField.isFirstResponder, "Messages over the search ends it")
         #expect(browser.addressBarIsCovered)
 
         // A late step asks for the field (`beginAddressEditing`, the restore's fallback search, a
@@ -79,6 +79,28 @@ struct CoveredBarKeyboardTests {
         #expect(!browser.addressBarIsCovered)
         browser.beginAddressEditing()
         #expect(browser.pill.textField.isFirstResponder)
+    }
+
+    /// A real sheet presented over the open search ends it; the field then stays out of it while
+    /// the sheet is up.
+    @Test func aSheetOverTheSearchEndsItAndKeepsItEnded() throws {
+        let browser = try Self.makeBrowser()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        defer {
+            browser.dismiss(animated: false)
+            browser.pill.textField.resignFirstResponder()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        browser.beginAddressEditing()
+        #expect(browser.pill.textField.isFirstResponder)
+        browser.present(UIViewController(), animated: false)
+        #expect(!browser.pill.textField.isFirstResponder, "the sheet ends the search")
+        #expect(!browser.isEditingAddress)
+        browser.beginAddressEditing()
+        #expect(!browser.pill.textField.isFirstResponder, "no field under the sheet takes the keyboard")
     }
 
     /// A presentation that covers the bar ends the editing; an alert over the field and a popover

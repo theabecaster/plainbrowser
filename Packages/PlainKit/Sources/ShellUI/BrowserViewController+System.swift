@@ -85,11 +85,13 @@ extension BrowserViewController {
         guard !isShowingGallery else { return }
         endAddressEditing()
         // With nothing to switch to, the gallery has no cards and stays shut: the search
-        // field, where Plain starts, is what shows.
-        if presentGallery(source: "system") == nil { beginAddressEditing() }
+        // field, where Plain starts, is what shows, once the page has its room again (the field
+        // never takes the keyboard under the full-screen Messages, fix-hold-keyboard).
+        let noCards = presentGallery(source: "system") == nil
         if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
             givePageItsRoom(for: .outside, animated: false, cause: cause)
         }
+        if noCards { beginAddressEditing() }
     }
 
     /// The saved tabs are in: a Show Tabs that waited for them runs now.

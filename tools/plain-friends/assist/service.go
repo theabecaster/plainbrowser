@@ -260,6 +260,10 @@ type Outcome struct {
 	// question got (FlagModerationQuestion+line); "" for none. Never words:
 	// the bot's flag log keeps it (flags.go).
 	Flag string
+	// Stop is where the question stopped ("deadline", "checks moderation"):
+	// the stage and the safe part of its reason, never words; for the bot's
+	// line when nothing is sent.
+	Stop string
 	// Meta is the answer's metadata for the flag log, set once the request
 	// is built (articles, build, language, prompt hash): with Flag, or on
 	// the model's own answer, which a later "that's wrong" or Send to Abe
@@ -565,7 +569,12 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		ev = nil
 	}
 	if ev == nil {
-		return s.handle(ctx, q, nil, nil)
+		// Where the question stopped, for the bot's line when nothing is sent (Stop); the
+		// trace itself goes nowhere.
+		tr := &Trace{}
+		out, err := s.handle(ctx, q, nil, tr)
+		out.Stop = stopOf(tr)
+		return out, err
 	}
 	wall := time.Now()
 	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
@@ -576,6 +585,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
 	}
 	out, err := s.handle(ctx, q, ev, tr)
+	out.Stop = stopOf(tr)
 	tr.Ms = time.Since(wall).Milliseconds()
 	tr.Sent = out.Send
 	if out.Send {
@@ -1075,6 +1085,14 @@ func questionDeadline(q Question, start time.Time) time.Time {
 		d = q.Expires
 	}
 	return d
+}
+
+// stopOf is a trace's stage and the safe part of its reason.
+func stopOf(tr *Trace) string {
+	if tr.Reason == "" {
+		return tr.Stage
+	}
+	return tr.Stage + " " + category(tr.Reason)
 }
 
 // category is the part of a check's reason that is safe to log: never the

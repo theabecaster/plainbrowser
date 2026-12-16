@@ -306,4 +306,57 @@ func TestADroppedQuestionLeavesALine(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM questions`) != 0 {
 		t.Fatal("an expired question stayed")
 	}
+	// A question the assistant answers with nothing says where it stopped (batch 7).
+	down := ask(t, fx, p, "where are my favorites", `{"run":"r1","fault":"provider_down"}`)
+	if out := logs.String(); !strings.Contains(out, "team_q "+down+": no answer sent: provider") {
+		t.Errorf("no stop line for %s in:\n%s", down, out)
+	}
+}
+
+// Every trace the assistant writes is a body the protocol reads (§9: whole
+// numbers only): moderation scores in parts per 10,000, never fractions (dev,
+// 2026-12-16: fractional scores made every trace "malformed" for the eval
+// client). A trace that is not a valid body still goes, as its stage alone.
+func TestEveryTraceIsAValidBody(t *testing.T) {
+	full := assist.Trace{Run: "r1", Stage: "sent", Reason: "", Sent: true, Answer: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."},
+		Raw: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."}, Articles: []string{"a"}, Places: []string{"settings"}, Lang: "es",
+		HelpBuild: 2600000100, HelpHash: "h", PromptHash: "p", Provider: "openai", Model: "gpt-6-luna", CostNUSD: 44960, Ms: 1052,
+		ModerationMs: 239, Flagged: []string{"illicit"}, Releases: []string{"New dictate asked"}, Retrieval: "bm25", QueueMs: 280,
+		ModInMs: 143, RetrievalMs: 1, ModelMs: 799, ModOutMs: 137, ModerationFailed: []string{"out:timeout"},
+		ModerationScores: map[string]map[string]int{"in": {"illicit": 6123}, "out": {"illicit": 12}}}
+	var tr map[string]any
+	b, _ := json.Marshal(full)
+	json.Unmarshal(b, &tr)
+	fx := newTeamFixture(t)
+	if err := fx.team.writeTrace(fx.team.db, "q1", "acct", "dev", tr, 1); err != nil {
+		t.Fatal(err)
+	}
+	tr["moderation_scores"] = map[string]any{"in": map[string]any{"illicit": 0.6123}}
+	if err := fx.team.writeTrace(fx.team.db, "q2", "acct", "dev", tr, 2); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := fx.team.db.Query(`SELECT key, body FROM outbox ORDER BY created`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var key string
+		var body []byte
+		rows.Scan(&key, &body)
+		if _, err := proto.ParseBody(body); err != nil {
+			t.Fatalf("%s is not a valid body: %s", key, body)
+		}
+		if key == "eval-q2" && !strings.Contains(string(body), `"trace_error"`) {
+			t.Fatalf("the unreadable trace went as it was: %s", body)
+		}
+		if key == "eval-q1" && !strings.Contains(string(body), `"illicit":6123`) {
+			t.Fatalf("the scores are gone: %s", body)
+		}
+		n++
+	}
+	if n != 2 {
+		t.Fatalf("%d traces", n)
+	}
 }

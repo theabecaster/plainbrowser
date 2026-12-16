@@ -40,9 +40,12 @@ extension ConversationViewController {
         // the rows the change touched (a message coming in, an edit, a mark from another device),
         // or the history whole after anything else, with the same answers as passes over all of
         // it (`HiddenIndexTests`).
+        // What the model says changed since the rows the index last saw: only those are compared.
+        // Plain Team's chat merges its rows here, so its model's answer does not describe them.
+        let changes = team == nil ? model.messageChanges(in: conversationID, since: hiddenIndex.revision) : nil
         let outcome = hiddenIndex.update(
             raw, visit: &hiddenVisit, hidesMedia: hidesMedia, asking: hiddenAsking, storeHidden: summary?.hiddenMessageIDs ?? [],
-            lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale
+            lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale, changes: changes
         )
         showHiddenHeader(outcome.header, messages: raw)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):

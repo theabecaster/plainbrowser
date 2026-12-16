@@ -63,19 +63,21 @@ enum Proto {
     static func rows(for dir: Dir) -> [Row] {
         var rows: [Row] = []
         let states: [St] = dir == .today ? [.open, .pressed, .mine, .others, .changed, .ended] : St.allCases
-        for dark in [false, true] {
-            rows.append(Row(name: "chat-\(dark ? "dark" : "light")", view: AnyView(strip(dir: dir, title: "Chat, iPhone 17, \(dark ? "dark" : "light")", states: states, dark: dark) { st in
-                AnyView(ChatCell(dir: dir, st: st, o: Opts(dark: dark)).frame(width: 402, height: 330, alignment: .top))
-            })))
+        // One picture per cell (a row of seven at 3x passes the renderer's 8192 px limit); the
+        // sheets are put together afterwards with their labels.
+        for st in states {
+            for dark in [false, true] {
+                rows.append(Row(name: "chat-\(dark ? "dark" : "light")-\(st.rawValue)", view: AnyView(
+                    ChatCell(dir: dir, st: st, o: Opts(dark: dark)).frame(width: 402, height: 330, alignment: .top)
+                )))
+                rows.append(Row(name: "card-\(dark ? "dark" : "light")-\(st.rawValue)", view: AnyView(
+                    CardCell(dir: dir, st: st, dark: dark, island: false, o: Opts(dark: dark)).frame(width: 402, height: 190, alignment: .top)
+                )))
+            }
+            rows.append(Row(name: "island-\(st.rawValue)", view: AnyView(
+                CardCell(dir: dir, st: st, dark: true, island: true, o: Opts(dark: true)).frame(width: 402, height: 190, alignment: .top)
+            )))
         }
-        for dark in [false, true] {
-            rows.append(Row(name: "card-\(dark ? "dark" : "light")", view: AnyView(strip(dir: dir, title: "Lock Screen card, \(dark ? "dark" : "light")", states: states, dark: dark) { st in
-                AnyView(CardCell(dir: dir, st: st, dark: dark, island: false, o: Opts(dark: dark)).frame(width: 402, height: 190, alignment: .top))
-            })))
-        }
-        rows.append(Row(name: "island", view: AnyView(strip(dir: dir, title: "Expanded Dynamic Island", states: states, dark: true) { st in
-            AnyView(CardCell(dir: dir, st: st, dark: true, island: true, o: Opts(dark: true)).frame(width: 402, height: 190, alignment: .top))
-        })))
         // Stress: Spanish, the largest text, the Duo's outer screen, a long name.
         let ax = UIContentSizeCategory.accessibilityExtraLarge
         let es = Opts(lang: .es)
@@ -215,20 +217,21 @@ struct ChatCell: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(o.sender).font(f(.caption1)).foregroundStyle(c(Palette.inkSecondary))
                 .padding(.leading, 16 + avatar + 8 + 12).padding(.bottom, 3)
-            HStack(alignment: .bottom, spacing: 8) {
-                ZStack {
-                    Circle().fill(c(Palette.avatarWashes[1]))
-                    Text(String(o.sender.prefix(1))).font(.system(size: avatar * 0.46, weight: .semibold, design: .serif)).foregroundStyle(ink)
-                }
-                .frame(width: avatar, height: avatar)
-                .padding(.bottom, dir == .symbols && st != .ended ? 0 : 2)
-                VStack(alignment: .leading, spacing: 0) {
-                    bubble
-                    if dir != .symbols, st != .ended { below.padding(.top, Proto.pill(st) == nil ? 8 : 4) }
-                    if dir == .today, st == .others || st == .changed || st == .mine { todayAnswers.padding(.top, st == .others ? 10 : 0) }
-                }
-                Spacer(minLength: 0)
+            // The avatar sits by the bubble's foot, as in the chat; the answers start under the bubble.
+            VStack(alignment: .leading, spacing: 0) {
+                bubble
+                    .overlay(alignment: .bottomLeading) {
+                        ZStack {
+                            Circle().fill(c(Palette.avatarWashes[1]))
+                            Text(String(o.sender.prefix(1))).font(.system(size: avatar * 0.46, weight: .semibold, design: .serif)).foregroundStyle(ink)
+                        }
+                        .frame(width: avatar, height: avatar)
+                        .offset(x: -(avatar + 8), y: Proto.pill(st) != nil && dir != .today ? -20 : -2)
+                    }
+                if dir != .symbols, st != .ended { below.padding(.top, Proto.pill(st) == nil ? 8 : 4) }
+                if dir == .today, st == .others || st == .changed || st == .mine { todayAnswers.padding(.top, st == .others ? 10 : 6) }
             }
+            .padding(.leading, avatar + 8)
             .padding(.leading, 16)
         }
         .padding(.top, 18)
@@ -354,7 +357,7 @@ struct ChoiceRow: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { buttons(stretch: false) }
-            VStack(alignment: .leading, spacing: 8) { buttons(stretch: true) }
+            VStack(alignment: .leading, spacing: 8) { buttons(stretch: true) }.frame(width: room)
         }
         .frame(maxWidth: room, alignment: .leading)
     }
@@ -395,9 +398,9 @@ struct ChoiceRow: View {
         .overlay {
             // First time: one sweep of light across the buttons as the countdown arrives
             // (frozen here half way across).
-            if st == .first, i == (dir == .words ? 0 : 1) {
-                Capsule().fill(LinearGradient(colors: [.clear, .white.opacity(dark ? 0.25 : 0.55), .clear], startPoint: .leading, endPoint: .trailing))
-                    .blendMode(.plusLighter).allowsHitTesting(false)
+            if st == .first, i == 0 {
+                Capsule().fill(LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .white.opacity(dark ? 0.18 : 0.4), location: 0.5), .init(color: .clear, location: 0.65)], startPoint: .leading, endPoint: .trailing))
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -425,6 +428,7 @@ struct SymbolTray: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func part(_ i: Int) -> some View {
@@ -453,8 +457,7 @@ struct SymbolTray: View {
         .background(isChosen ? accentFill : (pressed ? ink.opacity(0.1) : (primary ? accentFill.opacity(dark ? 0.16 : 0.08) : .clear)))
         .overlay {
             if st == .first, i == 0 {
-                LinearGradient(colors: [.clear, .white.opacity(dark ? 0.22 : 0.5), .clear], startPoint: .leading, endPoint: .trailing)
-                    .blendMode(.plusLighter)
+                LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .white.opacity(dark ? 0.16 : 0.4), location: 0.5), .init(color: .clear, location: 0.65)], startPoint: .leading, endPoint: .trailing)
             }
         }
     }
@@ -541,7 +544,7 @@ struct FirstTitle: View {
         let ink = CountdownColors.ink(onIsland: island, dark: dark)
         VStack(alignment: .leading, spacing: 1) {
             Text(lang == .en ? "\(sender) started a countdown" : "\(sender) inició una cuenta atrás")
-                .font(.headline).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.8)
+                .font(.headline).foregroundStyle(ink).lineLimit(2).minimumScaleFactor(0.9)
             Text(message).font(.subheadline).foregroundStyle(ink.opacity(0.75)).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -558,12 +561,15 @@ struct CardChoices: View {
     @Environment(\.countdownLook) private var look
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(0..<3, id: \.self) { i in choice(i) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { ForEach(0..<3, id: \.self) { i in choice(i, words[i]) } }
+            HStack(spacing: 8) { ForEach(0..<3, id: \.self) { i in choice(i, short[i]) } }
         }
     }
 
-    private func choice(_ i: Int) -> some View {
+    private var short: [String] { words.first == "Voy" ? ["Voy", "Tarde", "No puedo"] : ["I'm in", "Late", "Can't"] }
+
+    private func choice(_ i: Int, _ word: String) -> some View {
         let d = island || dark
         let ink = CountdownColors.ink(onIsland: island, dark: d)
         let theme = CountdownColors.theme(look, onIsland: island, dark: d)
@@ -580,18 +586,18 @@ struct CardChoices: View {
             case .symbols:
                 VStack(spacing: 2) {
                     Image(systemName: Proto.symbols[i] + (isChosen ? ".circle.fill" : "")).font(.subheadline.weight(.bold)).imageScale(.large)
-                    Text(words[i]).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(word).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
             case .emoji:
                 HStack(spacing: 5) {
                     Text(Proto.emoji[i])
-                    Text(words[i]).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(word).lineLimit(1).fixedSize()
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
             default:
-                Text(words[i]).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text(word).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }

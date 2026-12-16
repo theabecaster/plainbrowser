@@ -59,21 +59,30 @@ public final class CardBuilder: Sendable {
 
     /// The most pixels a picture this builder decodes whole may have (`LinkFetchRules`).
     let wholeDecodePixels: Int
+    /// The longest a build may take: `LinkFetchRules.totalSeconds`. Only tests change it, so a
+    /// machine slowed by a full test run does not cut a build that checks what is read.
+    let budgetSeconds: Double
     /// `LinkFetchRules.shareExtensionWholeDecodePixels`, for the Share extension's own code.
     public static let shareExtensionWholeDecodePixels = LinkFetchRules.shareExtensionWholeDecodePixels
 
     /// `protocols`: tests answer the builder's requests from saved pages (`URLProtocol` classes).
     /// `wholeDecodePixels`: `LinkFetchRules.shareExtensionWholeDecodePixels` in the Share extension.
-    public init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
+    public convenience init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
+        self.init(protocols: protocols, wholeDecodePixels: wholeDecodePixels, budgetSeconds: LinkFetchRules.totalSeconds)
+    }
+
+    /// `budgetSeconds`: tests only (`budgetSeconds`).
+    init(protocols: [AnyClass]?, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels, budgetSeconds: Double) {
         self.wholeDecodePixels = wholeDecodePixels
+        self.budgetSeconds = budgetSeconds
         let configuration = URLSessionConfiguration.ephemeral
         if let protocols { configuration.protocolClasses = protocols }
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = LinkFetchRules.totalSeconds
-        configuration.timeoutIntervalForResource = LinkFetchRules.totalSeconds
+        configuration.timeoutIntervalForRequest = budgetSeconds
+        configuration.timeoutIntervalForResource = budgetSeconds
         configuration.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "en"]
         let delegate = FetchDelegate()
         fetchDelegate = delegate
@@ -91,7 +100,7 @@ public final class CardBuilder: Sendable {
     /// `proof.cardImage` for its phases, `proof.cardText` when the text is ready.
     @concurrent
     public func build(
-        _ url: URL, within seconds: Double = LinkFetchRules.totalSeconds, textReady: (@Sendable (CardBuild) -> Void)? = nil
+        _ url: URL, within seconds: Double? = nil, textReady: (@Sendable (CardBuild) -> Void)? = nil
     ) async -> CardBuild {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.proofCardBuild, id: signposter.makeSignpostID(), "\(url.host() ?? "")")
@@ -103,7 +112,7 @@ public final class CardBuilder: Sendable {
             card: PostCard(url: target, platform: link?.platform, handle: link?.handle, isVideo: link?.isVideoByAddress ?? false),
             fetchMs: 0, parseMs: 0, imageMs: 0, totalMs: 0, source: "none"
         )
-        let deadline = start + .seconds(min(seconds, LinkFetchRules.totalSeconds))
+        let deadline = start + .seconds(min(seconds ?? budgetSeconds, budgetSeconds))
         // What has been read so far: kept when the deadline cuts the build short.
         let box = BuildBox(build)
         do {

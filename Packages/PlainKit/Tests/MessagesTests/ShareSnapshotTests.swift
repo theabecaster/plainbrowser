@@ -101,10 +101,20 @@ import Testing
         try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
         let path = shared.trustSnapshot
         // The next write cannot land: a folder with something in it stands where the file goes.
+        // The engine may write (or, failing, remove) the snapshot between the removal, the folder
+        // and the blocker (in a full run one landed there: "a file with the same name already
+        // exists"), so all three are tried again until the blocker stands.
         @Sendable func block() throws {
-            try? FileManager.default.removeItem(at: path)
-            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-            try Data("x".utf8).write(to: path.appending(path: "blocker"))
+            for attempt in 1...50 {
+                do {
+                    try? FileManager.default.removeItem(at: path)
+                    try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+                    try Data("x".utf8).write(to: path.appending(path: "blocker"))
+                    return
+                } catch where attempt < 50 {
+                    continue
+                }
+            }
         }
         @Sendable func isFolder() -> Bool {
             var folder: ObjCBool = false

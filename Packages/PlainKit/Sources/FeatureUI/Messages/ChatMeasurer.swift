@@ -407,6 +407,10 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var seenPeople: [ChatPerson] = []
     var seenMore: CGRect?
     var seenMoreText: String?
+    /// The strip of everyone in `seenBy` where the answers row stands, for `coveredInPlace`: a
+    /// cover takes the answers row away, so those who answered get their seen face back at once.
+    /// Nil when nobody was left out.
+    var coveredSeen: ChatSeenStrip?
     /// Plain Team's cards inside the bubble, under its text (`TeamCardView`), in row coordinates.
     var teamCard: CGRect?
     /// The quiet line under a run of Plain Team's messages: "AI" or "Automatic" (design §2.1).
@@ -473,6 +477,14 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.answerFaces = []
         covered.answerMore = nil
         covered.answerMoreText = nil
+        if let full = coveredSeen {
+            covered.seen = full.strip
+            covered.seenFaces = full.faces
+            covered.seenPeople = full.people
+            covered.seenMore = full.more
+            covered.seenMoreText = full.moreText
+            covered.coveredSeen = nil
+        }
         covered.cover = content
         return covered
     }
@@ -1048,32 +1060,17 @@ nonisolated enum ChatMeasurer {
         // name everyone in `seenBy`. While the capsules show, nobody's answer face does.
         let answered = layout.answerFaces.isEmpty ? [] : Set(message.countdown?.answers.map(\.person.id) ?? [])
         let seenPeople = answered.isEmpty ? message.seenBy : message.seenBy.filter { !answered.contains($0.id) }
+        if seenPeople.count < message.seenBy.count, let answers = layout.answers {
+            layout.coveredSeen = Self.seenStrip(message.seenBy, top: answers.minY, fonts: fonts, width: width, margin: margin)
+        }
         if !seenPeople.isEmpty {
-            // Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
-            let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
-            let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
-            let shown = min(seenPeople.count, FixedChoices.messagesSeenFaces)
-            let extra = seenPeople.count - shown
-            let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
-            let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
-            let moreGap: CGFloat = moreText == nil ? 0 : 4
-            let pile = side + CGFloat(shown - 1) * step
-            let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
-            let stripWidth = pile + moreGap + ceil(moreSize.width)
-            let strip = CGRect(x: width - margin - stripWidth, y: y + 3, width: stripWidth, height: stripHeight)
-            layout.seen = strip
-            layout.seenPeople = seenPeople
-            layout.seenFaces = (0..<shown).map { index in
-                CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
-            }
-            if let moreText {
-                layout.seenMore = CGRect(
-                    x: strip.minX + pile + moreGap, y: strip.minY + (stripHeight - ceil(moreSize.height)) / 2, width: ceil(moreSize.width),
-                    height: ceil(moreSize.height)
-                )
-                layout.seenMoreText = moreText
-            }
-            y = strip.maxY
+            let strip = Self.seenStrip(seenPeople, top: y + 3, fonts: fonts, width: width, margin: margin)
+            layout.seen = strip.strip
+            layout.seenPeople = strip.people
+            layout.seenFaces = strip.faces
+            layout.seenMore = strip.more
+            layout.seenMoreText = strip.moreText
+            y = strip.strip.maxY
         }
         // Who wrote a run in Plain Team's chat, under its last message, where a footer sits.
         if bubble.endsRun, let byline = message.team?.byline {
@@ -1096,6 +1093,43 @@ nonisolated enum ChatMeasurer {
         }
         layout.time = MessagesDates.time(message.date)
         layout.height = y
+    }
+}
+
+/// A group's seen strip, measured (`ChatMeasurer.seenStrip`): in row coordinates.
+nonisolated struct ChatSeenStrip: Hashable {
+    var strip: CGRect
+    var faces: [CGRect]
+    var people: [ChatPerson]
+    var more: CGRect?
+    var moreText: String?
+}
+
+nonisolated extension ChatMeasurer {
+    /// The faces of `people` in a strip at the column's trailing edge from `top`: up to four, then
+    /// "+N". Grows with the text: never smaller than a line of the footer (ui-motion §2.2).
+    static func seenStrip(_ people: [ChatPerson], top: CGFloat, fonts: ChatFonts, width: CGFloat, margin: CGFloat) -> ChatSeenStrip {
+        let side = max(CGFloat(FixedChoices.messagesSeenFaceSide), ceil(fonts.footerStrong.lineHeight))
+        let step = side - (side * CGFloat(FixedChoices.messagesSeenFaceOverlap)).rounded()
+        let shown = min(people.count, FixedChoices.messagesSeenFaces)
+        let extra = people.count - shown
+        let moreText = extra > 0 ? MessagesWording.seenMore(extra) : nil
+        let moreSize = moreText.map { ($0 as NSString).size(withAttributes: fonts.footerStrongAttrs) } ?? .zero
+        let moreGap: CGFloat = moreText == nil ? 0 : 4
+        let pile = side + CGFloat(shown - 1) * step
+        let stripHeight = max(side, ceil(fonts.footerStrong.lineHeight))
+        let stripWidth = pile + moreGap + ceil(moreSize.width)
+        let strip = CGRect(x: width - margin - stripWidth, y: top, width: stripWidth, height: stripHeight)
+        let faces = (0..<shown).map { index in
+            CGRect(x: strip.minX + CGFloat(index) * step, y: strip.minY + (stripHeight - side) / 2, width: side, height: side)
+        }
+        let more = moreText.map { _ in
+            CGRect(
+                x: strip.minX + pile + moreGap, y: strip.minY + (stripHeight - ceil(moreSize.height)) / 2, width: ceil(moreSize.width),
+                height: ceil(moreSize.height)
+            )
+        }
+        return ChatSeenStrip(strip: strip, faces: faces, people: people, more: more, moreText: moreText)
     }
 }
 

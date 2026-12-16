@@ -141,9 +141,72 @@ import UIKit
         let row = try #require(layout(of: games, in: [games]))
         let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: row.height))
         cell.configure(row, fonts: fonts, pictures: ChatPictures())
-        let label = cell.accessibilityLabel ?? ""
-        #expect(label.contains(leo.name) && label.contains(sam.name), "VoiceOver names both")
-        #expect(cell.seenViewIfLoaded?.people.map(\.id) == [sam.id])
+        let seen = try #require(MessagesWording.seenBy([leo, sam]))
+        #expect((cell.accessibilityLabel ?? "").contains(seen), "VoiceOver says both saw it")
+        #expect(cell.seenViewIfLoaded?.people.map(\.id) == [sam.id], "one face in the strip")
+        #expect(cell.seenViewIfLoaded?.listed.map(\.id) == [leo.id, sam.id], "both in the list")
+    }
+
+    /// Covered in place (before its covered layout is measured): the answers row goes, so those
+    /// who answered get their seen face back at once, in the answers row's place.
+    @Test func coveredInPlaceBringsBackEveryFace() throws {
+        let leo = crew[0], sam = crew[1]
+        let games = message(from: me, countdown: countdown([(leo, .going)], mine: true), seenBy: [leo, sam])
+        let row = try #require(layout(of: games, in: [games]))
+        let answers = try #require(row.answers)
+        let covered = row.coveredInPlace()
+        #expect(covered.answerFaces.isEmpty)
+        #expect(covered.seenPeople.map(\.id) == [leo.id, sam.id])
+        #expect(covered.seenFaces.count == 2)
+        #expect(covered.seen?.minY == answers.minY)
+        #expect(covered.height == row.height, "the same place and size")
+
+        // Everyone who saw it answered: no strip until covered, then all of them.
+        let all = message(from: me, countdown: countdown([(leo, .going), (sam, .late)], mine: true), seenBy: [leo, sam])
+        let allRow = try #require(layout(of: all, in: [all]))
+        #expect(allRow.seen == nil)
+        #expect(allRow.coveredInPlace().seenPeople.map(\.id) == [leo.id, sam.id])
+    }
+
+    /// A measure cache across the change: someone answers, and the cached row drops their face.
+    @Test func answeringChangesTheCachedRow() throws {
+        let leo = crew[0], sam = crew[1]
+        var games = message(from: me, countdown: countdown([(leo, .going)], mine: true), seenBy: [leo, sam])
+        var cache = ChatMeasureCache()
+        func measure() -> ChatRowLayout? {
+            ChatMeasurer.measure(ChatTimeline(messages: [games], isGroup: true, now: now).rows, width: 402, isGroup: true, fonts: fonts, cache: &cache, now: now)
+                .first { if case .bubble = $0.row { true } else { false } }
+        }
+        #expect(measure()?.seenPeople.map(\.id) == [sam.id])
+        games.countdown?.answers.append(.init(person: sam, answer: .going))
+        let after = try #require(measure())
+        #expect(after.seen == nil)
+        #expect(after.answerFaces.count == 2)
+    }
+
+    /// A held answer face (a copy flies to it) stays hidden through a reconfigure, shows at the
+    /// release, and a reused cell holds nothing.
+    @Test func heldAnswerFaceWaitsForItsCopy() throws {
+        let leo = crew[0], sam = crew[1]
+        let games = message(from: me, countdown: countdown([(leo, .going), (sam, .going)], mine: true), seenBy: [])
+        let row = try #require(layout(of: games, in: [games]))
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 402, height: row.height))
+        cell.configure(row, fonts: fonts, pictures: ChatPictures())
+        func face(_ person: ChatPerson) -> CountdownFaceView? {
+            func all(_ view: UIView) -> [CountdownFaceView] { view.subviews.flatMap { ($0 as? CountdownFaceView).map { [$0] } ?? all($0) } }
+            return all(cell).first { $0.person == person.id }
+        }
+        cell.holdAnswerFaces([sam.id])
+        #expect(face(sam)?.isHidden == true)
+        #expect(face(leo)?.isHidden == false)
+        cell.configure(row, fonts: fonts, pictures: ChatPictures())
+        #expect(face(sam)?.isHidden == true, "a reconfigure keeps it waiting")
+        cell.releaseAnswerFaces()
+        #expect(face(sam)?.isHidden == false)
+        cell.holdAnswerFaces([sam.id])
+        cell.prepareForReuse()
+        cell.configure(row, fonts: fonts, pictures: ChatPictures())
+        #expect(face(sam)?.isHidden == false, "a reused cell holds nothing")
     }
 
     /// Each answer has its own badge (In, Late, Can't), so an answer face never reads as a seen one.

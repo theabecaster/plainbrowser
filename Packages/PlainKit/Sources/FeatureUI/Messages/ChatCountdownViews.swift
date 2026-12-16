@@ -161,7 +161,9 @@ final class CountdownFaceView: UIView {
         avatar.show(answer.person)
         // Big enough to read beside the face; Can't dimmed but legible (design read, Codex #3).
         let b = round(side * 0.62)
-        badge.frame = CGRect(x: side - b + 2, y: side - b + 2, width: b, height: b)
+        // At the lower trailing corner, whichever way the language reads.
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        badge.frame = CGRect(x: rtl ? -2 : side - b + 2, y: side - b + 2, width: b, height: b)
         badge.layer.cornerRadius = b / 2
         glyph.frame = badge.bounds.insetBy(dx: 1, dy: 1)
         glyph.image = UIImage(systemName: Self.badgeSymbol(answer.answer))

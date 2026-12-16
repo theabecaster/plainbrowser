@@ -170,16 +170,20 @@ extension ConversationViewController {
         return face
     }
 
+    /// A cell that comes on screen during the move: the answer faces a copy flies to wait in it.
+    func adopt(_ cell: ChatMessageCell) {
+        guard let message = cell.message, let held = answerHolds[message.id], !answerHolders.contains(where: { $0 === cell }) else { return }
+        cell.holdAnswerFaces(held)
+        answerHolders.append(cell)
+    }
+
     /// Inside the rows' animation: the real faces wait, the copies fly, leavers and newcomers fade.
     func land() {
         guard let collectionView else { return }
         let moving = Set(moves.map(\.id))
         UIView.performWithoutAnimation {
             for case let cell as ChatMessageCell in collectionView.visibleCells {
-                if let message = cell.message, let held = answerHolds[message.id] {
-                    cell.holdAnswerFaces(held)
-                    answerHolders.append(cell)
-                }
+                adopt(cell)
                 guard let message = cell.message, let faces = cell.seenViewIfLoaded else { continue }
                 let waiting = faces.people.filter { moving.contains($0.id) }
                 for person in waiting { faces.hold(person.id) }

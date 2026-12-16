@@ -16,7 +16,7 @@ final class ChatSeenFacesView: UIButton {
     private(set) var people: [ChatPerson] = []
     /// Everyone who has read up to here, for the list: under a countdown, those whose answer face
     /// shows have no face here but are still listed (fix-seen-face-twice).
-    private var listed: [ChatPerson] = []
+    private(set) var listed: [ChatPerson] = []
     /// Faces left out while a moving copy glides to their place (`ConversationViewController`).
     private var waiting: Set<UUID> = []
 

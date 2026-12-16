@@ -37,6 +37,8 @@ final class PassportFlipProbe {
     @ObservationIgnored private var bodiesAtStart = 0
     /// Added to the turn's line (how long it held for the back's code).
     @ObservationIgnored var extra = ""
+    /// Where the card's pictures stand (made, failed and why), for the probe's lines.
+    @ObservationIgnored var cardState = "none"
     @ObservationIgnored private var framesAtStart = 0
     @ObservationIgnored private var windowEnd: Task<Void, Never>?
 
@@ -133,7 +135,7 @@ final class PassportFlipProbe {
             + " totalMs=\(ms(frameBusy.reduce(0, +))) mainMsPerS=\(String(format: "%.2f", frameBusy.reduce(0, +) * 1000 / span))"
             + " missed=\(missed) hitchMsPerS=\(String(format: "%.1f", hitch * 1000 / span)) touchToFrameMs=\(touch)"
             + " bodies=\(bodies - bodiesAtStart) cardFrames=\(PaperCardRenderer.allFrames.load(ordering: .relaxed) - framesAtStart) footprintMB=\(String(format: "%.1f", Self.footprintMB()))"
-        lines.append(line + extra)
+        lines.append(line + extra + " card=\(cardState)")
         extra = ""
         let text = lines.joined(separator: "\n")
         // Shown a little later, so updating the label is no part of the turn.

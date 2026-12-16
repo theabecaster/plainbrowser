@@ -75,6 +75,9 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
     }
 
     private static let shared = Mutex<PaperCardKit?>(nil)
+    private static let lastErrorBox = Mutex<String?>(nil)
+    /// Why the kit could not be built, for the probe.
+    static var lastError: String? { lastErrorBox.withLock { $0 } }
 
     /// The kit, built once per process on a utility queue; nil where there is no Metal.
     static func load() async -> PaperCardKit? {
@@ -83,7 +86,11 @@ nonisolated final class PaperCardKit: @unchecked Sendable {
             DispatchQueue.global(qos: .utility).async {
                 let kit = shared.withLock { kit -> PaperCardKit? in
                     if let kit { return kit }
-                    kit = try? PaperCardKit(cacheDirectory: SplashDiskCache.directory())
+                    do {
+                        kit = try PaperCardKit(cacheDirectory: SplashDiskCache.directory())
+                    } catch {
+                        lastErrorBox.withLock { $0 = String(describing: error).prefix(160).description }
+                    }
                     return kit
                 }
                 done.resume(returning: kit)

@@ -288,3 +288,25 @@ Open misses, for the perf pass:
   the send's main-thread work under Hide Media is not named yet (docs/feedback.md).
 | 2026-12-15 14:58 | d0e54400 | sim-ab | — | — | n/a | 300 | 304.3 | — | — | — | — | 304.5 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for fda6b658 (scripts/perf-ab.sh, 6 rounds on one test Mac, load 1.11-8.64) |
 | 2026-12-15 14:58 | fda6b658 | sim-ab | — | — | n/a | 300 | 304 | — | — | — | — | 303.8 | — | — | — | — | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 1.11-8.64) |
+
+## Passport card, 2026-12-15 (lane `passport-flip-mesh`; docs/decisions.md, "Passport: the card turns as paper")
+
+The card drawn by the splash's renderer from cached pictures, against today's live card. Measured
+by the lane's probe (`-PlainFlipProbe`, Debug: main-thread busy time and retired instructions per
+display frame, missed frames, body evaluations of the card's faces, frames the card's renderer
+drew), `PlainUITests/PassportFlipTests`, Debug builds on the iPhone 17 simulator, test Macs 1 and 2.
+Debug numbers on a simulator compare old with new only; they are not a phone's. The opening is
+measured on a settled app (`-PlainPassportOpenAfter 4`), from the present. Motion is a replay
+(`-PlainTiltReplay`): a hand's sway at 30 Hz with sensor noise, then lying still with noise.
+
+| Metric | today's card (4a5e01759) | drawn card | Goal |
+|---|---|---|---|
+| Tilting: main thread, ms/s | 45 | 3.4 | next to nothing |
+| Tilting: body evaluations in 2.5 s | 72 | 0 | 0 |
+| Lying still: main thread, ms/s | 27 | 4.3 | next to nothing |
+| Lying still: body evaluations in 3 s | 86 | 0 | 0 |
+| Lying still: frames drawn in 3 s | (SwiftUI, 30 Hz) | see below | 0 |
+| Opening: longest main-thread frame, ms | 448-1012 (no card in its place: 446-483) | 404 | under today's |
+| Tap turn: longest frame, ms | 8-19 | see below | under 16 of the card's own |
+| Drag turn: longest frame, ms | 8-82 | see below | under 16 of the card's own |
+| Memory (footprint), MB | 53-66 | 70-71 | pictures about 9 MB at 3x |

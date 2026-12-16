@@ -759,7 +759,12 @@ final class PassportCardTurn {
             let wait = Self.pictureDelay - .seconds(CACurrentMediaTime() - opened)
             if wait > .zero { try? await Task.sleep(for: wait) }
         }
-        guard !Task.isCancelled, attached, let kit = await PaperCardKit.load(), !Task.isCancelled, attached else { return }
+        guard !Task.isCancelled, attached else { return }
+        guard let kit = await PaperCardKit.load() else {
+            PassportFlipProbe.shared.cardState = "noKit(\(PaperCardKit.lastError ?? "?"))"
+            return
+        }
+        guard !Task.isCancelled, attached else { return }
         if renderer == nil {
             let r = PaperCardRenderer(kit: kit)
             #if DEBUG
@@ -781,7 +786,12 @@ final class PassportCardTurn {
         } else {
             made = await PassportCardPictures.make(key: key, environment: environment, passport: passport, kit: kit)
         }
-        guard let art = made, !Task.isCancelled, attached, let renderer else { return }
+        guard let art = made else {
+            PassportFlipProbe.shared.cardState = "noPictures(\(PassportCardPictures.lastFailure))"
+            return
+        }
+        guard !Task.isCancelled, attached, let renderer else { return }
+        PassportFlipProbe.shared.cardState = "drawn"
         #if DEBUG
         // Proof captures: the live card alone, for the difference image beside the drawn one.
         if PassportCardDebug.live { return }

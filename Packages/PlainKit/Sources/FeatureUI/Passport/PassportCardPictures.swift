@@ -48,6 +48,8 @@ nonisolated enum PassportCardPictureLayout {
 /// pixel work and the upload run on a utility queue.
 @MainActor
 enum PassportCardPictures {
+    /// The last step that failed, for the probe.
+    static var lastFailure = ""
     /// The pictures for `key`, nil when the card cannot be drawn this way (no Metal, cancelled).
     static func make(key: PassportCardArtKey, environment: EnvironmentValues, passport: PassportEnvironment,
                      kit: PaperCardKit) async -> PaperCardArt? {
@@ -67,6 +69,7 @@ enum PassportCardPictures {
         let padded = CGSize(width: size.width + 2 * PassportCardPictureLayout.shadowMargin,
                             height: size.height + 2 * PassportCardPictureLayout.shadowMargin)
         let face = key.face
+        lastFailure = "faces"
         guard let front = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .card), size), await slice(),
               let ink = render(PassportCardFront(face: face, width: width, showsSheen: false, picture: .ink), size), await slice(),
               // The back's paper and mark: the code is the renderer's own (`showCode`).
@@ -79,6 +82,7 @@ enum PassportCardPictures {
         else { return nil }
         let frontMarkRect = CGRect(x: 18 * unit, y: 18 * unit, width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
         let backMarkRect = CGRect(x: Spacing.m, y: Spacing.m, width: 24 * MarkGeometry.aspect, height: 24)
+        lastFailure = "mark"
         guard let frontMark = markImage(icon: key.icon, size: frontMarkRect.size, scale: scale, kit: kit), await slice(),
               let backMark = markImage(icon: .dawn, size: backMarkRect.size, scale: scale, kit: kit)
         else { return nil }
@@ -98,6 +102,7 @@ enum PassportCardPictures {
             shadowBackColor: rgb(Palette.floatingShadow.resolvedColor(with: light)),
             sheenMode: key.colorScheme == .dark ? 1 : 0, showsSheen: key.showsSheen
         )
+        lastFailure = "bitmaps"
         return await Task.detached(priority: .utility) { () -> PaperCardArt? in
             guard let pictures = inputs.pictures() else { return nil }
             return try? PaperCardArt(pictures, kit: kit)

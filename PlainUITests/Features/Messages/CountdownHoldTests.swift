@@ -261,6 +261,12 @@ final class CountdownHoldTests: XCTestCase {
     /// Nil when no screen's shot is upright at the window's size (the open Duo's inner screen
     /// comes sideways): the screen's checks are then left to the probe's.
     private func activeShot(_ app: XCUIApplication) -> UIImage? {
+        // The Duo's two screens: a shot matched by size still read blank where the probe placed
+        // the time on the inner one (its shots come sideways); the probe decides there.
+        guard XCUIScreen.screens.count == 1 else {
+            print("hold-probe: two screens; the screen is not read")
+            return nil
+        }
         let window = app.windows.firstMatch.frame.size
         for screen in XCUIScreen.screens {
             let image = screen.screenshot().image

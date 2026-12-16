@@ -127,6 +127,14 @@ final class ShellTests: XCTestCase {
         !pill.exists || !pill.isHittable
     }
 
+    /// These tests are the bottom bar's: one that hides while reading, with the page's last line
+    /// and a fixed footer above it and its home-indicator edge to tap. Where the bar is at the top
+    /// (a top band: the iPad, the Duo's inner screen), read from the app on screen and never from
+    /// the device, they skip: the top bar's own tests are StickyHeaderTests and TopBarOrderTests.
+    private func skipWhereTheBarIsAtTheTop(_ app: XCUIApplication) throws {
+        try XCTSkipIf(app.buttons["topBand"].exists, "the bar is at the top here: no bottom bar to hide, clear or tap")
+    }
+
     func testToolbarCollapsesOnScrollAndComesBackAtTheTop() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -149,6 +157,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
 
@@ -168,6 +177,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
 
@@ -184,6 +194,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
         let webView = app.webViews.firstMatch
@@ -205,6 +216,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/footer"))
         app.waitForPage("Footer Page")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let footer = app.webViews.staticTexts["Fixed Footer"]
         XCTAssertTrue(footer.waitFor(timeout: 5))

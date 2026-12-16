@@ -30,8 +30,19 @@ func TestReviewCodeNeverReachesPlainTeam(t *testing.T) {
 	e.clock.Advance(31 * time.Second)
 	e.reviewStart(teamEmail, "", map[string]any{"email": teamEmail})
 	reauth := func() (at time.Time) {
-		_ = e.app.Pool.QueryRow(context.Background(), `SELECT coalesce(max(reauth_at), 'epoch') FROM sessions WHERE account_id = $1`, team).Scan(&at)
+		t.Helper()
+		if err := e.app.Pool.QueryRow(context.Background(), `SELECT coalesce(max(reauth_at), 'epoch') FROM sessions WHERE account_id = $1`, team).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
 		return at
+	}
+	// refused: a random stored code may, once in a million, equal the review
+	// code; then the right code is refused as expired instead of wrong.
+	refused := func(r resp) {
+		t.Helper()
+		if r.Status != 401 || (r.code() != "email_code_wrong" && r.code() != "email_code_expired") {
+			t.Fatalf("not refused: %d %v", r.Status, r.Body)
+		}
 	}
 	before := reauth()
 
@@ -47,12 +58,12 @@ func TestReviewCodeNeverReachesPlainTeam(t *testing.T) {
 	// nobody reads; the review code is wrong for it.
 	e.clock.Advance(31 * time.Second)
 	e.reviewStart(teamEmail, "", map[string]any{"email": teamEmail})
-	e.reviewFinish(teamEmail, teamCode, 401, "email_code_wrong")
+	refused(e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": teamEmail, "code": teamCode}))
 	// The re-check (Start Fresh, a device change, Delete Account) with the
 	// team's earlier session: the same.
 	e.clock.Advance(31 * time.Second)
 	e.reviewStart(teamEmail, tok, map[string]any{"purpose": "reauth"})
-	e.want(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": teamCode}), 401, "email_code_wrong")
+	refused(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": teamCode}))
 	if !reauth().Equal(before) {
 		t.Fatal("a re-check was granted")
 	}

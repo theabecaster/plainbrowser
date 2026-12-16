@@ -321,10 +321,15 @@ struct PeoplePickerView: View {
     /// not answered yet; for a new conversation with one person, friends and Plain Team while it
     /// can be reached, so its chat comes back after a delete (lead, 2026-12-16: never
     /// "Add @plain.team"). Plain Team is never offered for a group.
-    nonisolated static func offered(friends: [ChatPerson], requested: [ChatPerson], plainTeam: ChatPerson?, picksSeveral: Bool) -> [ChatPerson] {
-        if picksSeveral { return friends + requested.filter { asked in !friends.contains { $0.id == asked.id } } }
-        guard let plainTeam, !friends.contains(where: { $0.id == plainTeam.id }) else { return friends }
-        return friends + [plainTeam]
+    nonisolated static func offered(
+        friends: [ChatPerson], requested: [ChatPerson], plainTeam: ChatPerson?, plainTeamID: UUID?, picksSeveral: Bool
+    ) -> [ChatPerson] {
+        // Plain Team is a friend while its chat exists: taken out of every list, then offered
+        // only as itself, for a chat with one person, while it can be reached (Codex, 2026-12-16).
+        let teamID = plainTeamID ?? plainTeam?.id
+        let people = friends.filter { $0.id != teamID }
+        if picksSeveral { return people + requested.filter { asked in asked.id != teamID && !people.contains { $0.id == asked.id } } }
+        return people + (plainTeam.map { [$0] } ?? [])
     }
 
     /// Friends, and for a group the people asked who have not answered yet: a group invite
@@ -332,10 +337,14 @@ struct PeoplePickerView: View {
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
         let people = Self.offered(
-            friends: model.friends, requested: model.requested, plainTeam: model.plainTeamPerson, picksSeveral: picking.picksSeveral
+            friends: model.friends, requested: model.requested, plainTeam: model.plainTeamPerson, plainTeamID: model.plainTeamID,
+            picksSeveral: picking.picksSeveral
         )
+        // A typed "@plain.team" finds it as "plain.team" does.
+        let handleQuery = HandleRules.normalize(query)
         return people.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
+                || (!handleQuery.isEmpty && person.handle.localizedCaseInsensitiveContains(handleQuery))
                 || person.handle.localizedCaseInsensitiveContains(query))
         }
     }
@@ -487,7 +496,8 @@ struct PeoplePickerView: View {
                 ChatAvatar(person: person).frame(width: 40, height: 40).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(person.name).foregroundStyle(Style.ink)
-                    Text(model.friends.contains { $0.id == person.id } ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
+                    Text(model.friends.contains { $0.id == person.id } || person.id == model.plainTeamPerson?.id
+                         ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
                         .font(.footnote).foregroundStyle(Style.inkSecondary)
                 }
                 Spacer(minLength: Spacing.s)

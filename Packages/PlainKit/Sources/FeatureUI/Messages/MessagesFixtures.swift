@@ -1294,6 +1294,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Plain Team while the made-up data trusts it.
     public private(set) var plainTeamPerson: ChatPerson?
+    public private(set) var plainTeamID: UUID?
 
     public func startConversation(with people: [UUID], name: String?) async -> UUID? {
         // Plain Team's chat comes back as itself, empty, after a delete.
@@ -1815,6 +1816,7 @@ extension MessagesFixtureModel {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
         let trusted = scenario != .teamUntrusted
         plainTeamPerson = trusted ? team : nil
+        plainTeamID = team.id
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,

@@ -70,13 +70,18 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
         search.tap()
         search.typeText("plain.team")
-        let person = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
+        let people = app.buttons.matching(identifier: "messages.people.row").matching(NSPredicate(format: "label CONTAINS 'Plain Team'"))
+        let person = people.firstMatch
         XCTAssertTrue(person.waitFor(timeout: 5), "Plain Team, to message")
+        XCTAssertEqual(people.count, 1, "once")
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Add @plain.team'")).firstMatch.exists, "never an Add row for it")
         shot("team-new-message")
         person.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "its chat again")
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'I made Plain'")).firstMatch.exists, "empty")
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5) && title.label.contains("Plain Team"), "Plain Team's chat: \(title.label)")
+        let bubbles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.bubble'"))
+        XCTAssertEqual(bubbles.count, 0, "empty: no message, the welcome included")
     }
 
     /// Plain Team is never offered for a group (New Group in New Message).
@@ -86,6 +91,15 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(list.waitFor(timeout: 30), "the list")
         if app.keyboards.firstMatch.exists { app.closeSearchSheet() }
         app.buttons["messages.new"].firstMatch.tap()
+        // While its chat exists it is offered once for a new chat.
+        let firstSearch = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(firstSearch.waitFor(timeout: 10), "the search")
+        firstSearch.tap()
+        firstSearch.typeText("plain")
+        let teamRows = app.buttons.matching(identifier: "messages.people.row").matching(NSPredicate(format: "label CONTAINS 'Plain Team'"))
+        XCTAssertTrue(teamRows.firstMatch.waitFor(timeout: 5), "Plain Team for a new chat")
+        XCTAssertEqual(teamRows.count, 1, "once")
+        firstSearch.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
         let newGroup = app.buttons["messages.people.newGroup"].firstMatch
         XCTAssertTrue(newGroup.waitFor(timeout: 10), "New Group")
         newGroup.tap()

@@ -118,7 +118,7 @@ final class MessagesServiceModel: MessagesUIModel {
         service.onAccountChange = { [weak self] state in
             guard let self else { return }
             // Another account's Plain Team trust is read again when New Message asks.
-            self.askedTeamTrust = false
+            self.lastTeamTrustAsk = nil
             if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
@@ -250,15 +250,19 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not
     /// while it is blocked (a block is undone from its chat or Settings, not by a new chat).
     var plainTeamPerson: ChatPerson? {
-        // Not read yet this run (its chat was deleted before, so no list asked): read once, off
-        // the main thread; New Message offers it when the answer comes.
-        if service.plainTeamAnchor != nil, service.plainTeamTrust == nil, !askedTeamTrust {
-            askedTeamTrust = true
+        // Not read yet this run (its chat was deleted before, so no list asked): read off the
+        // main thread, again at most every few seconds while it stays unknown (a store that could
+        // not be read); New Message offers it when the answer comes.
+        if service.plainTeamAnchor != nil, service.plainTeamTrust == nil,
+           lastTeamTrustAsk.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
+            lastTeamTrustAsk = Date()
             Task { [service] in _ = await service.plainTeamTrusted() }
         }
         return Self.plainTeamPerson(anchor: service.plainTeamAnchor, trust: service.plainTeamTrust, blocked: service.blockedAccountIDs)
     }
-    @ObservationIgnored private var askedTeamTrust = false
+    @ObservationIgnored private var lastTeamTrustAsk: Date?
+
+    var plainTeamID: UUID? { service.plainTeamAnchor.flatMap { UUID(uuidString: $0.accountID) } }
 
     nonisolated static func plainTeamPerson(anchor: FixedChoices.PlainTeamAnchor?, trust: Bool?, blocked: Set<String>) -> ChatPerson? {
         guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID), !blocked.contains(anchor.accountID.lowercased()) else { return nil }
@@ -1071,7 +1075,12 @@ final class MessagesServiceModel: MessagesUIModel {
             }
             // Plain Team, offered by New Message while it can be reached: its DM, made again after a
             // delete (the server keeps the sign-up friendship).
-            if people.count == 1, let team = plainTeamPerson, people[0] == team.id {
+            if people.count == 1, people[0] == plainTeamID {
+                // Only while it can still be reached when the tap lands (Codex, 2026-12-16).
+                guard let team = plainTeamPerson else {
+                    failure = .other
+                    return nil
+                }
                 if let existing = conversations.first(where: { $0.isHelpChat })?.id { return existing }
                 let friend = Friend(id: Self.string(team.id), handle: team.handle, name: team.name)
                 return UUID(uuidString: try await service.openConversation(with: friend))

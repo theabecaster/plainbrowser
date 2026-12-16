@@ -207,7 +207,9 @@ extension ConversationViewController {
         #if DEBUG
         publishHoldProbe()
         #endif
-        if remeasure {
+        if remeasure, heldMessage != nil {
+            countdownMeasureWaits = true
+        } else if remeasure {
             animateNextLayout = true
             measure(shownMessages(), width: columnWidth)
         }

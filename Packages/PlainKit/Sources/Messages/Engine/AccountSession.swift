@@ -466,6 +466,9 @@ final class AccountSession {
     /// (`syncSettings`), each told whether that pass read the record.
     var settingsPasses: UInt64 = 0
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
+    /// A reapply of the last record asked for (`reapplySettings`), and the calls waiting for it.
+    var settingsReapply = false
+    var reapplyWaiters: [CheckedContinuation<Void, Never>] = []
     var historyFlushing = false
     var historyFlushAgain = false
     var historyFlushForceAgain = false
@@ -670,6 +673,9 @@ final class AccountSession {
         let settings = settingsWaiters
         settingsWaiters = []
         for waiter in settings { waiter.done.resume(returning: false) }
+        let reapply = reapplyWaiters
+        reapplyWaiters = []
+        for waiter in reapply { waiter.resume() }
 
         let flush = historyFlushWaiters
         historyFlushWaiters = []

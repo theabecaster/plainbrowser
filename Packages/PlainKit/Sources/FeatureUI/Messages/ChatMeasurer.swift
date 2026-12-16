@@ -498,6 +498,19 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
 /// measure's rows only, so it never outgrows the history on screen. A value: the off-main measure
 /// takes a copy and hands the new one back with its rows.
 nonisolated struct ChatMeasureCache: @unchecked Sendable {
+    /// Where a row's countdown stands when it is measured: its layout changes with it (the
+    /// answers' capsules only while it runs, "Now" until settle, then the record) while its
+    /// message does not. Not the time itself: a tick within one phase measures nothing.
+    enum CountdownPhase: UInt8, Hashable {
+        case none, running, now, settled
+
+        static func of(_ row: ChatTimeline.Row, at now: Date) -> CountdownPhase {
+            guard case .bubble(_, let bubble) = row, let c = bubble.message.countdown else { return .none }
+            if c.isRunning(at: now) { return .running }
+            return c.isNow(at: now) ? .now : .settled
+        }
+    }
+
     struct Key: Hashable {
         let row: ChatTimeline.Row
         let isFirst: Bool
@@ -505,6 +518,7 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
         let afterBubble: Bool
         let expanded: Bool
         let editsShown: Bool
+        let countdown: CountdownPhase
     }
 
     struct Entry {
@@ -512,12 +526,13 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
         let afterBubble: Bool
         let expanded: Bool
         let editsShown: Bool
+        let countdown: CountdownPhase
         let layout: ChatRowLayout
 
         @inline(__always)
-        func matches(row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, expanded: Bool, editsShown: Bool) -> Bool {
+        func matches(row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, expanded: Bool, editsShown: Bool, countdown: CountdownPhase) -> Bool {
             self.isFirst == isFirst && self.afterBubble == afterBubble
-                && self.expanded == expanded && self.editsShown == editsShown
+                && self.expanded == expanded && self.editsShown == editsShown && self.countdown == countdown
                 && layout.row == row
         }
     }
@@ -602,7 +617,7 @@ nonisolated enum ChatMeasurer {
     /// longer grows with its history. `cache` then holds these rows.
     static func measure(
         _ rows: [ChatTimeline.Row], width: CGFloat, isGroup: Bool, fonts: ChatFonts, expanded: Set<UUID> = [], editsShown: Set<UUID> = [],
-        cache: inout ChatMeasureCache
+        cache: inout ChatMeasureCache, now: Date = Date()
     ) -> [ChatRowLayout] {
         if cache.width != width || cache.category != fonts.category || cache.isGroup != isGroup {
             cache = ChatMeasureCache(width: width, category: fonts.category, isGroup: isGroup)
@@ -624,18 +639,19 @@ nonisolated enum ChatMeasurer {
             let isExpanded = hasExpanded && (messageID.map(expanded.contains) ?? false)
             let isEditsShown = hasEditsShown && (messageID.map(editsShown.contains) ?? false)
             let id = row.id
+            let phase = ChatMeasureCache.CountdownPhase.of(row, at: now)
             let layout: ChatRowLayout
             if let existing = kept[id] {
-                if existing.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                if existing.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase) {
                     layout = existing.layout
                 } else {
                     let key = ChatMeasureCache.Key(
-                        row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown
+                        row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase
                     )
                     if let known = keptOverflow[key] {
                         layout = known
                     } else if let prev = cache.byID[id],
-                              prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                              prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase) {
                         layout = prev.layout
                         keptOverflow[key] = layout
                     } else if hasPrevOverflow, let known = cache.overflow[key] {
@@ -645,29 +661,30 @@ nonisolated enum ChatMeasurer {
                         misses += 1
                         layout = measure(
                             row, isFirst: isFirst, afterBubble: afterBubble, width: width, isGroup: isGroup, fonts: fonts,
-                            expanded: isExpanded, editsShown: isEditsShown
+                            expanded: isExpanded, editsShown: isEditsShown, now: now
                         )
                         keptOverflow[key] = layout
                     }
                 }
             } else {
                 if let prev = cache.byID[id],
-                   prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown) {
+                   prev.matches(row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase) {
                     layout = prev.layout
                 } else if hasPrevOverflow,
                           let known = cache.overflow[ChatMeasureCache.Key(
-                              row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown
+                              row: row, isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown,
+                              countdown: phase
                           )] {
                     layout = known
                 } else {
                     misses += 1
                     layout = measure(
                         row, isFirst: isFirst, afterBubble: afterBubble, width: width, isGroup: isGroup, fonts: fonts,
-                        expanded: isExpanded, editsShown: isEditsShown
+                        expanded: isExpanded, editsShown: isEditsShown, now: now
                     )
                 }
                 kept[id] = ChatMeasureCache.Entry(
-                    isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, layout: layout
+                    isFirst: isFirst, afterBubble: afterBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase, layout: layout
                 )
             }
             layouts.append(layout)
@@ -694,35 +711,39 @@ nonisolated enum ChatMeasurer {
         var isFirst = startsAtFirstRow
         var layouts = [ChatRowLayout]()
         layouts.reserveCapacity(rows.count)
+        let now = Date()
         for row in rows {
             let messageID = (hasExpanded || hasEditsShown) ? row.messageID : nil
             let isExpanded = hasExpanded && (messageID.map(expanded.contains) ?? false)
             let isEditsShown = hasEditsShown && (messageID.map(editsShown.contains) ?? false)
             let id = row.id
+            let phase = ChatMeasureCache.CountdownPhase.of(row, at: now)
             let layout: ChatRowLayout
             if cacheMatches, let prev = cache.byID[id],
-               prev.matches(row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown) {
+               prev.matches(row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase) {
                 layout = prev.layout
             } else if cacheMatches, !cache.overflow.isEmpty,
                       let known = cache.overflow[ChatMeasureCache.Key(
-                          row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown
+                          row: row, isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown,
+                          countdown: phase
                       )] {
                 layout = known
             } else {
                 layout = measure(
                     row, isFirst: isFirst, afterBubble: previousWasBubble, width: width, isGroup: isGroup, fonts: fonts,
-                    expanded: isExpanded, editsShown: isEditsShown
+                    expanded: isExpanded, editsShown: isEditsShown, now: now
                 )
                 if cacheMatches, updateCache {
                     if let existing = cache.byID[id] {
                         let displacedKey = ChatMeasureCache.Key(
                             row: existing.layout.row, isFirst: existing.isFirst, afterBubble: existing.afterBubble,
-                            expanded: existing.expanded, editsShown: existing.editsShown
+                            expanded: existing.expanded, editsShown: existing.editsShown, countdown: existing.countdown
                         )
                         cache.overflow[displacedKey] = existing.layout
                     }
                     cache.byID[id] = ChatMeasureCache.Entry(
-                        isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown, layout: layout
+                        isFirst: isFirst, afterBubble: previousWasBubble, expanded: isExpanded, editsShown: isEditsShown, countdown: phase,
+                        layout: layout
                     )
                 }
             }
@@ -733,10 +754,11 @@ nonisolated enum ChatMeasurer {
         return layouts
     }
 
-    /// One row. Its layout depends on nothing else than these (`ChatMeasureCache.Key`).
+    /// One row. Its layout depends on nothing else than these (`ChatMeasureCache.Key`) and its
+    /// countdown's phase at the clock's time.
     private static func measure(
         _ row: ChatTimeline.Row, isFirst: Bool, afterBubble: Bool, width: CGFloat, isGroup: Bool, fonts: ChatFonts,
-        expanded: Bool, editsShown: Bool
+        expanded: Bool, editsShown: Bool, now: Date = Date()
     ) -> ChatRowLayout {
         var layout = ChatRowLayout(row: row)
         switch row {
@@ -751,7 +773,7 @@ nonisolated enum ChatMeasurer {
         case .bubble(_, let bubble):
             measure(
                 bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: afterBubble,
-                expanded: expanded, editsShown: editsShown
+                expanded: expanded, editsShown: editsShown, now: now
             )
         case .keyChange(_, let message):
             let change = ChatKeyChangeLayout(message: message, width: width, isFirst: isFirst, fonts: fonts)
@@ -763,7 +785,7 @@ nonisolated enum ChatMeasurer {
 
     private static func measure(
         _ bubble: ChatTimeline.Bubble, into layout: inout ChatRowLayout, width: CGFloat, isGroup: Bool, fonts: ChatFonts, afterBubble: Bool,
-        expanded: Bool = false, editsShown: Bool = false
+        expanded: Bool = false, editsShown: Bool = false, now: Date = Date()
     ) {
         let message = bubble.message
         let own = message.isOwn
@@ -903,7 +925,7 @@ nonisolated enum ChatMeasurer {
                 // A bubble is never narrower than it is tall at one line: a pill, not a dot.
                 contentWidth = max(contentWidth, fonts.bodyMinWidth)
                 // A countdown's line under the words (chat-timer-plan §4.1): the bubble fits it.
-                let countdown = message.countdown.map { Self.countdownLine($0, fonts: fonts, maxWidth: maxText) }
+                let countdown = message.countdown.map { Self.countdownLine($0, fonts: fonts, maxWidth: maxText, now: now) }
                 if let countdown { contentWidth = max(contentWidth, countdown.size.width) }
                 textSize.width = min(textSize.width, contentWidth)
                 // Plain Team's cards are part of the bubble (design §6.3): the bubble takes the
@@ -957,7 +979,7 @@ nonisolated enum ChatMeasurer {
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {
-            y = Self.answersRow(c, into: &layout, below: focus, y: y, own: own, fonts: fonts, width: width, margin: margin)
+            y = Self.answersRow(c, into: &layout, below: focus, y: y, own: own, fonts: fonts, width: width, margin: margin, now: now)
         }
 
         var footerParts: [String] = []

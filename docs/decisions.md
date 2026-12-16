@@ -16077,6 +16077,12 @@ coded against `docs/messages-api.md` §12b with a fixture server, not merged wit
 - **Zero under the menu:** the time flips to "Now" in the lifted message; the bubble's pulse is
   left out while it is held, since the menu shows it cut to its outline at rest and a pulse would
   be cut at the edge. Out of the menu the pulse plays as before.
+- **Zero changes the row (same lane):** the measure cache keyed a row on its message only, so
+  at zero the running layout came back with In, Late, Can't beside "Now". It keys on the
+  countdown's phase now (running, Now, settled), never on the time: a tick within a phase
+  measures nothing. Under a hold the measure waits until the message has landed, so the held
+  row never changes shape under its menu; then the row closes up with the conversation's row
+  motion.
 - **Not chosen:** a snapshot of the countdown laid over the lifted message: it would stop
   counting, and the cause (the parts in the wrong view) would stay.
 - **Tests:** `ChatMessageLiftTests` (package, iOS): the ring and time are in `liftView` and inside

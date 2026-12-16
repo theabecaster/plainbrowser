@@ -656,6 +656,7 @@ enum MessagesBackgroundRefresh {
     /// `forCards`: only when a record is over before the daily wake (a pass's call; signed out,
     /// there are no records and nothing is asked).
     static func schedule(forCards: Bool = false) {
+        let identifier = identifier
         Task.detached(priority: .utility) {
             let day = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
             let over = CountdownActivityRecords.nextOver(in: CountdownActivityRecords.read())

@@ -75,7 +75,20 @@ const (
 	linePerPerson = "That's a lot for today. Try again tomorrow?"
 	lineTotal     = "Abe's got a lot to read today. Try again tomorrow?"
 	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
+	// The same in Spanish, for a report whose app was in Spanish (lead,
+	// 2026-12-16); the limits are docs/help/lines.json's es words.
+	linePerPersonES = "Eso es mucho por hoy. ¿Lo intentas mañana?"
+	lineTotalES     = "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?"
+	lineFixedES     = "Ese error ya está arreglado en Plain %s. Gracias por avisar."
 )
+
+// inLang is es when the report's app was in Spanish, else en.
+func inLang(lang, en, es string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "es") {
+		return es
+	}
+	return en
+}
 
 // Limits (§7.2, §9.6).
 const (

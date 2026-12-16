@@ -1,8 +1,12 @@
 package main
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"plainbrowser.com/plain-friends/proto"
 )
 
 // The old-build line: plain text from a build without the anchor is filed for
@@ -73,5 +77,37 @@ func TestPersonLang(t *testing.T) {
 		if got := personLang(text); got != want {
 			t.Errorf("%q: %s, want %s", text, got, want)
 		}
+	}
+}
+
+// A report from an app in Spanish gets the limits and the "fixed" line in
+// Spanish (lead, 2026-12-16); one in English, in English.
+func TestReportLinesInSpanish(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	es := func(id string) string {
+		return strings.Replace(reportBody(id, "Página en blanco", "Se queda en blanco.", true), `"lang":"en"`, `"lang":"es"`, 1)
+	}
+	var ids []string
+	for range 6 {
+		id := proto.NewV4().String()
+		ids = append(ids, id)
+		if err := fx.deliver(p, es(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var body []byte
+	fx.team.db.QueryRow(`SELECT body FROM outbox WHERE key = ?`, "notice-"+ids[5]).Scan(&body)
+	if !strings.Contains(string(body), linePerPersonES) {
+		t.Fatalf("refusal %s", body)
+	}
+	var num int64
+	fx.team.db.QueryRow(`SELECT num FROM reports WHERE id = ?`, ids[0]).Scan(&num)
+	if _, fixed, err := fx.team.closeReport(num, 2612161112, "0.1.0"); err != nil || len(fixed) != 1 {
+		t.Fatalf("close: %v %v", fixed, err)
+	}
+	fx.team.db.QueryRow(`SELECT body FROM outbox WHERE key = ?`, fmt.Sprintf("fixed-r%d", num)).Scan(&body)
+	if !strings.Contains(string(body), "Ese error ya está arreglado en Plain") {
+		t.Fatalf("fixed %s", body)
 	}
 }

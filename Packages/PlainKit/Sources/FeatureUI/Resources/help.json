@@ -3690,6 +3690,8 @@
     "en": [
      "more",
      "menu",
+     "more menu",
+     "more button",
      "three dots",
      "page menu",
      "options",
@@ -7897,8 +7899,6 @@
      "tabs menu",
      "hold tabs",
      "long press tabs",
-     "hold more",
-     "long press more",
      "previous tab",
      "next tab",
      "show all tabs",
@@ -7936,8 +7936,8 @@
     ]
    },
    "context": {
-    "en": "Touch and hold More (Tabs on iPad): shortcuts for new, previous, next and close.",
-    "es": "Mantén presionado More (Tabs en iPad): atajos para nueva, anterior, siguiente y cerrar."
+    "en": "The tabs menu: shortcuts for new, previous, next and close.",
+    "es": "El menú de pestañas: atajos para nueva, anterior, siguiente y cerrar."
    },
    "asks": {
     "en": [

@@ -281,6 +281,10 @@ struct PassportCardBack: View {
         .environment(\.colorScheme, .light)
         .task(id: Key(string: code?.webString(environment), pixels: Int((side * displayScale).rounded(.down)))) {
             guard picture == nil else { return }
+            // A replaced code is gone at once, never crossfaded out: only the new one fades in.
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { image = nil }
             guard let string = code?.webString(environment) else {
                 image = nil
                 return
@@ -525,6 +529,8 @@ struct PassportCard: View {
     var tilt: PassportTilt?
     /// Whether the code will be issued anew as the back comes up (asked as a turn starts).
     var codeRenews: () -> Bool = { false }
+    /// How long the code has left before the home model renews it (nil when unknown).
+    var codeLife: () -> Duration? = { nil }
 
     @State private var turn = PassportCardTurn()
     /// The live faces' turn (the fallback): 0 is the front, 180 the back.
@@ -600,6 +606,9 @@ struct PassportCard: View {
         }
         .onChange(of: drawn) { _, drawn in
             tilt?.publishes = !drawn
+            // The renderer takes over at the face the binding says (a live turn, Reduce Motion
+            // switched off): never an older face.
+            if drawn { turn.fallbackLanded(showsBack: showsBack) }
             if !drawn {
                 // The live card shows the face the binding says, at once.
                 var t = Transaction()
@@ -616,6 +625,7 @@ struct PassportCard: View {
             angle = showsBack ? 180 : 0
             turn.attach(showsBack: $showsBack, width: width, tilt: tilt)
             turn.codeRenews = codeRenews
+            turn.codeLife = codeLife
             tilt?.publishes = !drawn
         }
         .onDisappear { turn.detach() }
@@ -950,8 +960,16 @@ final class PassportCardTurn {
     // MARK: The code
 
     @ObservationIgnored private var codeString: String?
+    /// The code and the size it was drawn for: a new width or scale draws it again.
+    @ObservationIgnored private var codeKey: String?
+    @ObservationIgnored private var codeExpiry: Task<Void, Never>?
     /// Whether the code will be issued anew as the back comes up.
     @ObservationIgnored var codeRenews: () -> Bool = { false }
+    /// How long the code on hand has left (nil: unknown or none).
+    @ObservationIgnored var codeLife: () -> Duration? = { nil }
+
+    /// The code on hand has run out (not merely awaiting a show).
+    private func codeExpired() -> Bool { codeLife().map { $0 <= .zero } ?? false }
     /// When a turn waiting for the code reaches the back's edge (for the probe).
     @ObservationIgnored private var awaitEdge: Double?
     @ObservationIgnored private var codeTask: Task<Void, Never>?
@@ -960,8 +978,10 @@ final class PassportCardTurn {
     /// one goes at once, never shown again; the new one is drawn off the main thread and comes in
     /// whole if the back is not up yet, else fading in as the live back's image does.
     func showCode(_ string: String?, width: CGFloat, scale: CGFloat, force: Bool = false) {
-        guard force || string != codeString else { return }
+        let key = string.map { "\($0) \(width) \(scale)" }
+        guard force || key != codeKey else { return }
         codeString = string
+        codeKey = key
         codeTask?.cancel()
         guard let renderer else { return }
         renderer.setCode(nil)
@@ -977,13 +997,24 @@ final class PassportCardTurn {
             let made = await Task.detached(priority: .userInitiated) { () -> CodeTexture? in
                 PassportCardPictures.codeTexture(string, width: width, scale: scale, kit: kit).map { CodeTexture(texture: $0.texture, rect: $0.rect) }
             }.value
-            guard !Task.isCancelled, let self, self.codeString == string, let made, let renderer = self.renderer else { return }
+            guard !Task.isCancelled, let self, self.codeString == string, let made, let renderer = self.renderer,
+                  !self.codeExpired() else { return }
             let backShows = !PaperCardMotion.frontIsUp(renderer.read { $0.shown.angle })
             if let edge = self.awaitEdge {
                 PassportFlipProbe.shared.extra = String(format: " codeHeldMs=%.1f", max(0, CACurrentMediaTime() - edge) * 1000)
                 self.awaitEdge = nil
             }
             renderer.setCode(made.texture, rect: made.rect, fadeFrom: backShows && !force ? CACurrentMediaTime() : nil)
+            // Gone the moment its life runs out, wherever the card is (a drag held over it, the
+            // back left up): the home model issues the next one as the back next shows.
+            self.codeExpiry?.cancel()
+            if let left = self.codeLife() {
+                self.codeExpiry = Task { [weak self] in
+                    try? await Task.sleep(for: left)
+                    guard !Task.isCancelled, let self, self.codeString == string else { return }
+                    self.renderer?.setCode(nil)
+                }
+            }
         }
     }
 
@@ -1207,7 +1238,10 @@ struct PaperCardSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PaperCardSurfaceView, context: Context) {
-        if renderer.read(\.quiet) != quiet { renderer.update { $0.quiet = quiet; $0.dirty = true } }
+        if renderer.read(\.quiet) != quiet {
+            let now = CACurrentMediaTime()
+            renderer.update { $0.quiet = quiet; $0.quietSince = now; $0.dirty = true }
+        }
         view.wantsVisible = visible
     }
 }

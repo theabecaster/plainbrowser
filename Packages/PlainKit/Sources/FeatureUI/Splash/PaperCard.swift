@@ -229,6 +229,8 @@ nonisolated struct PaperCardState: Sendable {
     /// The phone's tilt: the two latest samples (time, value), interpolated between at draw time.
     var tilt: (previous: (Double, SIMD2<Float>), latest: (Double, SIMD2<Float>)) = ((0, .zero), (0, .zero))
     var quiet = false
+    /// When `quiet` last changed: the grey comes and goes over the live card's crossfade.
+    var quietSince: Double = 0
     /// The angle on screen and how fast it moves (degrees, degrees a second), for a drag that catches
     /// a turn in the middle.
     var shown: (angle: Double, velocity: Double) = (0, 0)
@@ -277,6 +279,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     private let code = Mutex(Code())
     /// The code fades in as the live back's image does.
     static let codeFade = 0.2
+    /// The quiet state's grey comes in and goes over this (the live card's crossfade).
+    static let quietFade = 0.2
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
     /// The app is not in the foreground: nothing is drawn or committed. A renderer made while the
@@ -417,6 +421,11 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
     /// Stops the thread and frees the targets; nothing is drawn after. Any thread.
     func stop() {
         wanted.store(false, ordering: .relaxed)
+        // No frame in flight once this returns: what is committed is handed to the GPU.
+        drawing.lock()
+        lastCommit?.waitUntilScheduled()
+        lastCommit = nil
+        drawing.unlock()
         loop.withLock { loop in
             guard let loop else { return }
             CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
@@ -490,8 +499,11 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             CFRunLoopWakeUp(loop)
             return true
         }
-        if queued, wait { _ = done.wait(timeout: .now() + 0.1) }
-        return !linkActive.load(ordering: .relaxed)
+        // Gone only once the render thread has acted on it (or there is no thread yet, and so no
+        // link): a timeout is no answer.
+        var acknowledged = !queued
+        if queued, wait { acknowledged = done.wait(timeout: .now() + 0.1) == .success }
+        return acknowledged && !linkActive.load(ordering: .relaxed)
     }
 
     /// The render thread makes the link what `linkWanted` says.
@@ -520,6 +532,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         guard !layer.presentsWithTransaction, !suspended.load(ordering: .relaxed) else { return }
         drawing.lock()
         defer { drawing.unlock() }
+        // Checked again under the lock: suspension and stopping take it before they return.
+        guard wanted.load(ordering: .relaxed), !suspended.load(ordering: .relaxed) else { return }
         let now = update.targetPresentationTimestamp
         guard let frame = frame(at: now) else {
             // Nothing new to show: stop once that has lasted.
@@ -548,6 +562,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         var angle: Double
         var tilt: SIMD2<Float>
         var quiet: Bool
+        /// How grey, 0 to 1 (the quiet state's crossfade).
+        var grey: Float = 0
         var landed: Double?
         var codeShare: Float = 0
     }
@@ -585,6 +601,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             if case .rest = s.drive { resting = true }
             if waiting, !resting, !PaperCardMotion.frontIsUp(angle) {
                 angle = Self.held(angle, from: previous)
+                // What is on screen: a drag that catches it starts here.
+                s.shown.angle = angle
             }
             if case .drag = s.drive { s.shown.angle = angle }
             s.lastTime = time
@@ -594,7 +612,8 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             let frontShows = PaperCardMotion.frontIsUp(angle)
             // The code fading in on the back: every frame until it is whole.
             let fading = !frontShows && codeShare(at: time) < 1 && code.withLock { $0.texture != nil }
-            defer { s.dirty = fading }
+            let quietFading = time - s.quietSince < Self.quietFade
+            defer { s.dirty = fading || quietFading }
             // Still or moving, judged from the anchor, not from the last frame (a frame drawn for
             // noise would keep a still phone "moving").
             if anchor == nil || simd_length(anchor!.sheen - sheenPx) >= Self.stillPixels { anchor = (sheenPx, time) }
@@ -604,7 +623,9 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
                 if !changed { return nil }
             }
             lastDrawn = (angle, sheenPx, s.quiet, time)
-            return Frame(angle: angle, tilt: tilt, quiet: s.quiet, landed: landed, codeShare: codeShare(at: time))
+            let fade = Float(min(max((time - s.quietSince) / Self.quietFade, 0), 1))
+            return Frame(angle: angle, tilt: tilt, quiet: s.quiet, grey: s.quiet ? fade : 1 - fade, landed: landed,
+                         codeShare: codeShare(at: time))
         }
     }
 
@@ -617,7 +638,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
 
     /// The uniforms for a frame of `art` at `angle` degrees.
     static func uniforms(_ p: PaperCardPictures, layerSize: CGSize, angle: Double, tilt: SIMD2<Float>, quiet: Bool,
-                         codeRect: CGRect = .zero, codeShare: Float = 0) -> PaperCardUniforms {
+                         grey: Float? = nil, codeRect: CGRect = .zero, codeShare: Float = 0) -> PaperCardUniforms {
         let w = Float(p.width), h = Float(p.height)
         let a = angle * .pi / 180
         let c = Float(cos(a)), s = Float(sin(a))
@@ -637,7 +658,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
             turn: SIMD4(c, s, 0.5 * thickness * abs(c) + Float(PaperCardLook.recede) * w / 2 * abs(s), 0),
             sheen0: SIMD4(band.x, band.y, cos(inverse), sin(inverse)),
             sheen1: SIMD4(0.9 * w, 2 * h, p.showsSheen ? 1 : 0, p.sheenMode),
-            ground: SIMD4(p.ground, quiet ? 1 : 0),
+            ground: SIMD4(p.ground, grey ?? (quiet ? 1 : 0)),
             edge: SIMD4(p.edge, 0),
             shadowFront: SIMD4(p.shadowFrontColor, 0),
             shadowBack: SIMD4(p.shadowBackColor, backShare),
@@ -667,7 +688,7 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         let size = CGSize(width: CGFloat(target.width) / art.pictures.scale, height: CGFloat(target.height) / art.pictures.scale)
         let (codeTexture, codeRect) = code.withLock { ($0.texture, $0.rect) }
         var u = Self.uniforms(art.pictures, layerSize: size, angle: frame.angle, tilt: frame.tilt, quiet: frame.quiet,
-                              codeRect: codeRect, codeShare: frame.codeShare)
+                              grey: frame.grey, codeRect: codeRect, codeShare: frame.codeShare)
         let stride = MemoryLayout<PaperCardUniforms>.stride
         enc.setCullMode(.none)
         enc.setVertexBytes(&u, length: stride, index: 0)
@@ -721,7 +742,10 @@ nonisolated final class PaperCardRenderer: NSObject, CAMetalDisplayLinkDelegate,
         lastDrawn = nil
         guard let frame = frame(at: CACurrentMediaTime() + ahead), let drawable = layer.nextDrawable(),
               let cb = encode(frame, into: drawable.texture) else {
+            // Nothing shown here: the render thread draws the turn as before.
             layer.presentsWithTransaction = false
+            state.withLock { $0.dirty = true }
+            setLinked(true)
             return false
         }
         cb.commit()

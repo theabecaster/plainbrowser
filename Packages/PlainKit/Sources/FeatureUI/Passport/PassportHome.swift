@@ -66,6 +66,11 @@ public final class PassportHomeModel {
     @ObservationIgnored let isOnline: @Sendable () -> Bool
     @ObservationIgnored private var codeIssued: ContinuousClock.Instant?
 
+    /// How long the code on hand has left (nil: none issued).
+    public var codeLifeLeft: Duration? {
+        codeIssued.map { .seconds(FixedChoices.metCodeLife) - (ContinuousClock.now - $0) }
+    }
+
     /// The back's code will be issued anew when the back next comes up (none yet, or its life has
     /// run out): the card's renderer must not show the one it has (`PassportCardTurn`).
     public var codeRenewsOnShow: Bool {

@@ -95,7 +95,10 @@ final class PlainTeamLiveTests: XCTestCase {
         openInfo(app)
         let aiSwitch = app.switches["chat.info.aiAnswers"].firstMatch
         XCTAssertTrue(aiSwitch.waitFor(timeout: 5), "AI Answers in Info")
-        if (aiSwitch.value as? String) == "1" { aiSwitch.tap() }
+        // The switch itself: a tap on the row's words does not flip a toggle in a list (as in
+        // Settings), and the live run tapped the row's middle.
+        if (aiSwitch.value as? String) == "1" { aiSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        XCTAssertTrue(waitUntil(timeout: 3) { (aiSwitch.value as? String) == "0" }, "AI Answers is off")
         shot("08-ai-answers-off")
         closeInfo(app)
         ask("how do I change my search engine", in: app)

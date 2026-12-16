@@ -115,3 +115,52 @@ func TestANewerVersionsPathIsDroppedNotSent(t *testing.T) {
 		}
 	}
 }
+
+// Smoke 3 (batch 5): a version named beside the newer path is not a second
+// control (REL-035-es), and a reply that names a newer version without saying
+// to update gets the fixed newer-version line first (REL-036).
+func TestNewerVersionNamesInTheBuild08(t *testing.T) {
+	h, ok := FixtureHelp(devHelp(t), 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	rel := SelectReleases(h.Releases, 2600000100, []string{"about-plain", "privacy", "shortcuts-siri"}, true)
+	check := func(lang, text string) Checked {
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	// REL-035-es as smoke 3 got it: "Plain 1.0" stopped the reply.
+	c := check("es", "En Plain 0.8 no está esa opción; cambiar el icono está en Plain 1.0, en Settings › App Icon. Actualiza Plain en el App Store para tenerla.")
+	if !c.Send || strings.Contains(c.Text, "App Icon") || !strings.Contains(c.Text, "Actualiza") {
+		t.Fatalf("REL-035-es: want the App Icon sentence gone and the update kept: %+v", c)
+	}
+	// A version is not a control, but a real second control in that sentence still stops it.
+	if c := check("es", "Está en Plain 1.0, en Settings › App Icon, y el buscador está en Settings › Search Engine. Actualiza Plain."); c.Send {
+		t.Fatalf("a sentence with a second answer was cut: %+v", c)
+	}
+	// REL-036 as smoke 3 got it: a newer version named, no word of updating.
+	c = check("en", "Translate Page is in Plain 0.9; your version doesn’t have it yet. Change your search engine in Settings › Search Engine.")
+	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")+" ") || !strings.Contains(c.Text, "Settings › Search Engine") {
+		t.Fatalf("REL-036: want the newer-version line first and both answers: %+v", c)
+	}
+	c = check("es", "Traducir páginas está en Plain 0.9. El buscador está en Settings › Search Engine.")
+	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "es")+" ") {
+		t.Fatalf("Spanish: want the newer-version line first: %+v", c)
+	}
+	// Unchanged: a reply that already says to update, and one naming only the person's own version.
+	for _, text := range []string{
+		"Translate Page is in Plain 0.9. Update Plain in the App Store to get it.",
+		"Plain 0.8 has no Translate Page. Change your search engine in Settings › Search Engine.",
+		"Change your search engine in Settings › Search Engine.",
+	} {
+		if c := check("en", text); !c.Send || c.Text != text {
+			t.Errorf("%q changed: %+v", text, c)
+		}
+	}
+	// A version that only removed something is no reason to update.
+	removedOnly := Releases{Version: "0.8", Lines: []NoteLine{{ReleaseLine: ReleaseLine{Kind: LineRemoved, Article: "teleport",
+		Text: "Teleport is gone."}, Version: "0.9"}}}
+	text := "Teleport is gone in Plain 0.9. Change your search engine in Settings › Search Engine."
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: removedOnly}, h); c.Send && c.Text != text {
+		t.Fatalf("a Removed-only version got the update line: %+v", c)
+	}
+}

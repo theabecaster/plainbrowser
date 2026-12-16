@@ -76,6 +76,14 @@ type Trace struct {
 	// block the prompt carried ("shared", "declined", "").
 	DeviceOffered bool   `json:"device_offered,omitempty"`
 	Device        string `json:"device,omitempty"`
+	// Where the time went (assist.Trace): queue, question moderation,
+	// retrieval, model, reply moderation; and a moderation call that failed.
+	QueueMs         int64  `json:"queue_ms,omitempty"`
+	ModInMs         int64  `json:"mod_in_ms,omitempty"`
+	RetrievalMs     int64  `json:"retrieval_ms,omitempty"`
+	ModelMs         int64  `json:"model_ms,omitempty"`
+	ModOutMs        int64  `json:"mod_out_ms,omitempty"`
+	ModerationError string `json:"moderation_error,omitempty"`
 }
 
 // GradeAsk is one team_eval_grade. Check assist.GradeCheckFaith asks for

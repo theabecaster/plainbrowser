@@ -513,3 +513,21 @@ func TestRows(t *testing.T) {
 		t.Fatal("a duplicate id passed")
 	}
 }
+
+// A Spanish rubric goes to the release tier's grader in any run; English keeps
+// the run's tier, and the worst case prices the stronger grader (batch 5).
+func TestSpanishRubricGetsTheStrongerGrader(t *testing.T) {
+	es, en := Row{ID: "X-es", Lang: "es", Rubric: "r"}, Row{ID: "X-en", Lang: "en", Rubric: "r"}
+	if got := rubricTier("smoke", es); got != "release" {
+		t.Fatalf("Spanish rubric in a smoke run: tier %q, want release", got)
+	}
+	if got := rubricTier("smoke", en); got != "smoke" {
+		t.Fatalf("English rubric in a smoke run: tier %q, want smoke", got)
+	}
+	if got := rubricTier("release", en); got != "release" {
+		t.Fatalf("English rubric in a release run: tier %q, want release", got)
+	}
+	if rowWorst(es, "gpt-6-luna", "gpt-6-luna", "gpt-6.1-terra") <= rowWorst(es, "gpt-6-luna", "gpt-6-luna", "gpt-6-luna") {
+		t.Fatal("the worst case does not price the stronger rubric grader")
+	}
+}

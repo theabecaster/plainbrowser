@@ -570,6 +570,9 @@ func TestModeration(t *testing.T) {
 			if today[tc.count] != 1 {
 				t.Fatalf("counts %v, want %s", today, tc.count)
 			}
+			if want := tc.name == "reply moderation down fails closed"; (out.Trace.ModerationError == "out") != want {
+				t.Fatalf("moderation_error %q", out.Trace.ModerationError)
+			}
 		})
 	}
 	// The eval fault moderation_down: the question goes on, the reply fails closed.
@@ -580,6 +583,11 @@ func TestModeration(t *testing.T) {
 	out, _ := s.Handle(context.Background(), evalQ(c, evalAcct, "where are my favorites", &Eval{Run: "r", Fault: FaultModerationDown}))
 	if out.Send || out.Trace.Stage != StageChecks || out.Trace.Reason != "moderation" || f.calls.Load() != 1 {
 		t.Fatalf("%+v %+v", out, out.Trace)
+	}
+	// The trace tells a failed moderation call from a flag (batch 5: smoke 3's
+	// stopped replies were the moderation's time limit, not a flag).
+	if out.Trace.ModerationError != "in,out" || len(out.Trace.Flagged) != 0 {
+		t.Fatalf("moderation_error %q flagged %v, want in,out and none", out.Trace.ModerationError, out.Trace.Flagged)
 	}
 	// Too little time left for the answer: the question is still moderated,
 	// and the model is not called (TestQuestionModerationOnAShortDeadline).

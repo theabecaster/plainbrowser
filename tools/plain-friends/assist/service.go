@@ -546,6 +546,9 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 	}
 	wall := time.Now()
 	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	if !q.Received.IsZero() {
+		tr.QueueMs = max(0, wall.Sub(q.Received).Milliseconds())
+	}
 	if s.ans != nil {
 		tr.Provider, tr.Model = s.ans.Provider(), s.ans.Model()
 	}
@@ -751,7 +754,12 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		if on, err := s.stillOn(ctx, pctx, q, tr, start); err != nil || !on {
 			return Outcome{}, err
 		}
+		modStart := time.Now()
 		m, merr = s.moderate(pctx, ev, q.Text, deadline, tr)
+		tr.timed(timeModIn, modStart)
+		if merr != nil {
+			tr.moderationFailed("in")
+		}
 		moderated = merr == nil
 	case s.mod != nil:
 		noTime = true // too late to moderate: never to the model unmoderated
@@ -782,7 +790,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	// The configured retrieval (embed.go): an embedding only here, after
 	// consent and moderation. The eval's retrieval fault stops here.
-	if s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline) {
+	retrieveStart := time.Now()
+	stopped := s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline)
+	tr.timed(timeRetrieval, retrieveStart)
+	if stopped {
 		return Outcome{}, nil
 	}
 
@@ -873,7 +884,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		callCtx, cancelCall = context.WithDeadline(cctx, deadline.Add(-ModerationBudget))
 		defer cancelCall()
 	}
+	callStart := time.Now()
 	reply, callErr := s.answerer(ev).Answer(callCtx, req)
+	tr.timed(timeModel, callStart)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
 	actual := perAttempt * MaxAttempts
@@ -928,9 +941,12 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			return Outcome{}, err
 		}
 		// Fail closed: a reply that could not be moderated is not sent.
+		modStart := time.Now()
 		m, merr := s.moderate(pctx, ev, reply.Text, deadline, tr)
+		tr.timed(timeModOut, modStart)
 		switch {
 		case merr != nil:
+			tr.moderationFailed("out")
 			s.count(ctx, start, CountModerationError)
 			tr.at(StageChecks, "moderation")
 			s.count(ctx, start, CountChecks+"moderation")

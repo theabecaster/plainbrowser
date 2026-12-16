@@ -1948,6 +1948,8 @@ public actor CountdownEffectsRunner {
         } else {
             hiddenKeysBox.replaceIfUnchanged(from: factsSnap.foldsByKey, expectedGeneration: hiddenGenBefore)
         }
+        // A card photo a write could not remove is tried again at every pass.
+        await recordStore.repairOwedPhotos()
         let notifSettings = await notifications.settings()
         let pendingList = await notifications.pendingRequests()
         let deliveredList = await notifications.deliveredNotifications()
@@ -3122,7 +3124,16 @@ public actor CountdownEffectsRunner {
         // the transform so a stale fold write never overwrites Hide or leaks words (L2 r2 F6 / #13),
         // surfacing disk errors so the pass counts failures and defers (L2 r2 G4).
         do {
-            return try await recordStore.update { revCounter, records -> RecordWriteOutcome in
+            // Show Previews read again with the record lock held, right before the write: a switch
+            // after this pass read it must not land words it no longer allows (owner, 2026-12-15).
+            let notificationsRef = self.notifications
+            let previewsStillAllow: @Sendable () async -> Bool = {
+                guard desired.words == .full else { return true }
+                let now = await notificationsRef.settings()
+                guard now.showPreviewsAlways || now.showPreviewsWhenUnlocked else { return false }
+                return desired.face.map { $0.sensitive == !now.showPreviewsAlways } ?? true
+            }
+            guard let written = try await recordStore.updateChecked(precheck: previewsStillAllow, { revCounter, records -> RecordWriteOutcome in
                 if desired.words == .full {
                     if builtHidden || factsRef.isFoldHiddenSync(for: shownKey) || hiddenBox.isHidden(shownKey) {
                         return .droppedHidden
@@ -3140,7 +3151,11 @@ public actor CountdownEffectsRunner {
                 revCounter = nextRev
                 records[key] = stamped
                 return .wrote
+            }) else {
+                // The setting changed since this pass read it: the next pass decides again.
+                return .retryRevisionChanged
             }
+            return written
         } catch SystemCountdownRecordStore.WriteError.lockTimedOut {
             return .lockTimedOut
         } catch {

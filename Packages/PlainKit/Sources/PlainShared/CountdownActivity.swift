@@ -319,15 +319,19 @@ public enum CountdownCardPhotos {
     }
 
     /// Removes every photo in `directory` that `keep` (account tag, photo id) does not name, and
-    /// every account folder left empty; the whole folder when nothing is kept.
-    public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) {
-        guard let directory else { return }
+    /// every account folder left empty; the whole folder when nothing is kept. False when a photo
+    /// that should go is still there (the caller owes it and tries again).
+    @discardableResult
+    public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) -> Bool {
+        guard let directory else { return true }
         let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path) else { return true }
         guard !keep.isEmpty else {
             try? fm.removeItem(at: directory)
-            return
+            return !fm.fileExists(atPath: directory.path)
         }
-        for tag in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
+        var clean = true
+        for tag in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !tag.hasPrefix(".") {
             let folder = directory.appending(path: tag, directoryHint: .isDirectory)
             let files = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
             var left = 0
@@ -336,11 +340,14 @@ public enum CountdownCardPhotos {
                 if keep.contains(CountdownCardPhotoName(accountTag: tag, photo: id)) {
                     left += 1
                 } else {
-                    try? fm.removeItem(at: folder.appending(path: file))
+                    let url = folder.appending(path: file)
+                    try? fm.removeItem(at: url)
+                    if fm.fileExists(atPath: url.path) { clean = false; left += 1 }
                 }
             }
             if left == 0 { try? fm.removeItem(at: folder) }
         }
+        return clean
     }
 
     /// The photos a set of records names.

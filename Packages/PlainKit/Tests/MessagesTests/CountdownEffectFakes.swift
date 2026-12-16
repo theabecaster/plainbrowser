@@ -428,6 +428,7 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
 
     private struct State {
         var settings = CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: true)
+        var settingsQueue: [CountdownNotificationSettings] = []
         var pendingByID: [String: CountdownRequestSnapshot] = [:]
         var deliveredList: [CountdownDeliveredRowSnapshot] = [], hiddenRings: [CountdownDeliveredRowSnapshot] = []
         var deliveredUserNotifications: [DeliveredNotificationRecord] = []
@@ -464,7 +465,15 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     }
 
     func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
-    func settings() async -> CountdownNotificationSettings { state.withLock { $0.settings } }
+    func settings() async -> CountdownNotificationSettings {
+        state.withLock { s in
+            // A queued value is answered once, in order: a setting that changes between two reads.
+            if !s.settingsQueue.isEmpty { s.settings = s.settingsQueue.removeFirst() }
+            return s.settings
+        }
+    }
+    /// The next reads of `settings()` answer these, one each, then keep the last.
+    func queueSettings(_ next: [CountdownNotificationSettings]) { state.withLock { $0.settingsQueue = next } }
     func pendingRequests() async -> [CountdownRequestSnapshot] { pendingSnapshot() }
     func deliveredNotifications() async -> [CountdownDeliveredRowSnapshot] {
         let hook = state.withLock { $0.beforeDeliveredHook }

@@ -72,14 +72,44 @@ enum CountdownActivities {
             }
         }
 
+        // The notification extension wrote or redacted a card's record while Plain runs (often
+        // woken in the background by the card's push-to-start): one bounded pass redraws the card
+        // from it (the extension sees no Live Activities and cannot; countdown-card-closed).
+        if let name = MessagesSharedEnvironment.current()?.countdownRecordNotification {
+            CFNotificationCenterAddObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(), nil,
+                { _, _, _, _, _ in Task { @MainActor in CountdownActivities.boundedPass(launch: false) } },
+                name as CFString, nil, .deliverImmediately
+            )
+        }
+
         // Trigger 1 (l2-design-plan §5.2): launch seeds redrawPendingCardIDs for all live cards
         // and runs the recovery pass (open intents, signOutOpen, legacy 2-part notification IDs).
+        boundedPass(launch: true)
+    }
+
+    /// One pass (the launch's, or a redraw after the extension's record), under a background task
+    /// that always ends: when the pass settles, or after `CountdownChoices.backgroundPassSeconds`.
+    static func boundedPass(launch: Bool) {
+        guard let runner else { return }
         Task {
             let bg = EffectsBackgroundTask(name: "countdown.effects")
-            await runner.handleLaunch()
-            await runner.waitUntilIdle()
+            if launch {
+                await runner.handleLaunch()
+            } else {
+                await runner.schedulePass()
+            }
+            _ = await runner.waitUntilSettled(within: CountdownChoices.backgroundPassSeconds)
             bg.end()
         }
+    }
+
+    /// A launch in the background while a countdown card is up (the card's push-to-start wakes
+    /// Plain, Apple: "wakes up your app, and grants it background runtime"): Messages starts, so
+    /// the launch pass writes the card's record and redraws it. Measured: docs/research/notes.md,
+    /// "A countdown card while Plain is closed".
+    static var cardsAreLive: Bool {
+        !Activity<CountdownActivityAttributes>.activities.isEmpty
     }
 
     /// Triggers 5–6 (l2-design-plan §5.2): a Live Activity card button (`CountdownAnswerIntent`

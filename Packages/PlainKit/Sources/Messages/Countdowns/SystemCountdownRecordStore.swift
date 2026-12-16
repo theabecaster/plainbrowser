@@ -441,6 +441,52 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
         return outcome.value
     }
 
+    /// `update` with `precheck` run while the record lock is held, right before the read and the
+    /// write: nothing changes when it says no (a Show Previews switch or an account switch that
+    /// came after the caller decided). Nil when refused.
+    public func updateChecked<T: Sendable>(
+        precheck: @Sendable () async -> Bool,
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T? {
+        let baseRev = lastRevCounter
+        let outcome: (value: T, revCounter: Int)?
+        do {
+            outcome = try await withHeldRecordLock { () async throws -> (value: T, revCounter: Int)? in
+                guard await precheck() else { return nil }
+                let before = try await Self.runOnLockQueue {
+                    let loaded = self.readAllLocked(baseRev: baseRev)
+                    return ReadAllResult(revCounter: loaded.revCounter, records: loaded.records)
+                }
+                var rev = before.revCounter
+                var records = before.records
+                let value = transform(&rev, &records)
+                if rev != before.revCounter || records != before.records {
+                    let nextRev = rev
+                    let nextRecords = records
+                    try await Self.runOnLockQueue {
+                        try self.writeLocked(revCounter: nextRev, records: nextRecords)
+                    }
+                }
+                return (value, max(before.revCounter, rev))
+            }
+        } catch let lockError as LockError {
+            throw lockError.posixCode == ETIMEDOUT ? WriteError.lockTimedOut : WriteError.lockUnavailable
+        }
+        guard let outcome else { return nil }
+        if outcome.revCounter > lastRevCounter { lastRevCounter = outcome.revCounter }
+        return outcome.value
+    }
+
+    /// Photos a write could not remove (`photos/.owed`) are tried again against the records on
+    /// disk, under the record lock: each pass of the app calls it.
+    public func repairOwedPhotos() async {
+        guard let photosURL, FileManager.default.fileExists(atPath: photosURL.appending(path: Self.owedName).path) else { return }
+        _ = try? await withRecordLock {
+            let loaded = self.readAllLocked(baseRev: 0)
+            self.syncPhotos(loaded.records)
+        }
+    }
+
     public func removeRecordsForSignOut(signOutTag: String, keepingAccountTag: String?) async throws {
         guard !signOutTag.isEmpty else { return }
         guard let url else {
@@ -619,7 +665,7 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                     }
                 }
             }
-            CountdownCardPhotos.prune(in: photosURL, keeping: [])
+            prunePhotos(keeping: [])
             return
         }
         var encoded: [String: CountdownActivityRecord] = [:]
@@ -682,7 +728,24 @@ public actor SystemCountdownRecordStore: CountdownRecordStoreLike {
                 CountdownCardThumbnail.write(bytes, to: file)
             }
         }
-        CountdownCardPhotos.prune(in: photosURL, keeping: keep)
+        prunePhotos(keeping: keep)
+    }
+
+    static let owedName = ".owed"
+
+    /// Prunes the photos to `keep`; a photo that stays is owed (`photos/.owed`) and tried again
+    /// at the next write and pass (`repairOwedPhotos`), as at Sign Out.
+    private nonisolated func prunePhotos(keeping keep: Set<CountdownCardPhotoName>) {
+        guard let photosURL else { return }
+        let fm = FileManager.default
+        let owed = photosURL.appending(path: Self.owedName)
+        let clean = CountdownCardPhotos.prune(in: photosURL, keeping: keep)
+        if clean {
+            try? fm.removeItem(at: owed)
+        } else {
+            try? fm.createDirectory(at: photosURL, withIntermediateDirectories: true)
+            try? Data().write(to: owed)
+        }
     }
 
     /// The card photos of the accounts a sign-out targets leave with their records; throws when

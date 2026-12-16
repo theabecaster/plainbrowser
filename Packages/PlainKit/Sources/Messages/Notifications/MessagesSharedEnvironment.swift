@@ -17,17 +17,26 @@ public struct MessagesSharedEnvironment: Sendable {
         public let lock: CountdownEffectLock
         public let remover: any CountdownPendingReminderRemoving
         public let wallNowMs: @Sendable () -> UInt64
+        /// The countdown card's record store (the App Group's), which the extension writes a
+        /// closed Plain's card record to (countdown-card-closed); nil: none written.
+        public let recordStore: (any CountdownRecordStoreLike)?
+        /// Show Previews as iOS has it now for Plain: (Always, When Unlocked).
+        public let previews: @Sendable () async -> CountdownNSERecord.Previews
 
         public init(
             nseFiles: any CountdownNSEFilesLike,
             lock: CountdownEffectLock,
             remover: any CountdownPendingReminderRemoving,
-            wallNowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+            wallNowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
+            recordStore: (any CountdownRecordStoreLike)? = nil,
+            previews: @escaping @Sendable () async -> CountdownNSERecord.Previews = { .never }
         ) {
             self.nseFiles = nseFiles
             self.lock = lock
             self.remover = remover
             self.wallNowMs = wallNowMs
+            self.recordStore = recordStore
+            self.previews = previews
         }
 
         #if os(iOS)
@@ -43,7 +52,9 @@ public struct MessagesSharedEnvironment: Sendable {
                     lockDirectory: countdownsDirectory?.appending(path: "locks", directoryHint: .isDirectory)
                 ),
                 remover: SystemCountdownPendingReminderRemover(),
-                wallNowMs: { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+                wallNowMs: { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) },
+                recordStore: SystemCountdownRecordStore(),
+                previews: { await CountdownNSERecord.Previews.system() }
             )
         }
         #endif
@@ -115,6 +126,9 @@ public struct MessagesSharedEnvironment: Sendable {
         return String(shared[...dot]) + bundlePrefix
     }
 
+    /// The Darwin notification the extension posts after it writes or redacts a countdown card's
+    /// record: a running Plain looks again and redraws the card (countdown-card-closed).
+    public var countdownRecordNotification: String { bundlePrefix + ".countdown.record" }
     /// The Darwin notification the app posts after each snapshot write (protocol §14).
     public var trustNotification: String { bundlePrefix + ".messages.trust" }
     /// The Darwin notification the Share extension posts after it publishes a handoff record, so a

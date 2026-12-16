@@ -3109,6 +3109,16 @@ public enum CountdownChoices {
     /// picture, this); Plain holds a key's lock only around one add, so 5 s covers it and leaves
     /// the rest of the budget.
     public static let nseEffectLockDeadlineMs: UInt64 = 5_000
+    /// The notification extension writes a countdown card's record only while the countdown can
+    /// still be on screen: up to 15 minutes past its end (the "Now" a card keeps, as
+    /// `messagesCountdownSettle`); a later push draws nothing.
+    public static let nseRecordEndMarginMs: UInt64 = 15 * 60 * 1_000
+    /// The most the extension spends on that record, after the notification is decided: 3 s, a
+    /// tenth of its 30 s, so a held lock or a slow disk can never hold the notification itself up.
+    public static let nseRecordBudgetMs: UInt64 = 3_000
+    /// A woken Plain's countdown pass (push-to-start, or the extension's word that it wrote a
+    /// record): 20 s to read, write and redraw, then the background task ends whatever is left.
+    public static let backgroundPassSeconds: Double = 20
     /// Minimum age (ms) before a leftover `.tmp.*` file in `nse/verify/` or `nse/marks/` is treated
     /// as orphaned by a crash and deleted during sweep or scoped cleanup: 60 s is far longer than a
     /// single atomic write-and-rename while still reclaiming crashed writes promptly. Sign Out

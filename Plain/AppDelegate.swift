@@ -1,3 +1,4 @@
+import BrowserCore
 import Messages
 import PlainShared
 import ShellUI
@@ -21,6 +22,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         CountdownActivityActions.answer = { key, answer, accountTag in
             _ = AppServices.shared.startMessages()
             await CountdownActivities.answer(key: key, raw: answer, accountTag: accountTag)
+        }
+        // Woken in the background with a countdown card up (its push-to-start): Messages starts
+        // now, so the card gets its words and photo without waiting for Plain to be opened.
+        if application.applicationState == .background, CountdownActivities.cardsAreLive, !TestIsolation.isActive {
+            _ = AppServices.shared.startMessages()
         }
         #if DEBUG
         AppServices.shared.startTestCommentMentionTapIfRequested()

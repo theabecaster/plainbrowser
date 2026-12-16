@@ -225,6 +225,20 @@ public protocol CountdownRecordStoreLike: Sendable {
 public extension CountdownRecordStoreLike {
     func isUnlocked() async -> Bool { true }
 
+    /// `update` that first runs `precheck` with the record lock held (a fake store: just before),
+    /// and changes nothing when it says no: a write decided on a setting read before the lock
+    /// is checked again right before it lands (owner's rule, 2026-12-15). Nil when refused.
+    func updateChecked<T: Sendable>(
+        precheck: @Sendable () async -> Bool,
+        _ transform: @Sendable (_ revCounter: inout Int, _ records: inout [String: CountdownRecordContent]) -> T
+    ) async throws -> T? {
+        guard await precheck() else { return nil }
+        return try await update(transform)
+    }
+
+    /// Photos a redaction could not remove are tried again (System store); nothing elsewhere.
+    func repairOwedPhotos() async {}
+
     /// Atomically removes every record belonging to `accountTag` (and legacy untagged records)
     /// and advances `revCounter` so any concurrent write that read prior state fails its revision
     /// check and cannot resurrect deleted records.

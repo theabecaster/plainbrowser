@@ -249,7 +249,8 @@ import Testing
         // run then ends at once, and the running one arms a wait no tick here ever ended.)
         try await eventually("the upkeep is armed, with the take-back owed and nothing running") {
             let owed = await ana.engine.commentLateTakeBackOwed, running = await ana.engine.commentUpkeepRunning
-            return await ticker.armed >= 1 && ticker.parked == 1 && owed && !running
+            let armed = await ticker.armed, parked = await ticker.parked
+            return armed >= 1 && parked == 1 && owed && !running
         }
         #expect(await unsendsDone(ana, id) == 1)
         #expect(await unsentCount(ben, in: dm) == 0)

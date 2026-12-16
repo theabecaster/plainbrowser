@@ -410,7 +410,15 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var seenBy: [ChatPerson] = []
     /// Plain Team's chat (docs/research/team-friend-design.md §2.1): who wrote it, the places it
     /// opens and its card. Nil everywhere else.
-    public var team: ChatTeamMark?
+    public var team: ChatTeamMark? {
+        get { teamBox?.mark }
+        set { teamBox = newValue.map(ChatTeamMarkBox.init) }
+    }
+    /// The mark behind one reference: nil on every message outside Plain Team's chat, so a message
+    /// stays as small to copy and compare as before the mark came (a send at 3,000 messages walks
+    /// and compares the history several times; the mark inline cost it about 47 million
+    /// instructions, docs/perf-log.md 2026-12-16).
+    private var teamBox: ChatTeamMarkBox?
 
     /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
     public var countdown: ChatCountdown?
@@ -468,6 +476,15 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.reactions = reactions
         self.isEdited = isEdited
     }
+}
+
+/// A message's Plain Team mark, held by reference (`ChatMessage.team`). Immutable: a change makes a
+/// new box.
+nonisolated final class ChatTeamMarkBox: Hashable, Sendable {
+    let mark: ChatTeamMark
+    init(_ mark: ChatTeamMark) { self.mark = mark }
+    static func == (lhs: ChatTeamMarkBox, rhs: ChatTeamMarkBox) -> Bool { lhs === rhs || lhs.mark == rhs.mark }
+    func hash(into hasher: inout Hasher) { hasher.combine(mark) }
 }
 
 /// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).

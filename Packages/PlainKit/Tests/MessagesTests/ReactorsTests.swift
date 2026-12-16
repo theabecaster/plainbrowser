@@ -32,9 +32,11 @@ import Testing
         // A message the read cannot find (another author's id): nobody.
         #expect(await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: ben.accountID).isEmpty)
 
-        // Blocked, the id spelled in capitals: stored in the store's one spelling, so Ben's
-        // reaction leaves the card and the chips' count.
-        try await pair.ana.engine.setBlocked(true, accountID: ben.accountID.uppercased())
+        // Ids have one spelling in the store (`ID16.uuidString`, lowercase, as `contact`): another
+        // spelling is refused before anything is written, so the reads compare them as they are.
+        await #expect(throws: MessagesError.notFound) { try await pair.ana.engine.setBlocked(true, accountID: ben.accountID.uppercased()) }
+        // Blocked: Ben's reaction leaves the card and the chips' count.
+        try await pair.ana.engine.setBlocked(true, accountID: ben.accountID)
         let stored = try await #require(pair.ana.engine.store).read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
         #expect(stored == [ben.accountID])
         let afterBlock = await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: author)

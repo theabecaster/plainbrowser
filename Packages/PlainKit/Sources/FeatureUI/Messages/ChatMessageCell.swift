@@ -1599,7 +1599,7 @@ final class ChatMessageCell: UICollectionViewCell {
             capsule.isHidden = false
             capsule.alpha = 1
             capsule.frame = placed(item.frame)
-            capsule.show(item.answer, font: fonts.answer)
+            capsule.show(item.answer, font: fonts.answer, leading: layout.answerColumn)
         }
         if let frame = layout.answerIntro, let text = layout.answerIntroText {
             hasCountdownIntro = true

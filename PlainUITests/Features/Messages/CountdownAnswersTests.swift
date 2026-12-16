@@ -8,7 +8,7 @@ import XCTest
 /// (`-PlainMessagesDesign countdown`, Game night holds Ana's running countdown); the moment shows
 /// only with `-PlainCountdownIntro` (the made-up account has had it otherwise). Debug builds.
 ///
-/// With `PLAIN_CAPTURE=1` the frame strip of the moment runs too, at a quarter speed.
+/// With `PLAIN_CAPTURE=1` the frame strip of the moment runs too.
 @MainActor
 final class CountdownAnswersTests: XCTestCase {
     override func setUp() async throws {
@@ -64,19 +64,22 @@ final class CountdownAnswersTests: XCTestCase {
         XCTAssertFalse(line(in: app).exists, "the line never shows a second time")
     }
 
-    /// The moment's frame strip at a quarter speed: the line, then the one sweep of light across
-    /// the buttons.
+    /// The moment's frame strip: the line, then the one sweep of light across the buttons.
     /// In the appearance the run gives (the matrix's rows set it: 17-dark is the dark strip); the
     /// shots never claim an appearance of their own.
     func testCaptureFirstTimeStrip() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let app = launch(["-PlainCountdownIntro", "-PlainAnimationSpeed", "0.25"])
+        // At the real speed: under `-PlainAnimationSpeed` the window's slowed animations never
+        // report done to XCUITest on the Duo's inner screen, and each step there waited its full
+        // 60 s for idle (duo-inner run, 2026-12-16; at the real speed the same steps idle at once).
+        // The sweep is 0.9 s after 0.5 s: the shots (about ten a second) cover it.
+        let app = launch(["-PlainCountdownIntro"])
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         let start = Date()
         var index = 0
-        while Date().timeIntervalSince(start) < 6 {
+        while Date().timeIntervalSince(start) < 3 {
             shot(String(format: "countdown-intro-%02d", index))
             index += 1
         }

@@ -1386,6 +1386,33 @@ final class ChatSendButton: UIButton {
         let grow = max(0, (Metrics.tapTarget - min(bounds.width, bounds.height)) / 2)
         return bounds.insetBy(dx: -grow, dy: -grow).contains(point)
     }
+
+    /// Hold Send's menu lifts only the drawn circle, on no platter of its own: UIKit's default
+    /// lift is the button's whole square, blurred, and it lay over the presets menu's corner.
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        circlePreview()
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        circlePreview()
+    }
+
+    private func circlePreview() -> UITargetedPreview? {
+        guard window != nil else { return nil }
+        let side = min(bounds.width, bounds.height)
+        let circle = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(ovalIn: circle)
+        parameters.backgroundColor = .clear
+        parameters.shadowPath = UIBezierPath()
+        return UITargetedPreview(view: self, parameters: parameters)
+    }
 }
 /// The countdown picked under + (chat-timer-plan §4.1): `timer`, "20 min", ×.
 final class ComposerCountdownChip: UIView {

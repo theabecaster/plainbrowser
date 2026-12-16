@@ -25,6 +25,10 @@ extension MessagesEngine {
         var countdownActionLc: Int64? = nil
         /// The client id of `messageID`'s message when the item was read (see `stillHeld`).
         let messageClient: Data?
+        /// `outbox.last_error` when the item was read: `prekey_wait` marks a send waiting for a
+        /// member's usable prekey, which never gives up for it (kept across a relaunch).
+        var lastError: String? = nil
+        static let prekeyWait = "prekey_wait"
 
         /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
         /// was being sealed or posted (an unsend before it left, a deleted chat) must never touch
@@ -180,7 +184,7 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
-                          o.countdown_action_lc, c.server_id, m.client_id AS message_client
+                          o.countdown_action_lc, o.last_error, c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
@@ -218,7 +222,8 @@ extension MessagesEngine {
                         messageID: row["message_id"], kind: StoredOutboxKind(rawValue: row["kind"]) ?? .message, content: content,
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
                         createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"],
-                        countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"]
+                        countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"],
+                        lastError: row["last_error"]
                     ),
                     next,
                     waitingForClockSample,
@@ -954,7 +959,8 @@ extension MessagesEngine {
             // (F2, `Reducer.swift:322-325`): they keep their identical sealed bundle and retry on a
             // bounded-backoff ladder until settled or dropped at end.
             let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
-            if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
+            if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt,
+               item.lastError != OutboxItem.prekeyWait {
                 guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
                 guard await store.attempt("messages.dropOldReceipt", { db -> Void in
@@ -1190,7 +1196,7 @@ extension MessagesEngine {
                 case .failure(let error):
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome {
-                        throw prekeyWaitingItems.contains(item.clientID) ? SealRefusal.waitForPrekey : SealRefusal.offline
+                        throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : SealRefusal.offline
                     }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
@@ -1235,9 +1241,18 @@ extension MessagesEngine {
         // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
         // still none, the send waits and tries later rather than leave that member out.
         if !planned.waiting.isEmpty {
-            prekeyWaitingItems.insert(item.clientID)
-            for account in planned.waiting {
-                do { try await refreshDevices(account) } catch {
+            if item.lastError != OutboxItem.prekeyWait {
+                // Kept with the row, so a relaunch or an offline try never ends the wait.
+                _ = await store?.attempt("messages.prekeyWait") { db -> Void in
+                    try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE \(OutboxItem.row)", arguments: item.rowArguments(after: OutboxItem.prekeyWait))
+                }
+            }
+            // Fetched together (bounded), as the members' lists are above.
+            for (account, result) in await fetchDevicesBatch(planned.waiting) {
+                switch result {
+                case .success(let answer):
+                    await applyDevicesResponse(answer, of: account, source: nil)
+                case .failure(let error):
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     // Offline while waiting: the wait's own backoff, never the give-up.
                     if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
@@ -1247,7 +1262,11 @@ extension MessagesEngine {
             guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
             planned = again
             if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
-            prekeyWaitingItems.remove(item.clientID)
+            if item.lastError == OutboxItem.prekeyWait {
+                _ = await store?.attempt("messages.prekeyWaitEnds") { db -> Void in
+                    try db.execute(sql: "UPDATE outbox SET last_error = NULL WHERE \(OutboxItem.row) AND last_error = ?", arguments: [item.id, item.clientID.bytes, OutboxItem.prekeyWait])
+                }
+            }
         }
         let leftOut = leaving.intersection(members).subtracting([own.account])
         let audience = Audience(

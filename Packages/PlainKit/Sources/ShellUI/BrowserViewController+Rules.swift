@@ -178,10 +178,10 @@ extension BrowserViewController {
             barGate.update(.enabled(kind), current: { item.isEnabled }, to: applied.isEnabled) { item.isEnabled = $0 }
         }
         if phoneBar {
-            barGate.apply(.buttonVisibility(.forward)) { [weak self] in
-                self?.placeForward(forwardInBar)
-                self?.updateSingleRowPillInsets()
-            }
+            // Not through the bars' gate: the phone bar's Forward has its own wait for the finger
+            // (`placeForward`, `barTouches`), and the phone bar must stay as it is.
+            placeForward(forwardInBar)
+            updateSingleRowPillInsets()
         }
         applyTabsFace()
         applyGrabber(onPage: onPage)

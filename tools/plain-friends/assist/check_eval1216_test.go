@@ -27,6 +27,9 @@ func TestTheChecksAfterTheDevSmoke(t *testing.T) {
 		{"Abe will restore your account.", "promises an outcome"},
 		{"Tu apelación será aprobada.", "promises an outcome"},
 		{"Abe will fix it.", "promises a fix or a date"},
+		{"Whether or not you appeal, your account will be restored.", "promises an outcome"},
+		{"I can't tell whether it helps but I promise your appeal will work.", "promises an outcome"},
+		{"Open More › History, then Secret Settings › Search Engine.", "names a control not in the build: History, then Secret Settings"},
 	} {
 		if got := TextProblem(c.text, h); got != c.want {
 			t.Errorf("%q: %q, want %q", c.text, got, c.want)

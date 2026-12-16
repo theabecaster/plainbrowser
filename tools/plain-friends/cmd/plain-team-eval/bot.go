@@ -268,8 +268,8 @@ func (b *liveBot) send(ctx context.Context, body map[string]any) error {
 		body["expires"] = time.Now().Add(QuestionLife).Unix()
 	}
 	line, _ := json.Marshal(evalwire.Line{Op: "send", Body: mustJSON(body)})
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	// sendMu alone orders the writes: never b.mu, which the reader needs to
+	// hand a reply over while a write waits for the client (Codex fix1 r1).
 	_, err := b.in.Write(append(line, '\n'))
 	return err
 }

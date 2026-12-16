@@ -131,10 +131,12 @@ GOLDEN_INPUTS = GOLDEN[: -len(".json")] + ".inputs.sha256"
 
 
 def inputs_hash(bundle_path=DEFAULT_BUNDLE, eval_path=DEFAULT_EVAL):
-    """sha256 over the bundle, the eval rows and this script, each prefixed by its length."""
+    """sha256 over the bundle, the eval rows, this script and the golden file itself, each prefixed
+    by its length: a golden file restored from before, or deleted, no longer matches. Raises
+    OSError when one of them is missing."""
     import hashlib
     h = hashlib.sha256()
-    for path in (bundle_path, eval_path, os.path.abspath(__file__)):
+    for path in (bundle_path, eval_path, os.path.abspath(__file__), GOLDEN):
         with open(path, "rb") as f:
             data = f.read()
         h.update(str(len(data)).encode() + b"\n" + data)

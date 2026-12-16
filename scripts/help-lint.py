@@ -724,9 +724,10 @@ def main():
     try:
         with open(he.GOLDEN_INPUTS, encoding="utf-8") as f:
             recorded = f.read().strip()
+        current = he.inputs_hash()
     except OSError:
-        recorded = ""
-    if recorded != he.inputs_hash():
+        recorded, current = "", "missing"
+    if recorded != current:
         problems.append(
             "rule 8: Packages/PlainKit/Tests/BrowserCoreTests/Fixtures/help-eval-decisions.json is older than the help "
             "(the help bundle, docs/research/team-friend-eval.jsonl or scripts/help-eval.py changed since it was made): "

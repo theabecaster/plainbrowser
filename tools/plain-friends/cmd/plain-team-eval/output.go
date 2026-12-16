@@ -74,6 +74,9 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 		counts["pass"], counts["fail"], counts["error"], counts["waiting"], counts["split"])
 	second, dropped := 0, 0
 	for _, id := range ids {
+		if results[id].Cached {
+			continue // a pass kept from an earlier run: not this run's
+		}
 		if results[id].Second {
 			second++
 		}

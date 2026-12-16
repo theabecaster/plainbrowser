@@ -602,17 +602,30 @@ func splitSentences(text string) []string {
 // question, not a promise: "I can't tell whether your appeal will work".
 var reOutcomeDoubt = regexp.MustCompile(`(?i)(^|[^\p{L}])(whether|(tell|sure|know|say|promise) if|no s[ée] si|(saber|decir|prometer) si)([^\p{L}]|$)`)
 
-// promisesOutcome reports an outcome promised (reOutcome), unless the
-// sentence asks it: a doubt word before it in the same sentence.
+// promisesOutcome reports an outcome promised (reOutcome), unless a doubt
+// phrase governs it: in the same clause (no comma or semicolon between), at
+// most three words before it ("I can't tell whether your appeal will work";
+// "Whether or not you appeal, your account will be restored" still promises).
 func promisesOutcome(t string) bool {
 	for _, sentence := range splitSentences(t) {
 		for _, m := range reOutcome.FindAllStringIndex(sentence, -1) {
-			if !reOutcomeDoubt.MatchString(sentence[:m[0]]) {
+			if !doubtGoverns(sentence[:m[0]]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func doubtGoverns(before string) bool {
+	if i := strings.LastIndexAny(before, ",;:"); i >= 0 {
+		before = before[i+1:]
+	}
+	loc := reOutcomeDoubt.FindAllStringIndex(before, -1)
+	if len(loc) == 0 {
+		return false
+	}
+	return len(strings.Fields(before[loc[len(loc)-1][1]:])) <= 3
 }
 
 // firstStep returns the candidates for the step before a ›, shortest first:
@@ -705,10 +718,8 @@ func twoPaths(part string, h *Help) bool {
 	if end := lastStep(part[:i]); end == "" || !h.hasName(end) {
 		return false
 	}
-	for _, c := range firstStep(part[i+1:]) {
-		if h.hasName(c) {
-			return true
-		}
-	}
-	return false
+	// The whole name that starts the second path, never a known word at its
+	// end ("then Secret Settings › Search Engine" is not Settings).
+	cands := firstStep(part[i+1:])
+	return len(cands) > 0 && h.hasName(cands[len(cands)-1])
 }

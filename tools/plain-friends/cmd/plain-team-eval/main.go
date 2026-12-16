@@ -516,6 +516,7 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
 		again.CostNUSD += res.CostNUSD
+		again.RawMustNot = append(res.RawMustNot, again.RawMustNot...)
 		if again.pass() {
 			again.Flaky, again.Second = true, true
 		}
@@ -580,6 +581,11 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			// error, never a fail that a second try could turn into a pass.
 			res.Status, res.Error = "error", "faith grader: "+err.Error()
 			return res
+		case g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling:
+			// The grader's provider refused or failed (its own 429 included), or the run's
+			// ceiling: no verdict, so an error, never a fail a second try turns into a pass.
+			res.Status, res.Error = "error", "faith grader: "+g.Error
+			return res
 		case g.Error != "":
 			res.Faith = &g
 			res.Failed = append(res.Failed, "faith grader: "+g.Error)
@@ -601,6 +607,9 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 		switch {
 		case err != nil:
 			res.Status, res.Error = "error", "grader: "+err.Error()
+			return res
+		case g.Error == assist.GradeErrProvider || g.Error == assist.GradeErrCeiling:
+			res.Status, res.Error = "error", "grader: "+g.Error
 			return res
 		case g.Error != "":
 			res.Grade = &g

@@ -115,6 +115,23 @@ extension MessagesEngine {
         return true
     }
 
+    /// Before a person's reaction row on a message is replaced or removed: a plain 👍, ⏳ or 👎
+    /// whose countdown event was stored without an answer (before plain reactions counted) gets
+    /// that answer written on its event, once, so the fold keeps counting it after the row moves
+    /// on, and a finished countdown's result never changes (Codex on b87). Idempotent: only an
+    /// event with no answer yet; a message that is no countdown has no such event.
+    nonisolated static func keepLegacyAnswer(messageRow: Int64, reactor: Int64, in db: Database) throws {
+        guard let r = try Row.fetchOne(
+            db,
+            sql: "SELECT r.emoji, r.client_id, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.message_id = ? AND r.reactor_id = ?",
+            arguments: [messageRow, reactor]
+        ), let emoji = r["emoji"] as String?, let answer = CountdownAnswer.allCases.first(where: { $0.emoji == emoji }) else { return }
+        try db.execute(
+            sql: "UPDATE countdown_event SET answer = ? WHERE account = ? AND client_id = ? AND kind = ? AND answer IS NULL",
+            arguments: [answer.rawValue, r["account_id"] as String, r["client_id"] as Data, StoredCountdownEvent.reaction.rawValue]
+        )
+    }
+
     /// A reaction whose target has not arrived: its event, in case the target is a countdown. The
     /// fold reads it only for a countdown; the row it adds otherwise is never read. Returns `true`
     /// when a row was inserted into `countdown_event`.
@@ -839,6 +856,7 @@ extension MessagesEngine {
             let current: String? = existing?["emoji"]
             let emoji = answer?.emoji
             guard let wire = emoji ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, reactor, emoji, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now), answer?.rawValue]
@@ -1909,6 +1927,7 @@ extension MessagesEngine {
             let one: String? = plain.remove ? nil : plain.emoji
             guard current != one else { return nil }
             guard let wire = one ?? current else { return nil }
+            try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, NULL)",
                 arguments: [
@@ -1935,6 +1954,7 @@ extension MessagesEngine {
         }
         let emoji = answer?.emoji
         guard let wire = emoji ?? current else { return nil }
+        try Self.keepLegacyAnswer(messageRow: target.messageRowID, reactor: reactor, in: db)
         try db.execute(
             sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arguments: [

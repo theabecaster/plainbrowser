@@ -9762,15 +9762,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612160044,
+   "order": 2612160045,
    "version": "0.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "countdown",
      "text": "An answer shows as a reaction on the message: thumbs up for In, hourglass for Late, thumbs down for Can't."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "countdown",

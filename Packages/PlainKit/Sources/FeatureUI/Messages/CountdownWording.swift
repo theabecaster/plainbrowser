@@ -28,7 +28,7 @@ nonisolated public enum CountdownWording {
 
     public static func answer(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "I'm In")
+        case .going: String(localized: "I'm in")
         case .late: String(localized: "Late")
         case .out: String(localized: "Can't")
         }
@@ -94,7 +94,7 @@ nonisolated public enum CountdownWording {
         return minutes == 1 ? String(localized: "Countdown, 1 minute left") : String(localized: "Countdown, \(minutes) minutes left")
     }
 
-    /// VoiceOver's value for this account's answer: "Your answer: I'm In".
+    /// VoiceOver's value for this account's answer: "Your answer: I'm in".
     public static func yourAnswer(_ a: CountdownAnswer) -> String { String(localized: "Your answer: \(answer(a))") }
 
     /// The settled record under the text: "Ended 9:20 PM · Ana, Leo in".
@@ -111,7 +111,7 @@ nonisolated public enum CountdownWording {
     }
 
     /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's
-    /// own is said apart, "Your answer: I'm In"). On screen the 👍, ⏳ and 👎 chips say it
+    /// own is said apart, "Your answer: I'm in"). On screen the 👍, ⏳ and 👎 chips say it
     /// (answers-as-reactions, owner 2026-12-15).
     public static func answersByName(_ c: ChatCountdown) -> String {
         c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(capsule($0.answer))" }.joined(separator: ", ")
@@ -121,7 +121,7 @@ nonisolated public enum CountdownWording {
     public static func answersSpoken(_ c: ChatCountdown) -> String {
         var parts: [String] = []
         for a in CountdownAnswer.allCases {
-            // The user's own is said apart ("Your answer: I'm In"), never by their name.
+            // The user's own is said apart ("Your answer: I'm in"), never by their name.
             let names = c.answers.filter { $0.answer == a && !$0.isMe }.map(\.person.name)
             guard !names.isEmpty else { continue }
             let list = ListFormatter.localizedString(byJoining: names)

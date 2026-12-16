@@ -889,7 +889,7 @@ Code: `CountdownTimeline` (MessagesCore), `MessagesEngine+Countdown`, `Countdown
 | Double tap on someone else's running countdown | Offers In, Late, Can't instead of the reactions | On the sender's own countdown (the reactions, as any message) |
 | Message menu: +5 Min, Cancel Countdown | The sender's countdown runs; +5 Min up to three times | To anyone else |
 | Message menu: Nudge | The sender's countdown, from zero until settle, while a current member answered Late or nothing: their mentions go into the composer, nothing is sent | Once it settles, or with nobody to name |
-| Message menu: I'm In, Late, Can't (checked on one's own) | Someone else's countdown runs | |
+| Message menu: I'm in, Late, Can't (checked on one's own) | Someone else's countdown runs | |
 | The card's headline "Ana started a countdown" (Lock Screen and expanded island) | The account has not had the moment (`CountdownIntroFile` in the App Group) and the card can be answered, not yet answered, with the words | One's own card, an answered one, at "Now", without the words |
 | The card's "👍 I'm in", "⏳ Late", "👎 Can't" | While it runs, always; the chosen one filled with the icon's gradient, the others an outline | At "Now" (`z == 1`) |
 | The notification's In, Late, Can't | A countdown's own row while it runs by the sender's clock; they answer without opening Plain, on a locked phone too (as Reply) | On a request's message |

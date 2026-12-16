@@ -173,9 +173,15 @@ extension ConversationViewController {
             })
         }
         // Unanswered, the three buttons are VoiceOver's own elements; once answered (the buttons
-        // gone), the actions change the answer.
+        // gone), the actions change the answer, and the chosen one takes it back, as its reaction
+        // does in the menu.
         if !c.isMine, c.isRunning(at: now), c.myAnswer != nil {
-            for answer in CountdownAnswer.allCases { add(CountdownWording.answer(answer)) { [weak self] in self?.answerCountdown(answer, on: message) } }
+            for answer in CountdownAnswer.allCases {
+                let chosen = c.myAnswer == answer
+                add(chosen ? MessagesWording.removeReaction(CountdownWording.answer(answer)) : CountdownWording.answer(answer)) { [weak self] in
+                    self?.answerCountdown(chosen ? nil : answer, on: message)
+                }
+            }
         }
         if c.canExtend, c.isRunning(at: now) { add(CountdownWording.addFive) { [weak self] in self?.changeCountdown(.extend, of: message) } }
         if c.canCancel, c.isRunning(at: now) { add(CountdownWording.cancel) { [weak self] in self?.changeCountdown(.cancel, of: message) } }

@@ -315,6 +315,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (an in-memory intent written before the next journal read) would free the thread but open that
   window. Kept as is; revisit only with a design that keeps the write ordered before the token
   leaves.
+- **Cmd-L after the bar's reveal (closed 2026-12-16, lane ui-followups; simulator-only):** the
+  80-293 ms main-thread block right after the bar's reveal (8/8 simulator runs of
+  `BarScrollMotionTests`, bar-scroll-followup) does not show on a phone: on the test iPhone 14 Pro
+  `BarScrollMotionTests/testBarFollowsTheScrollFrameByFrame` passes on dev 60977d7b3, Cmd-L reveal
+  frames included (log `build/ui-followups-proof/runs/cmdl-device-dev.log`). The phone is the
+  truth: closed.
 - **Countdowns: a send after the wall clock steps back (closed 2026-12-16, lane ui-followups):**
   the failed send seen in the removed cap-era test (`clockMovedBackwardBetweenFourthAndFifth...`)
   came with the hourly cap, which is gone (e4abf9ab8). A characterization test now holds the

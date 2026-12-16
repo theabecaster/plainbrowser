@@ -151,17 +151,23 @@ final class PlainTeamTests: XCTestCase {
         shot("team-device-shared")
     }
 
-    /// Plain Team's key is not the shipped one: no bylines, and Send to Abe sends nothing.
+    /// Plain Team's key is not the shipped one: its labels, the changed-key notice, and Send to Abe
+    /// sends nothing.
     func testAnUntrustedPlainTeamShowsPlainText() throws {
         let app = launch("team-untrusted")
         XCTAssertTrue(open(app), "Plain Team opens")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.byline").firstMatch.waitFor(timeout: 2), "no byline")
+        // Labels never depend on trust (lead, 2026-12-16); the chat carries the changed-key notice.
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Automatic'"))
+            .firstMatch.waitFor(timeout: 3), "an automatic line keeps its label")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain Team's key changed.")).firstMatch.exists,
+                      "the changed-key notice")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
+            .firstMatch.exists, "the welcome says it is not verified")
+        // Nothing that cannot work is offered: no Send to Abe card, the line that says why.
         ask("tell Abe the share sheet is slow", in: app)
-        let send = app.buttons["team.report.send"].firstMatch
-        XCTAssertTrue(send.waitFor(timeout: 3), "the report card")
-        tapOnceStill(send, in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "reach Plain Team safely")).firstMatch.waitFor(timeout: 3),
                       "it says so")
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to Abe")
         shot("team-untrusted")
     }
 

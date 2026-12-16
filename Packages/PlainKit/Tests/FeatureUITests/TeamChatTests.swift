@@ -184,6 +184,8 @@ import Testing
         chat.sendReport(entry: card.id, subject: "Blank page", words: "It goes blank on every site.")
         await until("the card says sent") { chat.entries.first { $0.id == card.id }?.reportState == .sent }
         #expect(recorder.kinds() == ["team_report"])
+        // Its outbox id is one the sealer takes (time-ordered): a random UUID never left the phone.
+        #expect(ID16(uuidString: recorder.sentIDs[0]).flatMap(Identifiers.clientIDTimestamp) != nil, "a time-ordered client id")
         let body = recorder.sent[0]
         #expect(body["subject"] as? String == "Blank page")
         #expect(body["words"] as? String == "It goes blank on every site.")
@@ -195,6 +197,64 @@ import Testing
         #expect(recorder.sent.count == 1)
     }
 
+    /// A Send to Abe that does not go says so on its card and can be tried again; never a silent
+    /// Ready (dry pass 2, 2026-12-16: the card sat at Ready, nothing said). Both ways it can fail:
+    /// the phone could not queue it, or the server refused it.
+    @Test func aReportThatDoesNotGoSaysSoAndCanBeTriedAgain() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        func entry() -> TeamEntry? { chat.entries.first { $0.id == card.id } }
+        func mark() -> ChatTeamMark? { chat.merged([], me: ChatPerson(id: UUID(), name: "Me", handle: "me"), plainTeam: nil).first { $0.id == card.id }?.team }
+        #expect(mark()?.reportFailed == false, "a new card has not failed")
+
+        // The phone could not queue it.
+        recorder.failSends = true
+        #expect(chat.sendReport(entry: card.id, subject: "a", words: "b"))
+        await until("ready again") { entry()?.reportState == .ready }
+        #expect(entry()?.reportFailed == true)
+        #expect(mark()?.reportFailed == true, "the card says Couldn't send, with Try Again")
+
+        // Try Again: it goes, and the failure is gone.
+        recorder.failSends = false
+        recorder.holdsAll = true
+        #expect(chat.sendReport(entry: card.id, subject: "a", words: "b"))
+        #expect(mark()?.reportFailed == false, "sending again: no failure shown")
+        await until("queued") { !recorder.sentIDs.isEmpty }
+
+        // The server refused it.
+        recorder.refusedIDs = Set(recorder.sentIDs)
+        recorder.holdsAll = false
+        await until("refused, ready again") { entry()?.reportState == .ready }
+        #expect(mark()?.reportFailed == true, "a refused send says so too")
+    }
+
+    /// A subject made from the words follows the words when only they are edited: it is never
+    /// shown as the person's own, and keeps nothing they removed (Codex, 2026-12-16).
+    @Test func aMadeSubjectFollowsEditedWords() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("the page goes blank when I rotate")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        let made = card.report!.subject
+        chat.sendReport(entry: card.id, subject: made, words: "Video stops when I lock the phone.")
+        await until("sent") { !recorder.sent.isEmpty }
+        #expect(recorder.sent[0]["subject"] as? String == TeamReportDraft.subject(from: "Video stops when I lock the phone."))
+        #expect(chat.entries.first { $0.id == card.id }?.report?.showsSubject == false)
+    }
+
+    /// The report card shows the message once, as its quote: a subject made from the words is
+    /// their cut first words, so it is not shown over them; one the person wrote is.
+    @Test func theReportCardShowsTheMessageOnce() {
+        let made = TeamReportDraft(subject: TeamReportDraft.subject(from: "Tell Abe the E2E 1319 report needs a reply"),
+                                   words: "Tell Abe the E2E 1319 report needs a reply")
+        #expect(!made.showsSubject)
+        #expect(TeamReportDraft(subject: "Blank page", words: "It goes blank on every site.").showsSubject)
+    }
+
     @Test func untrustedPlainTeamGetsNothing() async {
         let recorder = Recorder()
         recorder.trusted = false
@@ -202,11 +262,12 @@ import Testing
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
         await until("the answer") { answered(chat) }
-        // Layer 1 still answers; no consent card while the key is not the shipped one.
-        #expect(chat.entries.last?.report != nil)
-        chat.sendReport(entry: chat.entries.last!.id, subject: "a", words: "b")
+        // Layer 1 still answers; no consent card while the key is not the shipped one, and no
+        // Send to Abe offered (lead, 2026-12-16: nothing that cannot work is offered).
+        #expect(chat.entries.last?.report == nil)
+        #expect(chat.entries.last?.text == HelpLine.sorry.fallback)
+        #expect(!chat.entries.contains { $0.consent != nil })
         #expect(recorder.sent.isEmpty)
-        #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
     }
 
     @Test func refusedReportsDoNotUseUpTheDaysFive() async {

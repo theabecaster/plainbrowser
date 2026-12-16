@@ -16821,10 +16821,16 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   `message_on_conversation_sort` index; every bump writes the result to `last_activity_at`, which
   `conversation_on_list` orders. Nothing is computed per scroll. A late older message, a replay
   and a restore of 1,000 messages give the same time. Equal times order by the row's id, newest
-  first. An empty conversation keeps the time it was made here.
+  first. An empty conversation takes the time it was made here (`created_at`), also when its
+  only message was deleted for me or its only send taken back.
 - **Repair.** Migration `m15.list-time` (`repairListTimes`, signposted
   `messages.listTimeRepair`) dates every conversation with messages by its latest one, once, in
   the store's open, before the list reads anything: no move on screen. Idempotent.
+- **The empty chat's hole (2026-12-16, ship-gaps-2).** m15's rule fell back to the row's own
+  stored time when no message was left, and that was the gone message's: a chat whose only
+  message was deleted for me, or whose only send was taken back, stayed above chats with newer
+  messages. The fallback is `created_at` now; migration `m25.empty-chat-list-time` reads every
+  list time again once (`ListTimeUpgradeTests`, on a store written by TestFlight tf/2612161112).
 - **On screen.** A move is the list's own diffable move, once; under Reduce Motion the rows
   take their places inside one 0.2 s crossfade. While the person scrolls or has a row's swipe
   actions out, the rows keep their places and move once their hands are off (a resting finger

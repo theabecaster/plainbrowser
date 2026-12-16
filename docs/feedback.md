@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
+  on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar
+  (63.05 against 62.0) while Plain's obscured top and the web view's own both read 62.0: WebKit
+  placed the fixed layer from an earlier frame of the follow and not again for the last value.
+  7 of 21 runs of `StickyHeaderTests.testFixedHeaderFollowsTheBarBesideTheSidebar` on a loaded
+  test Mac (load average 68 to 150), none of 6 on an idle Mac; still there 2.5 s later. Reproduce:
+  that test on the iPad Pro 13-inch simulator, a few runs on a busy Mac. No workaround (a re-set
+  of the same value does nothing; a jolt at every rest costs a relayout for a point nobody sees):
+  the test reports it by name and goes on, and fails for anything else. Bug report for Apple, not
+  sent: docs/research/webkit-fixed-layer-lag.md.
 - **Tabs menu lost as the first page from Start ends, iPhone Duo (open, Duo only; lead 2026-12-16):**
   fix-relaunch-white's runs (LaunchTests.swift:42, a busy mac2) saw the menu lift out of the Duo's
   system bar while Page A finished, then go in one frame as the bar was put back. Reproduced on

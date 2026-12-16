@@ -100,6 +100,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var hidesMedia = false
     /// The chat with Plain Team (design §2.1): never a target of Send in Plain or a share.
     public var isHelpChat = false
+    /// Left out of the Messages list (and its search), still reachable by id: Plain Team's chat
+    /// before its trust is known or its first message came.
+    public var hidesFromList = false
 
     /// The messages marked hidden here (Hide), loaded or not, as the store has them: what reads
     /// a chat's messages outside the conversation (its gallery) judges them by.
@@ -407,7 +410,15 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var seenBy: [ChatPerson] = []
     /// Plain Team's chat (docs/research/team-friend-design.md §2.1): who wrote it, the places it
     /// opens and its card. Nil everywhere else.
-    public var team: ChatTeamMark?
+    public var team: ChatTeamMark? {
+        get { teamBox?.mark }
+        set { teamBox = newValue.map(ChatTeamMarkBox.init) }
+    }
+    /// The mark behind one reference: nil on every message outside Plain Team's chat, so a message
+    /// stays as small to copy and compare as before the mark came (a send at 3,000 messages walks
+    /// and compares the history several times; the mark inline cost it about 47 million
+    /// instructions, docs/perf-log.md 2026-12-16).
+    private var teamBox: ChatTeamMarkBox?
 
     /// The countdown this message carries (docs/research/chat-timer-plan.md §4.1, §13).
     public var countdown: ChatCountdown?
@@ -467,12 +478,23 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     }
 }
 
+/// A message's Plain Team mark, held by reference (`ChatMessage.team`). Immutable: a change makes a
+/// new box.
+nonisolated final class ChatTeamMarkBox: Hashable, Sendable {
+    let mark: ChatTeamMark
+    init(_ mark: ChatTeamMark) { self.mark = mark }
+    static func == (lhs: ChatTeamMarkBox, rhs: ChatTeamMarkBox) -> Bool { lhs === rhs || lhs.mark == rhs.mark }
+    func hash(into hasher: inout Hasher) { hasher.combine(mark) }
+}
+
 /// What Plain Team's chat adds to a message (design §2.1, §6, §9.2, §10.5).
 nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The quiet line under a run: "AI" under answers the AI wrote, "Automatic" under the other
     /// automatic answers; nil under the person's own questions and under anything Abe wrote
     /// (owner, 2026-12-10: only those two labels; no label means Abe).
-    public enum Byline: Hashable, Sendable { case automatic, ai }
+    /// `notVerified`: a Plain Team message that would carry no label (and so read as Abe's) while
+    /// its key is not the shipped one (lead, 2026-12-16).
+    public enum Byline: Hashable, Sendable { case automatic, ai, notVerified }
 
     public var byline: Byline?
     /// The places the answer opens (none, one, or two for the one-question form).
@@ -480,6 +502,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     /// The report card under it, and where the report stands.
     public var report: TeamReportDraft?
     public var reportState: TeamEntry.ReportState?
+    /// The last Send to Abe did not go: the card says so and offers Try Again.
+    public var reportFailed = false
     /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
     public var reportLine: String?
     /// The consent card under it.
@@ -493,12 +517,13 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportFailed: Bool = false, reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
         self.report = report
         self.reportState = reportState
+        self.reportFailed = reportFailed
         self.reportLine = reportLine
         self.consent = consent
         self.device = device
@@ -592,11 +617,15 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// Taken by itself (a friend nobody on the account verified): the quiet notice, "Leo's key
     /// changed." with Check Code. Nothing waits, so there is no Accept.
     public var isQuiet: Bool
+    /// The quiet notice's second line in place of the usual reason, with no Check Code: a key
+    /// no code can settle (Plain Team's, when it is not the one the app ships).
+    public var reason: String?
 
-    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false) {
+    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil) {
         self.isPending = isPending
         self.isDevicesOnly = isDevicesOnly
         self.isQuiet = isQuiet
+        self.reason = reason
     }
 }
 

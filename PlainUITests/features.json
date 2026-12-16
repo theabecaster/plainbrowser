@@ -731,6 +731,8 @@
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "PlainTeamTests",
+        "PlainTeamLiveTests",
+        "PlainTeamStatesCaptureTests",
         "PlainTeamCaptureTests",
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",

@@ -357,3 +357,72 @@ not kept in the repo (`build/fix-suspend-lock-proof/LockLatencyBench.swift`).
 
 Property walk (`seededPropertyWalks`, iPhone 17 simulator): 35.3 s on dev, 35.4 s and 35.8 s with the fix.
 Simulator p95s swing by several times between runs; the phone is the measure.
+
+## A send under Hide Media, the Plain Team mark, 2026-12-16 (lane `send-cost-team-mark`)
+
+`ConversationStateCostTests.aSendShowsUnderHideMedia`: the send's extra main-thread work at 3,000
+loaded messages over 60, in million instructions (one run per commit; the guard is 660).
+
+| Build | Test Mac 1 | Test Mac 2 |
+|---|---|---|
+| 302ad5fe6 (12-15 11:43) | 603.9 | |
+| d0e544000 (12-15 13:40) | 613.2 | |
+| 46422caef (12-15 18:21) | | 603.5 |
+| d6cc54ff6 (12-15 18:50) | 607.5 | |
+| 620d89560, team-friend-design (12-15 18:58) | | 654.3 |
+| dev 566982aea / f4157907a (12-16) | 662-664 | 655.3 |
+| this lane (dev with the mark boxed) | 614.1 | 605.7 |
+
+team-friend-design added `team: ChatTeamMark?` to every `ChatMessage` as a stored value: a large
+struct, nil everywhere outside the help chat, copied and compared with every message. Held behind
+one reference (`ChatTeamMarkBox`), the send is back where it was before the merge.
+
+Open, for the end-of-work perf pass: the send's extra at 3,000 is still about 5.3 times the cost of
+building the history's rows once (`walk` in the test, about 114-116 million instructions): its work
+follows the length of the chat. Named by a profile (2026-12-16, lane `send-walks`: Time Profiler on
+the iPhone 17 simulator's test process, `aSendShowsUnderHideMedia`, extra 621 million in that run;
+59 main-thread samples on the send's path, teardown left out):
+
+| Where | Share of the send's main-thread samples | Why it walks the history |
+|---|---|---|
+| `HiddenIndex.changedRows` (from `HiddenIndex.update`, `hiddenModelChanged`, `modelChanged`) | 61% | On every model change the send makes, it compares every loaded row on what hiding reads (mark, kind, media, quote), because the model does not say which rows changed. A send makes several: the optimistic row, sent, delivered (docs/feedback.md, 2026-12-15). It compares in place through pointers, but reads optional values out of each row (the quote's id, hidden flag and text, the file, the card): those copies are about 15% of the samples. A field added to `ChatMessage`, or to what this compares, is paid here once per row per change. |
+| The rest of `HiddenIndex.update` (`step`, `judgeHiding`, `judgeAll`) | about 24% | Matching the new rows to the old (`step`) and judging the changed ones; `judgeAll` (about 5%) judges every row when the index starts over instead of stepping. |
+| The rest of `modelChanged` (the title, `summary`) | about 12% | Per change, not per row. |
+
+The cut, in order: (1) the model hands the rows its conversion did not reuse, with a revision
+(`MessagesServiceModel.convert(_:reusing:)` knows them), so `changedRows` reads only those; (2)
+until then, each row keeps a small hiding key (mark, kind, media, file, card, quote's id, flag and
+text hash) built once when the row converts, so `changedRows` compares one value per row instead
+of reading optional values out of every message; (3) find why the index starts over (`judgeAll`)
+during a send, and step instead. Goal: the send's extra flat, within 2x of 60.
+
+## Gallery viewer first open on the phone, 2026-12-16 (lane `gallery-hold-cost`; baseline for the end-of-work perf pass)
+
+iPhone 14 Pro, iOS 27.2, Release, Plain Dev on the gallery fixture (`-PlainMessagesDesign gallery`:
+Trail Crew, 3,000 items). A tap on the first photo tile in Info's gallery, 2 s after the gallery
+showed, 10 fresh launches (`GalleryViewerOpenPerfTests.testFirstViewerOpenFromALargeGallery`,
+`TEST_RUNNER_PLAIN_GALLERY_PERF=1`). The window measured is the tap plus 1 s.
+
+| Metric | Median (10 runs) | Spread |
+|---|---|---|
+| Hitches (count, total, ratio) | 0, 0 s, 0.000 ms/s | 0 in all 10 |
+| Viewer zoom, `messages.viewer.open` | 0.433 s | RSD 0.2% |
+| App CPU time over the window, every thread | 2.87 s | RSD 0.8% |
+| App instructions retired over the window | 17.1 billion | RSD 0.6% |
+
+No dropped frame on the first open.
+
+Parked for the end-of-work perf pass (lane `gallery-hold-cost`, 2026-12-16): two worst holds of
+`ChatGalleryCostTests` read over one frame on some hosts and run under a 25 ms ceiling, printed
+every run, until the pass brings both back to 8.3 ms:
+- The large gallery's structural round 5 (seeds 7 and 8): the test clock crosses midnight into
+  February 2027, a new photo arrives (`replaceHistory`) and a Save is held over that read. The
+  model change and the new month's landing can run on the main thread inside the Save's hold,
+  depending on how they order with its read: about 15.5-16 ms of main-thread work (instructions at
+  4.5 a nanosecond) on one Mac, about 1 ms on the test Macs, the same code (3e4c3507b and dev alike,
+  Xcode 27.2 and 27.3 alike). The held viewer tap before it is 0.6 ms.
+- Hide Media's worst hold (`aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia`): about 19.6 ms on
+  the same Mac, 4.6-5.2 ms on the test Macs; a held Save over a model change too, its round not
+  yet named.
+The pass: name the work inside those holds to the line (a timed event list in the hold's window,
+`holdDetailsForTest`), keep it out of a held action's wait, and restore the 8.3 ms limit.

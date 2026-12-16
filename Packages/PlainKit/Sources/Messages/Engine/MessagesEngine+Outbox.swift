@@ -1,5 +1,8 @@
 import BrowserCore
 import Foundation
+#if DEBUG
+import OSLog
+#endif
 import MessagesCore
 import PlainSQLite
 
@@ -606,6 +609,15 @@ extension MessagesEngine {
             }
             if isTeam { return .failed("plain_team") }
         }
+        // A question for Plain Team's cloud that waited past its expiry (no network meanwhile)
+        // never goes: the chat showed the phone's answer long ago, and an answer now is of no use
+        // (lead, 2026-12-16). Sealed or not: one that reached the server late is dropped there too
+        // (Plain Team refuses a question past its expiry), so nothing is lost by dropping it here.
+        if item.kind == .control, let team = config.plainTeam, item.content.toAccount == team.uuidString,
+           Self.isExpiredTeamQuestion(item.content.body, nowSeconds: nowMs / 1000) {
+            // Removed as a refused control body is, and marked not sent.
+            return .failed("team_q_expired")
+        }
         if let actionLc = item.countdownActionLc {
             // Sampled-clock gate (G2): never dispatch a countdown action without a server time sample.
             guard sampledServerNowMs != nil else { return .hold() }
@@ -1021,6 +1033,12 @@ extension MessagesEngine {
                 return false
             }
         case .failed(let why):
+            #if DEBUG
+            // The Plain Team live run's touch log (`-PlainTouchLog`): why the server refused a body.
+            if toPlainTeam, ProcessInfo.processInfo.arguments.contains("-PlainTouchLog") {
+                Logger(subsystem: "plain.touchlog", category: "outbox").notice("team body refused: \(String(describing: why), privacy: .public)")
+            }
+            #endif
             if item.kind == .receipt || item.kind == .control {
                 guard await store.attempt("messages.dropRefusedControl", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
@@ -1238,11 +1256,27 @@ extension MessagesEngine {
 
     // MARK: Enqueue
 
-    /// Adds an item in the caller's transaction.
+    /// An item the outbox can never send: its client id is not time-ordered (UUIDv7, `Identifiers`),
+    /// which the sealer refuses (`bad_item`), so it would only sit there and fail.
+    struct BadClientID: Error, Equatable { let clientID: String }
+
+    /// Adds an item in the caller's transaction. Refuses (throws `BadClientID`, nothing written)
+    /// an id the sealer would refuse: a report once came with a random UUID and never left the
+    /// phone (Plain Team dry pass 2, 2026-12-16).
     nonisolated static func enqueue(
         _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, conversationRow: Int64, messageID: Int64?, nowMs: UInt64,
         countdownActionLc: Int64? = nil, in db: Database
     ) throws {
+        guard Identifiers.clientIDTimestamp(clientID) != nil else {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-PlainTouchLog") {
+                Logger(subsystem: "plain.touchlog", category: "outbox").notice(
+                    "outbox refused \(String(describing: kind), privacy: .public) \(clientID.uuidString, privacy: .public): client id not time-ordered"
+                )
+            }
+            #endif
+            throw BadClientID(clientID: clientID.uuidString)
+        }
         try db.execute(
             sql: """
                 INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at, countdown_action_lc)

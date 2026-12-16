@@ -137,6 +137,8 @@ final class SearchSheetTests: XCTestCase {
         let toast = app.buttons["toastButton"]
         XCTAssertTrue(toast.waitFor(timeout: 3.5), "the close offers Reopen")
         _ = focus(app)
+        // Never under the sheet: the toast sits above it, and the sheet's opening hides it
+        // (`BrowserViewController+SearchSheet`); "not hittable" here is its fade-out, not a cover.
         let gone = NSPredicate { _, _ in !toast.exists || !toast.isHittable }
         let result = fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 2)
         XCTAssertEqual(result, .completed, "the toast left with the sheet's opening")

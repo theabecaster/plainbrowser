@@ -76,8 +76,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// Plain Team with cloud answers offered: the first question shows the consent card;
         /// Continue answers from the "cloud" a moment later.
         case teamAI = "team-ai"
-        /// Plain Team whose key is not the shipped one: plain text, no bylines, nothing sent.
+        /// Plain Team whose key is not the shipped one: its labels, no cards or places, nothing
+        /// sent, and the chat ends with the changed-key notice.
         case teamUntrusted = "team-untrusted"
+        /// Plain Team with cloud answers offered, its trust and offer not known when the chat opens
+        /// (read 1.5 s later): a question asked at once waits for them, then the consent card.
+        case teamUnknown = "team-unknown"
+        /// Plain Team with cloud answers on, and no network: the phone answers at once.
+        case teamOffline = "team-offline"
         /// Plain Team asking for the device details (docs/research/team-assistant-next.md §2):
         /// cloud answers already on, an earlier ask answered Not Now, and every question asked
         /// gets the device card; Share or Not Now gets the answer a moment later.
@@ -303,7 +309,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .pending { buildPending() }
         if scenario == .typing { buildTyping() }
         if scenario == .seen { buildSeen() }
-        if scenario == .team || scenario == .teamAI || scenario == .teamUntrusted || scenario == .teamDevice { buildTeam(scenario) }
+        if [.team, .teamAI, .teamUntrusted, .teamDevice, .teamUnknown, .teamOffline].contains(scenario) { buildTeam(scenario) }
         if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { buildCountdowns(kinds: scenario == .countdownKinds) }
         if scenario == .countdownSeen { buildCountdownSeen() }
         if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { addAnswerChips() }
@@ -1802,8 +1808,19 @@ extension MessagesFixtureModel {
             text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
             date: at(60 * 24)
         )
-        if trusted { welcome.team = ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice) }
+        welcome.team = trusted ? ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice)
+            : ChatTeamMark(byline: .notVerified, isLocal: false)
         var messages = [welcome]
+        if !trusted {
+            // An automatic line keeps its label whatever the trust; the chat ends with the app's
+            // changed-key notice (as `MessagesServiceModel.untrustedNotice`).
+            var automatic = ChatMessage(id: Self.id(1310), sender: team, isOwn: false, text: "Plain 1.2 is out: Reader got faster.", date: at(30))
+            automatic.team = ChatTeamMark(byline: .automatic, isLocal: false)
+            messages.append(automatic)
+            var notice = ChatMessage(id: Self.id(1311), kind: .keyChange, sender: team, isOwn: false, text: "", date: at(29))
+            notice.keyChange = ChatKeyChange(isPending: false, isQuiet: true, reason: HelpLine.cantReach.fallback)
+            messages.append(notice)
+        }
         var entries: [TeamEntry] = []
         if scenario == .team {
             entries = [
@@ -1862,10 +1879,12 @@ extension MessagesFixtureModel {
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
         // A made-up provider id: the app never names a real one (owner, 2026-12-10).
         let provider = "fixture"
-        let offer = scenario == .teamAI || scenario == .teamDevice ? TeamAssistOffer(assist: "on", provider: provider) : nil
-        let transport = FixtureTeamTransport(trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice)
-        // The device scenario has said yes to cloud answers already.
-        let consent = scenario == .teamDevice
+        let offer = [.teamAI, .teamDevice, .teamUnknown, .teamOffline].contains(scenario) ? TeamAssistOffer(assist: "on", provider: provider) : nil
+        let transport = FixtureTeamTransport(
+            trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice, knownAtOpen: scenario != .teamUnknown, offline: scenario == .teamOffline
+        )
+        // The device and offline scenarios have said yes to cloud answers already.
+        let consent = scenario == .teamDevice || scenario == .teamOffline
             ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,

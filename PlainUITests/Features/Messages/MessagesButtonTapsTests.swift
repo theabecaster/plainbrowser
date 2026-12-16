@@ -190,6 +190,43 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
+    /// Messages that looks still takes a tap: once it is within 1 pt of its place, a finger on a
+    /// row reaches the row, while its spring may still be settling (lead, 2026-12-16: the Plain
+    /// Team run lost a first tap on its row 5 times in 6 to the arrival's shield). Leaving, the
+    /// list never takes a touch while it moves away. XCUITest cannot tap inside the arrival, so
+    /// the script routes the touch through the window (`L`, `M`).
+    func testMessagesThatLooksStillTakesATap() throws {
+        let script = "1@0L0;1@0L0d0M40"
+        let app = launch(["-PlainMessagesTaps", script])
+        let text = finish(app, runs: script)
+        check(text)
+        let lines = text.split(separator: "\n").filter { $0 != "done" }
+        XCTAssertEqual(lines.count, 2, text)
+        func value(_ key: String, _ line: Substring) -> String? {
+            line.split(separator: " ").first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+        }
+        guard lines.count == 2, value("form", lines[0]) == "surface", !UIAccessibility.isReduceMotionEnabled else { return }
+        XCTAssertEqual(value("done", lines[0]), "list", "a row that looks still takes the tap, its spring still running (\(lines[0]))")
+        XCTAssertEqual(value("done", lines[1]), "page", "while Messages still moves away, a touch on its row goes to the page under it (\(lines[1]))")
+        XCTAssertEqual(value("owner", lines[1]), "0", "Done closed Messages (\(lines[1]))")
+    }
+
+    /// Messages says when taps reach it: `arriving` while it slides in, then `settled` (the
+    /// value a UI test waits for before it taps, never a fixed wait).
+    func testMessagesSaysWhenItHasSettled() throws {
+        let app = launch([])
+        app.buttons["bar.messages"].firstMatch.tap()
+        let surface = app.descendants(matching: .any)["messages"].firstMatch
+        XCTAssertTrue(surface.waitFor(timeout: 10), "Messages")
+        // Over the whole window it ends `settled`; beside the page (the pane: no arrival, no
+        // shield) it never says `arriving`.
+        let overWindow = surface.frame.width >= app.windows.firstMatch.frame.width - 1
+        let settled = NSPredicate(format: overWindow ? "value == 'settled'" : "NOT (value == 'arriving')")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: surface)], timeout: 5), .completed,
+                       "Messages settled (over the window: \(overWindow), value: \(String(describing: surface.value)))")
+        app.terminate()
+    }
+
     /// A finger down on Done where it is drawn while Messages rises, lifted after Messages came
     /// to rest: the tap still ends on Done and Messages closes (codex review, 2026-12-10: the
     /// rest took the shield away and the press with it). The presses fall inside Reduce

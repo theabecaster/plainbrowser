@@ -160,9 +160,10 @@ nonisolated enum TeamCardMetrics {
         var buttons: CGRect
     }
 
-    /// `sent`: once the server took it, the card folds to its title, subject and "Sent": the
-    /// person reviewed the rest before sending, and the chat says it was sent.
-    static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, sent: Bool = false) -> Report {
+    /// `sent`: once the server took it, the card folds to its title, the message and "Sent": the
+    /// person reviewed the rest before sending, and the chat says it was sent. `failed`: the last
+    /// send did not go; the footer says so ("Couldn't send") and the button is Try Again.
+    static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, sent: Bool = false, failed: Bool = false) -> Report {
         let inner = width - pad * 2
         var y = pad
         func block(_ height: CGFloat) -> CGRect {
@@ -170,22 +171,24 @@ nonisolated enum TeamCardMetrics {
             return CGRect(x: pad, y: y, width: inner, height: height)
         }
         let title = block(ChatMeasurer.height(of: TeamWording.reportTitle, font: titleFont(fonts), width: inner))
-        // All of it, as it will be sent (§9.2: nothing goes that the card did not show).
-        let subject = block(ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner))
+        // All of it, as it will be sent (§9.2: nothing goes that the card did not show). The
+        // message once: a subject made from its words is not shown over them (`showsSubject`).
+        let subject = draft.showsSubject ? block(ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner))
+            : CGRect(x: pad, y: title.maxY, width: inner, height: 0)
+        let words = block(ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner))
         if sent {
             let state = CGRect(x: pad, y: y, width: inner, height: ChatMeasurer.height(of: TeamWording.sent, font: fonts.cardAuthor, width: inner))
-            let empty = CGRect(x: pad, y: subject.maxY, width: inner, height: 0)
-            return Report(height: state.maxY + pad, title: title, subject: subject, words: empty, device: empty, footer: empty, buttons: state)
+            let empty = CGRect(x: pad, y: words.maxY, width: inner, height: 0)
+            return Report(height: state.maxY + pad, title: title, subject: subject, words: words, device: empty, footer: empty, buttons: state)
         }
-        let words = block(ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner))
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
-        let footer = block(ChatMeasurer.height(of: TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
+        let footer = block(ChatMeasurer.height(of: failed ? MessagesWording.couldNotSend : TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
         y += gap
         // The buttons' room, which "Sending…" takes over while it goes: tall enough for either.
         let buttons = CGRect(
             x: pad, y: y, width: inner,
             height: max(
-                buttons(quiet: TeamWording.edit, filled: TeamWording.sendToAbe, width: inner, fonts: fonts).height,
+                buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToAbe, width: inner, fonts: fonts).height,
                 ChatMeasurer.height(of: TeamWording.sending, font: fonts.cardAuthor, width: inner)
             )
         )
@@ -209,17 +212,18 @@ nonisolated enum TeamCardMetrics {
 
     static func consent(_ card: TeamConsentCard, width: CGFloat, fonts: ChatFonts) -> Consent {
         let inner = width - pad * 2
+        let words = TeamWording.consentWords(lang: HelpText.language(of: card.question))
         // No title of its own: the bubble's line above it ("Answers with AI") is its title.
         let title = CGRect(x: pad, y: pad, width: inner, height: 0)
-        let text = TeamWording.consentBody
+        let text = words.body
         let body = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: text, font: fonts.cardCaption, width: inner))
         let policy = CGRect(x: pad, y: body.maxY + gap / 2, width: inner,
-                            height: ChatMeasurer.height(of: TeamWording.consentLink, font: fonts.cardMeta, width: inner))
+                            height: ChatMeasurer.height(of: words.link, font: fonts.cardMeta, width: inner))
         // The buttons' room, which the answer ("AI Answers: On") takes over once given.
         let buttons = CGRect(
             x: pad, y: policy.maxY + gap * 2, width: inner,
             height: max(
-                buttons(quiet: TeamWording.noThanks, filled: TeamWording.consentYes, width: inner, fonts: fonts).height,
+                buttons(quiet: words.no, filled: words.yes, width: inner, fonts: fonts).height,
                 card.answer.map { ChatMeasurer.height(of: consentState($0), font: fonts.cardMeta, width: inner) } ?? 0
             )
         )
@@ -284,7 +288,9 @@ nonisolated enum TeamCardMetrics {
         var h: CGFloat = 0
         for place in mark.places { h += spacing + placeHeight(place, width: width, fonts: fonts) }
         if let draft = mark.report {
-            h += spacing + report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent).height
+            h += spacing + report(
+                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent, failed: mark.reportFailed
+            ).height
         }
         if let card = mark.consent { h += spacing + consent(card, width: width, fonts: fonts).height }
         if let card = mark.device { h += spacing + device(card, width: width, fonts: fonts).height }
@@ -340,11 +346,15 @@ final class TeamCardView: UIView {
                 reportCard.onAction = { [weak self] in self?.onAction?($0) }
                 addSubview(reportCard)
             }
-            let metrics = TeamCardMetrics.report(draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent)
+            let metrics = TeamCardMetrics.report(
+                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent, failed: mark.reportFailed
+            )
             y += TeamCardMetrics.spacing
             reportCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
             reportCard.isHidden = false
-            reportCard.show(draft, line: mark.reportLine ?? "", state: mark.reportState ?? .ready, metrics: metrics, fonts: fonts)
+            reportCard.show(
+                draft, line: mark.reportLine ?? "", state: mark.reportState ?? .ready, failed: mark.reportFailed, metrics: metrics, fonts: fonts
+            )
             y += metrics.height
         } else if hasReport {
             reportCard.isHidden = true
@@ -558,6 +568,13 @@ final class TeamReportCard: UIView {
         for view in [title, subject, words, device, footer, state, edit, send] { addSubview(view) }
         edit.addAction(UIAction { [weak self] _ in self?.onAction?(.edit) }, for: .touchUpInside)
         send.addAction(UIAction { [weak self] _ in self?.onAction?(.send) }, for: .touchUpInside)
+        #if DEBUG
+        if DebugTouchLog.isOn {
+            for (name, event) in [("down", UIControl.Event.touchDown), ("up", .touchUpInside), ("up-outside", .touchUpOutside), ("cancel", .touchCancel)] {
+                send.addAction(UIAction { _ in DebugTouchLog.note("report send \(name)") }, for: event)
+            }
+        }
+        #endif
         edit.accessibilityIdentifier = "team.report.edit"
         send.accessibilityIdentifier = "team.report.send"
         state.accessibilityIdentifier = "team.report.state"
@@ -566,13 +583,20 @@ final class TeamReportCard: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ draft: TeamReportDraft, line: String, state value: TeamEntry.ReportState, metrics: TeamCardMetrics.Report, fonts: ChatFonts) {
+    func show(
+        _ draft: TeamReportDraft, line: String, state value: TeamEntry.ReportState, failed: Bool = false, metrics: TeamCardMetrics.Report,
+        fonts: ChatFonts
+    ) {
+        #if DEBUG
+        DebugTouchLog.note("report card show state=\(value.rawValue) failed=\(failed)")
+        #endif
         title.font = TeamCardMetrics.titleFont(fonts)
         title.text = TeamWording.reportTitle
         title.frame = metrics.title
         subject.font = fonts.cardAuthor
         subject.text = draft.subject
         subject.frame = metrics.subject
+        subject.isHidden = !draft.showsSubject
         words.font = fonts.cardCaption
         words.text = "“\(draft.words)”"
         words.frame = metrics.words
@@ -580,17 +604,24 @@ final class TeamReportCard: UIView {
         device.text = line
         device.frame = metrics.device
         footer.font = fonts.cardMeta
-        footer.text = TeamWording.reportFooter
-        footer.frame = metrics.footer
         let ready = value == .ready
-        for label in [words, device, footer] { label.isHidden = value == .sent }
+        // The last send did not go: said where the footer is, in the failed red, and the button
+        // tries again (the chat's own words for a send that did not go).
+        let failedHere = ready && failed
+        footer.text = failedHere ? MessagesWording.couldNotSend : TeamWording.reportFooter
+        footer.textColor = failedHere ? MessagesDesign.failed : Palette.inkSecondary
+        footer.frame = metrics.footer
+        for label in [device, footer] { label.isHidden = value == .sent }
+        let sendTitle = failedHere ? MessagesWording.tryAgain : TeamWording.sendToAbe
         edit.set(TeamWording.edit, font: fonts.cardCaption)
-        send.set(TeamWording.sendToAbe, font: fonts.cardAuthor)
-        layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: TeamWording.sendToAbe, in: metrics.buttons, fonts: fonts)
+        send.set(sendTitle, font: fonts.cardAuthor)
+        layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: sendTitle, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardAuthor
         state.frame = metrics.buttons
         state.textAlignment = value == .sent ? .natural : trailing(in: self)
-        state.text = value == .sending ? TeamWording.sending : value == .sent ? TeamWording.sent : nil
+        // On its way it says nothing, as any message on its way (the chat's own line says when
+        // there is no network): "Sent" once taken (lead, 2026-12-16).
+        state.text = value == .sent ? TeamWording.sent : nil
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in
             edit.alpha = ready ? 1 : 0
@@ -604,8 +635,9 @@ final class TeamReportCard: UIView {
         }
         edit.isEnabled = ready
         send.isEnabled = ready
-        accessibilityElements = ready ? [title, subject, words, device, footer, edit, send]
-            : value == .sent ? [title, subject, state] : [title, subject, words, device, footer, state]
+        let shownSubject: [UIView] = draft.showsSubject ? [subject] : []
+        accessibilityElements = ready ? [title] + shownSubject + [words, device, footer, edit, send]
+            : value == .sent ? [title] + shownSubject + [words, state] : [title] + shownSubject + [words, device, footer]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
@@ -648,7 +680,7 @@ final class TeamConsentCardView: UIView {
         // A press dims the link's words, as a button's title dims.
         policy.onHighlight = { [weak self] pressed in
             guard let self, let fonts = self.fonts else { return }
-            self.policyWords.attributedText = Self.link(fonts: fonts, in: self, pressed: pressed)
+            self.policyWords.attributedText = Self.link(fonts: fonts, in: self, pressed: pressed, words: self.linkWords)
         }
         no.accessibilityIdentifier = "team.consent.no"
         yes.accessibilityIdentifier = "team.consent.yes"
@@ -657,10 +689,10 @@ final class TeamConsentCardView: UIView {
 
     /// The link's words: small, in the accent, underlined. The alignment is set, not natural, so
     /// the link's rects (`TeamTextLink.rects`) are found where the label draws them.
-    static func link(fonts: ChatFonts, in view: UIView, pressed: Bool = false) -> NSAttributedString {
+    static func link(fonts: ChatFonts, in view: UIView, pressed: Bool = false, words: String = TeamWording.consentLink) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.alignment = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
-        return NSAttributedString(string: TeamWording.consentLink, attributes: [
+        return NSAttributedString(string: words, attributes: [
             .font: fonts.cardMeta, .paragraphStyle: style, .underlineStyle: NSUnderlineStyle.single.rawValue,
             .foregroundColor: Palette.accentOnPaper.withAlphaComponent(pressed ? 0.5 : 1),
         ])
@@ -669,20 +701,25 @@ final class TeamConsentCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The link's words as last shown (the card's language), for its pressed state.
+    private var linkWords = TeamWording.consentLink
+
     func show(_ card: TeamConsentCard, metrics: TeamCardMetrics.Consent, fonts: ChatFonts) {
         title.isHidden = true
         self.fonts = fonts
         body.font = fonts.cardCaption
-        body.text = TeamWording.consentBody
+        let strings = TeamWording.consentWords(lang: HelpText.language(of: card.question))
+        body.text = strings.body
         body.frame = metrics.body
-        let words = Self.link(fonts: fonts, in: self)
+        linkWords = strings.link
+        let words = Self.link(fonts: fonts, in: self, words: strings.link)
         policyWords.attributedText = words
         policyWords.frame = metrics.policy
         policy.place(TeamTextLink.rects(of: NSRange(location: 0, length: words.length), in: words, width: metrics.policy.width),
-                     over: policyWords, title: TeamWording.consentLink)
-        no.set(TeamWording.noThanks, font: fonts.cardCaption)
-        yes.set(TeamWording.consentYes, font: fonts.cardAuthor)
-        layoutPair(quiet: no, quietTitle: TeamWording.noThanks, filled: yes, filledTitle: TeamWording.consentYes, in: metrics.buttons, fonts: fonts)
+                     over: policyWords, title: strings.link)
+        no.set(strings.no, font: fonts.cardCaption)
+        yes.set(strings.yes, font: fonts.cardAuthor)
+        layoutPair(quiet: no, quietTitle: strings.no, filled: yes, filledTitle: strings.yes, in: metrics.buttons, fonts: fonts)
         state.font = fonts.cardMeta
         state.frame = metrics.buttons
         state.textAlignment = trailing(in: self)

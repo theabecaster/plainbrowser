@@ -124,7 +124,22 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Reason: "place not among the articles' places: " + r.Place}
 	}
 	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
-		return Checked{Reason: reason}
+		// A feature from a newer version than the person's: a reply may tell them to update
+		// but never give them a path their version lacks (REL-001). When the only thing wrong
+		// is such a path, that sentence goes; the rest is sent if it is still a whole answer,
+		// else the fixed newer-version line.
+		text, ok := dropNewerSteps(r.Text, reason, h, req)
+		if !ok {
+			return Checked{Reason: reason}
+		}
+		if text == "" {
+			line := h.Line("newer", req.Lang)
+			if line == "" {
+				return Checked{Reason: reason}
+			}
+			return Checked{Send: true, Kind: KindAnswer, Text: line}
+		}
+		r.Text = text
 	}
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
@@ -722,4 +737,113 @@ func twoPaths(part string, h *Help) bool {
 	// end ("then Secret Settings › Search Engine" is not Settings).
 	cands := firstStep(part[i+1:])
 	return len(cands) > 0 && h.hasName(cands[len(cands)-1])
+}
+
+// reNewerUpdate is a reply's word for updating Plain, English or Spanish.
+var reNewerUpdate = regexp.MustCompile(`(?i)\b(update|updating|actualiza|actualízala|actualizar|actualizarla)\b`)
+
+// dropNewerSteps handles a reply whose problem is a control or place not in
+// the person's build that a newer shipped version brings (a release-note line
+// newer than their build names it). It returns the reply without the
+// sentences naming it and true; "" and true when what is left is not a whole
+// answer (it must still say to update and pass every check); false when the
+// problem is anything else.
+func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
+	var name string
+	for _, prefix := range []string{"names a control not in the build: ", "names a place not in the build: "} {
+		if strings.HasPrefix(reason, prefix) {
+			name = strings.TrimPrefix(reason, prefix)
+		}
+	}
+	if name == "" || !newerNames(req.Releases, name) {
+		return "", false
+	}
+	// The whole sentence that names it goes (never a clause: losing one can flip
+	// what the rest means). A sentence that also names another control or path
+	// answers something else too: nothing is cut then, the reply stops.
+	lower := strings.ToLower(name)
+	var kept []string
+	for _, sentence := range splitSentences(text) {
+		norm := Normalize(sentence)
+		if !strings.Contains(strings.ToLower(norm), lower) {
+			kept = append(kept, strings.TrimSpace(sentence))
+			continue
+		}
+		// The names its newer note itself uses (the path to it: More › Teleport) are
+		// part of that path; any other known name is a second answer.
+		inNote := newerNoteNames(req.Releases, name)
+		others := false
+		h.addNamesFrom(norm, func(n string) {
+			k := nameKey(n)
+			if inNote[k] || commonWord(k) || strings.Contains(k, nameKey(name)) || !h.hasName(n) {
+				return
+			}
+			others = true
+		})
+		if others {
+			return "", false
+		}
+	}
+	rest := strings.TrimSpace(strings.Join(kept, " "))
+	if rest == "" {
+		return "", true
+	}
+	// What is left answers something else but no longer says to update: the
+	// fixed newer-version line says it first, so neither question goes unanswered.
+	if !reNewerUpdate.MatchString(rest) {
+		if line := h.Line("newer", req.Lang); line != "" {
+			rest = line + " " + rest
+		}
+	}
+	if !reNewerUpdate.MatchString(rest) || textProblem(rest, h, allowedVersions(req)) != "" {
+		return "", true
+	}
+	return rest, true
+}
+
+// newerNames reports whether a release-note line that brings or renames
+// something in a version newer than the person's (shipped, not theirs; never
+// a Removed line) names exactly this control or place.
+func newerNames(r Releases, name string) bool {
+	want := nameKey(name)
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
+			continue
+		}
+		found := false
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) { found = found || nameKey(n) == want })
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+// newerNoteNames is every name the newer notes that name this control use.
+func newerNoteNames(r Releases, name string) map[string]bool {
+	out := map[string]bool{}
+	want := nameKey(name)
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
+			continue
+		}
+		names := map[string]bool{}
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) { names[nameKey(n)] = true })
+		if names[want] {
+			for k := range names {
+				out[k] = true
+			}
+		}
+	}
+	return out
+}
+
+// commonWord is a capitalised word that starts a sentence or names Plain
+// itself, never a control of its own here.
+func commonWord(k string) bool {
+	switch k {
+	case "plain", "update", "app store", "app", "store", "testflight", "the", "it", "then", "open", "tap":
+		return true
+	}
+	return false
 }

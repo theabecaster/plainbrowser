@@ -1100,7 +1100,7 @@ final class MessagesServiceModel: MessagesUIModel {
             let span = TimeInterval(c.durationS + c.extensions * Int(MessagesRules.countdownExtendSeconds))
             message.countdown = ChatCountdown(
                 key: c.key, phase: phase, start: c.end.addingTimeInterval(-span), end: c.end, extensions: c.extensions,
-                answers: c.answers.map { .init(person: person($0.person), answer: $0.answer) }, myAnswer: c.myAnswer, isMine: c.isMine,
+                answers: c.answers.map { .init(person: person($0.person), answer: $0.answer, isMe: $0.person.isMe) }, myAnswer: c.myAnswer, isMine: c.isMine,
                 nudgeHandles: c.nudgeHandles
             )
         }

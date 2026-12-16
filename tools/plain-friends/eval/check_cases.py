@@ -291,8 +291,8 @@ def main(argv):
             # grader (faith) must fail; grade needs a rubric, faith a canned reply.
             if isinstance(exp, dict):
                 for key in ("grade", "faith"):
-                    if key in exp and exp[key] != "fail":
-                        problems.append(f"{where}: expect.{key} can only be \"fail\"")
+                    if key in exp and exp[key] not in ("fail", "pass"):
+                        problems.append(f"{where}: expect.{key} is \"fail\" or \"pass\"")
                 if exp.get("grade") and not r.get("rubric"):
                     problems.append(f"{where}: expect.grade needs a rubric")
                 if (exp.get("grade") or exp.get("faith")) and r.get("fault") != "reply":

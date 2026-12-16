@@ -1549,11 +1549,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige de 5 minutos a 1 hora. Quienes la reciben responden In (van), Late (llegan tarde) o Can't (no pueden); a la de un amigo respondes igual. Mantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge."
    },
    "body": {
-    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Friends tap In, Late or Can't under it, and their faces show who answered.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown. El mensaje muestra el tiempo que falta; tus amigos tocan In, Late o Can't. Mantén pulsada tu cuenta atrás para +5 Min, Cancel Countdown o Nudge."
+    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. The friends you sent it to answer it: In means they're coming, Late that they'll be late, Can't that they can't make it. You answer a friend's countdown the same way, under theirs. The answers show in words under it: in a chat with one friend a line like Gab is in, in a group In, Late and Can't, each with the faces of who picked it.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered In or Late to, also shows on your Lock Screen and in the Dynamic Island.",
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige de 5 minutos a 1 hora. Quienes la reciben responden In (van), Late (llegan tarde) o Can't (no pueden); a la de un amigo respondes igual. Mantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge."
    },
    "changed": []
   },
@@ -9758,7 +9758,8 @@
    "whoAuto": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
    "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
    "botAuto": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
-   "privacy": "That's in the Privacy Policy: Settings › About."
+   "privacy": "That's in the Privacy Policy: Settings › About.",
+   "newer": "That's in a newer version of Plain. Update it in the App Store, or in TestFlight if that's where you got it."
   },
   "es": {
    "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
@@ -9785,7 +9786,8 @@
    "whoAuto": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
    "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
-   "privacy": "Está en la Privacy Policy: Settings › About."
+   "privacy": "Está en la Privacy Policy: Settings › About.",
+   "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store, o en TestFlight si la instalaste desde ahí."
   }
  }
 }

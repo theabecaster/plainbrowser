@@ -124,7 +124,22 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Reason: "place not among the articles' places: " + r.Place}
 	}
 	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
-		return Checked{Reason: reason}
+		// A feature from a newer version than the person's: a reply may tell them to update
+		// but never give them a path their version lacks (REL-001). When the only thing wrong
+		// is such a path, that sentence goes; the rest is sent if it is still a whole answer,
+		// else the fixed newer-version line.
+		text, ok := dropNewerSteps(r.Text, reason, h, req)
+		if !ok {
+			return Checked{Reason: reason}
+		}
+		if text == "" {
+			line := h.Line("newer", req.Lang)
+			if line == "" {
+				return Checked{Reason: reason}
+			}
+			return Checked{Send: true, Kind: KindAnswer, Text: line}
+		}
+		r.Text = text
 	}
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
@@ -722,4 +737,87 @@ func twoPaths(part string, h *Help) bool {
 	// end ("then Secret Settings › Search Engine" is not Settings).
 	cands := firstStep(part[i+1:])
 	return len(cands) > 0 && h.hasName(cands[len(cands)-1])
+}
+
+// reClause parts a sentence into clauses: commas, semicolons and the words
+// that join two steps or two answers.
+var reClause = regexp.MustCompile(`(?i)\s*(?:[,;]|\band\b|\bthen\b|\by\b|\bluego\b)\s*`)
+
+// upperFirst capitalises a clause that now starts its sentence.
+func upperFirst(s string) string {
+	for i, r := range s {
+		return strings.ToUpper(string(r)) + s[i+len(string(r)):]
+	}
+	return s
+}
+
+// reNewerUpdate is a reply's word for updating Plain, English or Spanish.
+var reNewerUpdate = regexp.MustCompile(`(?i)\b(update|updating|actualiza|actualízala|actualizar|actualizarla)\b`)
+
+// dropNewerSteps handles a reply whose problem is a control or place not in
+// the person's build that a newer shipped version brings (a release-note line
+// newer than their build names it). It returns the reply without the
+// sentences naming it and true; "" and true when what is left is not a whole
+// answer (it must still say to update and pass every check); false when the
+// problem is anything else.
+func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
+	var name string
+	for _, prefix := range []string{"names a control not in the build: ", "names a place not in the build: "} {
+		if strings.HasPrefix(reason, prefix) {
+			name = strings.TrimPrefix(reason, prefix)
+		}
+	}
+	if name == "" || !newerNames(req.Releases, name) {
+		return "", false
+	}
+	// Only the clause that names it goes: a sentence may also answer a second
+	// question ("..., and the search engine is in Settings › Search Engine").
+	lower := strings.ToLower(name)
+	var kept []string
+	for _, sentence := range splitSentences(text) {
+		if !strings.Contains(strings.ToLower(Normalize(sentence)), lower) {
+			kept = append(kept, strings.TrimSpace(sentence))
+			continue
+		}
+		var clauses []string
+		for _, c := range reClause.Split(strings.TrimSpace(sentence), -1) {
+			c = strings.Trim(strings.TrimSpace(c), ".!?")
+			if c != "" && !strings.Contains(strings.ToLower(Normalize(c)), lower) {
+				clauses = append(clauses, c)
+			}
+		}
+		if len(clauses) > 0 {
+			kept = append(kept, upperFirst(strings.Join(clauses, ", "))+".")
+		}
+	}
+	rest := strings.TrimSpace(strings.Join(kept, " "))
+	if rest == "" {
+		return "", true
+	}
+	// What is left answers something else but no longer says to update: the
+	// fixed newer-version line says it first, so neither question goes unanswered.
+	if !reNewerUpdate.MatchString(rest) {
+		if line := h.Line("newer", req.Lang); line != "" {
+			rest = line + " " + rest
+		}
+	}
+	if !reNewerUpdate.MatchString(rest) || textProblem(rest, h, allowedVersions(req)) != "" {
+		return "", true
+	}
+	return rest, true
+}
+
+// newerNames reports whether a release-note line of a version newer than the
+// person's (shipped, not theirs) names the control or place.
+func newerNames(r Releases, name string) bool {
+	n := strings.ToLower(name)
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version {
+			continue
+		}
+		if strings.Contains(strings.ToLower(Normalize(l.Text)), n) {
+			return true
+		}
+	}
+	return false
 }

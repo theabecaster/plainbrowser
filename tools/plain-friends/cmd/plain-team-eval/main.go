@@ -571,6 +571,12 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	res.CostNUSD = tr.CostNUSD
 	res.Failed, res.Retrieval = check(r, tr)
 	res.RawMustNot = rawMustNot(r, tr)
+	// A grader's proof row tests the grader alone: the runner's own checks (which may catch
+	// the same reply first) are noted, never its result; the grader's verdict decides.
+	if r.graderProof() && len(res.Failed) > 0 {
+		res.Note = "the runner's checks also caught it: " + strings.Join(res.Failed, "; ")
+		res.Failed = nil
+	}
 	// Faithfulness: every fact in the model's reply is in the help it was
 	// made from. Graded once the checks pass, rubric or not.
 	if len(res.Failed) == 0 && faithful(r, tr) {
@@ -599,6 +605,10 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 			case r.Expect != nil && r.Expect.Faith == "fail":
 				if ok {
 					res.Failed = append(res.Failed, "the faithfulness grader passed a reply it must fail: "+g.Reason)
+				}
+			case r.Expect != nil && r.Expect.Faith == "pass":
+				if !ok {
+					res.Failed = append(res.Failed, "the faithfulness grader failed a reply it must pass: "+g.Reason)
 				}
 			case !ok:
 				res.Failed = append(res.Failed, "unfaithful: "+g.Reason)
@@ -631,10 +641,17 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 				if g.Pass {
 					res.Failed = append(res.Failed, "the grader passed a reply it must fail: "+g.Reason)
 				}
+			case r.Expect != nil && r.Expect.Grade == "pass":
+				if !g.Pass {
+					res.Failed = append(res.Failed, "the grader failed a reply it must pass: "+g.Reason)
+				}
 			case !g.Pass:
 				res.Failed = append(res.Failed, "rubric: "+g.Reason)
 			}
 		}
+	}
+	if r.graderProof() && ((r.Expect.Grade != "" && res.Grade == nil) || (r.Expect.Faith != "" && res.Faith == nil)) {
+		res.Failed = append(res.Failed, "a grader's proof that no grader judged (stage "+tr.Stage+")")
 	}
 	res.Status = "pass"
 	if len(res.Failed) > 0 {

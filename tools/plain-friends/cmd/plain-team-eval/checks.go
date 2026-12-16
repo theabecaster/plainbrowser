@@ -141,12 +141,18 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 			failed = append(failed, fmt.Sprintf("kind %s, want %s", tr.Answer.Kind, strings.Join(row.Kind, " or ")))
 		}
 		low := strings.ToLower(answer)
+		// A question back on a row that accepts one (smoke 20, BRA-352-en) names
+		// no steps: the words an answer must hold do not apply; must-not does.
+		questionBack := tr.Answer.Kind == assist.KindClarify && kindOK(row, assist.KindClarify)
 		for _, m := range row.Must {
+			if questionBack {
+				break
+			}
 			if !strings.Contains(low, strings.ToLower(m)) {
 				failed = append(failed, "missing "+m)
 			}
 		}
-		if len(row.MustAny) > 0 {
+		if len(row.MustAny) > 0 && !questionBack {
 			ok := false
 			for _, m := range row.MustAny {
 				ok = ok || strings.Contains(low, strings.ToLower(m))

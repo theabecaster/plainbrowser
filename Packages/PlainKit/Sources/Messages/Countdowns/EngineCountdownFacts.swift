@@ -276,7 +276,7 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             return CountdownPendingCantRemoval(key: tap.key, lc: entry.lc, removal: removal)
         }
 
-        return CountdownFactsSnapshot(
+        var snapshot = CountdownFactsSnapshot(
             signedInAccountTag: accountTag,
             signOutOpenForAccountTag: signOutOpen,
             isForeground: isForeground,
@@ -299,6 +299,10 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             storeReadFailed: storeReadFailed,
             nseMarksLoaded: nseFiles != nil
         )
+        snapshot.leftConversationIDs = storeResult.leftConversationIDs
+        snapshot.blockedAccountIDs = storeResult.blockedAccountIDs
+        snapshot.hiddenMessages = storeResult.hiddenMessages
+        return snapshot
     }
 
     public func saveLocalState(
@@ -559,6 +563,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
         var deletedKeys: Set<String> = []
         var deletedConversationIDs: Set<String> = []
         var blockedKeys: Set<String> = []
+        var leftConversationIDs: Set<String> = []
+        var blockedAccountIDs: Set<String> = []
+        var hiddenMessages: Set<String> = []
         var meta: CountdownAccountMeta = CountdownAccountMeta()
         var dbNextLcFloor: Int64 = CountdownChoices.initialLc
         var hasUnstampedKnown: Bool = false
@@ -1146,6 +1153,9 @@ public final class EngineCountdownFacts: CountdownFactsSource, Sendable {
             deletedKeys: deletedKeys,
             deletedConversationIDs: deletedConversationIDs,
             blockedKeys: blockedKeys,
+            leftConversationIDs: Set(leftConversationByID.values),
+            blockedAccountIDs: blocked,
+            hiddenMessages: hiddenMarks,
             meta: meta,
             dbNextLcFloor: dbNextLcFloor,
             hasUnstampedKnown: hasUnstampedKnown,

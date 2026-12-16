@@ -452,11 +452,24 @@ import Testing
             r.fromExtension = true
             return r
         }
-        try await env.recordStore.write(revCounter: 2, records: ["k1": record("k1", chat: "c1"), "k2": record("k2", chat: "c2")])
-        env.facts.mutate { $0.deletedConversationIDs.insert("c2") }
+        var blockedOne = record("k4", chat: "c4")
+        blockedOne.senderID = "7f1c2a90-1d2e-4c3b-8a9f-0123456789ab"
+        var hiddenOne = record("k5", chat: "c5")
+        hiddenOne.messageID = "m-hidden"
+        try await env.recordStore.write(revCounter: 5, records: [
+            "k1": record("k1", chat: "c1"), "k2": record("k2", chat: "c2"), "k3": record("k3", chat: "c3"),
+            "k4": blockedOne, "k5": hiddenOne,
+        ])
+        env.facts.mutate {
+            $0.deletedConversationIDs.insert("c2")
+            $0.leftConversationIDs.insert("c3")
+            $0.blockedAccountIDs.insert("7F1C2A90-1D2E-4C3B-8A9F-0123456789AB")
+            $0.hiddenMessages.insert("c5/m-hidden")
+        }
         await env.runner.runPassAndWait()
         #expect(env.recordStore.record(for: "k1") != nil)
-        #expect(env.recordStore.record(for: "k2") == nil)
+        // Deleted, left, blocked, hidden: each goes at once, with no fold and no countdown row.
+        for key in ["k2", "k3", "k4", "k5"] { #expect(env.recordStore.record(for: key) == nil) }
         // A full read reaches past it and brings no message: it goes.
         await env.facts.completeFullQueueDrain()
         await env.runner.runPassAndWait()

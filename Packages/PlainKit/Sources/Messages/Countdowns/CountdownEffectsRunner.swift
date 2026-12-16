@@ -35,6 +35,12 @@ public struct CountdownFactsSnapshot: Hashable, Sendable {
     /// Conversation server IDs currently in `.deleted` state, so artifacts carrying `conversationID`
     /// (such as App Group records) identify deleted conversations even without a fold.
     public var deletedConversationIDs: Set<String>
+    /// Conversations left, accounts blocked, and messages hidden ("conversation/message"), by
+    /// ID: the stops a record with no fold is checked against (an extension record Plain has not
+    /// read: `CountdownEffects.keepsUnreadRecord`).
+    public var leftConversationIDs: Set<String> = []
+    public var blockedAccountIDs: Set<String> = []
+    public var hiddenMessages: Set<String> = []
     /// Countdown keys whose sender is blocked in durable state, even when no fold is held
     /// (`13.4#7`, model `Derived.answerable` `!blocked`).
     public var blockedKeys: Set<String>
@@ -1688,7 +1694,11 @@ public actor CountdownEffectsRunner {
 
         // Step 6: reschedule single boundary task for the earliest future effect or retention boundary (F1).
         let effectBoundary = CountdownEffects.nextBoundaryMs(snap.allInputs, snap.ctx, config)
-        let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs].compactMap { $0 }.min()
+        // A kept unread extension record goes once it is over: a pass then (its end, server time).
+        let unreadOver = snap.allInputs.compactMap {
+            CountdownEffects.keepsUnreadRecord($0, snap.ctx) ? $0.record?.effectiveOverServerMs : nil
+        }.min()
+        let nextBoundary = [effectBoundary, snap.nextRetentionBoundaryMs, unreadOver].compactMap { $0 }.min()
         rescheduleBoundary(nextServerMs: nextBoundary, currentServerMs: snap.ctx.serverNowMs)
     }
 
@@ -2060,6 +2070,14 @@ public actor CountdownEffectsRunner {
                 senderBlocked: factsSnap.blockedKeys.contains(key)
             )
             if let record = records[key], record.fromExtension, factsSnap.foldsByKey[key] == nil {
+                // Its stops by ID (no fold, maybe no countdown row): left, blocked, hidden.
+                if factsSnap.leftConversationIDs.contains(record.conversationID) { inputsByKey[key]?.conversationLeft = true }
+                if let sender = record.senderID, factsSnap.blockedAccountIDs.contains(where: { $0.lowercased() == sender.lowercased() }) {
+                    inputsByKey[key]?.senderBlocked = true
+                }
+                if factsSnap.hiddenMessages.contains("\(record.conversationID.lowercased())/\(record.messageID.lowercased())") {
+                    inputsByKey[key]?.conversationDeleted = true
+                }
                 if recordSeenLcByKey[key] == nil { recordSeenLcByKey[key] = ctx.nextLc }
                 inputsByKey[key]?.recordSeenLc = recordSeenLcByKey[key]
             } else {

@@ -29,6 +29,9 @@ final class ChatReactionsCard: UIView {
     /// Where the card was placed from, in the container: the pill, and the message it sits on.
     private var anchor: CGRect = .zero
     private var message: CGRect = .zero
+    /// Where the card may stand in the container (the history, clear of the header and the
+    /// composer); nil: the container's safe area.
+    private var area: CGRect?
     private var own = false
 
     static let width: CGFloat = 300
@@ -208,7 +211,8 @@ final class ChatReactionsCard: UIView {
     /// Placed from `pill` (the message's reactions) and `message` (its bubble or photo), both in
     /// `container`'s coordinates: above the message where there is room, else below the pill, on
     /// the message's side, as the quick reactions stand.
-    func show(from pill: CGRect, message: CGRect, in container: UIView, own: Bool) {
+    func show(from pill: CGRect, message: CGRect, in container: UIView, own: Bool, area: CGRect? = nil) {
+        self.area = area
         anchor = pill
         self.message = message.union(pill)
         self.own = own
@@ -245,7 +249,8 @@ final class ChatReactionsCard: UIView {
 
     private func place(animated: Bool) {
         guard let container = superview else { return }
-        let safe = container.bounds.inset(by: container.safeAreaInsets)
+        var safe = container.bounds.inset(by: container.safeAreaInsets)
+        if let area, area.intersects(safe) { safe = safe.intersection(area) }
         let margin = safe.width < Self.width + 2 * ChatMetrics.m ? ChatMetrics.xs : ChatMetrics.m
         let width = min(Self.width, safe.width - 2 * margin)
         let maxHeight = max(Metrics.tapTarget * 2, min(safe.height * 0.6, 460))

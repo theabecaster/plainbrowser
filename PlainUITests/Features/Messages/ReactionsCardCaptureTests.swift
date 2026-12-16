@@ -52,17 +52,28 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
+    /// Where the last tap found the pill, from the row's top left: tried first next time.
+    private var pillOffset: CGVector?
+
     /// The row is one element for VoiceOver; the pill sits on the bubble's lower edge, toward the
-    /// middle of the conversation. Taps along that edge, leading to trailing, until the card shows
-    /// (a tap on the bubble or beside it does nothing).
+    /// middle of the conversation. Taps there (where it was found before, else along that edge,
+    /// leading to trailing) until the card shows; the card waits for its people, read off the
+    /// main thread, so each tap gets two seconds. A tap on the bubble or beside it does nothing.
     private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
         let frame = row.frame
+        var tries: [CGVector] = pillOffset.map { [$0] } ?? []
         for dy in [frame.height - 10, frame.height - 6] {
             var x: CGFloat = 60
             while x < frame.width - 16 {
-                row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: dy)).tap()
-                if card.waitFor(timeout: 0.8) { return true }
+                tries.append(CGVector(dx: x, dy: dy))
                 x += 20
+            }
+        }
+        for offset in tries {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
+            if card.waitFor(timeout: 2) {
+                pillOffset = offset
+                return true
             }
         }
         return false

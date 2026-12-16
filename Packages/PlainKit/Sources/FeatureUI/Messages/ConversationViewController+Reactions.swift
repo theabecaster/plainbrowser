@@ -48,7 +48,11 @@ extension ConversationViewController {
                     guard !list.isEmpty else { return card.dismiss(animated: false) }
                     Signposts.signposter.emitEvent(Signposts.messagesReactionsCard, "\(list.rows.count)")
                     card.update(list)
-                    card.show(from: pill, message: focus, in: self.view, own: message.isOwn)
+                    // The history's visible part: never over the header or the composer.
+                    let history = self.collectionView.convert(
+                        self.collectionView.bounds.inset(by: self.collectionView.adjustedContentInset), to: self.view
+                    )
+                    card.show(from: pill, message: focus, in: self.view, own: message.isOwn, area: history)
                 } else {
                     card.update(list)
                 }

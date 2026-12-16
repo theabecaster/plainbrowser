@@ -18492,6 +18492,16 @@ The first question after a bot start ran out of time twice: the moderation and t
 
 The smoke grader called right replies unfaithful (smoke 9: OWN-001-en repeated Abe's "I'm working on it"; REL-036-en said to update for a feature the person's build lacks). Owner and release rows' faithfulness now goes to the release tier's grader in every run (`faithTier`). Six grader's proof rows of these two kinds keep it from being only a kinder judge (GRD-019 to GRD-024: three faithful replies, and three that must fail: a fix date Abe never named, "it's fixed" when his note says he's working on it, and a feature called present in a build that lacks it); smokes 4 to 9's owner and release replies were regraded with it (`plain-team-eval -regrade`).
 
+## Every account has the Plain Team chat (owner, 2026-12-16, team-for-everyone)
+
+The owner: "plain team isn't one of my friends at all. once it's live all users should have plain team as a thread on messages." Four ways an account could end without the chat, each closed on the server or the bot:
+- **An account from before Plain Team opening Messages for the first time** got no friendship (made only at sign-up), so no greeting, until someone ran the backfill again. Now its first identity makes the friendship and greets, unless a block is between them, a greeting row exists (a cancelled one is a block, a ban or a deletion) or it is a review account.
+- **Every device signed out when the hourly retry ran** cancelled the greeting for good, and a cancelled greeting makes the server refuse Plain Team's chat. Now it expires. An expired greeting is armed again once a day (tries from 0) while the account has a live identity, a device signed in, no block or ban, and no message from Plain Team in any chat. Migration 0049 adds `armed_at`, so the watchdog's two hours count from the new series and `created_at` keeps counting the backfill's day cap. Additive and nullable: an older build serves on it during the overlap.
+- **A welcome that failed for good in the bot** (three days of retries, or a hard refusal) was never sent again: the bot found its outbox row and stopped. Now a team_greet row for an account whose welcome ended failed, or skipped because nobody was signed in, sends it again under a new client id. A server re-arm implies no message from Plain Team reached that chat, so it cannot be a second welcome.
+- **A backfilled phone that stays away 30 days** loses the queued welcome (queue rows expire; wire §6). The backfill now greets only accounts with a session seen in the last 14 days, and the `team_backfill` job runs it each hour within the same 200 a UTC day, so an account away longer is greeted the hour it is seen again, and nobody runs the backfill by hand day after day.
+
+What stays final: a block either way, a ban, Delete Account, and a chat the person deleted (the server still holds Plain Team's message there, so it is never armed again; the way back is writing to plain.team). No push is added: the welcome, as before, makes none.
+
 ## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
 
 Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
@@ -18500,3 +18510,4 @@ Every TestFlight cut changed `help-dev.json` (its release note), so the gate shu
 - Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
 - Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
 - The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
+||||||| 0a26392f2

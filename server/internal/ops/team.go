@@ -9,7 +9,8 @@ package ops
 // No switch for cloud answers (lead ruling 2026-12-15): they follow the
 // configuration (PLAIN_TEAM_AI_PROVIDER and its processor name). backfill makes the
 // friendship and a greeting for existing accounts, at most 200 a UTC day;
-// --account limits it to one (the staff-only rollout).
+// --account limits it to one (the staff-only rollout). The team_backfill
+// job runs the same backfill each hour.
 
 import (
 	"context"
@@ -82,20 +83,21 @@ func (e *Env) teamStatus(ctx context.Context) error {
 		}
 		e.printf("devices   %d  oldest unread row: %s\n", devs, unread)
 	}
-	var pending, done, cancelled, backfillToday int
+	var pending, done, expired, cancelled, backfillToday int
 	var oldestPending *time.Time
 	if err := e.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'pending'), count(*) FILTER (WHERE state = 'done'),
-		count(*) FILTER (WHERE state = 'cancelled'), min(created_at) FILTER (WHERE state = 'pending'),
+		count(*) FILTER (WHERE state = 'expired'), count(*) FILTER (WHERE state = 'cancelled'),
+		min(coalesce(armed_at, created_at)) FILTER (WHERE state = 'pending'),
 		count(*) FILTER (WHERE source = 'backfill' AND created_at >= $1) FROM team_greetings`,
-		now.UTC().Truncate(24*time.Hour)).Scan(&pending, &done, &cancelled, &oldestPending, &backfillToday); err != nil {
+		now.UTC().Truncate(24*time.Hour)).Scan(&pending, &done, &expired, &cancelled, &oldestPending, &backfillToday); err != nil {
 		return err
 	}
 	oldest := ""
 	if oldestPending != nil {
 		oldest = ", oldest " + age(now, *oldestPending)
 	}
-	e.printf("greetings %d pending%s, %d done, %d cancelled; backfill today %d of %d\n", pending, oldest, done, cancelled,
-		backfillToday, devices.BackfillPerDay)
+	e.printf("greetings %d pending%s, %d done, %d expired (tried again daily), %d cancelled; backfill today %d of %d\n", pending, oldest, done,
+		expired, cancelled, backfillToday, devices.BackfillPerDay)
 	var failing, alerted *time.Time
 	var problems []string
 	if err := e.Pool.QueryRow(ctx, `SELECT failing_since, problems, alerted_at FROM team_state`).Scan(&failing, &problems, &alerted); err != nil {

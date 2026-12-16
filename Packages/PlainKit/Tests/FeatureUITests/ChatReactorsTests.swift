@@ -1,0 +1,62 @@
+import Foundation
+import MessagesCore
+import Testing
+@testable import FeatureUI
+
+/// Who reacted with what (reaction-who): the reactions' card lists everyone in a stable order, the
+/// user first; on a countdown the same rows read In, Late and Can't.
+@Suite struct ChatReactorsTests {
+    static let me = ChatPerson(id: UUID(), name: "Abe", handle: "abe")
+    static let ana = ChatPerson(id: UUID(), name: "Ana Reyes", handle: "ana")
+    static let leo = ChatPerson(id: UUID(), name: "Leo Park", handle: "leo")
+    static let mia = ChatPerson(id: UUID(), name: "Mia Chen", handle: "mia")
+
+    @Test func ownGroupFirstThenChipOrderAndTimeInside() {
+        let reactions = [
+            ChatReaction(emoji: "❤️", count: 1, isMine: false, people: [Self.mia]),
+            ChatReaction(emoji: "👍", count: 3, isMine: true, people: [Self.leo, Self.ana]),
+        ]
+        let list = ChatReactors(reactions, me: Self.me, countdown: false)
+        #expect(list.groups.map(\.emoji) == ["👍", "❤️"])
+        #expect(list.rows.map(\.person.name) == ["Abe", "Leo Park", "Ana Reyes", "Mia Chen"])
+        #expect(list.rows.first?.isMine == true)
+        #expect(list.groups.allSatisfy { $0.title == nil })
+    }
+
+    @Test func oneToOneTheirsOnly() {
+        let list = ChatReactors([ChatReaction(emoji: "😂", count: 1, isMine: false, people: [Self.ana])], me: Self.me, countdown: false)
+        #expect(list.rows.count == 1)
+        #expect(list.rows.first?.isMine == false)
+    }
+
+    @Test func countdownReadsAsAnswers() {
+        let reactions = [
+            ChatReaction(emoji: "🔥", count: 1, isMine: false, people: [Self.mia]),
+            ChatReaction(emoji: "👎", count: 1, isMine: false, people: [Self.leo]),
+            ChatReaction(emoji: "👍", count: 2, isMine: true, people: [Self.ana]),
+            ChatReaction(emoji: "⏳", count: 1, isMine: false, people: [Self.mia]),
+        ]
+        let list = ChatReactors(reactions, me: Self.me, countdown: true)
+        #expect(list.groups.map(\.emoji) == ["👍", "⏳", "👎", "🔥"])
+        #expect(list.groups.map(\.title) == [
+            CountdownWording.capsule(.going), CountdownWording.capsule(.late), CountdownWording.capsule(.out), nil,
+        ])
+        #expect(list.groups.first?.rows.first?.isMine == true)
+    }
+
+    @Test func emptyAndDuplicatePeopleLeftOut() {
+        // A count with nobody this phone may name (a blocked person is never in `people`).
+        let list = ChatReactors([
+            ChatReaction(emoji: "👍", count: 2, isMine: false, people: []),
+            ChatReaction(emoji: "❤️", count: 2, isMine: true, people: [Self.me, Self.ana, Self.ana]),
+        ], me: Self.me, countdown: false)
+        #expect(list.groups.map(\.emoji) == ["❤️"])
+        #expect(list.rows.map(\.person.name) == ["Abe", "Ana Reyes"])
+    }
+
+    @Test func spokenNamesTheAnswer() {
+        let row = ChatReactors.Row(person: Self.ana, emoji: "👍", isMine: false)
+        #expect(ChatReactors.spoken(row, title: CountdownWording.capsule(.going)) == "Ana Reyes, \(CountdownWording.capsule(.going))")
+        #expect(ChatReactors.spoken(row, title: nil) == "Ana Reyes, 👍")
+    }
+}

@@ -1,0 +1,141 @@
+#if DEBUG
+import XCTest
+
+/// Who reacted with what (reaction-who): a tap on a message's reactions opens the reactions' card
+/// above it, the user's own row first; a tap on that row takes the reaction back and closes the
+/// card. On the made-up data: Run club's "Okay even if it is" holds 👍 from the user and two others.
+@MainActor
+final class ReactionsCardCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    func testTheReactionsCardNamesWhoAndTakesYoursBack() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@ AND label CONTAINS %@", "Okay even if it is", "👍 3")
+        ).firstMatch
+        // Further up on a tall screen's history (the iPad, the Duo's inner screen): scrolled to.
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        for _ in 0..<6 where !row.waitFor(timeout: 3) {
+            history.swipeDown(velocity: .slow)
+            pause(0.8)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Noor's message with three 👍")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+        // Read now: while the card shows it is all VoiceOver and the tests reach.
+        let rowFrame = row.frame
+
+        let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
+        XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
+        let mine = app.descendants(matching: .any)["chat.reactions.mine"].firstMatch
+        XCTAssertTrue(mine.waitFor(timeout: 3))
+        report(card, "first")
+        XCTAssertTrue(mine.label.hasPrefix("You, 👍"), "the user's own row: \(mine.label)")
+        let others = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(others.count, 2, "two others reacted: \(others)")
+        XCTAssertTrue(others.allSatisfy { $0.hasSuffix(", 👍") })
+        XCTAssertLessThan(mine.frame.minY, app.descendants(matching: .any).matching(identifier: "chat.reactions.row").firstMatch.frame.minY, "the user first")
+        // Above the message, or below its reactions where there is no room above: never on it.
+        let rows = [mine] + app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex
+        let top = rows.map(\.frame.minY).min() ?? 0, bottom = rows.map(\.frame.maxY).max() ?? 0
+        XCTAssertTrue(bottom <= rowFrame.midY || top >= rowFrame.maxY - 12, "the card clear of the message: rows \(top)...\(bottom), message \(rowFrame)")
+        shot("reactions-card")
+
+        mine.tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
+        let after = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@ AND label CONTAINS %@", "Okay even if it is", "👍 2")
+        ).firstMatch
+        XCTAssertTrue(after.waitFor(timeout: 5), "the count drops to two")
+
+        // Open again: the user is no longer in it.
+        XCTAssertTrue(tapPill(of: after, until: card))
+        report(card, "again")
+        XCTAssertFalse(mine.exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "chat.reactions.row").count, 2)
+        // A tap outside closes it: anywhere on the screen clear of the card's rows (while the card
+        // shows, it is all VoiceOver and the tests see, so the point is the window's).
+        let screen = app.windows.firstMatch.frame
+        let shown = app.descendants(matching: .any).matching(identifier: "chat.reactions.row").allElementsBoundByIndex.map(\.frame)
+        // Above the card where there is room under the header, else below it.
+        let cardTop = shown.map(\.minY).min() ?? screen.midY, cardBottom = shown.map(\.maxY).max() ?? screen.midY
+        let y = cardTop - 40 > screen.minY + 140 ? cardTop - 40 : min(cardBottom + 40, screen.maxY - 40)
+        // In the conversation's own column (on an iPad or the Duo's inner screen it is a pane beside
+        // the page, and the card belongs to the conversation, as the quick reactions do).
+        let x = shown.isEmpty ? screen.midX : (shown.map(\.minX).min()! + shown.map(\.maxX).max()!) / 2
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 3))
+    }
+
+    /// Where the last tap found the pill, from the row's top left: tried first next time.
+    private var pillOffset: CGVector?
+
+    /// The row is one element for VoiceOver; the pill sits on the bubble's lower edge, toward the
+    /// middle of the conversation. Taps there (where it was found before, else along that edge,
+    /// leading to trailing) until the card shows; the card waits for its people, read off the
+    /// main thread, so each tap gets two seconds. A tap on the bubble or beside it does nothing.
+    private func tapPill(of row: XCUIElement, until card: XCUIElement) -> Bool {
+        let frame = row.frame
+        var tries: [CGVector] = pillOffset.map { [$0] } ?? []
+        for dy in [frame.height - 10, frame.height - 6] {
+            var x: CGFloat = 60
+            while x < frame.width - 16 {
+                tries.append(CGVector(dx: x, dy: dy))
+                x += 20
+            }
+        }
+        for offset in tries {
+            row.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
+            if card.waitFor(timeout: 2) {
+                pillOffset = offset
+                return true
+            }
+        }
+        return false
+    }
+
+    /// The tap to the card's first frame, as the app measured it (Debug builds put it in the
+    /// card's value).
+    private func report(_ card: XCUIElement, _ name: String) {
+        _ = waitUntil(timeout: 3) { ((card.value as? String) ?? "").isEmpty == false }
+        print("REACTIONS open \(name) ms=\((card.value as? String) ?? "?")")
+    }
+
+    private func open(_ title: String, in app: XCUIApplication) -> Bool {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        guard list.waitFor(timeout: 30) else { return false }
+        pause(1)
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let match = NSPredicate(format: "label BEGINSWITH %@", title)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
+        for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {
+            list.swipeUp()
+            pause(0.5)
+        }
+        if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    /// Every screen (the Duo's inner screen is not `main` while it is open); the matrix keeps the
+    /// one the app is on.
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}
+#endif

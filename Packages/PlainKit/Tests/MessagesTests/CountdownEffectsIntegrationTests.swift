@@ -439,6 +439,13 @@ import Testing
         }
         let secondAck = await storedMessageAck(ana, clientID: second)
         let textAck = await storedMessageAck(ana, clientID: text)
+        // Why a failed send failed: the outbox keeps the reason.
+        if let store = await ana.engine.store {
+            let reasons = (try? await store.base.read { db in
+                try Row.fetchAll(db, sql: "SELECT last_error FROM outbox WHERE state = 3").map { ($0["last_error"] as String?) ?? "nil" }
+            }) ?? []
+            waitState.record(waitState.read() + "; failed reasons \(reasons)")
+        }
         #expect(secondAck.isAcked, "the countdown after the step is acked: \(waitState.read())")
         #expect(textAck.isAcked, "the message after the step is acked: \(waitState.read())")
         await ana.engine.setActive(false)

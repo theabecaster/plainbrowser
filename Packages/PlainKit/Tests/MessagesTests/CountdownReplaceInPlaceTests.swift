@@ -718,6 +718,8 @@ import Testing
         let (firstKey, pushed, _) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
         let secondID = await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID)
         let secondKey = try key(secondID)
+        // Accepted first (a cancel needs it running); no card shows it before the cancel.
+        try await held(ben, secondKey)
         try await anaDevice.engine.changeCountdown(messageID: secondID, conversationID: conversationID, change: .cancel, words: "Cancelled")
         try await eventually("ben folds the second as cancelled") {
             await ben.facts.snapshot().foldsByKey[secondKey]?.state == .cancelled

@@ -2048,21 +2048,19 @@ public actor CountdownEffectsRunner {
         // of them still has a card, the nearest to it wins (its channel is the one a server
         // moves: a fallback ended the earlier ones' channels).
         var offers: [(depth: Int, from: String, to: String)] = []
+        var laterByKey: [String: [String]] = [:]
         for key in sortedKeys {
             guard var to = inputsByKey[key]?.fold?.replacedByKey else { continue }
             var visited: Set<String> = [key]
-            var depth = 1
+            var later = [to]
             while !visited.contains(to), let f = inputsByKey[to]?.fold, let next = f.replacedByKey {
                 visited.insert(to)
                 to = next
-                depth += 1
+                later.append(to)
             }
             guard !visited.contains(to) else { continue }
-            offers.append((depth, key, to))
-            // The next countdown has its own card now: this one's ends at once (TestFlight b84).
-            if let b = inputsByKey[to], !CountdownEffects.cardsForSignedInAccount(b, ctx).isEmpty {
-                inputsByKey[key]?.successorHasCard = true
-            }
+            offers.append((later.count, key, to))
+            laterByKey[key] = later
         }
         for offer in offers.sorted(by: { ($0.depth, $0.from) < ($1.depth, $1.from) }) {
             guard let a = inputsByKey[offer.from], let b = inputsByKey[offer.to], b.inheritedCard == nil,
@@ -2071,6 +2069,22 @@ public actor CountdownEffectsRunner {
             inputsByKey[offer.from]?.handoffCardID = card.id
             if card.isPushed { inputsByKey[offer.from]?.recordFold = b.fold }
             inputsByKey[offer.to]?.inheritedCard = card
+        }
+        // A card past zero or cancelled whose sender's later countdown in the chat shows a card
+        // now (its own that its rules keep, one handed on to the last, or the one the last
+        // inherits) ends at once instead of at settle (TestFlight b84). Never before: a later one
+        // with no card (not answered, refused, cancelled first) leaves this card as it was.
+        for (key, later) in laterByKey where inputsByKey[key]?.handoffCardID == nil {
+            let shown = later.contains { k in
+                guard let b = inputsByKey[k] else { return false }
+                if b.inheritedCard != nil { return true }
+                return CountdownEffects.cardsForSignedInAccount(b, ctx).contains { c in
+                    c.id == b.handoffCardID
+                        || (CountdownEffects.cardKept(b, pushed: c.isPushed, ctx, config)
+                            && (c.isPushed || b.local.verifiedCardIDs.contains(c.id)))
+                }
+            }
+            if shown { inputsByKey[key]?.successorHasCard = true }
         }
         var snapStopLcs: [String: Int64] = [:]
         snapStopLcs.reserveCapacity(sortedKeys.count)
@@ -3750,6 +3764,8 @@ public actor CountdownEffectsRunner {
         if stop {
             guard let stopLc, freshSnap.input(for: key).local.stopLc == stopLc else { return }
         }
+        // A card past zero ends for its sender's later card only while that card is still there.
+        if rule == CountdownEffectsRule.cardSuperseded, freshSnap.inputsByKey[key]?.successorHasCard != true { return }
         let stamp = endStamp(for: cardID, in: freshSnap.liveCards, fallback: fallbackCards)
         let targetCard = freshSnap.liveCards.first(where: { $0.id == cardID })
             ?? fallbackCards.first(where: { $0.id == cardID })

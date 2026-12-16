@@ -453,8 +453,9 @@ extension MessagesEngine {
                 read.state = state
                 // The sender's later countdown in this chat takes this one's card also when this
                 // one had ended (past zero) or was cancelled before it came (owner, TestFlight
-                // b84): only the card changes hands, the fold (and the chat) stays as it is.
-                if state.terminal != .unsent, let r = replacers[UInt64(seq)] {
+                // b84): only the card changes hands, the fold (and the chat) stays as it is. An
+                // unsent one keeps the link so a chain reads through it; it hands no card on.
+                if let r = replacers[UInt64(seq)] {
                     read.replacedByKey = keyBySeq[r.seq]
                 }
                 var countedEventSeqs = Set<UInt64>()

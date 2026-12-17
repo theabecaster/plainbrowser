@@ -22,13 +22,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
 )
 
-// AgentHandle is the agents' account's handle, reserved twice (handles
-// rules 5 and 6), assignable only here.
-const AgentHandle = "plain.dev"
+// AgentHandle is auth.AgentHandle, assignable only here.
+const AgentHandle = auth.AgentHandle
 
 func (e *Env) agentRun(ctx context.Context, pos []string) error {
 	if len(pos) != 3 || pos[1] != "setup" {

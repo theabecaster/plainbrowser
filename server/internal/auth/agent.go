@@ -11,7 +11,11 @@ package auth
 //   - every try counts, 5 an hour per source address and 5 an hour in all,
 //     before anything is compared;
 //   - every refusal is the same 401 agent_sign_in_refused: a wrong account,
-//     secret or device, a malformed body, a banned account.
+//     secret or device, a malformed body, a banned account, an account
+//     without the handle plain.dev (429 past the limits is the exception);
+//   - its sessions get no re-authentication grant, so they can never link
+//     a sign-in method, and they stop working the moment the sign-in is
+//     unset (authenticateHash): unsetting it is the whole revoke.
 //
 // With PLAIN_AGENT_ACCOUNT or PLAIN_AGENT_SECRET_HASH unset the route
 // answers 404: unsetting either is the revoke. The account is made by
@@ -31,6 +35,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ratelimit"
 )
+
+// AgentHandle is the agents' account's handle, reserved twice (handles
+// rules 5 and 6), assigned only by `plain-server agent setup`.
+const AgentHandle = "plain.dev"
 
 var (
 	limAgentAddr = ratelimit.Rule{Bucket: "agent_sign_in_addr", Limit: 5, Window: time.Hour}
@@ -113,5 +121,5 @@ func (s *Service) agentSignIn(ctx context.Context, req *agentSignInRequest) (*si
 	if req.DeviceID == ids.Nil {
 		return nil, "malformed", errAgentRefused
 	}
-	return s.botSession(ctx, s.Cfg.AgentAccount, req.DeviceID, "agent", errAgentRefused)
+	return s.botSession(ctx, s.Cfg.AgentAccount, AgentHandle, req.DeviceID, "agent", errAgentRefused)
 }

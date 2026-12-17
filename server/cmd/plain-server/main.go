@@ -98,7 +98,11 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 		fmt.Fprintln(out, cfg.Team.AISummary())
 	}
 	// The agents' sign-in (POST /v1/auth/agent): on with both variables,
-	// off with neither; one alone failed Load above.
+	// off with neither. One alone starts (the revoke) but is refused here.
+	if cfg.Agent.Partial != "" {
+		fmt.Fprintln(errOut, "plain-server:", cfg.Agent.Partial)
+		return 2
+	}
 	if cfg.Agent.On() {
 		fmt.Fprintln(out, "agent sign-in on")
 	} else {

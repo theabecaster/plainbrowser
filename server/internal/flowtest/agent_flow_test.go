@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -18,13 +19,20 @@ var agentSecret = bytes.Repeat([]byte{0x3c}, 32)
 
 // The agents' account (docs/messages-auth.md §4B): `agent setup` makes
 // @plain.dev once and nothing else; POST /v1/auth/agent is off until both
-// variables are set, then signs the CLI in by the secret's hash; every
-// refusal is one 401; every try counts, per address and in all; the
-// account reaches a person only as a request.
+// variables are set, then signs the CLI in by the secret's hash, only for
+// an account with the handle plain.dev; every refusal is one 401; every try
+// counts, per address and in all; its sessions hold no re-authentication
+// grant and end when the sign-in is unset; Plain Team never befriends or
+// greets it; it reaches a person only as a request.
 func TestAgentAccount(t *testing.T) {
-	e := newDeviceEnv(t)
-	e.gateOff()
+	e, team, _ := teamEnv(t)
 	secret := e.secret(b(agentSecret))
+	agentCfg := func(account ids.ID) func(*config.Config) {
+		return func(c *config.Config) {
+			c.Team = teamConfig(team)
+			c.Agent = config.Agent{Account: account, SecretHash: auth.AgentSecretHash(agentSecret)}
+		}
+	}
 
 	// Setup: only plain.dev, only once.
 	if _, err := e.ops("agent", "setup", "plain.team"); err == nil || !strings.Contains(err.Error(), "@plain.dev only") {
@@ -50,7 +58,8 @@ func TestAgentAccount(t *testing.T) {
 		"a friend":   `SELECT count(*) FROM accepted WHERE a = $1 OR b = $1`,
 		"keys":       `SELECT count(*) FROM account_identity WHERE account_id = $1`,
 		"a session":  `SELECT count(*) FROM sessions WHERE account_id = $1`,
-		"a log line": `SELECT 1 - count(*) FROM ops_log WHERE command = 'agent setup' AND account_id = $1`,
+		"a greeting": `SELECT count(*) FROM team_greetings WHERE account_id = $1`,
+		"no log":     `SELECT 1 - count(*) FROM ops_log WHERE command = 'agent setup' AND account_id = $1`,
 	} {
 		if n := e.count(q, id); n != 0 {
 			t.Errorf("setup left %s (%d)", what, n)
@@ -65,12 +74,10 @@ func TestAgentAccount(t *testing.T) {
 	}
 	// Off until both variables are set.
 	e.want(try("", id, ids.NewV4(), secret), 404, "not_found")
-	e.restart(func(c *config.Config) {
-		c.Agent = config.Agent{Account: id, SecretHash: auth.AgentSecretHash(agentSecret)}
-	})
+	e.restart(agentCfg(id))
 
 	// A fresh device id: an unbound session, which publishes the first
-	// identity like any first device.
+	// identity like any first device, with Plain Team configured.
 	r := e.want(try("", id, ids.NewV4(), secret), 200, "")
 	tok := e.secret(r.str("session_token"))
 	if r.Body["created"] != false || r.str("account", "id") != id.String() {
@@ -87,6 +94,18 @@ func TestAgentAccount(t *testing.T) {
 	ad.token = bound
 	if n := e.count(`SELECT count(*) FROM sessions WHERE account_id = $1 AND auth_method = 'agent'`, id); n != 1 {
 		t.Fatalf("%d agent sessions", n)
+	}
+	// No grant, ever: it can never link a sign-in method.
+	if n := e.count(`SELECT count(*) FROM sessions WHERE account_id = $1 AND (reauth_at IS NOT NULL OR reauth_version IS NOT NULL)`, id); n != 0 {
+		t.Fatal("an agent session holds a re-authentication grant")
+	}
+	// Plain Team: no friendship, no greeting, at the identity or by backfill.
+	e.mustOps("team", "backfill")
+	if n := e.count(`SELECT count(*) FROM accepted WHERE (a = $1 AND b = $2) OR (a = $2 AND b = $1)`, id, team.account); n != 0 {
+		t.Fatal("Plain Team befriended @plain.dev")
+	}
+	if n := e.count(`SELECT count(*) FROM team_greetings WHERE account_id = $1`, id); n != 0 {
+		t.Fatal("Plain Team greets @plain.dev")
 	}
 
 	// Every refusal is the same 401.
@@ -106,6 +125,13 @@ func TestAgentAccount(t *testing.T) {
 			t.Errorf("%s: %d %q", name, r.Status, r.code())
 		}
 	}
+	// An account without the handle plain.dev never signs in this way,
+	// even when the variable names it.
+	e.restart(agentCfg(ana.account))
+	if r := try("", ana.account, ids.NewV4(), secret); r.Status != 401 || r.code() != "agent_sign_in_refused" {
+		t.Fatalf("an ordinary account: %d %q", r.Status, r.code())
+	}
+	e.restart(agentCfg(id))
 
 	// It reaches a person only as a request; the person's accept is the
 	// only friendship.
@@ -117,22 +143,42 @@ func TestAgentAccount(t *testing.T) {
 	e.want(e.call("POST", "/v1/conversations/"+c.id.String()+"/accept", atok, nil), 204, "")
 	c.say(agent, ad.token, protocol.NotifyNormal)
 
-	// Every try counts: 5 an hour per address, then 5 an hour in all.
+	// Every try counts, successes and malformed bodies too: 5 an hour per
+	// address, then 5 an hour in all.
 	e.limitsOn()
-	for i := 0; i < 5; i++ {
-		if r := try("10.98.0.1", id, ad.id, wrong); r.Status != 401 {
-			t.Fatalf("try %d: %d", i+1, r.Status)
+	r = e.want(try("10.98.0.1", id, ad.id, secret), 200, "")
+	ad.token = e.secret(r.str("session_token"))
+	call("10.98.0.1", nil)
+	for i := 0; i < 3; i++ {
+		try("10.98.0.1", id, ad.id, wrong)
+	}
+	e.want(try("10.98.0.1", id, ad.id, secret), 429, "rate_limited") // the address
+	e.want(try("10.98.0.2", id, ad.id, secret), 429, "rate_limited") // all addresses
+	var outcomes []string
+	for _, line := range strings.Split(e.logs.String(), "\n") {
+		var l map[string]any
+		if json.Unmarshal([]byte(line), &l) != nil || l["kind"] != "agent_sign_in" {
+			continue
+		}
+		o, _ := l["outcome"].(string)
+		outcomes = append(outcomes, o)
+		_, hasAccount := l["account"]
+		if signedIn := l["msg"] == "agent sign-in"; signedIn != hasAccount || (hasAccount && l["account"] != id.String()) {
+			t.Errorf("log line %v: the account only on a sign-in", l)
 		}
 	}
-	e.want(try("10.98.0.1", id, ad.id, secret), 429, "rate_limited")
-	e.want(try("10.98.0.2", id, ad.id, secret), 429, "rate_limited") // the five in all are spent too
-	logs := e.logs.String()
-	if !strings.Contains(logs, `"kind":"agent_sign_in"`) || !strings.Contains(logs, `"account":"`+id.String()+`"`) ||
-		!strings.Contains(logs, `"outcome":"rate_limited_all"`) {
-		t.Fatal("agent sign-ins are not logged")
+	tail := strings.Join(outcomes[len(outcomes)-7:], ",")
+	if tail != "bound,malformed,wrong_secret,wrong_secret,wrong_secret,rate_limited,rate_limited_all" {
+		t.Fatalf("logged outcomes %s", tail)
 	}
 
-	// Unsetting either variable is the revoke.
-	e.restart(func(c *config.Config) { c.Agent = config.Agent{} })
+	// Either variable unset is the revoke: the route is gone and the
+	// session it gave ends at once.
+	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 200, "")
+	e.restart(func(c *config.Config) {
+		c.Team = teamConfig(team)
+		c.Agent = config.Agent{Partial: "PLAIN_AGENT_SECRET_HASH is unset"}
+	})
 	e.want(try("10.98.0.3", id, ad.id, secret), 404, "not_found")
+	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 401, "session_invalid")
 }

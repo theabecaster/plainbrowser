@@ -195,15 +195,16 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 	if req.DeviceID == ids.Nil {
 		return nil, "malformed", errBadRequest
 	}
-	return s.botSession(ctx, s.Cfg.TeamAccount, req.DeviceID, "team", errTeamSecretWrong)
+	return s.botSession(ctx, s.Cfg.TeamAccount, "", req.DeviceID, "team", errTeamSecretWrong)
 }
 
 // botSession is a bot's sign-in once its secret checked out (Plain Team's
 // and the agents', agent.go): a live device of the account gets its
 // session bound at once (the device's earlier session ends); a device id
 // never seen gets an unbound session, to enroll it; any other device is
-// errSessionInvalid. A missing or banned account is gone.
-func (s *Service) botSession(ctx context.Context, account, device ids.ID, method string, gone error) (*signedIn, string, error) {
+// errSessionInvalid. A missing or banned account, or (handle not "") one
+// without that handle, is gone.
+func (s *Service) botSession(ctx context.Context, account ids.ID, handle string, device ids.ID, method string, gone error) (*signedIn, string, error) {
 	var out *signedIn
 	outcome := "bound"
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -216,7 +217,8 @@ func (s *Service) botSession(ctx context.Context, account, device ids.ID, method
 		if err != nil {
 			return err
 		}
-		if a == nil || a.Banned {
+		if a == nil || a.Banned || (handle != "" && (a.State != "active" || a.Handle == nil || *a.Handle != handle)) {
+			outcome = "account_gone"
 			return gone
 		}
 		// The new session first: it may end the account's expired sessions,
@@ -283,6 +285,12 @@ func (s *Service) botSession(ctx context.Context, account, device ids.ID, method
 		return nil
 	})
 	if err != nil {
+		if outcome == "bound" || outcome == "unbound" {
+			outcome = "refused"
+			if !errors.Is(err, gone) && !errors.Is(err, errSessionInvalid) {
+				outcome = "error"
+			}
+		}
 		return nil, outcome, err
 	}
 	return out, outcome, nil

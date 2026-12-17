@@ -570,8 +570,8 @@ func TestTeamSettings(t *testing.T) {
 	}
 }
 
-// The agents' sign-in: both variables or neither, the hash 32 bytes,
-// never Plain Team's account; errors never echo a value.
+// The agents' sign-in: the hash 32 bytes, never Plain Team's account; one
+// variable alone starts with the sign-in off; errors never echo a value.
 func TestAgentSettings(t *testing.T) {
 	const id = "4f6a2d1c-8e3b-4c7a-9b5d-2e1f0a9c8b7d"
 	hash := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
@@ -593,10 +593,18 @@ func TestAgentSettings(t *testing.T) {
 	if err != nil || !c.Agent.On() || c.Agent.Account.String() != id || !bytes.Equal(c.Agent.SecretHash, bytes.Repeat([]byte{9}, 32)) {
 		t.Fatalf("set: %+v %v", c.Agent, err)
 	}
+	// One alone: the server starts with the sign-in off (the revoke).
+	for name, m := range map[string]map[string]string{
+		"PLAIN_AGENT_SECRET_HASH": {"PLAIN_AGENT_ACCOUNT": id},
+		"PLAIN_AGENT_ACCOUNT":     {"PLAIN_AGENT_SECRET_HASH": hash},
+	} {
+		c, err := Load(env(base(m)))
+		if err != nil || c.Agent.On() || !strings.HasPrefix(c.Agent.Partial, name+" is unset") || strings.Contains(c.Agent.Partial, hash) {
+			t.Errorf("%s alone missing: %+v %v", name, c.Agent, err)
+		}
+	}
 	short := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 16))
 	for want, m := range map[string]map[string]string{
-		"set both or neither": {"PLAIN_AGENT_ACCOUNT": id},
-		"go together":         {"PLAIN_AGENT_SECRET_HASH": hash},
 		"PLAIN_AGENT_ACCOUNT must be an account id":    {"PLAIN_AGENT_ACCOUNT": "plain.dev", "PLAIN_AGENT_SECRET_HASH": hash},
 		"PLAIN_AGENT_SECRET_HASH must be 32 bytes":     {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": short},
 		"PLAIN_AGENT_ACCOUNT must not be Plain Team's": {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": hash, "PLAIN_TEAM_ACCOUNT": id},

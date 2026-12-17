@@ -627,9 +627,11 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 	return out, errs
 }
 
-// Agent is the agents' account's sign-in (POST /v1/auth/agent). Both
-// fields or neither: with either unset the route answers 404, so unsetting
-// one is the revoke.
+// Agent is the agents' account's sign-in (POST /v1/auth/agent). With
+// either variable unset the route answers 404 and its sessions end, so
+// unsetting one is the revoke: the server still starts (Partial says
+// which is missing, and check-config refuses it so a deploy never ships
+// it by mistake).
 type Agent struct {
 	// Account is PLAIN_AGENT_ACCOUNT: the account id of @plain.dev.
 	Account ids.ID
@@ -637,13 +639,17 @@ type Agent struct {
 	// the CLI's secret (auth.AgentSecretHash). The secret itself never
 	// leaves the owner's Mac; the server holds only this.
 	SecretHash []byte
+	// Partial names the one variable set without the other ("" when both
+	// or neither); the sign-in is then off.
+	Partial string
 }
 
 // On reports whether the agents' sign-in is configured.
 func (a Agent) On() bool { return a.Account != ids.Nil && len(a.SecretHash) == 32 }
 
-// loadAgent reads the agents' account's settings: both or neither, the
-// hash exactly 32 bytes of base64url, never Plain Team's account. Errors
+// loadAgent reads the agents' account's settings: the hash exactly 32
+// bytes of base64url, never Plain Team's account; one variable alone
+// turns the sign-in off (Partial), it does not stop the server. Errors
 // name the variable, never its value.
 func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
 	var a Agent
@@ -654,7 +660,11 @@ func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
 		return a, nil
 	}
 	if acct == "" || hash == "" {
-		return a, []string{"PLAIN_AGENT_ACCOUNT and PLAIN_AGENT_SECRET_HASH go together: set both or neither"}
+		missing := "PLAIN_AGENT_SECRET_HASH"
+		if acct == "" {
+			missing = "PLAIN_AGENT_ACCOUNT"
+		}
+		return Agent{Partial: missing + " is unset: the agents' sign-in is off (PLAIN_AGENT_ACCOUNT and PLAIN_AGENT_SECRET_HASH go together)"}, nil
 	}
 	id, err := ids.Parse(strings.ToLower(acct))
 	if err != nil || id == ids.Nil {

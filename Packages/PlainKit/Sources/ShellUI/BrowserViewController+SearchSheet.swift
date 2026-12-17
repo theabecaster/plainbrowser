@@ -119,6 +119,7 @@ extension BrowserViewController {
             ui.showsMessages = currentTab == nil && launchUI.placeholder == nil
                 ? offersMessages
                 : currentRules().messagesInSearch == .shown
+            setPillOpenRoom()
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()

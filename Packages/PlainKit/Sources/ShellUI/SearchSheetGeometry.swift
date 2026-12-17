@@ -72,7 +72,8 @@ enum SearchSheetGeometry {
     }
 
     /// Which trailing controls fit beside a top-bar dropdown's field in `available` trailing room
-    /// without resizing the field: Cancel hides first when Messages plus Cancel do not fit, and
+    /// without resizing the field (the open field already leaves room for both, `setPillOpenRoom`;
+    /// this is the fallback for a row too narrow even then): Cancel hides first when Messages plus Cancel do not fit, and
     /// when Messages alone does not fit it hides while Cancel stays if it fits alone.
     static func dropdownTrailing(
         wantsMessages: Bool, messagesWidth: CGFloat, cancelWidth: CGFloat, available: CGFloat

@@ -83,10 +83,15 @@ extension BrowserViewController {
                     if let segment, hitView.isDescendant(of: segment), let control = segment as? UIControl {
                         control.sendActions(for: .primaryActionTriggered)
                     }
+                    // A finger lifts after the control acts (`SidePaneTouchWatcher.onControlLift`).
+                    watcher.debugLiftControl()
                 }
             } else {
                 hit = "nowatcher"
             }
+
+            // The lift's close runs on the next turn of the main loop: the watch starts after it.
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
 
             let watch = SheetPaneTapWatch()
             if sheetUI.driver.target >= 1 || isEditingAddress { watch.reopened = true }

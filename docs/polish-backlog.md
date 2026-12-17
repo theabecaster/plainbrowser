@@ -25,6 +25,14 @@ New items go under "Open" or "New".
 
 ## New
 
+### Side pane (2026-12-16)
+
+- **Find's empty line is a hint (2026-12-16, lead's design read of ui-pane-reader):** the side
+  pane's Find shows "Type to find on this page." under its field before anything is typed
+  (`SidePane.swift`, `count.text`, since the pane first shipped). The owner's rule is no
+  explanatory hints: the field and its placeholder say it. Drop the line (leave the count empty
+  until there is a search) in a small UI lane, with its Localizable entry.
+
 ### Held messages and countdowns (2026-12-15, fix-countdown-hold-lift)
 
 - **A held row can still change shape under its menu:** a countdown that reaches zero while its

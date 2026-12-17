@@ -98,6 +98,11 @@ extension FixedChoices {
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+    /// The conversation's width below which a message menu's reactions go in two rows of three:
+    /// UIKit's menu is about 250 pt wide and holds the six small reactions in one row; in a
+    /// narrower conversation (the side pane at its narrowest, about 250 pt) the menu shrinks with
+    /// it and the sixth was cut off. Same six, same order, everywhere (lead, 2026-12-16).
+    public static let messagesReactionsOneRowMinWidth: Double = 300
     /// How often the Messages list looks again at an order that waits for the person's hands
     /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
     /// enough that the move reads as an answer to letting go, rare enough to cost nothing.

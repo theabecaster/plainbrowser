@@ -35,7 +35,9 @@ final class MessagesServiceModel: MessagesUIModel {
     /// (`members(of:)`) and the latest end of any running countdown in it, found with the
     /// conversion: off the main actor for a read.
     private typealias Kept = (
-        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?
+        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?,
+        /// The off-main conversion this window was (nil: made here): `Converted.changed(since:)`.
+        window: Converted.Window?
     )
     /// Whether the history last returned holds a hidden message or quote, when known from the read
     /// (`holdsHidden(in:)`).
@@ -420,10 +422,13 @@ final class MessagesServiceModel: MessagesUIModel {
             #endif
             messages = made.messages
             anyHidden = made.anyHidden
-            // Reused from the window last kept here: its fresh ids are what changed since.
-            let sameBase = made.base.map { base in converted[conversation].map { sameStorage($0.items, base) } ?? false } ?? false
-            noteWindow(in: conversation, changed: sameBase ? made.fresh : nil)
-            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown), for: conversation)
+            // Made from the window last kept here, directly or through windows made off the main
+            // actor since that never showed (a send's bubble, then the store's answer, between
+            // two reads): the ids made anew on the way are what changed since.
+            noteWindow(in: conversation, changed: converted[conversation]?.window.flatMap { made.changed(since: $0) })
+            keepConverted(
+                (items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown, made.window), for: conversation
+            )
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
@@ -435,7 +440,7 @@ final class MessagesServiceModel: MessagesUIModel {
             noteWindow(in: conversation, changed: fresh)
             anyHidden = nil
             keepConverted(
-                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown),
+                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown, nil),
                 for: conversation
             )
             #if DEBUG
@@ -535,10 +540,35 @@ final class MessagesServiceModel: MessagesUIModel {
         let memberChange: String?
         /// The `.running` countdown in this window with the latest end (`countdownStart(in:)`).
         let runningCountdown: RunningInWindow?
-        /// The window this one reused its messages from, and the ids of the messages it made anew
-        /// (nil: none reused): what may have changed since that window (`messageChanges`).
-        var base: [MessageItem]? = nil
-        var fresh: [UUID]? = nil
+        /// This conversion's identity: a step names the window it was made from by it, not by
+        /// holding that window's history-long items (freed wherever the step goes).
+        let window = Window()
+        /// The conversions this one was made from, oldest first, each with the ids of the messages
+        /// made anew from it (nil: none reused): what may have changed since (`messageChanges`).
+        var steps: [Step] = []
+
+        nonisolated final class Window: Sendable {}
+
+        nonisolated struct Step: Sendable {
+            let base: Window
+            let fresh: [UUID]?
+        }
+
+        /// The windows a conversion goes back through: the screen reads after each one or two
+        /// (a send's bubble, then the store's answer), so a few cover it.
+        static let stepsKept = 3
+
+        /// The ids that may differ from the messages of conversion `base`, when this window was
+        /// made from it through the kept steps; nil when not, or a step reused nothing.
+        func changed(since base: Window) -> [UUID]? {
+            guard let start = steps.lastIndex(where: { $0.base === base }) else { return nil }
+            var changed = [UUID]()
+            for step in steps[start...] {
+                guard let fresh = step.fresh else { return nil }
+                changed += fresh
+            }
+            return changed
+        }
     }
 
     /// A countdown running in a chat as the composer needs it: its end on this phone's clock,
@@ -582,13 +612,14 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
-        let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
+        let lastConverted = last?.output as? Converted
+        let previous = last.flatMap { last in lastConverted.map { (items: last.items, each: $0.each) } }
         let (each, fresh) = convertNoting(items, reusing: previous)
         let messages = each.compactMap(\.self)
+        let steps = lastConverted.map { last in last.steps.suffix(Converted.stepsKept - 1) + [Converted.Step(base: last.window, fresh: fresh)] } ?? []
         return Converted(
             messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
-            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages),
-            base: previous?.items, fresh: fresh
+            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages), steps: steps
         )
     }
 

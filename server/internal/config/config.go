@@ -154,7 +154,7 @@ type Config struct {
 	// Team is Plain Team, everyone's first friend
 	// (docs/research/team-friend-design.md §7, §8.2, §13.2).
 	Team Team
-	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4C):
+	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4B):
 	// the owner's Mac's agents write to the owner through it.
 	Agent Agent
 	// BlockedWords is the Site Comments word list

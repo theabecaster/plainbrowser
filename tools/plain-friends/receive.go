@@ -86,6 +86,10 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			}
 		}
 	case "conversation_state":
+		if r.State == "request" && f.onRequest != nil {
+			f.onRequest(ctx, r.ConversationID)
+			return nil
+		}
 		// Review and team mode never accept a request.
 		if r.State == "request" && f.cfg.Review == nil && f.team == nil {
 			f.accept(ctx, r.ConversationID)

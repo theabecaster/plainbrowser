@@ -1,6 +1,6 @@
 package auth
 
-// The agents' account, @plain.dev (docs/messages-auth.md §4C): the agents
+// The agents' account, @plain.dev (docs/messages-auth.md §4B): the agents
 // on the owner's Mac write to the owner through it with the plain-dev CLI
 // (tools/plain-friends, agent_*.go). Auth's part is its sign-in,
 // POST /v1/auth/agent, Plain Team's sign-in with three differences:

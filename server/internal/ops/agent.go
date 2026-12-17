@@ -1,6 +1,6 @@
 package ops
 
-// The agents' account (docs/messages-auth.md §4C): @plain.dev, the account
+// The agents' account (docs/messages-auth.md §4B): @plain.dev, the account
 // the agents on the owner's Mac write to the owner from, through the
 // plain-dev CLI.
 //

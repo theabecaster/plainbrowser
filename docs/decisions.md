@@ -18582,3 +18582,37 @@ Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfo
   it took a post, so a Send to Abe queued before a block showed Sent though Abe never got it.
 - **Why not a friend flag on the local chat row:** a new phone may hold no row for a deleted chat
   (its words left the history log), and only the server knows both sides accepted.
+
+## plain-dev: agents write to the owner (owner, 2026-12-17; lead's conditions; plain-dev-cli)
+
+- **Chosen:** a CLI on the owner's Mac only, `plain-dev` (`tools/plain-friends/agent*.go`, built
+  with `-tags plaindev`), that sends text from the account `@plain.dev` on the production
+  Messages server to the owner's account, and reads his replies. Owner: "only agents on this
+  machine should have access to it … expect me not to reply immediately."
+- **The account:** `plain-server agent setup plain.dev` (reserved handle, no sign-in method, no
+  friends); its sign-in, `POST /v1/auth/agent`, takes a 32-byte secret of which the server holds
+  only the hash (`PLAIN_AGENT_SECRET_HASH`), counts every try (5 an hour per address, 5 in all),
+  answers every refusal with one 401, and is off (404) with either variable unset. The owner's
+  Accept of its first message is the only friendship (auth §4B).
+- **Keys:** one login-Keychain item per environment holds the secret, the key seeds, the session,
+  the protocol state, the owner's id (the only recipient) and the sent records the limits read.
+  Its access list trusts only the exact CLI binary (its ad-hoc cdhash), so its partition is that
+  cdhash: any other program, `security` included, needs the owner's login password, and a write
+  by another program makes the item unreadable instead of feeding the CLI planted bytes. Proof on
+  macOS 27: `build/plain-dev-cli-proof/keychain-acl.md`. Keychain prompts stay off except in
+  `adopt`, the owner's step after a new build. The SecKeychain calls are deprecated but hold.
+- **Scope lock, in the binary:** one recipient; text bodies only; 1,000 characters, never cut;
+  a credential-shaped text is refused; 4 messages an hour per agent (2 in 10 minutes), 12 an hour
+  and 40 a day in all; every message starts with `[<agent>]`, where the agent is `lead` or an
+  existing lane worktree's name (a label, not an identity: any agent on the Mac may use any of
+  these names). Only the owner's messages in his DM with `@plain.dev` are kept; others are dropped
+  unseen, and only his DM's request is ever accepted.
+- **Where it runs:** this user on the owner's Mac, at its console; never as root, never under
+  SSH or mosh (the variables and the process tree are checked). No daemon, no listener, no
+  remote host setting; macOS-only Keychain code, so a copy elsewhere has nothing to read. Remote
+  Login is off on this Mac and no box has a key to it: that is the main wall.
+- **Why not the app's sign-in for agents:** agents never sign in to the app or enter
+  credentials. **Why not Plain Team's sign-in:** it serves one account and holds its secret on
+  the server. **Why not a data-protection Keychain access group:** it needs an app bundle and a
+  provisioning profile; the file keychain's access list holds without them.
+- **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.

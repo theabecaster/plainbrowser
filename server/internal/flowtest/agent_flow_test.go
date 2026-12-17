@@ -16,7 +16,7 @@ import (
 
 var agentSecret = bytes.Repeat([]byte{0x3c}, 32)
 
-// The agents' account (docs/messages-auth.md §4C): `agent setup` makes
+// The agents' account (docs/messages-auth.md §4B): `agent setup` makes
 // @plain.dev once and nothing else; POST /v1/auth/agent is off until both
 // variables are set, then signs the CLI in by the secret's hash; every
 // refusal is one 401; every try counts, per address and in all; the

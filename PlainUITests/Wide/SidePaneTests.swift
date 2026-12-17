@@ -118,12 +118,20 @@ final class SidePaneTests: XCTestCase {
         wait({ reader.exists && !reader.isEnabled }, "Reader is dimmed on a page with no article")
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 3), "the pane opened on Find")
         XCTAssertFalse(app.staticTexts["This page has no article to read."].exists, "no empty Reader")
+        // At rest, not a frame of the slide in: the whole header row is on screen, Close included.
+        pane.waitForStableFrame()
+        let close = app.buttons["sidePane.close"].firstMatch
+        XCTAssertTrue(close.exists && close.isHittable, "the pane's Close is on screen")
+        let width = pane.frame.width
         attachEveryScreen("pane-reader-1-no-article")
 
         // A page with an article: Reader comes back by itself, its segment no longer dimmed.
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         wait({ reader.isEnabled }, "Reader is offered again on a page with an article")
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.readerView"].waitFor(timeout: 10), "the pane went back to Reader")
+        pane.waitForStableFrame()
+        XCTAssertTrue(close.exists && close.isHittable, "the pane's Close is on screen")
+        XCTAssertEqual(pane.frame.width, width, accuracy: 1, "the pane keeps its width between the tools")
         attachEveryScreen("pane-reader-2-article")
     }
 

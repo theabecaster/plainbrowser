@@ -584,12 +584,15 @@ extension MessagesEngine {
         let now = nowMs
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
-        await writeStore.attempt("messages.ownCardPicture") { db -> Void in
+        let kept = await writeStore.attempt("messages.ownCardPicture") { db -> Bool in
             // Still the message it went up for: its row number may have gone to a later message
             // (an Undo Send during the upload).
-            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil else { return }
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil else { return false }
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
+            return true
         }
+        // No row names the saved file: it goes now, not at a sweep a minute later.
+        if kept == false, let file, let directory = attachmentsDirectory() { try? FileManager.default.removeItem(at: directory.appending(path: file)) }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
     }
 

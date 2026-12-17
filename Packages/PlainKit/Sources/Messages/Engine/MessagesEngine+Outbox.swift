@@ -675,9 +675,11 @@ extension MessagesEngine {
                 // (an unsend before it left) is not sent.
                 guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }
                 switch await storeBundle(item, data) {
-                case true?: break
-                case false?: return .gone
-                case nil: return .notStored
+                case .stored: break
+                // Changed while sealed (a card's picture ref arrived): nothing was posted, and the
+                // loop reads it again at once, as it is now.
+                case .gone, .changed: return .gone
+                case .failed: return .notStored
                 }
             }
             guard s.live, s.token == token else { return .stop }
@@ -776,20 +778,23 @@ extension MessagesEngine {
         return .retry(after: nil)
     }
 
-    /// False when the item is no longer in the outbox; nil when the write failed.
-    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool? {
-        guard let store else { return false }
-        let stored = await store.attempt("messages.storeBundle") { db -> Bool? in
+    enum StoredBundle: Sendable { case stored, gone, changed, failed }
+
+    /// `.gone` when the item is no longer in the outbox, `.changed` when it is still ready but
+    /// holds other content than it was sealed from, `.failed` when the write failed.
+    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> StoredBundle {
+        guard let store else { return .gone }
+        let stored = await store.attempt("messages.storeBundle") { db -> StoredBundle in
             // A ready row whose content changed during the seal (a card's picture ref arrived) is
-            // not sealed from the old content: it is read again (nil) and goes as it is now.
+            // not sealed from the old content: it is read again and goes as it is now.
             try db.execute(
                 sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
                 arguments: item.rowArguments(after: data, item.contentData, item.contentData)
             )
-            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return true }
-            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 1", item.rowArguments()) != nil ? nil : false
+            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return .stored }
+            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 1", item.rowArguments()) != nil ? .changed : .gone
         }
-        return stored ?? nil
+        return stored ?? .failed
     }
 
     /// Stores what the server answered for an item. False when that write failed: the item is

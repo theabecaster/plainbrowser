@@ -243,10 +243,20 @@ public enum Motion {
             // animation on its own clock, which the window layer's speed does not slow (a send's
             // rise was over 1.5 s after the tap at a tenth of the speed, at 9cefa5801).
             let animation = SpringDriver.debugTimeScale == 1 ? animation : animation.speed(SpringDriver.debugTimeScale)
+            if debugDropsBridgedCompletions {
+                UIView.animate(animation, changes: changes)
+                return
+            }
             #endif
             UIView.animate(animation, changes: changes, completion: completion)
         }
     }
+
+    #if DEBUG
+    /// Diagnosis (`-PlainDropBridgedCompletions`): the bridge never calls a completion, as it
+    /// failed to on devices; what that leaves behind shows.
+    private static let debugDropsBridgedCompletions = ProcessInfo.processInfo.arguments.contains("-PlainDropBridgedCompletions")
+    #endif
 
     /// Runs `changes` on `spring` as a Core Animation spring (`UIView.animate(springDuration:bounce:)`,
     /// the same curve): the render server draws every frame of it at the screen's rate from the

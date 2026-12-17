@@ -122,6 +122,7 @@ extension BrowserViewController {
         #if DEBUG
         installPaneProbe()
         installChromeProbe()
+        installGestureProbe()
         #endif
     }
 

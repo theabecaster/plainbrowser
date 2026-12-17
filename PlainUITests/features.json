@@ -298,7 +298,8 @@
       "classes": [
         "GestureTests",
         "KeyCommandTests",
-        "HapticsTests"
+        "HapticsTests",
+        "PanSurvivalTests"
       ]
     },
     "swipe-back": {

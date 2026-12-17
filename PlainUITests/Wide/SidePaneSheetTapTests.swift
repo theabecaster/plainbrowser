@@ -204,6 +204,147 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-tap-4-full-width")
     }
 
+    /// The side pane back open at launch beside the launch search (no Cancel on the iPad mini):
+    /// one tap on a chat row in the pane's list ends the search AND opens the chat (ship-gaps-2,
+    /// 2026-12-16: the first tap only ended the search).
+    func testOneTapOnAChatRowWithTheLaunchSearchUpOpensTheChat() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the pane lists the chats")
+        row.waitForStableFrame()
+        shot("pane-launch-0-search-up")
+
+        app.tapMiddle(of: row)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "the launch search did not end on the tap"
+        )
+        let chat = app.descendants(matching: .any)["chat.messages"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 5), "the tap did not open the chat: it only ended the search")
+        chat.waitForStableFrame()
+        shot("pane-launch-1-chat-open")
+    }
+
+    /// The same with the list's Start Fresh (a phone without the account key): one tap ends the
+    /// launch search AND opens the Passport with its question (ship-gaps-2, 2026-12-16: "the
+    /// Passport did not open on its ask").
+    func testOneTapOnStartFreshWithTheLaunchSearchUpOpensThePassport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        let startFresh = app.buttons.matching(identifier: "messages.setup.startFresh").allElementsBoundByIndex
+            .first { $0.exists && $0.isHittable }
+        let button = try XCTUnwrap(startFresh, "no Start Fresh on the pane's list")
+        button.waitForStableFrame()
+        shot("pane-launch-2-start-fresh-search-up")
+
+        app.tapMiddle(of: button)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "the launch search did not end on the tap"
+        )
+        XCTAssertTrue(
+            app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10),
+            "the Passport did not open on the one tap: it only ended the search"
+        )
+        shot("pane-launch-3-passport")
+    }
+
+    /// The baseline for the one-tap test above: with the launch search ended first (Escape), Start
+    /// Fresh opens the Passport with its question. Tells a tap the search swallowed from a
+    /// Passport that does not open on this screen at all.
+    func testStartFreshWithTheSearchEndedOpensThePassport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        if waitUntil(timeout: 5, { searchField.exists && searchField.hasKeyboardFocus }) {
+            let cancel = app.buttons["search.cancel"].firstMatch
+            XCTAssertTrue(cancel.waitFor(timeout: 3), "no Cancel beside the launch search")
+            app.tapMiddle(of: cancel)
+            XCTAssertTrue(waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus }, "Cancel did not end the search")
+        }
+        let startFresh = app.buttons.matching(identifier: "messages.setup.startFresh").allElementsBoundByIndex
+            .first { $0.exists && $0.isHittable }
+        let button = try XCTUnwrap(startFresh, "no Start Fresh on the pane's list")
+        button.waitForStableFrame()
+        app.tapMiddle(of: button)
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10), "the Passport did not open from Start Fresh")
+        shot("pane-launch-6-passport-baseline")
+    }
+
+    /// The launch search beside the side pane has a visible way out: Cancel, and a tap on it ends
+    /// the search (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard and no Cancel).
+    func testTheLaunchSearchBesideThePaneHasCancel() throws {
+        let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
+        let cancel = app.buttons["search.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitFor(timeout: 3), "no Cancel beside the launch search")
+        searchField.waitForStableFrame()
+        shot("pane-launch-4-cancel")
+        app.tapMiddle(of: cancel)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "Cancel did not end the launch search"
+        )
+        shot("pane-launch-5-ended")
+    }
+
+    /// Command-period ends the launch search beside the side pane, as everywhere else.
+    func testCommandPeriodEndsTheLaunchSearchBesideThePane() throws {
+        let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "Command-period did not end the launch search"
+        )
+    }
+
+    private func launchWithPaneAndTheLaunchSearch() throws -> (XCUIApplication, XCUIElement) {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        return (app, searchField)
+    }
+
     /// A drag on the divider's handle with the sheet up closes the sheet as it starts and moves
     /// the pane in the same drag (the handle sits outside the pane's view, so the sheet lets it
     /// through by itself).

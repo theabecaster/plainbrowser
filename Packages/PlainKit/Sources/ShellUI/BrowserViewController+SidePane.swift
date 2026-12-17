@@ -353,6 +353,20 @@ extension BrowserViewController {
         }
     }
 
+    /// Reader cannot work for the focused page: none is open, or its check said it has no article.
+    /// (Still unknown while it loads: Reader stays offered.)
+    var sidePaneReaderUnusable: Bool {
+        guard let tab = currentTab, tab.url != nil, let page = session.pool.webView(for: tab) else { return true }
+        return session.reader.isAvailable(in: page) == false
+    }
+
+    /// What shows in Reader's place while it cannot work for the page: Find on a page, else
+    /// History (docs/state-rules.md: every control earns its place).
+    var sidePaneReaderStandIn: SidePaneSection {
+        let hasPage = currentTab.map { $0.url != nil && session.pool.webView(for: $0) != nil } ?? false
+        return hasPage ? .find : .history
+    }
+
     /// Opens the pane on `section` (or what it showed last), animated.
     @discardableResult
     func openSidePane(_ section: SidePaneSection? = nil, focus: Bool = false, cause: PaneCause) -> Bool {
@@ -493,7 +507,7 @@ extension BrowserViewController {
         // Not Messages while the surface still holds it (an unfold, before Messages follows the
         // layout): `messagesFollowLayout` lands the surface's chat in the pane first, then shows
         // it, so the chat the pane held before the fold is never marked on screen, nor read.
-        if sidePaneUI.isRequested, controller.section != sidePaneUI.section,
+        if sidePaneUI.isRequested, controller.asked != sidePaneUI.section || controller.section != sidePaneUI.section,
            !(sidePaneUI.section == .messages && messagesSurfaceHoldsMessages) {
             controller.show(sidePaneUI.section)
         }
@@ -611,6 +625,7 @@ extension BrowserViewController {
         touchWatcher.shouldTrack = { [weak self] in self?.isEditingAddress ?? false }
         touchWatcher.onTextInputBegin = { [weak self] input in self?.paneTouchDidBegin(on: input) }
         touchWatcher.onNonTextBegin = { [weak self] in self?.paneTouchDidBegin(on: nil) }
+        touchWatcher.onControlLift = { [weak self] in self?.paneTouchDidBegin(on: nil) }
         touchWatcher.onCancel = { [weak self] in self?.paneTouchDidCancel() }
         controller.view.addGestureRecognizer(touchWatcher)
         sidePaneUI.controller = controller

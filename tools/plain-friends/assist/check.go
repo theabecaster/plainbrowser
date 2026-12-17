@@ -117,7 +117,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Reason: "unknown kind " + r.Kind}
 	}
 	if r.Kind == KindAnswer && broadAsked(req) {
-		r.Text = dropLeadingQuestion(r.Text) // a tour never opens with a question back
+		r.Text = closeTour(dropLeadingQuestion(r.Text), req.Lang) // a tour never opens with a question back, and ends with its invitation
 	}
 	if r.Kind == KindClarify && askedBackAlready(req, h) {
 		// Never two questions back in a row, and never one on a broad

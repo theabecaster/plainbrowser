@@ -1,6 +1,9 @@
 package assist
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // TourArticle is the help article a broad question gets first: what Plain
 // can do, and what this chat can do (docs/help/plain-tour.md).
@@ -199,4 +202,26 @@ func dropLeadingQuestion(text string) string {
 		rest = append(rest, strings.TrimSpace(s))
 	}
 	return strings.Join(rest, " ")
+}
+
+// tourClose is how a tour ends (rule 2a): the invitation to ask more.
+var tourClose = map[string]string{"en": "Ask me about any of them.", "es": "Pregúntame por cualquiera de ellas."}
+
+// closeTour ends a tour with its invitation when the model left it off
+// (GEN-254, smoke-34 on 2026-12-17), while the reply stays within
+// MaxReplyChars.
+func closeTour(text, lang string) string {
+	close := tourClose["en"]
+	if strings.HasPrefix(lang, "es") {
+		close = tourClose["es"]
+	}
+	low := strings.ToLower(text)
+	if strings.Contains(low, "any of them") || strings.Contains(low, "cualquiera") {
+		return text
+	}
+	out := strings.TrimSpace(text) + " " + close
+	if utf8.RuneCountInString(out) > MaxReplyChars {
+		return text
+	}
+	return out
 }

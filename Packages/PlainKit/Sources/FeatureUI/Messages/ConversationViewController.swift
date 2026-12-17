@@ -5522,6 +5522,16 @@ final class ConversationTitleButton: UIControl {
         mutedGlyph.tintColor = Palette.inkSecondary
         mutedGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption2)
         mutedGlyph.setContentHuggingPriority(.required, for: .horizontal)
+        // In a narrow header the header's centring gives way first (`ChatHeaderView.centring`),
+        // then the line under the name, and the name last: it is cut at its end only when no
+        // width can hold it (VoiceOver reads it whole from the label below).
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultHigh + 2, for: .horizontal)
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        // Never wider than its words to get closer to the centre: the muted glyph stays by the name.
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        detail.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let nameRow = UIStackView(arrangedSubviews: [name, mutedGlyph])
         nameRow.spacing = Spacing.xs
         nameRow.alignment = .center

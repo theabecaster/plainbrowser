@@ -17,6 +17,15 @@ final class ChatHeaderView: UIView {
     private let trailing = UIButton(type: .system)
     private let hairline = UIView()
     private let row = UIView()
+    /// The title view's edge against the trailing control: only while that control shows. Gone,
+    /// its room is the title's (a conversation's Hide Again, hidden almost always, took a third
+    /// of the narrow pane's header and cut a name to a few letters, lead 2026-12-16).
+    private var titleBeforeTrailing: NSLayoutConstraint?
+
+    /// Centring gives way before any of the title's words: a title too wide to sit centred
+    /// between the controls slides toward the free side instead of being cut. Below a label's
+    /// compression resistance (750), so a name is never truncated to stay centred.
+    static let centring = UILayoutPriority.defaultHigh - 1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -40,7 +49,7 @@ final class ChatHeaderView: UIView {
             row.addSubview(view)
         }
         let centered = titleLabel.centerXAnchor.constraint(equalTo: row.centerXAnchor)
-        centered.priority = .defaultHigh
+        centered.priority = Self.centring
         // As short as its controls allow: the header never takes the list's room.
         let short = row.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)
         short.priority = .defaultHigh
@@ -101,13 +110,16 @@ final class ChatHeaderView: UIView {
         view.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(view)
         let centered = view.centerXAnchor.constraint(equalTo: row.centerXAnchor)
-        centered.priority = .defaultHigh
+        centered.priority = Self.centring
+        let beforeTrailing = view.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s)
+        titleBeforeTrailing = beforeTrailing
+        beforeTrailing.isActive = !trailing.isHidden && trailing.isUserInteractionEnabled
         NSLayoutConstraint.activate([
             centered,
             view.topAnchor.constraint(equalTo: row.topAnchor),
             view.bottomAnchor.constraint(equalTo: row.bottomAnchor),
             view.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: Spacing.s),
-            view.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s),
+            view.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor),
         ])
     }
 
@@ -193,6 +205,7 @@ final class ChatHeaderView: UIView {
         button.accessibilityIdentifier = identifier
         button.showsLargeContentViewer = true
         button.isHidden = false
+        if button === trailing { titleBeforeTrailing?.isActive = button.isUserInteractionEnabled }
         button.removeTarget(nil, action: nil, for: .allEvents)
         button.addAction(UIAction(identifier: button === trailing ? Self.trailingAction : nil) { _ in action() }, for: .primaryActionTriggered)
         NSLayoutConstraint.activate([
@@ -281,10 +294,16 @@ final class ChatHeaderView: UIView {
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown
+        // The title gives the control its room back, or takes the room it leaves, in the same move.
+        let relayout = titleBeforeTrailing.map { $0.isActive != shown } ?? false
+        titleBeforeTrailing?.isActive = shown
         if animated {
             // `Motion.quick`'s curve as a Core Animation spring: drawn at the screen's rate, where
             // UIKit's stepping of the SwiftUI animation ran at 60 Hz on a 120 Hz phone.
-            Motion.animate(spring: .snappy(duration: 0.15)) { self.trailing.alpha = shown ? 1 : 0 }
+            Motion.animate(spring: .snappy(duration: 0.15)) {
+                self.trailing.alpha = shown ? 1 : 0
+                if relayout { self.row.layoutIfNeeded() }
+            }
         } else {
             trailing.alpha = shown ? 1 : 0
         }

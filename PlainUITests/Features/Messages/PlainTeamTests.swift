@@ -206,8 +206,14 @@ final class PlainTeamTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the ready card")
         send.tap()
-        let came = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
-            .waitFor(timeout: 5)
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
+        // In a narrow pane (the Duo's side pane) the new line lands below the fold: scroll to it.
+        let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+        var came = line.waitFor(timeout: 3)
+        for _ in 0..<4 where !came {
+            messages.swipeUp()
+            came = line.waitFor(timeout: 2)
+        }
         // The picture first: it shows the state after the tap whether or not the line came.
         shot("team-sent")
         XCTAssertTrue(came, "the second Sent line")

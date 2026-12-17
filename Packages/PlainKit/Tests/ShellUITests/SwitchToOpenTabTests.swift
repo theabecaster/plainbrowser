@@ -11,6 +11,8 @@ import UIKit
 /// switcher) that the store's selection moved, and when the switch started from an untouched New
 /// Tab, close that empty tab so it does not stay behind as the selected entry.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct SwitchToOpenTabTests {
+    init() { MainHeartbeat.start() }
+
     private func makeEngine() async throws -> EngineTabs {
         let database = try AppDatabase.inMemory()
         let app = AppTabs(database: { database })

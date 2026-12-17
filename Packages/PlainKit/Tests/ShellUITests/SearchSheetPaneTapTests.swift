@@ -70,6 +70,49 @@ struct SearchSheetPaneTapTests {
         #expect(watcher.gestureRecognizer(watcher, shouldRecognizeSimultaneouslyWith: other))
     }
 
+    /// A touch on a control waits for its lift to close the search (the control then acts on
+    /// the same lift, where the finger left it); a touch on anything else closes it at once.
+    /// After every block already on the main queue (the lift's close among them).
+    private static func nextMainTurn() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
+    }
+
+    @Test func aControlTouchClosesTheSearchAtTheLift() async {
+        let watcher = SidePaneTouchWatcher(target: nil, action: nil)
+        var nonText = 0, lifts = 0
+        watcher.shouldTrack = { true }
+        watcher.onNonTextBegin = { nonText += 1 }
+        watcher.onControlLift = { lifts += 1 }
+        let button = UIButton()
+        let label = UILabel()
+        button.addSubview(label)
+
+        #expect(watcher.began(on: [label]), "a touch inside a control is tracked to its lift")
+        #expect(nonText == 0, "nothing closes at the touch-down")
+        #expect(SidePaneTouchWatcher.isControl(label))
+        #expect(!SidePaneTouchWatcher.isControl(UIView()))
+
+        let disabled = UIButton()
+        disabled.isEnabled = false
+        #expect(!SidePaneTouchWatcher.isControl(disabled), "a disabled control acts on nothing")
+
+        // The lift closes the search on the next turn of the main loop, after the control acts.
+        watcher.debugLiftControl()
+        #expect(lifts == 0, "nothing closes before the control's own action")
+        await Self.nextMainTurn()
+        #expect(lifts == 1, "the search closes right after the lift")
+        watcher.debugLiftControl()
+        await Self.nextMainTurn()
+        #expect(lifts == 1, "one lift, one close")
+
+        let plain = SidePaneTouchWatcher(target: nil, action: nil)
+        var plainNonText = 0
+        plain.shouldTrack = { true }
+        plain.onNonTextBegin = { plainNonText += 1 }
+        #expect(!plain.began(on: [UIView()]), "a touch on a plain view closes at once")
+        #expect(plainNonText == 1)
+    }
+
     @Test func textInputClassificationMatchesEditableTextViewsAndFields() {
         let editableTextView = UITextView()
         let textViewChild = UIView()

@@ -25,6 +25,6 @@ Solo está donde Apple Intelligence está activado y puede escribir en el idioma
 
 Si Apple Intelligence está apagado, actívalo en Settings de tu iPhone, en Apple Intelligence & Siri. Una pantalla de bienvenida tiene un botón Turn On Apple Intelligence que te lleva ahí. Puede tardar un rato en estar listo.
 
-La hoja se llama Summary. Después de resumir desde More unas veces, un consejo llamado Pinch to Summarize te enseña el pellizco. Un resumen de página no tiene lista de fuentes. Para avisar de un resumen malo, mira Report a wrong summary.
+La hoja se llama Summary. Después de usar Summarize desde More unas veces, aparece Pinch to Summarize para enseñarte el gesto. Un resumen de página no tiene lista de fuentes. Para avisar de un resumen malo, mira Report a wrong summary.
 
 Si no se puede escribir el resumen, toca Try Again.

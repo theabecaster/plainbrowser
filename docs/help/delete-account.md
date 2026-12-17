@@ -15,4 +15,4 @@ Your Passport, username and messages are deleted; friends keep their copies. You
 <!-- es -->
 En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.
 
-Se borran tu Passport, tu username y tus mensajes; tus amigos conservan sus copias. Lo que navegas en este iPhone se queda.
+Se borran tu Passport, tu username y tus mensajes; tus amigos conservan sus copias. Tu navegación en este iPhone se queda.

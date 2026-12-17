@@ -17,6 +17,6 @@ Tap the address bar to see your favorites, then touch and hold one for Edit Favo
 <!-- es -->
 Están en Favorites: abre More y luego Favorites. Plain trae los marcadores en una sola lista, sin carpetas. Toca la barra y mantén pulsado un favorito para Edit Favorites. Si está vacío, toca Import from Another Browser.
 
-Toca Edit para reordenar o borrar, y luego Done. Desliza uno hacia la derecha para Rename: un recuadro llamado Rename Favorite pide el Name. Mantén pulsado uno para Open, Rename, Copy Link o Delete. Los favoritos también salen al tocar la barra de direcciones.
+Toca Edit para reordenar o borrar, y luego Done. Desliza un favorito hacia la derecha y toca Rename; en Rename Favorite, escribe el nombre en Name. Mantén pulsado uno para Open, Rename, Copy Link o Delete. Los favoritos también salen al tocar la barra de direcciones.
 
 Toca la barra de direcciones para ver tus favoritos y mantén pulsado uno para Edit Favorites. Si la lista está vacía, toca Import from Another Browser.

@@ -19,6 +19,6 @@ Inicia sesión en el iPhone nuevo. Con la misma Apple Account y iCloud Keychain,
 
 Si no, toca Use Another Device. El iPhone nuevo muestra un código (Scan This Code). En tu dispositivo anterior, en Messages o Passport, toca Scan Code for New iPhone, escanéalo y toca Allow. Toca Allow solo si tienes el nuevo en la mano.
 
-Start Fresh, la opción discreta de debajo, empieza sin tus mensajes anteriores: tus otros dispositivos salen de Messages y tus amigos ven que tu clave cambió. Plain pregunta antes.
+Start Fresh, la opción de justo debajo, empieza sin tus mensajes anteriores: tus otros dispositivos salen de Messages y tus amigos ven que tu clave cambió. Plain pregunta antes.
 
-Si ves Messages is on too many devices, cierra Messages en uno que no uses y toca Try Again.
+Si ves Messages is on too many devices, cierra sesión en Messages en uno que no uses y toca Try Again.

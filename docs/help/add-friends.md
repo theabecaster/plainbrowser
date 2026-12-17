@@ -25,10 +25,10 @@ En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu cód
 
 Después de Add, su nombre dice Requested hasta que acepte, y luego Friends. Si lo bloqueaste, dice Unblock. Si te lo pidió primero, toca Accept.
 
-Cuando un amigo escanea tu código, te avisa una fila. Toca Accept o Message; la × la cierra.
+Cuando un amigo escanea tu código, te sale un aviso. Toca Accept o Message; la × la cierra.
 
 Nearby, cuando tocas Turn On (Turn Off, en el ••• junto a Nearby, lo apaga), encuentra a gente que tiene Add Friends abierto en la misma Wi-Fi o cerca. Si dice que Local Network está apagado para Plain, toca Open Settings y permite Local Network.
 
-Las solicitudes están en Friend Requests; Show All muestra a los demás. Toca Accept, o el ••• para Delete, Report… o Block. Requested lista a quienes les pediste, con Message.
+Las solicitudes están en Friend Requests; Show All muestra a los demás. Toca Accept, o el ••• para Delete, Report… o Block. En Requested ves a quienes les mandaste solicitud, con Message.
 
 En Site Comments, toca el @username de alguien para ver su tarjeta, con Add o Message.

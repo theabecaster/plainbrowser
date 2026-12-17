@@ -15,4 +15,4 @@ With two or more, the name above the cards switches between them; its menu has R
 <!-- es -->
 Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones.
 
-Con dos o más, el nombre encima de las tarjetas cambia entre ellos; su menú tiene Rename Profile… y Delete Profile…. Ese pregunta antes y lista lo que se va con el perfil. Personal siempre está.
+Con dos o más, el nombre encima de las tarjetas cambia entre ellos; su menú tiene Rename Profile… y Delete Profile…. Delete Profile… pregunta antes y muestra lo que se borra con el perfil. Personal siempre está.

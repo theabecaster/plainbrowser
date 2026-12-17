@@ -15,8 +15,8 @@ No moon there? Open More › Site Settings › Appearance. If the site itself is
 
 The first time you pick Dark or Light, Plain makes it the default for every site and says so in a note. Tap This Site Only in that note to keep it for just this site.
 <!-- es -->
-Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este.
+Toca la luna o el sol al inicio de la barra de direcciones y elige Off, Dark o Light. Es solo para este sitio. La primera vez que eliges Dark o Light, Plain lo usa para todos los sitios; toca This Site Only en el aviso para dejarlo solo en este.
 
-¿No está la luna? Abre More › Site Settings › Appearance. Si el sitio ya es oscuro, elige Light. Use for All Sites hace que la elección sea la de todos; todos los sitios están en Settings › Page Appearance.
+¿No está la luna? Abre More › Site Settings › Appearance. Si el sitio ya es oscuro, elige Light. Use for All Sites la usa por defecto en todos los sitios; todos los sitios están en Settings › Page Appearance.
 
 La primera vez que eliges Dark o Light, Plain lo usa para todos los sitios y lo dice en un aviso. Toca This Site Only en ese aviso para dejarlo solo en este sitio.

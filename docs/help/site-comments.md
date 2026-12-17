@@ -19,7 +19,7 @@ To mention a friend, type @ and tap their name in the strip above the field. Eve
 
 If a comment names you, touch and hold it and tap Remove My Name.
 <!-- es -->
-Cada sitio tiene un hilo público de comentarios en Plain: toca la burbuja en la barra de direcciones, o More › Comments. Escribe en Add a comment; mantén pulsado un comentario para Reply, Like, Report o Block. Son públicos y muestran tu username.
+Cada sitio tiene un hilo público de comentarios en Plain: toca la burbuja en la barra de direcciones, o More › Comments. Escribe en Add a comment; mantén pulsado un comentario para Reply, Report o Block, y toca el corazón para Like. Son públicos y muestran tu username.
 
 Son de gente que usa Plain, no del sitio, y no hay en pestañas privadas. Para escribir, usa Add a comment y toca la flecha. Sin sesión dice Sign In to Comment; mientras Messages se configura, Finish Setting Up to Comment. Al responder sale Replying to con una × para cancelar. Un botón como 2 Replies abre las respuestas; More Replies carga otras y Hide Replies las pliega.
 

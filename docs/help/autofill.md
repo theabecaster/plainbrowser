@@ -21,6 +21,6 @@ Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide F
 
 Añade una con Add Card (o Scan Card), o toca Save cuando Plain te lo ofrece después de rellenar un formulario a mano. El código de seguridad nunca se guarda: lo escribes cada vez. Las tarjetas solo se rellenan en páginas seguras y necesitan un código en tu iPhone.
 
-Scan Card está arriba en Add Card: pon el número de la tarjeta a la vista. Abrir una tarjeta guardada pide antes Face ID, Touch ID o tu código; cámbiala y toca Save. Para quitarla, deslízala a la izquierda y toca Delete, o ábrela y toca Delete Card. Las direcciones funcionan igual y se sincronizan con tu Llavero de iCloud.
+Scan Card está arriba en Add Card: pon el número de la tarjeta a la vista. Para abrir una tarjeta guardada, primero te pide Face ID, Touch ID o tu código; cámbiala y toca Save. Para quitarla, deslízala a la izquierda y toca Delete, o ábrela y toca Delete Card. Las direcciones funcionan igual y se sincronizan con tu Llavero de iCloud.
 
 En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta para tocarla. Sin tarjetas guardadas ofrece Scan Card o Add Card. Para direcciones, mira Save an address for AutoFill.

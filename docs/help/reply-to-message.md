@@ -19,4 +19,4 @@ En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply
 
 No puedes responder a un mensaje que no se envió. Deslizar hacia el otro lado muestra la hora de cada mensaje.
 
-Toca la cita de una respuesta para ir al mensaje que responde. ¿Subiste mucho? La flecha encima del campo te lleva al último mensaje. Mantén pulsado un mensaje para Copy, también.
+Toca la cita de una respuesta para ir al mensaje original. ¿Subiste mucho? La flecha encima del campo te lleva al último mensaje. Mantén pulsado un mensaje para Copy, también.

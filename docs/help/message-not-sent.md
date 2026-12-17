@@ -19,8 +19,8 @@ The line at the top of Messages says what's wrong: you're offline, cellular data
 <!-- es -->
 Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa.
 
-Sends when Ana accepts quiere decir que tu solicitud de amistad aún no se aceptó: sale en cuanto la acepte. Bajo su nombre ves Hasn't accepted yet. Not delivered, con Review, quiere decir que un cambio de clave espera tu Accept.
+Sends when Ana accepts quiere decir que tu solicitud de amistad aún no se aceptó: sale en cuanto la acepte. Bajo su nombre ves Hasn't accepted yet. Not delivered, con Review, quiere decir que hay un cambio de clave pendiente: tócalo y toca Accept.
 
 Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete.
 
-La línea de arriba en Messages dice qué pasa: estás sin conexión, los datos móviles están apagados para Plain, o no se puede llegar a Messages ahora. Activa los datos móviles para Plain en la app Settings del iPhone, o inténtalo más tarde.
+La línea de arriba en Messages dice qué pasa: estás sin conexión, los datos móviles están apagados para Plain, o ahora mismo no se puede conectar con Messages. Activa los datos móviles para Plain en la app Settings del iPhone, o inténtalo más tarde.

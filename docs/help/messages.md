@@ -19,7 +19,7 @@ Messages is in the bar on every page, a new tab too. A dot on it means you have 
 <!-- es -->
 Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con email te llega un código de 6 dígitos; si no llega, mira en spam o pide uno nuevo. Un punto en Messages indica mensajes sin leer.
 
-El username lleva de 3 a 20 letras, números, puntos o guiones bajos. Tu nombre es opcional y no tiene que ser el real, mientras no se haga pasar por otra persona: escríbelo en Name (optional). Los mensajes tienen cifrado de extremo a extremo: solo los teléfonos de la conversación pueden leerlos, salvo lo que mandas a Plain Team, que Plain lee. Navegar nunca necesita cuenta; Not Now en la introducción lo salta.
+El username lleva de 3 a 20 letras, números, puntos o guiones bajos. Tu nombre es opcional y no tiene que ser el real, siempre que no te hagas pasar por otra persona: escríbelo en Name (optional). Los mensajes tienen cifrado de extremo a extremo: solo los teléfonos de la conversación pueden leerlos, salvo lo que mandas a Plain Team, que Plain lee. No necesitas cuenta para navegar; Not Now en la introducción salta este paso.
 
 ¿Escribiste mal el email? Toca Change, o Did you mean bajo el campo. También está Open Email App. Si Messages dice Update Plain to use Messages., toca Update Plain.
 

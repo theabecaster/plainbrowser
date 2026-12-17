@@ -21,6 +21,6 @@ Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras 
 
 Clear vacía la lista y conserva los archivos. Cuando un archivo termina, un aviso ofrece Show. Desliza una fila para Delete File.
 
-Para empezar una, mantén pulsado un enlace y toca Download File. Toca una fila terminada para abrirla; mantenla pulsada para Open, Show in Files, Share o Delete File.
+Para empezar una, mantén pulsado un enlace y toca Download File. Cuando termina una descarga, toca su fila para abrir el archivo; mantenla pulsada para Open, Show in Files, Share o Delete File.
 
 Mientras un archivo se descarga, toca la × al final de su fila, o mantén pulsada la fila y toca Cancel Download. Una que falló tiene una flecha para reintentar, o Retry en el mismo menú.

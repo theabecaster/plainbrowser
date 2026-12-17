@@ -17,6 +17,6 @@ To close only the tab you're on, hold it the same way, then Close Tab. In the ta
 <!-- es -->
 Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú.
 
-El More del selector también tiene Close All Tabs (Close All Private Tabs en la lista privada). Para quedarte con la pestaña actual, elige Close Other Tabs (dice cuántas) en el mismo menú.
+En el More del selector también está Close All Tabs (Close All Private Tabs en la lista privada). Para quedarte con la pestaña actual, elige Close Other Tabs (dice cuántas) en el mismo menú.
 
 Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para Open in Other Pane, Copy Link, Share, Close Tab y Close Other Tabs (dice cuántas).

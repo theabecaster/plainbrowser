@@ -91,8 +91,8 @@ func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 // teamPolicySentences is docs/privacy.md's Plain Team bullet as the owner
 // approved it (2026-12-11), one sentence each.
 var teamPolicySentences = []string{
-	"every account starts with Plain Team as a friend, with a welcome from Plain's owner.",
-	"Plain's owner reads that chat and may answer there, as its first message says.",
+	"every account starts with Plain Team as a friend, with a welcome message.",
+	"Plain's owner reads that chat and may answer there.",
 	"After your phone shows that message, each question there and the answer shown go encrypted to Plain Team, kept 30 days for him.",
 	"Your phone answers from Plain's built-in help until you agree in that chat to answers from {PROVIDER}.",
 	"Your choice (Continue, No Thanks, or AI Answers on or off in the chat's Info) goes encrypted to Plain Team, a program Plain runs on Railway.",
@@ -102,7 +102,7 @@ var teamPolicySentences = []string{
 	"{PROVIDER} does not train on them and deletes them within {N} days (unless it must keep them longer for abuse or legal reasons under its terms).",
 	"Plain Team keeps the questions for a day and its answers for up to two days (its encrypted backup up to 7 days longer), a record of each AI call's time, model and cost, without the words, for two months, and your choice until you delete your account.",
 	"No Thanks, or AI Answers off, deletes at once what Plain Team holds of that chat for {PROVIDER}, and answers come only from help on your phone; the copy kept for Plain's owner stays its 30 days.",
-	"When you tap Send to Abe, what the card shows (your words, a subject, the version of Plain, the iOS version, your kind of device and your language) goes, encrypted, to Plain Team, which keeps it with a report number and emails it to Plain's owner through Resend; he may answer in the chat, including one short note when a problem you reported is fixed.",
+	"When you tap Send to the Team, what the card shows (your words, a subject, the version of Plain, the iOS version, your kind of device and your language) goes, encrypted, to Plain Team, which keeps it with a report number and emails it to Plain's owner through Resend; he may answer in the chat, including one short note when a problem you reported is fixed.",
 	"A message you write to Plain Team from an older version of Plain goes to Plain's owner the same way.",
 	"Plain Team closes an open report after 180 days and keeps a report and Plain's owner's replies until 90 days after it is closed (its encrypted backup up to 7 days longer).",
 	"Deleting your account deletes your reports, replies, questions, answers, the chat kept for Plain's owner and your choice from Plain Team; its backup may hold them up to 7 days longer, an AI call's cost record stays, no longer linked to you, for up to two months, and a sent report's number and date stay, unlinked, for up to 100 days so Plain's owner knows which emails to delete.",

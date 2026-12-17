@@ -424,6 +424,12 @@ struct DarkPagesTests {
                 <img id=big src="/wordmark.png" width=800 height=200>
                 <div class=band><img id=on-dark src="/wordmark.png" width=200 height=50></div>
                 """))
+        case "/logo-swap":
+            // One black-and-white mark; the test adds the pictures it swaps.
+            return .html(page(style: base + " img{display:block;margin:8px 0}", body: """
+                <p id=text>Logos</p>
+                <img id=w src="/wordmark.png" width=200 height=50>
+                """))
         case "/shadow":
             // Web components: an open shadow root with its own <style>, one with an adopted sheet
             // shared by two instances, and one defined after the page loaded.
@@ -851,6 +857,54 @@ struct DarkPagesTests {
         try await waitUntil("off") { tab.darkPages == .offForSite }
         await capture("dark-logos-off", tab, harness: harness)
         #expect(try await style("filter", of: "#png", in: tab, harness: harness) == "none")
+    }
+
+    /// A picture swapped while it is read (to one already loaded, which shows at once) never
+    /// gives its verdict to the address it had: the grey photo read while the wordmark took its
+    /// place stays a photo for every picture that shows it (flakes-6: blackAndWhiteLogosAreInverted
+    /// kept its swapped-in photo inverted for 60 s on a loaded Mac).
+    @Test func aPictureSwappedWhileReadKeepsItsOwnVerdict() async throws {
+        let harness = try await makeHarness(style: .dark)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/logo-swap", in: tab)
+        try await waitUntil("darkened") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        #expect(try await waitFor("getComputedStyle(document.querySelector('#w')).filter.includes('invert')", in: tab, harness: harness))
+        let reads = try #require(try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int)
+        // The next read (the photo's) waits for idle time before it draws: the first idle callback
+        // after it began swaps the photo for the loaded wordmark, inside the read.
+        _ = try await engine("""
+            (() => { const real = window.requestIdleCallback; let done = false;
+              window.requestIdleCallback = (fn, o) => real.call(window, (d) => {
+                if (!done && globalThis.__plainDarkPages.stats.logosRead > \(reads)) {
+                  done = true; window.requestIdleCallback = real;
+                  const p = document.querySelector('#p'); p.src = '/wordmark.png';
+                  globalThis.__swappedInRead = p.complete && p.currentSrc.endsWith('/wordmark.png');
+                }
+                fn(d);
+              }, o);
+              return 1; })()
+            """, in: tab, harness: harness)
+        _ = try await harness.evaluate("""
+            (() => { const p = document.createElement('img'); p.id = 'p'; p.width = 200; p.height = 50; p.src = '/grey-photo.png';
+              document.body.appendChild(p); return 1; })()
+            """, in: tab)
+        // Now the wordmark: inverted.
+        #expect(try await waitFor("getComputedStyle(document.querySelector('#p')).filter.includes('invert')", in: tab, harness: harness))
+        let swapped = try await engine("globalThis.__swappedInRead === true", in: tab, harness: harness) as? Bool
+        try #require(swapped == true, "the photo was swapped inside its read, to a picture shown at once")
+        // The photo and a wordmark again, both loaded already (judged at once, in page order):
+        // once the wordmark is inverted, the photo has its verdict.
+        let complete = try await harness.evaluate("""
+            (() => { const q = document.createElement('img'); q.id = 'q'; q.width = 200; q.height = 50; q.src = '/grey-photo.png';
+              const r = document.createElement('img'); r.id = 'r'; r.width = 200; r.height = 50; r.src = '/wordmark.png';
+              document.body.appendChild(q); document.body.appendChild(r); return q.complete && r.complete; })()
+            """, in: tab) as? Bool
+        try #require(complete == true, "both pictures shown at once")
+        #expect(try await waitFor("getComputedStyle(document.querySelector('#r')).filter.includes('invert')", in: tab, harness: harness))
+        #expect(try await style("filter", of: "#q", in: tab, harness: harness) == "none", "the photo keeps its colors")
     }
 
     /// Web components: light boxes in open shadow roots are darkened (their own sheets, a sheet

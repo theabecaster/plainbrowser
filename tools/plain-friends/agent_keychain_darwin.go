@@ -342,10 +342,24 @@ func (k *keychain) Save(b []byte) error {
 	return kcErr(C.pd_save(s, a, cb, C.UInt32(len(b))))
 }
 
+// deleteOnly deletes this item alone.
+func (k *keychain) deleteOnly() error {
+	s, a := k.cstr()
+	defer C.free(unsafe.Pointer(s))
+	defer C.free(unsafe.Pointer(a))
+	return kcErr(C.pd_delete(s, a))
+}
+
+// Delete deletes the item, and a staging copy an interrupted adopt left.
 func (k *keychain) Delete() error {
 	s, a := k.cstr()
 	defer C.free(unsafe.Pointer(s))
 	defer C.free(unsafe.Pointer(a))
+	if k.account == agentKeychainAccount {
+		if err := k.staging().Delete(); err != nil && !errors.Is(err, errNoItem) {
+			return err
+		}
+	}
 	return kcErr(C.pd_delete(s, a))
 }
 
@@ -361,8 +375,13 @@ func (k *keychain) staging() *keychain {
 func (k *keychain) Adopt() ([]byte, error) {
 	st := k.staging()
 	if b, err := st.Load(); err == nil {
-		// An earlier adopt stopped after the copy: finish it.
-		if err := k.Delete(); err != nil && !errors.Is(err, errNoItem) {
+		// An earlier adopt stopped after the copy. If the item is back and
+		// this build reads it, the copy is stale: drop it. Else the copy is
+		// the only one left: finish the move.
+		if cur, lerr := k.Load(); lerr == nil {
+			return cur, st.Delete()
+		}
+		if err := k.deleteOnly(); err != nil && !errors.Is(err, errNoItem) {
 			return nil, err
 		}
 		if err := k.Create(b); err != nil {

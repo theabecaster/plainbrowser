@@ -18625,4 +18625,8 @@ Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfo
   learns from the server whether its session is bound, so a lost answer never makes a second
   device; and `adopt` moves the item through a staging copy, so no step loses it. `forget`
   deletes the account on the server first, and `agent setup` takes back a handle held after that.
+  Round 2 found the revoke temporary: each agent session is now bound to the hash it was made
+  under, so a new secret ends older sessions for good; holds with no end are never taken; only
+  the owner's key change stops the queue (anyone else's is refused); a reply to a forgotten
+  message goes to the lead.
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.

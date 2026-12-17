@@ -343,9 +343,10 @@ in everything but how it is made and how it signs in:
 - **Made by the operator, once:** `plain-server agent setup plain.dev` makes an active account
   with the handle `plain.dev`, which handle rules 5 and 6 reserve, so nobody else can take it. It
   gets no email, no Apple or passkey sign-in, no keys and no friends. The command takes no other
-  handle and refuses while `plain.dev` is live (active, or held by an account that still exists);
-  a handle held after the account was deleted (`plain-dev forget`) is taken back for a new
-  account. It prints only the account id.
+  handle and refuses while `plain.dev` is live (active, or held by an account that still exists)
+  or held for good (a hold with no end, as a banned account's deletion leaves); a handle held for
+  a while after the account was deleted (`plain-dev forget`) is taken back for a new account. It
+  prints only the account id.
 - **Signed in by a secret only the Mac holds:** `POST /v1/auth/agent {"account_id",
   "device_id", "secret"}`. The CLI makes the 32-byte secret in the Mac's login Keychain and
   prints only `base64url(SHA-256(label "plain.agent.secret\0" || secret))`, which the operator
@@ -359,11 +360,14 @@ in everything but how it is made and how it signs in:
   without the handle `plain.dev` (whatever `PLAIN_AGENT_ACCOUNT` names). The one exception is 429
   `rate_limited` past §11's two rows (every try counts, successes too, before anything is
   compared).
-- **Revoke:** with either variable unset the route answers 404 and every session it gave stops
-  working at once (`authenticateHash` refuses an `agent` session unless the sign-in is set for
-  its account). The server starts with one variable alone, so unsetting one is the whole
-  revoke; `check-config` refuses one alone (exit 2) and prints `agent sign-in on` or `off`, never
-  a value. A malformed value stops the start, as every variable does.
+- **Revoke:** each session is bound to the hash it was made under (`auth_method` is `agent:` and
+  the hash's first 8 bytes in hex; the hash is not a secret), and works only while the server
+  holds that hash for its account, checked before anything else, its expiry included. So with
+  either variable unset the route answers 404 and every session stops working; a new secret
+  ends every older session for good; only the same hash set again brings them back. The server
+  starts with one variable alone (then not checked further), so unsetting one is the whole revoke;
+  `check-config` refuses one alone (exit 2), and prints `agent sign-in on` or `off` otherwise,
+  never a value. A malformed value with both set stops the start, as every variable does.
 - **No grant:** its sessions are made without the re-authentication grant a sign-in gives (§7),
   and the account has no method to re-authenticate with, so it can never link a sign-in method
   or Start Fresh. Delete Account needs no grant for an account without a method (§8): the CLI's

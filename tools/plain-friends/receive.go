@@ -158,7 +158,8 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 			after = head.Version
 		}
 		if err := f.fetchCommits(ctx, h.ConversationID, after, h.MembershipVersion); err != nil {
-			if api.Transient(err) {
+			var later errRowLater
+			if api.Transient(err) || errors.As(err, &later) {
 				return nil, err
 			}
 			return nil, skip("not_member: " + err.Error())

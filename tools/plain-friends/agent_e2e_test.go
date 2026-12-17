@@ -114,7 +114,7 @@ func TestAgentE2E(t *testing.T) {
 		greetLiveDelete(t, stranger, "stranger")
 		out, err := exec.Command(bin, "forget", "--env", "dev").CombinedOutput()
 		t.Logf("plain-dev forget --env dev: %v %s", err, out)
-		if err != nil {
+		if err != nil || !bytes.Contains(out, []byte("deleted @plain.dev's account")) {
 			t.Error("the dev item or account is left")
 		}
 		return

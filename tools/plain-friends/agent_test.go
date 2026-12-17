@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/plain-friends/api"
 	"plainbrowser.com/plain-friends/proto"
 )
 
@@ -487,6 +488,30 @@ func TestAgentKeyChangeHalts(t *testing.T) {
 	if l, _ := first.Open(); !bytes.Equal(f.st.Pins[owner].AccountKey, l.AccountKey) {
 		t.Fatal("the pin moved")
 	}
+	// Anyone else's new key is refused without stopping anything.
+	other := proto.NewV4()
+	olist := func(seed byte) proto.SignedList {
+		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32))
+		l := &proto.DeviceList{AccountID: other, AccountKey: k.Public().(ed25519.PublicKey), Version: 1,
+			IssuedAt: uint64(time.Now().UnixMilli()), Devices: []proto.ListDevice{{ID: proto.NewV4(), Key: k.Public().(ed25519.PublicKey), AddedIn: 1}}}
+		return proto.SignList(l, k)
+	}
+	if _, err := f.pinList(context.Background(), other, olist(3)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pinList(context.Background(), other, olist(4)); err == nil || errors.As(err, &later) {
+		t.Fatalf("a stranger's key change: %v (refused, never a stop)", err)
+	}
+	if err := f.st.save(); err != nil { // the owner's pin is in the item
+		t.Fatal(err)
+	}
+	var before agentItem
+	json.Unmarshal(stores["dev"].data, &before)
+	var bst State
+	json.Unmarshal(before.State, &bst)
+	if bst.Pins[owner] == nil {
+		t.Fatal("the pin was never saved")
+	}
 	// repin drops it; the next contact pins the new key.
 	if code := run(sys, "", "repin", "--env", "dev"); code != exitOK {
 		t.Fatalf("repin: %d", code)
@@ -555,8 +580,8 @@ func TestAgentReviewFixes(t *testing.T) {
 		Body: &proto.Body{T: "text", Text: &txt}})
 	recs, _ = r.readLog()
 	last := recs[len(recs)-1]
-	if last.Text != txt || last.Agent != "" || !strings.Contains(last.Note, "older message") {
-		t.Fatalf("an unrouted reply: %+v", last)
+	if last.Text != txt || last.Agent != "lead" || !strings.Contains(last.Note, "older message") {
+		t.Fatalf("an unrouted reply goes to the lead: %+v", last)
 	}
 
 	// The owner's request: a failed accept is errRowLater (the row stays);
@@ -579,5 +604,83 @@ func TestAgentReviewFixes(t *testing.T) {
 	var later errRowLater
 	if err := f.onRequest(context.Background(), dm); !errors.As(err, &later) || calls == 0 {
 		t.Fatalf("the owner's request, accept failing: %v", err)
+	}
+	// Through the queue: the row is not taken, nothing is acknowledged.
+	calls = 0
+	if err := f.take(context.Background(), []api.Row{{Kind: "conversation_state", Q: 1, State: "request", ConversationID: dm}}); !errors.As(err, &later) {
+		t.Fatalf("take: %v", err)
+	}
+	if f.st.LastQ != 0 || calls != 1 {
+		t.Fatalf("the request row was taken (cursor %d, %d calls)", f.st.LastQ, calls)
+	}
+}
+
+// Which send failures give the count back: only those that prove nothing
+// reached the server.
+func TestAgentNotSent(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{&api.Error{Status: 403, Code: "not_member"}, true},
+		{&api.Error{Status: 429, Code: "rate_limited"}, true},
+		{&api.Error{Status: 409, Code: "id_reused"}, false},
+		{&api.Error{Status: 503, Code: "unavailable"}, false},
+		{errors.New("nobody to send to"), true},
+		{errRowLater{fail(exitKeychain, "key changed")}, true},
+		{context.DeadlineExceeded, false},
+	} {
+		if got := notSent(tc.err); got != tc.want {
+			t.Errorf("%v: %v", tc.err, got)
+		}
+	}
+}
+
+// A rotation in progress: the current secret is refused, the next one
+// signs in and becomes the secret; the session is read back as bound.
+func TestAgentPendingSecret(t *testing.T) {
+	sys, _, _, stores := testSys(t)
+	if code := run(sys, "account="+testAccount+"\nowner="+testOwner+"\n", "provision", "--env", "dev"); code != exitOK {
+		t.Fatal(code)
+	}
+	var it agentItem
+	json.Unmarshal(stores["dev"].data, &it)
+	next := bytes.Repeat([]byte{0x77}, 32)
+	it.NextSecret = next
+	b, _ := json.Marshal(it)
+	stores["dev"].data = b
+	var tries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		switch q.URL.Path {
+		case "/v1/auth/agent":
+			var body struct{ Secret string }
+			json.NewDecoder(q.Body).Decode(&body)
+			tries = append(tries, body.Secret)
+			if body.Secret != base64.RawURLEncoding.EncodeToString(next) {
+				w.WriteHeader(401)
+				w.Write([]byte(`{"error":"agent_sign_in_refused"}`))
+				return
+			}
+			w.Write([]byte(`{"session_token":"t","account":{"id":"` + testAccount + `","state":"active"}}`))
+		case "/v1/queue":
+			w.Write([]byte(`{"rows":[],"head":0}`))
+		}
+	}))
+	defer srv.Close()
+	sys.Servers, sys.HTTP = map[string]string{"dev": srv.URL, "prod": srv.URL}, srv.Client()
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.friend(); err != nil {
+		t.Fatal(err)
+	}
+	r.f.st.DeviceID, r.f.st.DeviceKeySeed = proto.NewV4(), bytes.Repeat([]byte{1}, 32)
+	out, bound, err := r.signIn(context.Background())
+	if err != nil || out.SessionToken != "t" || !bound || len(tries) != 2 {
+		t.Fatalf("%v %v %v %d tries", out, bound, err, len(tries))
+	}
+	if !bytes.Equal(r.item.Secret, next) || r.item.NextSecret != nil {
+		t.Fatal("the next secret did not become the secret")
 	}
 }

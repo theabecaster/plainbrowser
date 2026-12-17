@@ -466,15 +466,15 @@ func (r *agentRunner) friend() (*Friend, error) {
 		return nil
 	}
 	f.observe = r.observe
-	// A new account key or a forked list is never taken by itself: the row
-	// stays unacknowledged and every command stops until the lead has
-	// checked with the owner and runs `plain-dev repin`.
+	// A new account key or a forked list is never taken by itself. The
+	// owner's: the row stays unacknowledged and every command stops until
+	// the lead has checked with him and runs `plain-dev repin`. Anyone
+	// else's: refused, and their rows are skipped.
 	f.keyChange = func(account proto.ID, err error) error {
-		who := "a contact's"
-		if account == r.item.Owner {
-			who = "the owner's"
+		if account != r.item.Owner {
+			return err // refused: that contact's rows are skipped, nothing waits on them
 		}
-		return errRowLater{fail(exitKeychain, "%s identity key or device list changed (%v): stopped; the lead checks with the owner, then runs `plain-dev repin`", who, err)}
+		return errRowLater{fail(exitKeychain, "the owner's identity key or device list changed (%v): stopped; the lead checks with the owner, then runs `plain-dev repin`", err)}
 	}
 	r.f = f
 	return f, nil
@@ -494,31 +494,43 @@ func (r *agentRunner) signIn(ctx context.Context) (*api.SignedIn, bool, error) {
 	if device.IsZero() || len(r.f.st.DeviceKeySeed) != 32 {
 		device = proto.NewV4()
 	}
-	out, err := r.signInWith(ctx, device, r.item.Secret)
+	out, err := r.signInRaw(ctx, device, r.item.Secret)
 	if err != nil && api.Code(err) == "agent_sign_in_refused" && len(r.item.NextSecret) == 32 {
-		if out, err = r.signInWith(ctx, device, r.item.NextSecret); err == nil {
+		if out, err = r.signInRaw(ctx, device, r.item.NextSecret); err == nil {
 			r.item.Secret, r.item.NextSecret = r.item.NextSecret, nil
 		}
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, signInErr(err)
+	}
+	if out.Account.ID != r.item.Account {
+		return nil, false, fail(exitKeychain, "the sign-in reached another account")
 	}
 	bound, err := r.probeBound(ctx, out.SessionToken)
 	return out, bound, err
 }
 
+func (r *agentRunner) signInRaw(ctx context.Context, device proto.ID, secret []byte) (*api.SignedIn, error) {
+	return r.f.c.AgentSignIn(ctx, r.item.Account, device, base64.RawURLEncoding.EncodeToString(secret))
+}
+
+// signInWith is one sign-in, its refusal as an exit code.
 func (r *agentRunner) signInWith(ctx context.Context, device proto.ID, secret []byte) (*api.SignedIn, error) {
-	out, err := r.f.c.AgentSignIn(ctx, r.item.Account, device, base64.RawURLEncoding.EncodeToString(secret))
+	out, err := r.signInRaw(ctx, device, secret)
 	if err != nil {
-		if api.Code(err) == "agent_sign_in_refused" || api.Code(err) == "not_found" {
-			return nil, fail(exitKeychain, "the server refused the sign-in (revoked, rotated, a device it removed, or not set up): %s", api.Code(err))
-		}
-		return nil, err
+		return nil, signInErr(err)
 	}
 	if out.Account.ID != r.item.Account {
 		return nil, fail(exitKeychain, "the sign-in reached another account")
 	}
 	return out, nil
+}
+
+func signInErr(err error) error {
+	if api.Code(err) == "agent_sign_in_refused" || api.Code(err) == "not_found" {
+		return fail(exitKeychain, "the server refused the sign-in (revoked, rotated, a device it removed, or not set up): %s", api.Code(err))
+	}
+	return err
 }
 
 // probeBound asks the server whether a session is bound to a device.
@@ -681,7 +693,10 @@ func (r *agentRunner) observe(in *Incoming) {
 			}
 		}
 		if !found {
-			rec.Note = strings.TrimSpace(rec.Note + " a reply to an older message; for every agent")
+			// A reply to a message this Mac no longer remembers: the lead
+			// sorts it out, no lane sees it as its own.
+			rec.Agent = "lead"
+			rec.Note = strings.TrimSpace(rec.Note + " a reply to an older message this Mac no longer remembers")
 		}
 	}
 	if _, err := r.appendLog(rec); err != nil {
@@ -820,9 +835,6 @@ func (r *agentRunner) send(agent string, args []string) error {
 	client := proto.NewV7(now)
 	wasRequested := r.item.Requested
 	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli()})
-	if len(r.item.Sent) > agentKeepSent {
-		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent:]
-	}
 	r.item.Requested = true
 	if err := r.f.st.save(); err != nil {
 		return err
@@ -831,17 +843,20 @@ func (r *agentRunner) send(agent string, args []string) error {
 	_, _, err = r.f.sendAs(ctx, Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
 		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}, client)
 	if err != nil {
-		var ae *api.Error
-		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused" {
-			// Refused: nothing was taken.
+		if notSent(err) {
 			r.item.Sent = r.item.Sent[:len(r.item.Sent)-1]
 			r.item.Requested = wasRequested
 		}
-		r.f.st.save()
+		if serr := r.f.st.save(); serr != nil {
+			return serr
+		}
 		return r.netErr(err)
 	}
 	id, lerr := r.appendLog(agentRecord{At: now.UnixMilli(), Dir: "out", Agent: agent, Client: client, Text: body})
 	r.item.Sent[len(r.item.Sent)-1].Log = id
+	if len(r.item.Sent) > agentKeepSent {
+		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent:]
+	}
 	if err := r.f.st.save(); err != nil {
 		return err
 	}
@@ -854,6 +869,18 @@ func (r *agentRunner) send(agent string, args []string) error {
 		fmt.Fprintf(r.sys.Stdout, "sent %d\n", id)
 	}
 	return nil
+}
+
+// notSent reports a send failure that proves the message never reached
+// the server: a refusal (4xx, not id_reused), or a failure before the post
+// (sealing, a device lookup, a key change). A transport failure or a 5xx
+// may have reached it, so it stays counted.
+func notSent(err error) bool {
+	var ae *api.Error
+	if errors.As(err, &ae) {
+		return ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused"
+	}
+	return !api.Transient(err) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
 }
 
 // inbox reads the queue and prints the owner's messages for agent after
@@ -1004,8 +1031,13 @@ func (r *agentRunner) status(agent string, asJSON bool) error {
 	ctx, cancel := r.ctx()
 	defer cancel()
 	out := map[string]any{"env": r.env, "provisioned": true, "enrolled": r.f.st.Bound}
+	var stop error
 	if err := r.ready(ctx); err != nil {
 		out["server"] = err.Error()
+		var ae *agentErr
+		if errors.As(err, &ae) && ae.code == exitKeychain {
+			stop = err // printed, then the exit code says it
+		}
 	} else {
 		out["enrolled"] = r.f.st.Bound
 		state, err := r.ownerState(ctx)
@@ -1031,7 +1063,7 @@ func (r *agentRunner) status(agent string, asJSON bool) error {
 	if asJSON {
 		b, _ := json.Marshal(out)
 		fmt.Fprintln(r.sys.Stdout, string(b))
-		return nil
+		return stop
 	}
 	keys := make([]string, 0, len(out))
 	for k := range out {
@@ -1041,7 +1073,7 @@ func (r *agentRunner) status(agent string, asJSON bool) error {
 	for _, k := range keys {
 		fmt.Fprintf(r.sys.Stdout, "%-22s %v\n", k, out[k])
 	}
-	return nil
+	return stop
 }
 
 func countSent(sent []agentSent, agent string, now time.Time) (hour, day int) {

@@ -633,7 +633,7 @@ func TestCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{CountSent: 1, CountLocal + KindSmallTalk: 1, CountNoConsent: 1, CountChecks + "holds a link": 1}
+	want := map[string]int{CountSent: 1, CountLocal + KindIdentity: 1, CountNoConsent: 1, CountChecks + "holds a link": 1}
 	for k, v := range want {
 		if st.CountsToday[k] != v || st.CountsWeek[k] != v {
 			t.Fatalf("counts %v / %v, want %s=%d", st.CountsToday, st.CountsWeek, k, v)

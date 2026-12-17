@@ -14,5 +14,7 @@ Tap the address bar and type part of the page's name or address. If a tab alread
 If the page is in another of your windows, the row says Switch to Window.
 
 To search every open tab by title or address, open Tabs, then More › Search Tabs.
+
+It lists Open Tabs, then Archived ones; touch and hold one for Copy Link.
 <!-- es -->
 Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window.

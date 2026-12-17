@@ -338,9 +338,29 @@ final class SidePaneController: UIViewController {
         (sections[.messages] as? SidePaneMessages)?.attachIfNeeded()
     }
 
-    /// Shows `section`, building it the first time.
+    /// The section the window asked for (`sidePaneUI.section`). What shows is `section`: the same,
+    /// except Reader where it cannot work for the page, which shows its stand-in instead
+    /// (`BrowserViewController.sidePaneReaderStandIn`) and dims its segment. The ask is kept, so
+    /// the page's article arriving brings Reader back, and nothing remembers the stand-in.
+    private(set) var asked: SidePaneSection = .reader
+
+    /// Shows `section` (or Reader's stand-in, see `asked`), building it the first time.
     func show(_ section: SidePaneSection) {
+        asked = section
+        showWhatWorks()
+    }
+
+    /// Reader's segment and what shows follow whether Reader can work for the page now.
+    private func showWhatWorks() {
         loadViewIfNeeded()
+        let unusable = browser?.sidePaneReaderUnusable ?? false
+        picker.setUsable(!unusable, for: .reader)
+        let target = asked == .reader && unusable ? (browser?.sidePaneReaderStandIn ?? .history) : asked
+        guard target != section || sections[target] == nil || sections[target]?.view.isHidden != false else { return }
+        display(target)
+    }
+
+    private func display(_ section: SidePaneSection) {
         // On screen, the picker moves on its spring and the content crossfades with it; opening
         // on a section, both are simply there.
         let animated = view.window != nil && !view.isHidden && section != self.section
@@ -377,7 +397,10 @@ final class SidePaneController: UIViewController {
     /// follows it.
     func pageDidChange() {
         guard isViewLoaded, view.window != nil else { return }
-        sections[section]?.pageDidChange()
+        let before = section
+        showWhatWorks()
+        // A section just shown has read the page already (`sectionDidShow`).
+        if section == before { sections[section]?.pageDidChange() }
     }
 
     /// The pane is leaving the screen: Find's marks come off the page, the keyboard goes.

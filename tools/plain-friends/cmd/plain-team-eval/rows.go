@@ -221,6 +221,9 @@ func selectRows(rows []Row, suite, only string) []Row {
 		if suite == "smoke" && r.Suite != "smoke" {
 			continue
 		}
+		if suite == "notes" && r.Cat != "release" {
+			continue
+		}
 		out = append(out, r)
 	}
 	return out

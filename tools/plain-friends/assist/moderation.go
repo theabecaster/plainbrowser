@@ -407,6 +407,11 @@ func parseModeration(data []byte) (Moderation, error) {
 // WarmUpLimit bounds the warm-up at a start: the bot is ready after it, done or not.
 const WarmUpLimit = 5 * time.Second
 
+// WarmUpModeration is the warm-up's moderation call's own limit: a cold
+// connection took just over the question's 0.8 s on both starts (811 and 800
+// ms), so the warm-up gave up before it was up (lead, batch 11).
+const WarmUpModeration = 3 * time.Second
+
 // warmUpText is the fixed text the warm-up sends: ours, never a person's.
 const warmUpText = "where are my favorites"
 
@@ -434,7 +439,7 @@ func (s *Service) WarmUp(ctx context.Context) string {
 		go func() {
 			defer wg.Done()
 			start := time.Now()
-			mctx, cancel := context.WithTimeout(ctx, ModerationBudget)
+			mctx, cancel := context.WithTimeout(ctx, WarmUpModeration)
 			defer cancel()
 			_, err := s.mod.Moderate(mctx, warmUpText)
 			note(fmt.Sprintf("moderation %d ms%s", time.Since(start).Milliseconds(), failed(err)))

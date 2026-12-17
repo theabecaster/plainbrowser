@@ -32,6 +32,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   account: the lasting fix is a delete marker the account carries (in its settings record, like
   `cleared`), read by every phone, with the friends-from-server work above.
 
+- **A card's picture on a slow link (part fixed, lead 2026-12-16):** a card waits at most a
+  minute for its picture's upload (`FixedChoices.messagesCardUploadWait`), then goes without it, so
+  nobody waits on a slow link. Before this fix, when the upload then ended, the sender's own bubble
+  showed the picture while the friend's card had none, and the picture never followed. Now both
+  sides show the same card, without the picture (`PendingRequestSendTests`,
+  `aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike`). Still open, as its own lane: the
+  picture follows as an edit once the upload ends (a protocol and server change: today `editCard`
+  takes only a card with nothing but its address).
+
+- **Chat header in the narrow side pane truncates the title to a few letters (open; lead 2026-12-16):**
+  the back button and the trailing space take the room ("Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane). Picture: build/team-avatar-proof/matrix-duo/sheets/team-avatar-chat.png (duo-inner).
+
+- **WebKit: a crash in the first cookie fetch at launch (open, WebKit's, test runs only; ci-green-3,
+  2026-12-17):** Plain ends 4 to 5 s after a launch with SIGSEGV in WebKit's
+  `HTTPCookieStore::fetchCookies` via `WebsiteDataStore::ensureAppBoundDomains`, on the main thread,
+  under `SessionCookieKeeper.check()`. Six reports on the test Macs (2026-12-10 to 12-16), all in UI
+  test runs (isolated stores); none among TestFlight's crash reports. Not reproduced in 600
+  package rounds or 20 relaunches, so no change in Plain yet. A gate's "crashed" with this stack is
+  this. Details and a bug report for Apple, not sent: docs/research/webkit-cookie-fetch-crash.md.
+- **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
+  on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
+  and launch opens the address field's search with its keyboard beside it. That search has no
+  Cancel there; a tap on any control in the pane (the Messages list's Start Fresh, a chat row)
+  only ends the search, and the person must tap again. Steps: iPad mini simulator, open Messages
+  in the side pane, quit Plain, open it again, tap Start Fresh (or a chat) in the pane: nothing
+  but the keyboard going. Seen on dev 8fa075898 and ship-gaps-2 (`NewPhoneStartFreshTests` on
+  ipad-mini: "the Passport did not open on its ask"); the tests now put the search away first
+  (`XCUIApplication.endLaunchSearch`). Decide: a tap in the pane both ends the search and acts.
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar
   (63.05 against 62.0) while Plain's obscured top and the web view's own both read 62.0: WebKit
@@ -348,15 +376,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `BarScrollMotionTests/testBarFollowsTheScrollFrameByFrame` passes on dev 60977d7b3, Cmd-L reveal
   frames included (log `build/ui-followups-proof/runs/cmdl-device-dev.log`). The phone is the
   truth: closed.
-- **A send fails for good when the sender's clock is behind a new device's first prekey window
-  (OPEN, pre-existing; lane ui-followups, 2026-12-16):** with the wall clock 5 minutes back, a
-  countdown and a plain message to a friend whose device enrolled after that time both end
-  failed, `last_error` `no_devices`, never retried. `PrekeyRules.select` (MessagesCore/Prekeys.swift)
-  takes only a prekey whose window contains the sender's own clock (protocol §7 rule 3); the new
-  device's first window starts at its own now, so it is dropped and the send fails. Failing test:
-  `CountdownEffectsIntegrationTests.sendsAfterTheWallClockStepsBackAreAcked` on branch
-  `ui-clock-step-back`. Proposed: a skew allowance for a window starting just ahead, and
-  `noCurrentPrekey` retried instead of failed; awaiting the lead's ruling (protocol change).
+- **A send failed for good when the sender's clock was behind a new device's first prekey window
+  (fixed on branch `fix-prekey-skew`, lane ui-followups, 2026-12-16):** the own clock picks a
+  window first; a member left with none gets one by server time (or the own clock) with a
+  10-minute allowance (protocol §7 rule 3), and otherwise the send waits and retries, kept as
+  `prekey_wait` with its outbox row, never failed.
+- **A group waits for one member's usable prekey (open, accepted for now; lead 2026-12-16):** since
+  fix-prekey-skew, a member none of whose devices has a usable prekey (`Audience.waiting`) holds
+  the message, and the conversation's later messages queue behind it for everyone, until a fresh
+  bundle gives a window or the clock catches up (retries with backoff, never failed). Acceptable
+  for now; to revisit: skip a waiting member for later messages only where the protocol allows it
+  (and send them its missed ones once it is reachable).
 - **Countdowns: `CountdownTimeline.overCap` (closed: the cap and `overCap` are gone since e4abf9ab8, 2026-12-15; was an open ruling,
   2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
   (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
@@ -804,6 +834,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     passed alone. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+    Likely the same, recheck (2026-12-16): the iPad stall named by `-PlainIdleProbe` was
+    `ButtonBar.setVisibility` fading Back and Forward with a UIView spring whose animation state
+    never closed; fixed on dev by ui-buttonbar-idle (a plain layer fade, none on a hidden button).
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
     a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
     UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
@@ -1080,6 +1113,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
      dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
      no field reports the focus while the menu is up, so the cause is not known yet. To check
      on a Duo first: the simulator may be alone in this.
+     Closed 2026-12-16 (ui-followups): the simulator's, not Plain's. A `-PlainIdleProbe` run of
+     `MessageHoldTests/testCaptureHolds` on the iPhone 17 logged every `becomeFirstResponder`:
+     under all eight held menus with the keyboard drawn, the first responder stayed the browser,
+     no field took focus and no keyboard-will-show came (docs/testing.md, "A keyboard with no
+     first responder"; the 14 Pro showed none, 6 of 6). One hold on the 14 Pro is in the device
+     pass.
+     The grey smear beside Send's presets menu (the same review) is the system menu's glass over
+     the dark message bubble behind it, not Send's lift: a circle-only lift for Send changed
+     nothing visible, so it was dropped (lead's design call, 2026-12-16).
   8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
      0.7 s after the blur clears: the system keeps the lifted message until it reports the
      close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
@@ -1595,7 +1637,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
     template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
     run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
-    were over before the test looked. That run could not be made to happen again.
+    were over before the test looked. That run could not be made to happen again. Likely the
+    same as the ButtonBar fade stall fixed on dev by ui-buttonbar-idle (2026-12-16), recheck.
   - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
     faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
     brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground

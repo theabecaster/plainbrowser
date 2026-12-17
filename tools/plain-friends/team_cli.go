@@ -8,6 +8,7 @@ package main
 //	plain-team [run]
 //	plain-team status [--json]
 //	plain-team check-config [--json]
+//	plain-team public-key [--json]
 //	plain-team feedback list [--all] [--json]
 //	plain-team feedback show <num> [--json]
 //	plain-team feedback reply <num> --text <base64url> [--place <id>] [--json]
@@ -22,6 +23,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -105,6 +107,10 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		// As plain-server's: no database.
 		return cmdCheckConfig(c.flags["json"] == "1", getenv, stdout, stderr)
 	}
+	if cmd == "public-key" {
+		// No database, no network: the app's anchor from the seed.
+		return cmdPublicKey(c.flags["json"] == "1", getenv, stdout, stderr)
+	}
 	db, err := openDB(path)
 	if err != nil {
 		fmt.Fprintln(stderr, "open the state:", err)
@@ -129,7 +135,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	case "eval":
 		err = t.cmdEval(out, c)
 	default:
-		err = fmt.Errorf("unknown command %q (run, status, check-config, feedback, chats, flags, eval, new-device)", cmd)
+		err = fmt.Errorf("unknown command %q (run, status, check-config, public-key, feedback, chats, flags, eval, new-device)", cmd)
 	}
 	if err != nil {
 		// As plain-server's commands (docs/moderation-cli.md, "Rules"):
@@ -599,6 +605,7 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	if gate.gated() {
 		cfg.AIOff = true
 	}
+	cfg.NoteAllowed = gate.NoteAllowed()
 	logger.Print("plain-team: ", gate.line())
 	db, err := openDB(path)
 	if err != nil {
@@ -701,5 +708,30 @@ func teamExit(err error, signaled bool, t *Team, logger *log.Logger) int {
 		return 1
 	}
 	logger.Print("stopped by a signal: work ended, the state closes")
+	return 0
+}
+
+// cmdPublicKey is plain-team public-key [--json]: Plain Team's PUBLIC
+// account key, the one the app pins as its anchor
+// (FixedChoices.plainTeam(for:)), derived from PLAIN_TEAM_ACCOUNT_KEY_SEED
+// exactly as the bot signs with it (State.accountKey), base64url without
+// padding (protocol §4), with PLAIN_TEAM_ACCOUNT_ID when it is set. It needs
+// no database and no network, and never prints the seed or anything
+// derived from it but the public key. Exit 2 when the seed is missing or
+// not 32 bytes.
+func cmdPublicKey(asJSON bool, getenv func(string) string, stdout, stderr io.Writer) int {
+	seed, err := parseSeed("PLAIN_TEAM_ACCOUNT_KEY_SEED", strings.TrimSpace(getenv("PLAIN_TEAM_ACCOUNT_KEY_SEED")))
+	if err != nil {
+		fmt.Fprintln(stderr, "plain-team:", err)
+		return 2
+	}
+	pub := base64.RawURLEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	account := strings.ToLower(strings.TrimSpace(getenv("PLAIN_TEAM_ACCOUNT_ID")))
+	out := &cliOut{w: stdout, json: asJSON}
+	text := "account_key " + pub + "\n"
+	if account != "" {
+		text = "account_id  " + account + "\n" + text
+	}
+	out.emit(map[string]any{"account_id": account, "account_key": pub}, text)
 	return 0
 }

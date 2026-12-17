@@ -5508,6 +5508,21 @@ keyboard as they were.
   stay), and a list or a tile's icon that lands on a sheet not on screen changes without a
   fade. At normal speed the same cut needs a list to land in the close's last 0.2 s. Rejected:
   a longer allowance for the test (the wait stays).
+- A fifth, Plain's own (2026-12-16, ci-green-3-return-idle): a change animated while its window's
+  scene was not foregroundActive. On a return after a long time, `sceneWillEnterForeground` begins
+  the fresh search, and the start screen's recede (`EmptyTabView.setReceded`, `Motion.animate`, a
+  SwiftUI animation through `UIView.animate`) started there; its UIKit animation state never
+  stopped (`-PlainIdleProbe`), and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`
+  waited 60 s at every step. Now `Motion.animate(_:crossfading:)` makes the change without
+  animation, and runs its completion at once, while the given view's scene is not
+  foregroundActive (a return from the background; Control Center, Notification Center or a call
+  banner over Plain). Such a change, a deferred or cancelled one included, snaps there. Whether
+  SwiftUI's animation bridge itself leaves the state open outside foregroundActive is not proven
+  (Codex, gpt-6.3-astra): the same class has also come from a Core Animation spring on a hidden
+  button (ButtonBar) and a `UIView.transition` on a hidden layer (above), so the rule is about
+  where an animation starts, not which API runs it. Open follow-up: every `Motion.animate` names
+  its target view, so this check (scene active, no hidden ancestor) covers the callers that pass
+  none, such as the start screen's button fade on a return to an empty tab.
 
 **Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
 path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
@@ -18530,3 +18545,20 @@ delete would be the one thing the person could not wipe. The same chat comes bac
 Message (Plain Team is always offered there while it can be reached), empty, with no welcome
 dots (its welcome came once); while Plain Team is blocked it answers on the phone, as offline,
 and offers nothing that would send.
+
+## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
+
+Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
+- The smoke and retrieval records name the **answer hash**: `help-dev.json` without its `releases`. A changed article, place, control, phrase, fixed line, prompt, model or retrieval mode shuts the gate as before; a test proves each, and that a release line alone does not.
+- The notes get `last-notes.json` from `plain-team-eval -suite notes -record-notes`: the release rows only, written only when all pass, the bot's trace shows this checkout's answer hash and notes, and every note line passes the checks' place test against its own build's help. It holds each build's note hash.
+- Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
+- Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
+- The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
+
+## The gate's records name the bot's answer code too (lead, 2026-12-16, team-friend-fix3)
+
+The records named the prompt, the help (answer hash), the model and the retrieval mode, but not the code that changes an answer after the model: the checks, the newer line, the fixed lines and their order, the eval fixtures. Smoke 16 to the notes run showed such code changing between records. Now each record also names `assist.BotHash()`, over the assist files that decide or change an answer (`assist/bothash.go`); a change there shuts the gate until the records are made on that code. Every file of the package is named as answer code or as harmless (counters, the faithfulness grader, the flag log), and a test fails on a file that is in neither list, or embedded but not listed. The bot's own files that shape a question or an answer (team.go, team_work.go, team_assist_real.go, team_oldbuild.go) are hashed with it (`team_botcode.go`): the traces report that combined hash, and the gate compares it. Boundary: the gate reads help-dev.json; a build's own bundle, help-<build>.json, is written at its cut from the same sources and not changed after, so it is not hashed separately.
+
+## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
+
+Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).

@@ -108,7 +108,8 @@ The Check plan names one test per flow, the fastest that proves it: launch, the 
 type and go, back and forward, suggestions, the bars, pull to refresh, the address field, the
 switcher, the phone bar's grabber, tab swipes, restore after a relaunch, new tab, close and reopen, tab search, private tabs
 and the private lock, the search sheet, Reader, the reading list's offline copy, downloads, the
-blocked page, import, History, Appearance, the edge swipe back, a link from another app, and a
+blocked page, import, History, a favorite added and edited from the field (its sheet's Done
+returns to the field; missed until fix-hold-keyboard-guard broke it, 2026-12-16), Appearance, the edge swipe back, a link from another app, and a
 held message and a held countdown under their menu (nothing moves; on the test Macs they skip, see
 "A keyboard with no first responder").
 
@@ -290,6 +291,17 @@ hold, ceiling 25 ms, target 8.3 ms. Measured, not guessed: the same code reads a
 on one Mac and 1 to 5 ms on the test Macs, with the same Xcode on all three (so not the
 toolchain), and no display effect (every host has one); the work runs inside a held Save when a
 model change orders before its read. The phone opens the gallery's viewer with no hitch.
+
+## Cost gates hold one turn
+
+What a person sees as a dropped frame is one main-thread turn over its budget, so a cost gate holds
+each turn to the frame, never a sum across turns (lead, 2026-12-16). A gallery landing is two turns
+(the one its read lands in, and the apply), and a pin move up to three (its tap, the landing that
+lets it go on, the apply): `ChatGalleryCostTests` holds the busiest turn to 8.3 ms and prints the
+sum, which is the latency the person waits (two frames for a pin made while a read is due). Before,
+the sum was held to one frame: a pin made while a read was due read 8.2-8.6 ms (the read's landing,
+about 2 ms, in a turn before the apply) though no turn passed 6.9 ms. A pin's tap counts only for
+its own move (its tap turn).
 
 ## No AI provider's name
 

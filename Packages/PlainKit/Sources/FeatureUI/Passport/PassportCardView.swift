@@ -1419,7 +1419,8 @@ final class PaperCardSurfaceView: UIView {
 
 /// A person's picture: their photo, else their first letter on the lifted tile. The photo is
 /// `photo` when given, else the one Messages holds for `accountID` (`ProfilePhotos`), so any row
-/// that knows the account shows it. Decoded off the main thread (`AvatarImages`).
+/// that knows the account shows it. Decoded off the main thread (`AvatarImages`). Plain Team's is
+/// the app icon in use, clipped as an icon (`PlainTeamPicture`), as in Messages.
 struct PassportAvatar: View {
     var photo: Data?
     var name: String
@@ -1429,8 +1430,38 @@ struct PassportAvatar: View {
     var accountID: String?
 
     @State private var decoded: (key: String, image: UIImage)?
+    @State private var teamIcon: (icon: AppIconChoice, image: UIImage)?
 
     var body: some View {
+        let team = PlainTeamPicture.shared
+        if team.isTeam(account: accountID) {
+            teamAvatar(team.icon, team: team)
+        } else {
+            personAvatar
+        }
+    }
+
+    /// Plain Team's: the chosen icon, a new one fading over the one before.
+    private func teamAvatar(_ icon: AppIconChoice, team: PlainTeamPicture) -> some View {
+        let image = team.cached(icon) ?? teamIcon.flatMap { $0.icon == icon ? $0.image : nil }
+        return ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .id(icon)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.rect(cornerRadius: size * FixedChoices.plainTeamAvatarCornerShare, style: .continuous))
+        .animation(Motion.crossfadeAnimation, value: image == nil ? nil : icon)
+        .task(id: icon) {
+            guard let image = await team.image(icon), !Task.isCancelled else { return }
+            teamIcon = (icon, image)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var personAvatar: some View {
         let file = photo == nil ? ProfilePhotos.shared.file(for: accountID) : nil
         let key = photo.map(AvatarImages.key(for:)) ?? file?.id
         let pixels = AvatarImages.pixels(for: size)

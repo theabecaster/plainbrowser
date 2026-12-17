@@ -16,6 +16,12 @@ actor Probe {
     private(set) var friends: [Friend] = []
     private(set) var blocked: Set<String> = []
     private(set) var unsent = 0
+    /// The highest unsent count seen: `unsent` 0 with this above 0 is a count that went down to
+    /// zero, never the starting zero.
+    private(set) var unsentPeak = 0
+    /// The unsent count went back to zero after it was above: read in one turn, so no event lands
+    /// between the two values.
+    var unsentCleared: Bool { unsent == 0 && unsentPeak >= 1 }
     private(set) var changes = 0
     private(set) var profile = MessagesProfile()
     private(set) var photos: [String: ProfilePhotoFile] = [:]
@@ -64,7 +70,9 @@ actor Probe {
         case .requests(let v): requests = v
         case .friends(let v): friends = v
         case .blocked(let v): blocked = v
-        case .unsentCount(let v): unsent = v
+        case .unsentCount(let v):
+            unsent = v
+            unsentPeak = max(unsentPeak, v)
         case .messagesChanged: changes += 1
         case .typing(let id, let people):
             typing[id] = people.isEmpty ? nil : people.map(\.handle)

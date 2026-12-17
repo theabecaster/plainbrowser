@@ -118,6 +118,15 @@ func befriendAtIdentity(ctx context.Context, tx pgx.Tx, team, account ids.ID, no
 // Team's devices, which the publish locks with the rest of its queues.
 func (s *Service) greetPlan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (bool, []ids.ID, error) {
 	team := s.team()
+	// The agents' account (auth.AgentHandle) is nobody's friend but the
+	// owner's, by his Accept: Plain Team never befriends or greets it.
+	var agent bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND handle = $2)`, account, auth.AgentHandle).Scan(&agent); err != nil {
+		return false, nil, err
+	}
+	if agent {
+		return false, nil, nil
+	}
 	if err := befriendAtIdentity(ctx, tx, team, account, now); err != nil {
 		return false, nil, err
 	}
@@ -489,6 +498,7 @@ func (h *Hub) HasStream(device ids.ID) bool {
 // (backfillSeen), not Plain Team, not a review account, not banned, no block
 // either way, no DM with Plain Team, no greeting row of any state.
 const backfillWhere = `a.state = 'active' AND a.banned_at IS NULL AND a.id <> $1
+	AND a.handle IS DISTINCT FROM '` + auth.AgentHandle + `'
 	AND EXISTS (SELECT 1 FROM accounts t WHERE t.id = $1 AND t.state = 'active' AND t.banned_at IS NULL)
 	AND EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = a.id AND i.deleted_at IS NULL)
 	AND EXISTS (SELECT 1 FROM sessions s WHERE s.account_id = a.id AND s.last_seen_at >= $2)

@@ -116,6 +116,9 @@ type State struct {
 	// place of the JSON file; dirty names what changed since the last save.
 	db    *sql.DB
 	dirty dirtySet
+	// sink, when set, takes the whole state as JSON in place of the file
+	// (the plain-dev CLI keeps it in the Keychain, agent_store.go).
+	sink func([]byte) error
 }
 
 func (s *State) accountKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(s.AccountKeySeed) }
@@ -144,6 +147,12 @@ func loadState(dir, name string) (*State, error) {
 		return nil, err
 	}
 	s.path = p
+	return s, s.loaded()
+}
+
+// loaded finishes a state read from JSON: maps made, older forms moved
+// on, pins checked.
+func (s *State) loaded() error {
 	s.init()
 	if s.GroupMade && !s.Owner.IsZero() {
 		s.GroupWith[s.Owner.String()] = true
@@ -161,10 +170,10 @@ func loadState(dir, name string) (*State, error) {
 	}
 	for _, pin := range s.Pins {
 		if err := pin.Load(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
 }
 
 func (s *State) init() {
@@ -193,6 +202,9 @@ func (s *State) save() error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if s.sink != nil {
+		return s.sink(b)
 	}
 	tmp := s.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

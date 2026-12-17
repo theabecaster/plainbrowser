@@ -60,6 +60,12 @@ func (f *Friend) pinList(ctx context.Context, account proto.ID, list proto.Signe
 	case errors.Is(err, proto.ErrRollback):
 		return pin, nil // the server is behind: keep the pin
 	case errors.Is(err, proto.ErrKey), errors.Is(err, proto.ErrFork):
+		// The plain-dev CLI takes no new key by itself (agent.go).
+		if f.keyChange != nil {
+			if kerr := f.keyChange(account, err); kerr != nil {
+				return nil, kerr
+			}
+		}
 		// Review mode takes a new key by itself for the review account
 		// only (a reviewer started fresh on another phone); it talks to
 		// no one else, and accepts no one else's.

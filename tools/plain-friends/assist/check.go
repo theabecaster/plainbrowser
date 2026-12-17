@@ -116,6 +116,9 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
 	}
+	if r.Kind == KindAnswer && broadAsked(req) {
+		r.Text = closeTour(dropLeadingQuestion(r.Text), req.Lang) // a tour never opens with a question back, and ends with its invitation
+	}
 	if r.Kind == KindClarify && askedBackAlready(req, h) {
 		// Never two questions back in a row, and never one on a broad
 		// question the tour answers (owner, 2026-12-17: "What are you trying
@@ -797,7 +800,7 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 			name = strings.TrimPrefix(reason, prefix)
 		}
 	}
-	if name == "" || !newerNames(req.Releases, name) {
+	if name == "" || !(newerNames(req.Releases, name) || h.newerMapName(req.Releases, name)) {
 		return "", false
 	}
 	// The whole sentence that names it goes (never a clause: losing one can flip

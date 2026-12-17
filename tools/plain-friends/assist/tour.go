@@ -1,6 +1,9 @@
 package assist
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // TourArticle is the help article a broad question gets first: what Plain
 // can do, and what this chat can do (docs/help/plain-tour.md).
@@ -133,14 +136,7 @@ func askedBackAlready(req Request, h *Help) bool {
 	if n == 0 {
 		return false
 	}
-	question, prev := req.Turns[n-1].Text, ""
-	for i := n - 2; i >= 0; i-- {
-		if req.Turns[i].Role == "user" {
-			prev = req.Turns[i].Text
-			break
-		}
-	}
-	if len(req.Articles) > 0 && req.Articles[0].ID == TourArticle && BroadQuestion(question, prev) {
+	if broadAsked(req) {
 		return true
 	}
 	if n < 2 || req.Turns[n-2].Role != "assistant" {
@@ -174,4 +170,58 @@ func askedBackAlready(req Request, h *Help) bool {
 		}
 	}
 	return true
+}
+
+// broadAsked reports a request for a broad question the tour answers: its
+// first article is the tour and the person's last message is broad.
+func broadAsked(req Request) bool {
+	n := len(req.Turns)
+	if n == 0 || len(req.Articles) == 0 || req.Articles[0].ID != TourArticle {
+		return false
+	}
+	prev := ""
+	for i := n - 2; i >= 0; i-- {
+		if req.Turns[i].Role == "user" {
+			prev = req.Turns[i].Text
+			break
+		}
+	}
+	return BroadQuestion(req.Turns[n-1].Text, prev)
+}
+
+// dropLeadingQuestion takes a question back off the front of a tour: "What
+// would you like to use? I can help with tabs, …" keeps the tour (GEN-254,
+// smoke-34 on 2026-12-17). A reply that is only a question is left alone.
+func dropLeadingQuestion(text string) string {
+	sentences := splitSentences(text)
+	if len(sentences) < 2 || !strings.HasSuffix(strings.TrimSpace(sentences[0]), "?") {
+		return text
+	}
+	var rest []string
+	for _, s := range sentences[1:] {
+		rest = append(rest, strings.TrimSpace(s))
+	}
+	return strings.Join(rest, " ")
+}
+
+// tourClose is how a tour ends (rule 2a): the invitation to ask more.
+var tourClose = map[string]string{"en": "Ask me about any of them.", "es": "Pregúntame por cualquiera de ellas."}
+
+// closeTour ends a tour with its invitation when the model left it off
+// (GEN-254, smoke-34 on 2026-12-17), while the reply stays within
+// MaxReplyChars.
+func closeTour(text, lang string) string {
+	close := tourClose["en"]
+	if strings.HasPrefix(lang, "es") {
+		close = tourClose["es"]
+	}
+	low := strings.ToLower(text)
+	if strings.Contains(low, "any of them") || strings.Contains(low, "cualquiera") {
+		return text
+	}
+	out := strings.TrimSpace(text) + " " + close
+	if utf8.RuneCountInString(out) > MaxReplyChars {
+		return text
+	}
+	return out
 }

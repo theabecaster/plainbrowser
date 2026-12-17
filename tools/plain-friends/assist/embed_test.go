@@ -342,7 +342,7 @@ func TestNoEmbeddingWithoutConsent(t *testing.T) {
 	s.Handle(ctx, q)
 	// Consented, but answered locally or flagged by moderation.
 	consent(t, s, "yes", 1)
-	s.Handle(ctx, embedQ(c, "yes", "thanks"))
+	s.Handle(ctx, embedQ(c, "yes", "are you a bot?"))
 	s.Handle(ctx, embedQ(c, "yes", "flagme stick my favourite chat"))
 	s.emb.wg.Wait()
 	if e.n() != 0 || f.calls.Load() != 0 {

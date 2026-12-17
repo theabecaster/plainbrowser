@@ -702,7 +702,10 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		s.count(ctx, start, CountLocal+localName(o))
 		return o, nil
 	}
-	if d := h.Classify(q.Text); d != "" {
+	// Greetings, thanks and "this is a pain" go to the AI (owner, 2026-12-17:
+	// "just have it be AI"); the fixed lines stay for safety, passing it on,
+	// who answers and the policy.
+	if d := h.Classify(q.Text); d != "" && !aiSmallTalk[d] {
 		o := h.localOutcome(d, lang)
 		o.Deadline = deadline
 		tr.at(StageLocal, d)
@@ -1246,6 +1249,36 @@ func (s *Service) drop(now time.Time) {
 // its epoch is at least the last withdrawal epoch (ConsentCurrent): two
 // devices that said yes both work, and a withdrawal on any device stops every
 // older yes, failing closed when clocks disagree.
+// aiSmallTalk are the small-talk groups the AI answers, not a fixed line.
+var aiSmallTalk = map[string]bool{"hello": true, "thanks": true, "rough": true}
+
+// ImplyConsent records a yes to this service's provider for a question from
+// a build with no consent card (provider "auto", owner 2026-12-17: writing to
+// Plain Team is the person's choice). A current yes to the same provider is
+// kept; anything else becomes a yes from now, never older than a withdrawal,
+// so the question is asked under it. It returns the provider and the epoch.
+func (s *Service) ImplyConsent(ctx context.Context, account string) (string, int64, error) {
+	provider := s.ans.Provider()
+	var p, state string
+	var epoch, withdrawn, cardV int64
+	err := s.db.QueryRowContext(ctx, `SELECT provider, state, epoch, withdrawn_epoch, card_v FROM assist_consent WHERE account = ?`, account).
+		Scan(&p, &state, &epoch, &withdrawn, &cardV)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", 0, err
+	}
+	if err == nil && state == ConsentYes && p == provider && cardV >= MinConsentCardV && epoch >= withdrawn {
+		return provider, epoch, nil
+	}
+	now := s.now().UnixMilli()
+	if now <= withdrawn {
+		now = withdrawn + 1
+	}
+	if err := s.SetConsent(ctx, account, Consent{Provider: provider, State: ConsentYes, CardV: MinConsentCardV, Epoch: now}); err != nil {
+		return "", 0, err
+	}
+	return provider, now, nil
+}
+
 func (s *Service) SetConsent(ctx context.Context, account string, c Consent) error {
 	if account == "" || c.Provider == "" || c.Epoch < 0 {
 		return fmt.Errorf("assist: bad consent")

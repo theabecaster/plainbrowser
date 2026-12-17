@@ -18,7 +18,8 @@ package main
 // assist.UnknownNavigation, as a reply is checked). The record holds each
 // build's note hash: production tells a note only when its hash is there.
 //
-// One timing rule, for this run only (lead, 2026-12-16): a release row whose
+// One timing rule, for this run and the smoke run (lead, 2026-12-16; smoke
+// since 2026-12-17): a row whose
 // only failure on both tries is the deadline is asked a third time, and
 // counts if that try passes on content. A slow model call is timing, not
 // content: in the settle and chain runs two release rows hit 6.2 to 6.3 s on

@@ -334,6 +334,7 @@ type fakeAI struct {
 	consents   []AssistConsent
 	forgot     []string
 	forgetErr  error
+	implied    []string
 }
 
 func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, error) {
@@ -341,6 +342,14 @@ func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, err
 	defer a.mu.Unlock()
 	a.asked = append(a.asked, q)
 	return a.out, nil
+}
+
+// ImplyConsent is AssistImplied: a provider "auto" question's yes.
+func (a *fakeAI) ImplyConsent(_ context.Context, account string) (string, int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.implied = append(a.implied, account)
+	return "openai", 7, nil
 }
 
 func (a *fakeAI) SetConsent(_ context.Context, account string, c AssistConsent) error {

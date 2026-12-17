@@ -361,9 +361,11 @@ struct TeamHelpLogRemovalTests {
                 // The engine moves the gate in the delete's transaction, before the erase it owes
                 // can be read: a chat made before now never opens after it (seed 2124687589: one
                 // did, waited on this erase like a chat made after it, and its entries came back).
+                // The chats so far held the deleted chat, marked with the gate's move, before any
+                // open can land on it.
+                world.deleteAll()
                 store.gate.chatDeleted()
                 await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
-                world.deleteAll()
                 switch rng.next() % 4 {
                 case 0:
                     let now = store, close = closer(storeID)

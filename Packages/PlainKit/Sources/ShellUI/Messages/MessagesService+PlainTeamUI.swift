@@ -4,6 +4,7 @@ import FeatureUI
 import Foundation
 import Messages
 import MessagesCore
+import Observation
 import UIKit
 
 // Plain Team's chat as the Messages interface reads it (docs/research/team-friend-design.md §2,
@@ -43,7 +44,40 @@ extension MessagesServiceModel {
         DebugTouchLog.note("team chat made wasCleared=\(row.wasCleared) welcomed=\(teamWelcomed(account: account)) expectsWelcome=\(chat.expectsWelcome)")
         #endif
         teamChats[conversation] = (account, chat)
+        watchTeamEntries(chat, in: conversation)
         return chat
+    }
+
+    /// Keeps `teamAsked` in step with what a held help chat holds, for as long as it is held:
+    /// its log read at the open, a question asked, its close.
+    private func watchTeamEntries(_ chat: TeamChat, in conversation: UUID) {
+        guard teamChats[conversation]?.chat === chat else { return }
+        let asked = withObservationTracking {
+            !chat.isClosed && !chat.entries.isEmpty
+        } onChange: {
+            Task { @MainActor [weak self, weak chat] in
+                guard let self, let chat else { return }
+                self.watchTeamEntries(chat, in: conversation)
+            }
+        }
+        // Never inside the caller's read (the list's, a chat screen's): the list hears of it next.
+        Task { @MainActor [weak self, weak chat] in
+            guard let self, let chat, self.teamChats[conversation]?.chat === chat else { return }
+            self.noteTeamAsked(asked, in: conversation)
+        }
+    }
+
+    func noteTeamAsked(_ asked: Bool, in conversation: UUID) {
+        guard teamAsked.contains(conversation) != asked else { return }
+        if asked { teamAsked.insert(conversation) } else { teamAsked.remove(conversation) }
+    }
+
+    /// Plain Team's chat started again after a delete, with no message yet: its help log, which
+    /// may hold questions asked before a relaunch, is read by starting its chat, as an open would,
+    /// so the row lists with them. Never inside the list's read; once per chat and run.
+    func startTeamChatForList(_ conversation: UUID) {
+        guard teamChats[conversation] == nil, teamStartedForList.insert(conversation).inserted else { return }
+        Task { @MainActor [weak self] in _ = self?.team(in: conversation) }
     }
 
     /// Whether this account has seen Plain Team's welcome on this phone (a message it marked
@@ -65,6 +99,7 @@ extension MessagesServiceModel {
         for (conversation, held) in teamChats where leases?.contains(held.chat.logLease) ?? true {
             held.chat.close()
             teamChats[conversation] = nil
+            noteTeamAsked(false, in: conversation)
         }
     }
 

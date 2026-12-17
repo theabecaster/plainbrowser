@@ -88,6 +88,13 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Plain Team's help chats by conversation and the account they belong to (design §2), made
     /// the first time one opens.
     @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
+    /// Plain Team's help chats held here whose log holds anything (a question asked after a
+    /// delete): the list reads this, observed, so the row comes with the first question in a list
+    /// already open (owner, TestFlight 2026-12-17), not at the next redraw.
+    var teamAsked: Set<UUID> = []
+    /// Help chats the list started, so a chat started again after a delete lists after a relaunch
+    /// with what its log holds, unopened (one start per chat and run).
+    @ObservationIgnored var teamStartedForList: Set<UUID> = []
     /// How Plain Team's cloud answers did lately, for every help chat of this run.
     @ObservationIgnored let teamCloudHealth = TeamCloudHealth()
     /// The welcome in each language this build's help has it in, read once off the main thread
@@ -209,8 +216,10 @@ final class MessagesServiceModel: MessagesUIModel {
                     row.preview, isWelcome: !summary.previewIsOwn && summary.previewTeamKind == .welcome,
                     trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes
                 )
-                let asked = teamChats[id].map { !$0.chat.entries.isEmpty } ?? false
-                row.hidesFromList = !Self.showsPlainTeamRow(hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: asked)
+                row.hidesFromList = !Self.showsPlainTeamRow(
+                    hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: teamAsked.contains(id)
+                )
+                if summary.preview == nil, summary.wasCleared { startTeamChatForList(id) }
             }
             // With the Hide and Unhide made on this phone that the store has not taken yet, so the
             // chat's other window (its gallery) agrees with this one at once (Codex round 52).
@@ -1151,6 +1160,7 @@ final class MessagesServiceModel: MessagesUIModel {
         // tried again by the service, and the log is not read meanwhile.
         let held = teamChats.removeValue(forKey: conversation)
         held?.chat.close()
+        noteTeamAsked(false, in: conversation)
         if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
            let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
            let url = teamLogURL(account: account) {

@@ -10,7 +10,7 @@ import UIKit
 /// Duo: the tabs menu's lift dissolved when the bar's items were set again under the finger).
 @MainActor @Suite struct BarItemGateTests {
     @Test func offAPressAChangeRunsAtOnce() {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var runs = 0
         gate.apply(.hidden(.tabs)) { runs += 1 }
         #expect(runs == 1)
@@ -18,7 +18,7 @@ import UIKit
     }
 
     @Test func underAPressChangesWaitAndTheLastOfEachKindRunsOnceInOrder() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var log: [String] = []
         gate.touchBegan()
         gate.apply(.enabled(.back)) { log.append("back off") }
@@ -35,7 +35,7 @@ import UIKit
 
     /// A change and its undo while held leave nothing to set (a stale value never lands).
     @Test func aChangeAndItsUndoWhileHeldSetNothing() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var enabled = true
         var writes = 0
         gate.touchBegan()
@@ -52,7 +52,7 @@ import UIKit
     /// A write that sets off an update while the held changes are applied: the newer change runs
     /// after, never under an older one.
     @Test func aChangeSetOffByARelease() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var value = "a"
         gate.touchBegan()
         gate.apply(.value(.tabs)) {
@@ -67,7 +67,7 @@ import UIKit
 
     /// A new touch before the scheduled release keeps the hold.
     @Test func aNewTouchBeforeTheReleaseKeepsTheHold() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var runs = 0
         var released = 0
         gate.onRelease = { released += 1 }
@@ -82,13 +82,23 @@ import UIKit
         #expect(runs == 1 && released == 1)
     }
 
+    /// A gate whose safety limit never comes during a test: with the whole run's main actor busy
+    /// (a 110 s suite beside it in the b98 gate), more than the real 8 s passed between a touch
+    /// and its check, and the limit let go early (aSecondFingerKeepsTheHoldUntilTheLastLifts,
+    /// FLAKY 2026-12-17). The limit's own test sets its own.
+    private static func gate() -> BarItemGate {
+        let gate = BarItemGate()
+        gate.holdLimitSeconds = 3600
+        return gate
+    }
+
     private func nextTurn() async {
         await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
         await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
     }
 
     @Test func aSecondFingerKeepsTheHoldUntilTheLastLifts() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         var runs = 0
         gate.touchBegan(); gate.touchBegan()
         gate.apply(.toolbarItems) { runs += 1 }
@@ -101,7 +111,7 @@ import UIKit
     }
 
     @Test func anOpenMenuKeepsTheHoldAfterTheFingerLiftsUntilItCloses() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         gate.menuCheckInterval = 0.01
         var menuShows = true
         var looks = 0
@@ -130,7 +140,7 @@ import UIKit
     }
 
     @Test func leavingTheFrontLetsGoAtOnce() {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         gate.menuIsVisible = { true }
         var reset = false
         gate.resetWatchers = { reset = true }
@@ -165,7 +175,7 @@ import UIKit
     /// A touch whose end the gate never hears of holds at most `barChangeHoldLimit`, then the bar
     /// is as it would have been anyway.
     @Test func aMissedEndLetsGoAtTheLimit() async {
-        let gate = BarItemGate()
+        let gate = Self.gate()
         gate.holdLimitSeconds = 0.05
         gate.menuIsVisible = { true }
         var runs = 0

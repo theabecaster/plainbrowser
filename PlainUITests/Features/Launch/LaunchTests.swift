@@ -88,6 +88,26 @@ final class LaunchTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
         XCTAssertEqual(pill.addressShown, address("/launch"))
+        // From the first frame until the live page has settled, the bar keeps the last tab's
+        // address and no start screen comes up in its place (fix-launch-blank-tab: about a second
+        // after the page came back, an empty tab's start screen showed, then the page again). Read
+        // over the first 3 s, not from one moment.
+        let start = Date()
+        var wrong: [String] = []
+        while Date().timeIntervalSince(start) < 3 {
+            let t = String(format: "%.2f", Date().timeIntervalSince(start))
+            let shown = pill.addressShown
+            let empty = app.otherElements["emptyTab"]
+            if empty.exists {
+                wrong.append("t=\(t)s start screen \(empty.value as? String ?? "")")
+                keep(XCUIScreen.main.screenshot(), "start screen at \(t)")
+            } else if shown != address("/launch") {
+                wrong.append("t=\(t)s bar \(shown ?? "nil")")
+                keep(XCUIScreen.main.screenshot(), "bar at \(t)")
+            }
+            pause(0.1)
+        }
+        XCTAssertTrue(wrong.isEmpty, "the last tab stays on screen through the launch: \(wrong)")
         // The live page takes over, still with no keyboard, and the other tab is a swipe away.
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)

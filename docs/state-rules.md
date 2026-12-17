@@ -1448,6 +1448,7 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 
 | Control | Shows when | Notes |
 |---|---|---|
+| Its row in the Messages list | once Plain Team's trust is known, with its first message; a chat deleted and started again (New Message) with its first question asked here, at once in a list already open and after a relaunch (the list reads its help log; owner, TestFlight 2026-12-17) | an empty row: opened and left with nothing asked |
 | "Answers with AI" under the name | always in Plain Team's chat (owner, 2026-12-17: every question goes to the AI, no card to accept) | "Automatic answers" while Plain Team cannot be reached safely |
 | "Automatic" / "AI" under a run | under the last message of each run of Plain Team's automatic answers / answers the AI wrote | only while Plain Team's key is the shipped one; never under the person's own questions, never under anything Abe wrote (no label means Abe; owner, 2026-12-10) |
 | Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |

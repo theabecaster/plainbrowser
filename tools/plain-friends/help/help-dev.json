@@ -351,7 +351,8 @@
      "ai company",
      "which model",
      "what model",
-     "who writes the answers"
+     "who writes the answers",
+     "who makes the ai"
     ],
     "es": [
      "qué ia",
@@ -359,7 +360,8 @@
      "proveedor de ia",
      "empresa de ia",
      "qué modelo",
-     "quién está detrás de la ia"
+     "quién está detrás de la ia",
+     "quién hace la ia"
     ]
    },
    "context": {

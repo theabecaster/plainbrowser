@@ -119,6 +119,12 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 3), "the pane opened on Find")
         XCTAssertFalse(app.staticTexts["This page has no article to read."].exists, "no empty Reader")
         attachEveryScreen("pane-reader-1-no-article")
+
+        // A page with an article: Reader comes back by itself, its segment no longer dimmed.
+        app.go(to: server.address("/article"), heading: "The Quiet Page")
+        wait({ reader.isEnabled }, "Reader is offered again on a page with an article")
+        XCTAssertTrue(app.descendants(matching: .any)["sidePane.readerView"].waitFor(timeout: 10), "the pane went back to Reader")
+        attachEveryScreen("pane-reader-2-article")
     }
 
     func testHistoryAndFindOnPageOpenBesideThePage() throws {

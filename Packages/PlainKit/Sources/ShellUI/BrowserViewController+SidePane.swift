@@ -360,18 +360,11 @@ extension BrowserViewController {
         return session.reader.isAvailable(in: page) == false
     }
 
-    /// The section to open on when the pane opens by itself (More, the edge, a key): the last
-    /// one, unless it cannot work for this page (Reader with no article), then the next that can:
-    /// Find on a page, else History (docs/state-rules.md: every control earns its place).
-    func sidePaneOpeningSection(_ remembered: SidePaneSection) -> SidePaneSection {
-        guard remembered == .reader, sidePaneReaderUnusable else { return remembered }
+    /// What shows in Reader's place while it cannot work for the page: Find on a page, else
+    /// History (docs/state-rules.md: every control earns its place).
+    var sidePaneReaderStandIn: SidePaneSection {
         let hasPage = currentTab.map { $0.url != nil && session.pool.webView(for: $0) != nil } ?? false
         return hasPage ? .find : .history
-    }
-
-    /// The picker's Reader dims while it cannot work for the focused page.
-    func updateSidePaneReaderUsable() {
-        sidePaneUI.controller?.picker.setUsable(!sidePaneReaderUnusable, for: .reader)
     }
 
     /// Opens the pane on `section` (or what it showed last), animated.
@@ -397,13 +390,12 @@ extension BrowserViewController {
         }
         // Anything else the divider is doing (a finger on it) ends now, and the pane opens from there.
         sidePaneUI.divider?.cancel()
-        updateSidePaneReaderUsable()
         if sidePaneUI.isRequested {
             let shown = showSidePaneSection(section ?? sidePaneUI.section, cause: cause)
             if shown, focus { controller.focusSection() }
             return shown
         }
-        let section = section ?? sidePaneOpeningSection(sidePaneUI.section)
+        let section = section ?? sidePaneUI.section
         let signposter = Signposts.signposter
         if let interval = sidePaneUI.openInterval { signposter.endInterval(Signposts.sidePaneOpen, interval) }
         sidePaneUI.openInterval = signposter.beginInterval(
@@ -461,7 +453,6 @@ extension BrowserViewController {
     /// The focused page changed: the pane's section follows it.
     func sidePanePageDidChange() {
         guard isSidePaneShown else { return }
-        updateSidePaneReaderUsable()
         sidePaneUI.controller?.pageDidChange()
     }
 
@@ -516,7 +507,7 @@ extension BrowserViewController {
         // Not Messages while the surface still holds it (an unfold, before Messages follows the
         // layout): `messagesFollowLayout` lands the surface's chat in the pane first, then shows
         // it, so the chat the pane held before the fold is never marked on screen, nor read.
-        if sidePaneUI.isRequested, controller.section != sidePaneUI.section,
+        if sidePaneUI.isRequested, controller.asked != sidePaneUI.section || controller.section != sidePaneUI.section,
            !(sidePaneUI.section == .messages && messagesSurfaceHoldsMessages) {
             controller.show(sidePaneUI.section)
         }

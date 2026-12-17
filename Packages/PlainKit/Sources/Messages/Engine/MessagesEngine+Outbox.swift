@@ -1585,7 +1585,15 @@ extension MessagesEngine {
     func createDM(with peer: ID16, replacing: Bool = false, asksFirst: Bool = false) async throws -> ID16 {
         guard let s = scope, let own = s.own, let deviceKey = s.deviceKey, let startStore = s.store else { throw MessagesError.notSignedIn }
         let conversation = Identifiers.dmConversationID(own.account, peer)
-        if !replacing, try await startStore.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
+        if !replacing, let row = try await startStore.read({ db in try db.conversationRowID(conversation) }), await chain(of: conversation) != nil {
+            // A DM deleted here and started again (New Message, a friend's or Plain Team's) comes
+            // back, empty of what was deleted, as the full path below brings it back: kept deleted,
+            // it never listed and the chat never opened (Plain Team live run, 2026-12-16).
+            let revived = await startStore.attempt("messages.reopenDM") { db -> Bool in
+                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [row])
+                return db.changesCount > 0
+            } ?? false
+            if revived { await publishAll() }
             return conversation
         }
         // The other side must have keys before anything can be sealed to it.

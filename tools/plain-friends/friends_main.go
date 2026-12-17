@@ -1,4 +1,4 @@
-//go:build !plainteam
+//go:build !plainteam && !plaindev
 
 package main
 

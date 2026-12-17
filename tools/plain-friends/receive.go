@@ -86,6 +86,9 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 			}
 		}
 	case "conversation_state":
+		if r.State == "request" && f.onRequest != nil {
+			return f.onRequest(ctx, r.ConversationID)
+		}
 		// Review and team mode never accept a request.
 		if r.State == "request" && f.cfg.Review == nil && f.team == nil {
 			f.accept(ctx, r.ConversationID)
@@ -121,7 +124,8 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	}
 	key, err := f.deviceKey(ctx, h.SenderAccount, h.SenderDevice)
 	if err != nil {
-		if api.Transient(err) {
+		var later errRowLater
+		if api.Transient(err) || errors.As(err, &later) {
 			return nil, err
 		}
 		return nil, skip("unverified")
@@ -154,7 +158,8 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 			after = head.Version
 		}
 		if err := f.fetchCommits(ctx, h.ConversationID, after, h.MembershipVersion); err != nil {
-			if api.Transient(err) {
+			var later errRowLater
+			if api.Transient(err) || errors.As(err, &later) {
 				return nil, err
 			}
 			return nil, skip("not_member: " + err.Error())

@@ -599,6 +599,21 @@ func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, e
 	return m, nil
 }
 
+// DeleteAccount is POST /v1/account/delete (auth §8): for an account with
+// no sign-in method, as the agents' account is, no re-authentication.
+func (c *Client) DeleteAccount(ctx context.Context) error {
+	return c.do(ctx, "POST", "/v1/account/delete", map[string]any{}, nil, false)
+}
+
+// AgentSignIn is POST /v1/auth/agent: the plain-dev CLI's sign-in with
+// its 256-bit secret (the server keeps only its hash). A device id the
+// server never saw gets an unbound session, to enroll it.
+func (c *Client) AgentSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/agent", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
+}
+
 // TeamSignIn is POST /v1/auth/team: Plain Team's own sign-in with its
 // 256-bit secret, bound to its existing device. It answers as the review
 // sign-in does.

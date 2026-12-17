@@ -104,7 +104,7 @@ func TestWordsEncode(t *testing.T) {
 		t.Fatalf("round trip: %v", err)
 	}
 	var cc, ccErr bytes.Buffer
-	if code := checkConfig(get, &cc, &ccErr); code != 0 || cc.String() != "config ok\n"+want.Summary()+"\n" {
+	if code := checkConfig(get, &cc, &ccErr); code != 0 || cc.String() != "config ok\n"+want.Summary()+"\nagent sign-in off\n" {
 		t.Fatalf("check-config: %d %q %q", code, cc.String(), ccErr.String())
 	}
 	vars["PLAIN_BLOCKED_WORDS"] = value[:len(value)-6]
@@ -160,6 +160,39 @@ func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
 	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "plain team: provider anthropic") ||
 		strings.Contains(out.String(), "Example Co.") {
 		t.Fatalf("set: %d %q", code, out.String())
+	}
+}
+
+// check-config knows the agents' sign-in: off with neither variable, on
+// with both, refused (exit 2, naming the variables) with one; never a value.
+func TestCheckConfigAgentSignIn(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	hash := "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+	vars := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://nobody@127.0.0.1:1/none",
+		"PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	get := func(k string) string { return vars[k] }
+	var out, errOut bytes.Buffer
+	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "agent sign-in off") {
+		t.Fatalf("neither: %d %q", code, out.String())
+	}
+	vars["PLAIN_AGENT_ACCOUNT"] = "4f6a2d1c-8e3b-4c7a-9b5d-2e1f0a9c8b7d"
+	out.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "PLAIN_AGENT_SECRET_HASH") {
+		t.Fatalf("account alone: %d %q", code, errOut.String())
+	}
+	vars["PLAIN_AGENT_SECRET_HASH"] = hash
+	out.Reset()
+	errOut.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 0 || !strings.Contains(out.String(), "agent sign-in on") ||
+		strings.Contains(out.String(), hash) || strings.Contains(out.String(), vars["PLAIN_AGENT_ACCOUNT"]) {
+		t.Fatalf("both: %d %q %q", code, out.String(), errOut.String())
+	}
+	delete(vars, "PLAIN_AGENT_ACCOUNT")
+	out.Reset()
+	errOut.Reset()
+	if code := checkConfig(get, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "PLAIN_AGENT_ACCOUNT") ||
+		strings.Contains(errOut.String(), hash) {
+		t.Fatalf("hash alone: %d %q", code, errOut.String())
 	}
 }
 

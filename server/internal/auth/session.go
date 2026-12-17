@@ -99,6 +99,12 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 	if err != nil {
 		return nil, err
 	}
+	// An agents' session lives only while the server holds the hash it was
+	// made under, for its account (agent.go); checked before anything, its
+	// expiry included, moves.
+	if (sess.AuthMethod == "agent" || strings.HasPrefix(sess.AuthMethod, agentMethodPrefix)) && !s.agentSessionLive(sess.AuthMethod, sess.Account) {
+		return nil, errSessionInvalid
+	}
 	if now.Sub(lastSeen) > slideAfter {
 		// A bound session slides to 90 days; an unbound one keeps its 24
 		// hours from creation and only records the use.
@@ -165,10 +171,16 @@ func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, met
 	// session holds a re-authentication grant for its first 5 minutes, so a
 	// new phone that must set Messages up again (protocol §6), or a Delete
 	// Account right after signing in, does not ask for a second sign-in.
+	// The agents' sessions get none (agent.go): nothing they do needs one,
+	// and without one they can never link a sign-in method.
+	grant := &now
+	if strings.HasPrefix(method, agentMethodPrefix) {
+		grant = nil
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO sessions (id, token_hash, account_id, auth_method, created_at, last_seen_at, expires_at,
 			reauth_at, reauth_version)
-		VALUES ($1, $2, $3, $4, $5, $5, $6, $5, (SELECT auth_version FROM accounts WHERE id = $3))`,
-		ids.NewV4(), sha(raw), account, method, now, expires); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $5, $6, $7, CASE WHEN $7::timestamptz IS NULL THEN NULL ELSE (SELECT auth_version FROM accounts WHERE id = $3) END)`,
+		ids.NewV4(), sha(raw), account, method, now, expires, grant); err != nil {
 		return "", time.Time{}, err
 	}
 	return b64.EncodeToString(raw), expires, nil

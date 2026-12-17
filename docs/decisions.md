@@ -18662,3 +18662,53 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   no card version.
 - **No help answer from the phone** means the chat needs the network to help; the trade is the
   owner's (one voice, always the AI).
+
+## plain-dev: agents write to the owner (owner, 2026-12-17; lead's conditions; plain-dev-cli)
+
+- **Chosen:** a CLI on the owner's Mac only, `plain-dev` (`tools/plain-friends/agent*.go`, built
+  with `-tags plaindev`), that sends text from the account `@plain.dev` on the production
+  Messages server to the owner's account, and reads his replies. Owner: "only agents on this
+  machine should have access to it … expect me not to reply immediately."
+- **The account:** `plain-server agent setup plain.dev` (reserved handle, no sign-in method, no
+  friends); its sign-in, `POST /v1/auth/agent`, takes a 32-byte secret of which the server holds
+  only the hash (`PLAIN_AGENT_SECRET_HASH`), counts every try (5 an hour per address, 5 in all),
+  answers every refusal with one 401, and is off (404) with either variable unset. The owner's
+  Accept of its first message is the only friendship (auth §4B).
+- **Keys:** one login-Keychain item per environment holds the secret, the key seeds, the session,
+  the protocol state, the owner's id (the only recipient) and the sent records the limits read.
+  Its access list trusts only the exact CLI binary (its ad-hoc cdhash), so its partition is that
+  cdhash: any other program, `security` included, needs the owner's login password, and a write
+  by another program makes the item unreadable instead of feeding the CLI planted bytes. Proof on
+  macOS 27: `build/plain-dev-cli-proof/keychain-acl.md`. Keychain prompts stay off except in
+  `adopt`, the owner's step after a new build. The SecKeychain calls are deprecated but hold.
+- **Scope lock, in the binary:** one recipient; text bodies only; 1,000 characters, never cut;
+  a credential-shaped text is refused; 4 messages an hour per agent (2 in 10 minutes), 12 an hour
+  and 40 a day in all; every message starts with `[<agent>]`, where the agent is `lead` or an
+  existing lane worktree's name (a label, not an identity: any agent on the Mac may use any of
+  these names). Only the owner's messages in his DM with `@plain.dev` are kept; others are dropped
+  unseen, and only his DM's request is ever accepted.
+- **Where it runs:** this user on the owner's Mac, at its console; never as root, never under
+  SSH or mosh (the variables and the process tree are checked). No daemon, no listener, no
+  remote host setting; macOS-only Keychain code, so a copy elsewhere has nothing to read. Remote
+  Login is off on this Mac and no box has a key to it: that is the main wall.
+- **Why not the app's sign-in for agents:** agents never sign in to the app or enter
+  credentials. **Why not Plain Team's sign-in:** it serves one account and holds its secret on
+  the server. **Why not a data-protection Keychain access group:** it needs an app bundle and a
+  provisioning profile; the file keychain's access list holds without them.
+- **Hardening after review (Codex, one round each, 2026-12-17):** the server takes one variable
+  alone as the revoke (the route off and its sessions dead) instead of refusing to start; agent
+  sessions never hold a re-authentication grant, so they can never link a method; only the
+  handle `plain.dev` signs in; Plain Team never befriends or greets it. The CLI reads the login
+  keychain and the home folder from the passwd database, never `$HOME`; parses the partition list
+  as a property list; counts a send in the Keychain before it leaves; never acknowledges a row the
+  log does not hold (a torn line is ended first); halts on a changed owner key until `repin`;
+  learns from the server whether its session is bound, so a lost answer never makes a second
+  device; and `adopt` moves the item through a staging copy, so no step loses it. `forget`
+  deletes the account on the server first, and `agent setup` takes back a handle held after that.
+  Round 2 found the revoke temporary: each agent session is now bound to the hash it was made
+  under, so a new secret ends older sessions for good; holds with no end are never taken; only
+  the owner's key change stops the queue (anyone else's is refused); a reply to a forgotten
+  message goes to the lead.
+- **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
+  is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
+- **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.

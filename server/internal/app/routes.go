@@ -29,6 +29,7 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/auth/email/start", au.HandleEmailStart)
 	app("POST /v1/auth/email/finish", au.HandleEmailFinish)
 	app("POST /v1/auth/team", au.HandleTeamSignIn)
+	app("POST /v1/auth/agent", au.HandleAgentSignIn)
 	app("POST /v1/auth/passkey/sign-in/begin", au.HandlePasskeySignInBegin)
 	app("POST /v1/auth/passkey/sign-in/finish", au.HandlePasskeySignInFinish)
 	app("POST /v1/auth/passkey/register/begin", au.HandlePasskeyRegisterBegin)

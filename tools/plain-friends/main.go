@@ -92,6 +92,16 @@ type Friend struct {
 	// devSignIn, when set, is the dev sign-in name in place of
 	// "friend_<name>" (the phone smoke's sender, smoke.go).
 	devSignIn string
+	// signInFn, when set, is the sign-in in place of the dev one (the
+	// plain-dev CLI's POST /v1/auth/agent, agent.go); bound: the session
+	// is bound to the state's device already.
+	signInFn func(context.Context) (out *api.SignedIn, bound bool, err error)
+	// keyChange, when set, is asked before a contact's new account key or
+	// forked list is taken; an error refuses it (the plain-dev CLI).
+	keyChange func(account proto.ID, err error) error
+	// onRequest, when set, decides a request in place of accepting every
+	// one (the plain-dev CLI accepts only the owner's DM).
+	onRequest func(context.Context, proto.ID) error
 	// display, when set, is the profile name in place of the persona's
 	// (the phone smoke's sender: "Phone Smoke").
 	display string

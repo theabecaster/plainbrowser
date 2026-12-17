@@ -39,6 +39,7 @@ By name only. The server refuses to start in prod if a required one is missing, 
 | `PLAIN_TOMBSTONE_KEY` | New, the same way. Never change it once accounts exist |
 | `PLAIN_TRUST_PROXY` | `1` (required: per-address limits behind Railway's edge) |
 | `PLAIN_TRUST_CLOUDFLARE` | `1` (the apex comes through the Cloudflare Worker; section 4) |
+| `PLAIN_AGENT_ACCOUNT`, `PLAIN_AGENT_SECRET_HASH` | The agents' account, both or neither (§9, "The agents' account"). Unset: its sign-in is off |
 | `PLAIN_APPLE_TEAM_ID`, `PLAIN_APPLE_KEY_ID`, `PLAIN_APPLE_PRIVATE_KEY` | Apple Developer, Keys: a new Sign in with Apple key for the prod App ID; the `.p8` text (required) |
 | `PLAIN_APNS_KEY_ID`, `PLAIN_APNS_PRIVATE_KEY` | Apple Developer, Keys: an APNs key enabled for production; the `.p8` text (required) |
 
@@ -391,6 +392,57 @@ done
 
 Then section 8's checks, and on a TestFlight build: Read Receipts on one phone shows on the
 other; a second phone signed in to the account gets the history.
+
+### The agents' account, `@plain.dev` (2026-12-17, plain-dev-cli)
+
+The agents on the owner's Mac write to him from `@plain.dev` with the `plain-dev` CLI (auth §4B,
+`docs/decisions.md` "plain-dev: agents write to the owner"). The lead runs these steps, in this
+order, only after the same steps passed on dev. Every value goes from one program into another
+through a pipe; none goes into a file in the repo, a commit, a log or a chat. The account ids
+come from the lead's private notes.
+
+**Before:** `server-prod` holds the agent sign-in (this section's server change) and is promoted as
+above. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST $api/v1/auth/agent` answers 404
+(the route exists and is off).
+
+1. **The CLI, on the owner's Mac only** (never on another box), from a checkout of the merged
+   commit: `cd tools/plain-friends && go build -tags plaindev -o ~/.local/bin/plain-dev . &&
+   codesign -s - -f ~/.local/bin/plain-dev`. Check: `plain-dev status` exits 5, "not
+   provisioned for prod".
+2. **The account:** `railway ssh --service plain-server -- ./plain-server agent setup plain.dev`.
+   Check: one line, `agent  @plain.dev  account <id>  created`; a second run refuses ("runs
+   once"). The id goes into the private notes as the value of `PLAIN_AGENT_ACCOUNT`.
+3. **The Keychain item and the hash:** `{ echo "account=<@plain.dev id>"; echo "owner=<owner
+   id>"; } | plain-dev provision | sed -n 's/^PLAIN_AGENT_SECRET_HASH=//p' | railway variable set
+   PLAIN_AGENT_SECRET_HASH --stdin --skip-deploys -s plain-server -e production`. The secret
+   stays in the Keychain; only its hash leaves the Mac.
+4. **The account id:** `echo "<@plain.dev id>" | railway variable set PLAIN_AGENT_ACCOUNT --stdin
+   --skip-deploys -s plain-server -e production`, then redeploy `plain-server`. Check:
+   `railway ssh --service plain-server -- ./plain-server check-config` prints `agent sign-in on`.
+5. **Keys:** `plain-dev enroll`. Check: `enrolled: device list v1`.
+6. **The request:** `plain-dev send --from lead "Hi, Night Shift here: your agents' line. We'll
+   text when we need you; reply whenever."` (the owner's words, 2026-12-17; the CLI adds the
+   `[lead] ` prefix; the account's display name is "Night Shift").
+   Check: `sent 1 (a request: …)`. The owner taps Accept in Plain; until then every later send
+   exits 8. Check: `plain-dev status` shows `owner accepted`.
+7. **The skill:** install `build/plain-dev-cli-proof/SKILL.md` as
+   `~/.claude/skills/plain-dev/SKILL.md`.
+
+**Revoke** (a leak, a misuse): `railway variable delete PLAIN_AGENT_SECRET_HASH -s plain-server -e
+production` and redeploy. The route answers 404 and every session it gave stops working (a new
+hash later never revives them); the server starts with the account variable alone (check-config then exits 2, so delete both before
+the next ordinary deploy, or set a new hash). The owner can also block `@plain.dev` in Plain.
+**Rotate the secret:** `plain-dev rotate-secret` prints the next hash; set it as in step 3,
+redeploy `plain-server`, then `plain-dev rotate-secret confirm` (sessions made under the old hash
+end for good). **A new device:** `plain-dev rotate-device`. **The owner's key
+changed** (a new phone, Start Fresh): every command exits 5 and says so; the lead asks the owner,
+then runs `plain-dev repin` and compares `plain-dev status`'s safety number with his. **A new
+build of the CLI:** the owner, at the Mac, runs `plain-dev adopt` once and enters his login
+password when macOS asks (only right after the lead installed that build: a prompt at any other
+time is refused). **Start over:** `plain-dev forget` deletes the account on the server and the
+item; then steps 2 to 6 again (the owner accepts the new account's request). If the item was lost
+without `forget`, the old account cannot sign in or be deleted by the CLI; there is no operator
+command for it yet.
 
 ## 10. The private word list (`PLAIN_BLOCKED_WORDS`)
 

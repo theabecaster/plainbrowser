@@ -165,6 +165,15 @@ The rules around it, all server-side:
   greeting was cancelled (a welcome the bot already held) answers 403 `not_allowed` too, unless
   the person has written in that DM: then it is an answer and goes.
 
+## 3C. The agents' account
+
+`@plain.dev`, the account the owner's Mac's agents write to him from (auth §4B). The server knows
+it as `PLAIN_AGENT_ACCOUNT`; with that or `PLAIN_AGENT_SECRET_HASH` unset the route is 404.
+
+| Method and path | Session | Body | Answer |
+|---|---|---|---|
+| `POST /v1/auth/agent` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn as `POST /v1/auth/team` answers, only for the account with the handle `plain.dev`. 401 `agent_sign_in_refused` for every refusal, a malformed body included. 429 `rate_limited` (5 tries an hour per address and 5 in all, auth §11). 404 when either variable is unset, and then its sessions answer 401 `session_invalid`. The server keeps only the hash |
+
 ## 4. Accounts, devices and prekeys
 
 | Method and path | Body | Answer |

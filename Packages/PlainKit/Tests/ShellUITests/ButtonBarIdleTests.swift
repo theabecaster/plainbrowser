@@ -62,7 +62,8 @@ import UIKit
         bar.setVisibility(.hidden, for: .back)
         let back = bar.button(.back)
         #expect(!back.isHidden, "away from the pill a hidden button keeps its slot")
-        #expect(!(back.layer.animationKeys()?.isEmpty ?? true), "and fades out, on a layer that is drawn")
+        #expect(back.layer.animationKeys() == [ButtonBar.fadeKey], "and fades out as a layer animation, which keeps no UIKit state open")
+        #expect(back.alpha == 0, "the model value is the end at once")
     }
 }
 #endif

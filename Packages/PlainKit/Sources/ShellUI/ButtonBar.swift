@@ -342,6 +342,22 @@ final class ButtonBar: UIView {
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
     /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
     /// caller's own animation, which then carries the fade.
+    /// Fades `view` to `alpha` on `Motion.quickSpring` as a layer animation, from what shows now.
+    static func fade(_ view: UIView, to alpha: CGFloat) {
+        let layer = view.layer
+        let from = layer.presentation()?.opacity ?? layer.opacity
+        UIView.performWithoutAnimation { view.alpha = alpha }
+        guard !Motion.prefersCrossfade else { return }
+        let spring = CASpringAnimation(perceptualDuration: Motion.quickSpring.duration, bounce: Motion.quickSpring.bounce)
+        spring.keyPath = "opacity"
+        spring.fromValue = from
+        spring.toValue = Float(alpha)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: fadeKey)
+    }
+
+    static let fadeKey = "plain.barFade"
+
     /// The view or any view above it is hidden: nothing on it is drawn or animated.
     static func isHiddenInHierarchy(_ view: UIView) -> Bool {
         var current: UIView? = view
@@ -382,9 +398,13 @@ final class ButtonBar: UIView {
         if window == nil || Self.isHiddenInHierarchy(button) || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
             button.alpha = alpha
         } else {
-            // A Core Animation spring, cut cleanly by the next change: as a SwiftUI animation UIKit
-            // stepped it and kept its state open when a tab change cut it (ci-green-2 idle probe).
-            Motion.animate(spring: Motion.quickSpring) { button.alpha = alpha }
+            // A plain Core Animation spring on the layer, outside UIKit's animation blocks: as a
+            // SwiftUI animation UIKit stepped it and kept its state open when a tab change cut it
+            // (ci-green-2), and as a UIView spring its state still stayed open on the iPad with
+            // the launch search beside the side pane, holding XCUITest 60 s before each step
+            // (-PlainIdleProbe, 2026-12-16). A layer animation keeps no UIKit state, so nothing
+            // waits on it; the next change starts from what is on screen.
+            Self.fade(button, to: alpha)
         }
     }
 

@@ -13,11 +13,15 @@ import Testing
 
     enum Reply: String, CaseIterable, Sendable { case text, card, photo, video, file }
 
-    /// A request for Ben, with Ana's one message in it.
+    /// A request for Ben, with Ana's one message in it. The DM is a request for Ben from its
+    /// creation (the server's rule), before Ana's message lands: Ben's phone holds "hi" before he
+    /// replies, or his reply may take the first seq and Ana rightly reads it first (test Mac 2
+    /// under load, 2026-12-17: ["hello back", "hi"]).
     private func request() async throws -> Pair {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben's request") { await pair.ben.probe.requests.contains { $0.id == pair.conversation && $0.direction == .incoming } }
+        try await eventually("Ana's message in Ben's request") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         return pair
     }
 

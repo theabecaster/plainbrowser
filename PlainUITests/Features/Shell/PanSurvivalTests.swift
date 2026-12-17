@@ -80,6 +80,35 @@ final class PanSurvivalTests: XCTestCase {
         assertDragsWork(app, after: "Messages from the launch search, closed")
     }
 
+    /// A link's menu (a hold, which starts the page's drag lift): Open in Background, with the
+    /// taught swipe up on as on a person's phone, then a hold let go with no choice.
+    func testDragsSurviveALinksMenu() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "crowd", "-PlainGestureProbe", "-PlainSwitcherHint"]
+        app.launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        let link = app.webViews.links["Go to B"]
+        XCTAssertTrue(link.waitFor(timeout: 5), "the link")
+        let item = app.buttons["linkMenu.openInBackground"]
+        for _ in 0..<2 {
+            link.press(forDuration: 1.2)
+            if item.waitFor(timeout: 6) { break }
+        }
+        XCTAssertTrue(item.exists, "the link menu")
+        item.tap()
+        // The taught motion's settle and play.
+        pause(6)
+        app.go(to: server.address("/long"), heading: "Long Read")
+        assertDragsWork(app, after: "Open in Background")
+        app.go(to: server.address("/a"), heading: "Page A")
+        link.press(forDuration: 1.2)
+        XCTAssertTrue(item.waitFor(timeout: 6), "the link menu again")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        pause(1)
+        app.go(to: server.address("/long"), heading: "Long Read")
+        assertDragsWork(app, after: "a link menu let go")
+    }
+
     /// DIAGNOSIS ONLY (removed before merge): every bridged completion dropped.
     func testDiagnoseDroppedCompletions() throws {
         continueAfterFailure = true

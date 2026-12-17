@@ -206,9 +206,11 @@ final class PlainTeamTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the ready card")
         send.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
-            .waitFor(timeout: 5), "the second Sent line")
+        let came = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
+            .waitFor(timeout: 5)
+        // The picture first: it shows the state after the tap whether or not the line came.
         shot("team-sent")
+        XCTAssertTrue(came, "the second Sent line")
     }
 
     /// Cloud answers offered: the first question shows the consent card, which names no provider

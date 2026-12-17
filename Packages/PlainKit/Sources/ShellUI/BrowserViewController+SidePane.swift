@@ -670,6 +670,8 @@ extension BrowserViewController {
     /// This window's scene left the screen: settle any side-pane slide in flight.
     @objc func sidePaneSceneDidEnterBackground(_ notification: Notification) {
         guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        // The divider's settle first: while it runs the pane's settle leaves the pane to it.
+        sidePaneUI.divider?.settleNow()
         settleSidePane()
     }
 
@@ -1087,7 +1089,13 @@ extension BrowserViewController {
     /// The divider may take a drag, a tap or a key: the pane is open beside the page (or over it)
     /// with nothing over the screen and no fold or rotation running.
     var sidePaneDividerMayAct: Bool {
-        sidePaneUI.isRequested && duo.layout?.sidePaneDivider != nil && !isEditingAddress && !isShowingGallery
+        sidePaneDividerMayActOnceSearchCloses && !isEditingAddress
+    }
+
+    /// As `sidePaneDividerMayAct`, the search sheet aside: a touch on the divider's handle under
+    /// the sheet closes it and the divider takes the same touch, as a touch on the pane does.
+    var sidePaneDividerMayActOnceSearchCloses: Bool {
+        sidePaneUI.isRequested && duo.layout?.sidePaneDivider != nil && !isShowingGallery
             && presentedViewController == nil && !sidePaneUI.isAnimating && !duo.isResizing
     }
 

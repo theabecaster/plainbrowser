@@ -83,6 +83,10 @@ import Testing
         var stale = true
         var clock = Date(timeIntervalSinceReferenceDate: 0)
         var steps = 0
+        /// The model's answer to "what changed since": the ids of messages new or different from
+        /// the last update's (`MessagesUIModel.messageChanges`), when the world tells it.
+        var tells = false
+        private var lastRaw: [UUID: ChatMessage] = [:]
 
         var raw: [ChatMessage] { Array(all[lo..<hi]) }
 
@@ -122,9 +126,16 @@ import Testing
                 raw, visit: &referenceVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: lastCovered,
                 lastCoveredQuotes: lastCoveredQuotes
             )
+            var changes: MessageChanges?
+            if tells {
+                let last = lastRaw
+                let changed = raw.filter { last[$0.id] != $0 }.map(\.id)
+                changes = MessageChanges(revision: steps, changed: Set(changed))
+                lastRaw = Dictionary(raw.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            }
             let got = index.update(
                 raw, visit: &indexVisit, hidesMedia: hidesMedia, asking: asking, storeHidden: store, lastCovered: indexCovered,
-                lastCoveredQuotes: indexCoveredQuotes, whole: stale
+                lastCoveredQuotes: indexCoveredQuotes, whole: stale, changes: changes
             )
             stale = false
             #expect(got.shown(raw) == expected.shown, "step \(steps): the index shows what the whole passes show")
@@ -302,6 +313,21 @@ import Testing
         world.update()
         for _ in 0..<(count >= 3000 ? 120 : 300) { world.stepOnce() }
         #expect(world.steps > 50)
+    }
+
+    /// The same walk with the model telling the index which messages changed since its last
+    /// update (send-changed-rows): the same answers as the whole passes, every told set covers
+    /// what the full comparison finds (checked in each step), and the index takes the told rows
+    /// instead of comparing for most steps.
+    @Test(arguments: [(UInt64(1), 200), (2, 200), (3, 600), (5, 3000)])
+    func everyToldStepEqualsTheWholePasses(seed: UInt64, count: Int) {
+        var world = World(seed: seed, count: count)
+        world.tells = true
+        world.index.checksToldChanges = true
+        world.update()
+        for _ in 0..<(count >= 3000 ? 120 : 300) { world.stepOnce() }
+        #expect(world.steps > 50)
+        #expect(world.index.stepsToldForTest > world.index.stepsComparedForTest, "told \(world.index.stepsToldForTest), compared \(world.index.stepsComparedForTest)")
     }
 
     /// The common case, a message coming in, in a chat with something hidden (every tenth message,

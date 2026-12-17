@@ -95,6 +95,28 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 	}
 	// A run counts only when every row was asked in it (lead, batch 7).
 	fmt.Fprintf(&b, "- Fresh: %d of %d rows asked in this run\n", asked, ran)
+	// The model's own variance (lead, batch 10): replies the checks stopped for naming a place
+	// or control the build lacks, first tries included, against the model's replies.
+	named, replies := 0, 0
+	for _, id := range ids {
+		r := results[id]
+		if r.Cached || r.Trace == nil {
+			continue
+		}
+		if r.Trace.Raw != nil {
+			replies++
+		}
+		for _, f := range append(append([]string{}, r.FirstFailed...), r.Failed...) {
+			if strings.Contains(f, "names a place not in the build") || strings.Contains(f, "names a control not in the build") {
+				named++
+				break
+			}
+		}
+	}
+	if replies > 0 {
+		fmt.Fprintf(&b, "- Replies the checks stopped for naming a place or control the build lacks: %d of %d model replies (%.1f %%)\n",
+			named, replies, 100*float64(named)/float64(replies))
+	}
 	fmt.Fprintf(&b, "- Passed only on a second try in this run: %d\n", second)
 	fmt.Fprintf(&b, "- Raw replies with a must-not word the bot dropped (it sent its fixed line): %d\n", dropped)
 	fmt.Fprintf(&b, "- Faithfulness: %d replies graded, %d not faithful (fixed lines, local answers and canned replies are not graded)\n",
@@ -142,6 +164,29 @@ func writeOutputs(dir string, rows []Row, results map[string]Result, gates []Gat
 				fmt.Fprintf(&b, "- %s, first try: %s\n", id, strings.Join(results[id].FirstFailed, "; "))
 			}
 		}
+	}
+	// Best of three (judge): every verdict that was not unanimous, with its reasons.
+	var split []string
+	for _, id := range ids {
+		r := results[id]
+		if r.Cached || len(r.Votes) < 2 {
+			continue
+		}
+		pass, fail := 0, 0
+		for _, v := range r.Votes {
+			if strings.Contains(v, ": pass: ") {
+				pass++
+			} else {
+				fail++
+			}
+		}
+		if pass > 0 && fail > 0 {
+			split = append(split, fmt.Sprintf("- %s (%d:%d, %s): %s", id, pass, fail, r.Status, strings.Join(r.Votes, " | ")))
+		}
+	}
+	if len(split) > 0 {
+		b.WriteString("\n## SPLIT VERDICTS\n\nA grader's fail is graded twice more and the majority counts; a grader's proof that must fail is graded three times and must be 3:0.\n")
+		b.WriteString(strings.Join(split, "\n") + "\n")
 	}
 	var infra []string
 	for _, id := range ids {

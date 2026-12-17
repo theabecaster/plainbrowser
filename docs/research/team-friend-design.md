@@ -874,6 +874,11 @@ from plain-mod is answered "accepted" only after its commit is confirmed in the 
 
 ### 8.4 Health and alerts, to the lead by email
 
+Later (lead, 2026-12-16): a day-long look at the bot's event stream resets on dev ("stream ID …;
+CANCEL; received from peer", reconnected in about 1 s, first seen 17:59 UTC). If they come at a
+steady interval after each connect, it is the edge's idle or longest-stream limit: harmless, but
+worth naming here with its interval.
+
 - **A watchdog on the server**, from data it has, every 5 minutes: Plain Team's device holds an
   open event stream; its oldest unacknowledged queue row is under 15 minutes old; no greeting is
   still pending after 2 hours. Any of these failing for 15 minutes sends one email through the
@@ -1473,8 +1478,23 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
 - The bot's image carries both records and `gates.json` (`deploy/Dockerfile`). When the AI would be
   on in production (`PLAIN_TEAM_ENV` not `dev`, `PLAIN_TEAM_AI` not `off`, a key set), the bot
   needs both: the retrieval record for its own `PLAIN_TEAM_RETRIEVAL` mode at or above
-  `thresholds.retrieval` (98 %) at the image's `help-dev.json` hash, and the smoke record at its
-  prompt hash, model and help hash (`team_aigate.go`, package `evalgate`).
+  `thresholds.retrieval` (97 % since the owner's launch decision of 2026-12-16; 98 % before) at the image's answer hash, and the smoke record at its prompt
+  hash, model and answer hash (`team_aigate.go`, package `evalgate`).
+- **The answer hash** (lead, 2026-12-16): the hash of `help-dev.json` without its `releases`
+  (`assist.AnswerHashOf`): articles, places, controls, phrases and fixed lines. With the prompt,
+  the model and the retrieval mode it is what decides an answer; any change to it shuts the gate.
+  The retrieval index holds the articles only, never the notes, so the notes cannot change what
+  it finds. The release notes have a record of their own, `eval/last-notes.json`
+  (`-suite notes -record-notes`: the release rows, and every note line's place test against its
+  own build's help), holding each build's note hash at the answer hash. Production tells a note
+  only when the record holds that very note; any other note is left out of every answer, never
+  told unchecked, and the gate stays open. A cut that only adds a note needs that short run, not
+  the smoke and retrieval runs.
+- **The bot hash** (lead, 2026-12-16): every record also names `assist.BotHash()`, a hash over the
+  assist package's files whose code decides or changes an answer (the checks, the newer line, the
+  fixed lines and their order, local answers, retrieval, moderation, masking, the provider calls,
+  the eval fixtures; `assist/bothash.go`). A change there shuts the gate as a prompt change does.
+  A test fails on a new file of the package that is in neither its list nor the harmless one.
 - If either is missing or fails, the AI stays off: on-phone answers only; reports, replies and the
   rest work. The bot never exits or restarts over it. It logs the reason once at start,
   `plain-team status` shows it, and `plain-team check-config [--json]` exits 1
@@ -1487,7 +1507,7 @@ sit there. `scripts/testflight.sh` keeps only Plain Team's release notes (a cut 
 top 20 of each list) on dev (`docs/decisions.md`, "Plain Team's retrieval").
 - The offline gate stays BM25. It fails only when BM25 on the tuning cases falls below
   `eval/retrieval-baseline.json` (written with `-record-baseline`).
-- The 98 % bar moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
+- The bar (97 %, owner 2026-12-16: launch at BM25 97.1 % held-out, the Spanish help pass follows) moves to the deployed retrieval. `plain-team-eval -retrieval -record` on dev
   writes the mode's rate and help hash to `eval/last-retrieval.json`. The bot traces the
   articles it would send and makes no model call.
 - The production bot keeps its AI off when its mode has no record, a stale help hash, or a rate

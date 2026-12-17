@@ -81,9 +81,9 @@ func (t *Team) file(ctx context.Context, f *Friend, r Report) error {
 	refusal := ""
 	switch {
 	case mine >= reportsPerPerson:
-		refusal = linePerPerson
+		refusal = inLang(r.Lang, linePerPerson, linePerPersonES)
 	case today >= reportsPerDay, open >= reportsOpenMax:
-		refusal = lineTotal
+		refusal = inLang(r.Lang, lineTotal, lineTotalES)
 	}
 	if refusal != "" {
 		if _, err := tx.Exec(`INSERT INTO report_ids (id, account, at) VALUES (?, ?, ?)`, r.ID, r.Account.String(), t.ms()); err != nil {
@@ -440,7 +440,7 @@ func (t *Team) closeReport(num, fixedIn int64, version string) (closed []int64, 
 			if grp == 0 {
 				key = fmt.Sprintf("fixed-r%d", m.Num)
 			}
-			text := fmt.Sprintf(lineFixed, versionOf(fixedIn, version))
+			text := fmt.Sprintf(inLang(m.Lang, lineFixed, lineFixedES), versionOf(fixedIn, version))
 			body := mustJSON(map[string]any{"t": "text", "text": text,
 				"team": map[string]any{"v": 1, "by": "owner", "kind": "fixed", "in_reply_to": m.ID, "fixed_in": fixedIn}})
 			res, err := tx.Exec(`INSERT INTO outbox (key, client_id, account, device, kind, lane, body, state, created, expires, wall)

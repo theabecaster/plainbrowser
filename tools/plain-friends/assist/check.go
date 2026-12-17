@@ -819,7 +819,7 @@ func dropNewerSteps(text, reason string, h *Help, req Request) (string, bool) {
 // version doesn't have it yet."). If the line would make the reply fail the
 // text checks, the reply goes as it was.
 func addNewerUpdate(text string, h *Help, req Request) string {
-	if reNewerUpdate.MatchString(text) || !namesNewerVersion(text, req.Releases) {
+	if reNewerUpdate.MatchString(text) || !namesNewerVersion(text, req.Releases) && !saysNewerFeature(text, req.Releases) {
 		return text
 	}
 	line := h.Line("newer", req.Lang)
@@ -895,6 +895,60 @@ func namesNewerVersionAny(text string, r Releases) bool {
 // with something that version's New or Changed notes name, and nothing its
 // Removed notes name: "Archived Tabs is gone in Plain 1.0" never gets the
 // update line (Codex r4).
+// reNewerPhrase is a reply's "a newer version" with no number (smoke 16,
+// REL-036-en: "Translate is in a newer version", and no word of updating).
+var reNewerPhrase = regexp.MustCompile(`(?i)\b(newer|later) version\b|\bversi[oó]n m[aá]s (nueva|reciente)\b`)
+
+// reNotYet is a reply's "can't … yet" (notes run 20261216-161646, REL-036-en:
+// "Plain can't translate pages yet", and no word of updating). It counts only
+// beside a name a newer note brings: "Plain can't do X yet" alone says
+// nothing of a newer version.
+var reNotYet = regexp.MustCompile(`(?i)(\b(not|no|cannot)\b|n['’]t\b).*\byet\b|\b(todav[ií]a|a[uú]n) no\b|\bno\b.*\b(todav[ií]a|a[uú]n)\b`)
+
+// reOtherProduct is a sentence about something else's version: the
+// phone's system, another app or a website.
+var reOtherProduct = regexp.MustCompile(`(?i)\b(ios|ipados|iphone|ipad|macos|safari|chrome|firefox|website|web ?site|site|sitio|página web|app store|testflight)\b`)
+
+// saysNewerFeature reports whether a sentence of text says "a newer
+// version" of Plain with no number (the sentence names Plain or a name a
+// newer note brings), or that a name a newer note brings is "not … yet";
+// never when it names another product (iOS, a website: their versions are
+// not Plain's).
+func saysNewerFeature(text string, r Releases) bool {
+	var brings []string
+	for _, l := range r.Lines {
+		if l.Version == "" || l.Unreleased || l.Yours || l.Version == r.Version || l.Kind == LineRemoved {
+			continue
+		}
+		(&Help{}).addNamesFrom(Normalize(l.Text), func(n string) {
+			if k := nameKey(n); !commonWord(k) && !reVersionName.MatchString(k) {
+				brings = append(brings, k)
+			}
+		})
+	}
+	for _, sentence := range splitSentences(text) {
+		norm := Normalize(sentence)
+		if reOtherProduct.MatchString(norm) {
+			continue
+		}
+		keys := brings
+		switch {
+		case reNewerPhrase.MatchString(norm):
+			keys = append(append([]string(nil), brings...), "plain")
+		case reNotYet.MatchString(norm):
+		default:
+			continue
+		}
+		lower := strings.ToLower(norm)
+		for _, k := range keys {
+			if regexp.MustCompile(`(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(k) + `([^\p{L}\p{N}]|$)`).MatchString(lower) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func namesNewerVersion(text string, r Releases) bool {
 	brings, removes := map[string][]string{}, map[string][]string{}
 	for _, l := range r.Lines {

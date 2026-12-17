@@ -396,6 +396,130 @@ import Testing
     /// device's model once, off the main thread; meanwhile the card has the words cut at a word,
     /// then the model's text, kept with the countdown. A message that fits is never sent to the
     /// model, and an answer too long for the card is not used.
+    /// The phone's wall clock steps 30 minutes back between two of a sender's countdowns in one
+    /// chat (the second replaces the first) and a plain message: each still leaves and is acked
+    /// with a seq, none ends failed (ui-followups, from fix-countdown-activity's open question).
+    @Test func sendsAfterTheWallClockStepsBackAreAcked() async throws {
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: true, bootSession: 1)
+        let anaServerTime = ServerTime(
+            continuousNs: {
+                let s = clock.sampledServerNowMs() ?? baseNowMs
+                return s >= baseNowMs ? (s - baseNowMs) * 1_000_000 : 0
+            },
+            bootSession: { clock.bootSession }
+        )
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        let ana = try await makePerson("ana", server: server, now: { clock.wallNowMs() }, serverTime: anaServerTime).device
+        let ben = try await makePerson("ben", server: server).device
+        let conversationID = try await ana.engine.openConversation(withAccount: await ben.accountID)
+
+        let firstID = await sendCountdown(ana, "First", seconds: 600, in: conversationID)
+        let first = try #require(ID16(uuidString: firstID))
+        try await eventually("the first countdown is acked") { await storedMessageAck(ana, clientID: first).isAcked }
+
+        // Past the 10-minute allowance: only the server's time can pick the window here.
+        clock.jumpWall(byMs: -1_800_000)
+        #expect(await ana.engine.sampledServerNowMs != nil, "the server's time is measured")
+
+        let secondID = await sendCountdown(ana, "Second, after the clock stepped back", seconds: 600, in: conversationID)
+        let second = try #require(ID16(uuidString: secondID))
+        let textID = await ana.send("plain words after the step", in: conversationID)
+        let text = try #require(ID16(uuidString: textID))
+        let waitState = LastWaitState()
+        do {
+            try await eventually("both resolve") {
+                let a = await storedMessageAck(ana, clientID: second)
+                let b = await storedMessageAck(ana, clientID: text)
+                waitState.record("countdown seq=\(String(describing: a.seq)) state=\(String(describing: a.state)); text seq=\(String(describing: b.seq)) state=\(String(describing: b.state))")
+                return (a.isAcked || a.isFailed) && (b.isAcked || b.isFailed)
+            }
+        } catch {
+            Issue.record("never resolved: \(waitState.read())")
+            throw error
+        }
+        let secondAck = await storedMessageAck(ana, clientID: second)
+        let textAck = await storedMessageAck(ana, clientID: text)
+        // Why a failed send failed: the outbox keeps the reason.
+        if let store = await ana.engine.store {
+            let reasons = (try? await store.base.read { db in
+                try Row.fetchAll(db, sql: "SELECT last_error FROM outbox WHERE state = 3").map { ($0["last_error"] as String?) ?? "nil" }
+            }) ?? []
+            waitState.record(waitState.read() + "; failed reasons \(reasons)")
+        }
+        #expect(secondAck.isAcked, "the countdown after the step is acked: \(waitState.read())")
+        #expect(textAck.isAcked, "the message after the step is acked: \(waitState.read())")
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// With no server time (the server sends no Date), a clock 5 minutes slow still reaches a
+    /// device that just enrolled: the window starting within the allowance is used.
+    @Test func aSlowClockWithoutServerTimeStillSends() async throws {
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: false, bootSession: 1)
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        await server.setSendsDateHeader(false)
+        let ana = try await makePerson("ana", server: server, now: { clock.wallNowMs() }).device
+        clock.jumpWall(byMs: -300_000)
+        let ben = try await makePerson("ben", server: server).device
+        let conversationID = try await ana.engine.openConversation(withAccount: await ben.accountID)
+        #expect(await ana.engine.sampledServerNowMs == nil, "no server time measured")
+
+        let textID = await ana.send("from a slow clock", in: conversationID)
+        let text = try #require(ID16(uuidString: textID))
+        try await eventually("acked") { await storedMessageAck(ana, clientID: text).isAcked }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// Beyond the allowance (30 minutes slow, no server time): the message is never failed; it
+    /// stays queued ("Sending") and leaves once the clock is right.
+    @Test func noUsablePrekeyWaitsAndSendsLater() async throws {
+        let baseNowMs = UInt64(Date().timeIntervalSince1970 * 1_000)
+        let clock = FakeClock(serverNowMs: baseNowMs, sampled: false, bootSession: 1)
+        let server = FakeServer()
+        await server.useNow { clock.trueServerNowMs() }
+        await server.setSendsDateHeader(false)
+        let ana = try await makePerson("ana", server: server, now: { clock.wallNowMs() }).device
+        clock.jumpWall(byMs: -1_800_000)
+        let ben = try await makePerson("ben", server: server).device
+        let conversationID = try await ana.engine.openConversation(withAccount: await ben.accountID)
+
+        let textID = await ana.send("waits for a usable key", in: conversationID)
+        let text = try #require(ID16(uuidString: textID))
+        // The test's wall clock stands still between jumps, so each retry waits for one.
+        @Sendable func outboxRow() async -> (attempts: Int, state: Int) {
+            guard let store = await ana.engine.store else { return (0, -1) }
+            let row = (try? await store.base.read { db -> (Int, Int)? in
+                guard let r = try Row.fetchOne(db, sql: "SELECT attempts, state FROM outbox WHERE client_id = ?", arguments: [text.bytes])
+                else { return nil }
+                return ((r["attempts"] as Int?) ?? 0, (r["state"] as Int?) ?? -1)
+            }) ?? nil
+            return row ?? (0, -1)
+        }
+        try await eventually("tried once and waiting") { let r = await outboxRow(); return r.attempts >= 1 && r.state != 3 }
+        // Past the outbox's 10-minute give-up and its whole ladder of tries (six), still 19
+        // minutes slow: tried each time, never failed.
+        clock.jumpWall(byMs: 600_000)
+        for step in 2...8 {
+            clock.jumpWall(byMs: 31_000)
+            try await eventually("try \(step), still waiting") {
+                let r = await outboxRow(); return r.attempts >= step && r.state != 3
+            }
+        }
+        let waiting = await storedMessageAck(ana, clientID: text)
+        #expect(!waiting.isFailed, "never failed for a key not usable yet")
+        #expect(!waiting.isAcked)
+
+        clock.jumpWall(byMs: 1_200_000)
+        try await eventually("sent once the clock is right") { await storedMessageAck(ana, clientID: text).isAcked }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
     @Test func longCountdownMessageIsShortenedOnceOffTheMainThread() async throws {
         let server = FakeServer()
         let model = FakeShortener(answer: "RL at 9, snacks")

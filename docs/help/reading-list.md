@@ -9,7 +9,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read, Copy Link or Delete.
+Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read (Mark as Unread once read), Copy Link or Delete.
 
 Add a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.
 

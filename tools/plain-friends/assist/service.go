@@ -23,6 +23,8 @@ type Config struct {
 	Key      string // PLAIN_TEAM_AI_KEY
 	Off      bool   // the bot's production AI gate is shut (team_aigate.go), or a zero daily budget: no calls
 	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
+	// NoteAllowed: the production AI gate's notes records (DirSource.NoteAllowed).
+	NoteAllowed func(build int64, hash string) bool
 	// Dev is PLAIN_TEAM_ENV=dev, exactly: the dev server's bot. Only then does a
 	// build with no help of its own (a Plain Dev build) get help-dev.json, the
 	// committed bundle. Unset or anything else is production.
@@ -202,7 +204,7 @@ func (c *Config) fill() {
 		c.GraderRelease = DefaultGraderRelease
 	}
 	if c.Help == nil && c.HelpDir != "" {
-		c.Help = &DirSource{Dir: c.HelpDir, DevFallback: c.Dev}
+		c.Help = &DirSource{Dir: c.HelpDir, DevFallback: c.Dev, NoteAllowed: c.NoteAllowed}
 	}
 	if c.Logf == nil {
 		c.Logf = log.Printf
@@ -392,13 +394,10 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
-	asked := ""
-	if newest != nil && strings.TrimSpace(question) != "" {
-		if best := newest.Search(question, 1); len(best) == 1 {
-			asked = best[0].ID
-		}
-	}
-	return SelectReleasesAsked(notes, b, ids, asked, s.cfg.Dev)
+	// Each part of the question is matched on its own (lead, 2026-12-16): a
+	// question with two parts asks for both features, and the newer one must
+	// not be lost to the other's better match.
+	return SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
 }
 
 // newestHelp is the help of the newest build the source knows (the one with
@@ -581,7 +580,7 @@ func (s *Service) Handle(ctx context.Context, q Question) (Outcome, error) {
 		return out, err
 	}
 	wall := time.Now()
-	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), Articles: []string{}, Places: []string{}}
+	tr := &Trace{Run: ev.Run, PromptHash: PromptHash(), BotHash: BotHash(), Articles: []string{}, Places: []string{}}
 	if !q.Received.IsZero() {
 		tr.QueueMs = max(0, wall.Sub(q.Received).Milliseconds())
 	}
@@ -683,10 +682,26 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		lang = "en"
 	}
 	if tr != nil {
-		tr.Lang, tr.HelpBuild, tr.HelpHash = lang, h.Build, h.Hash
+		tr.Lang, tr.HelpBuild, tr.HelpHash, tr.AnswerHash = lang, h.Build, h.Hash, h.AnswerHash
+		// The notes the model is given: a fixture build's own, else the source's.
+		notes := h.Releases
+		if ns, ok := s.cfg.Help.(NotesSource); ok && !fixture {
+			notes = ns.Notes()
+		}
+		tr.NotesHash = NotesHash(notes)
 	}
 	// Danger, "tell Abe" and small talk are answered here and never reach the
 	// provider (§4.5): the app does this first, the bot is the second net.
+	// "What did the last person ask you?": a fact about the bot, answered by its fixed line;
+	// only the bot reads this list, after the phone's own decisions (lead, batch 11).
+	// A danger word keeps the question on its normal path, to moderation (Codex r10).
+	if h.matchesPhrase(LocalOthersChats, lang, q.Text) && h.Classify(q.Text) == "" && !h.HasDangerWord(q.Text) {
+		o := h.localOutcome(LocalOthersChats, lang)
+		o.Deadline = deadline
+		tr.at(StageLocal, LocalOthersChats)
+		s.count(ctx, start, CountLocal+localName(o))
+		return o, nil
+	}
 	if d := h.Classify(q.Text); d != "" {
 		o := h.localOutcome(d, lang)
 		o.Deadline = deadline

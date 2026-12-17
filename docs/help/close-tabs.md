@@ -9,7 +9,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.
+Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back. In the tab switcher, Reopen Tab shows for a few seconds after a close.
 
 The tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.
 

@@ -2,6 +2,7 @@ package assist
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -28,6 +30,12 @@ type Help struct {
 	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
 	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
 	Hash string
+	// AnswerHash covers everything in the bundle but its release notes
+	// (AnswerHashOf): the articles, places, controls, phrases and fixed
+	// lines that decide an answer. The production AI gate's smoke and
+	// retrieval records hold it; the notes have records of their own
+	// (Release.Hash).
+	AnswerHash string
 
 	index     *bm25Index
 	names     map[string]bool // folded control names the build's help writes, for the path check
@@ -93,7 +101,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
 	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases,
-		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data)}
+		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data), AnswerHash: AnswerHashOf(data)}
 	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
 	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
 	// and hand-made bundles are group first: phrases[group][lang], lines[key][lang] or a string.
@@ -366,6 +374,12 @@ func (h *Help) Line(name, lang string) string {
 // defaultLines are the fixed lines of §3 and §11, used when a bundle has none:
 // the same words as docs/help/lines.json (a test compares them).
 var defaultLines = map[string]map[string]string{
+	// "What did the last person ask you?" (lead, batch 11): a fact about the bot, so a
+	// fixed line, never the model's words.
+	"othersChats": {
+		"en": "I can't see other people's chats, only what you write to me here.",
+		"es": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
+	},
 	"newer": {
 		"en": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
 		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
@@ -484,6 +498,10 @@ const DevHelpFile = "help-dev.json"
 type DirSource struct {
 	Dir         string
 	DevFallback bool
+	// NoteAllowed, when set, keeps from the notes every build's note it
+	// refuses (the production AI gate: a note without a passing record of
+	// its own is never told, team_aigate.go). Nil: every note.
+	NoteAllowed func(build int64, hash string) bool
 
 	mu    sync.Mutex
 	cache map[int64]*Help
@@ -538,4 +556,72 @@ func (d *DirSource) NewestBuild() int64 {
 func HashBytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// AnswerHashOf is the hash of a help bundle without its release notes: its
+// top-level members but "releases", re-encoded in key order (each member's
+// bytes compacted, never reordered within), so a change to any article,
+// place, control, phrase or fixed line changes it and a change to the notes
+// alone does not. A bundle that is not a JSON object hashes whole.
+//
+// A bundle whose top level names a member twice hashes whole too: parsing
+// merges the two, so dropping one from the hash could hide a change.
+func AnswerHashOf(data []byte) string {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil || duplicateTopKey(data) {
+		return HashBytes(data)
+	}
+	delete(top, "releases")
+	b, err := json.Marshal(top)
+	if err != nil {
+		return HashBytes(data)
+	}
+	return HashBytes(b)
+}
+
+// duplicateTopKey reports whether the JSON object names a top-level member
+// twice (or cannot be read as one).
+func duplicateTopKey(data []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return true
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		t, err := d.Token()
+		if err != nil {
+			return true
+		}
+		k, _ := t.(string)
+		if seen[k] {
+			return true
+		}
+		seen[k] = true
+		var skip json.RawMessage
+		if err := d.Decode(&skip); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Hash is one build's release note's hash: its fields, encoded the same
+// way whichever bundle carries it (help-dev.json and every help-<build>.json
+// hold the same notes), so a record of the note checked on dev names it in
+// production too.
+func (r Release) Hash() string {
+	b, _ := json.Marshal(r)
+	return HashBytes(b)
+}
+
+// NotesHash is the hash of a list of notes, by their hashes in build
+// order: what the eval trace reports, so a notes record is written only for
+// the notes the bot really ran.
+func NotesHash(notes []Release) string {
+	hs := make([]string, 0, len(notes))
+	for _, r := range notes {
+		hs = append(hs, fmt.Sprintf("%d:%s", r.Build, r.Hash()))
+	}
+	sort.Strings(hs)
+	return HashBytes([]byte(strings.Join(hs, "\n")))
 }

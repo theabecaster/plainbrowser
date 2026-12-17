@@ -12,5 +12,7 @@ changed: {}
 While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.
 
 The button shows only where the music can play. Once the screens end, the music ends with them.
+
+Where the music can't play, the same button turns the screens' vibrations on and off.
 <!-- es -->
 Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.

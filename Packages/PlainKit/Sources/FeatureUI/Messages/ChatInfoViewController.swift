@@ -28,7 +28,9 @@ protocol ChatGalleryHost: AnyObject {
     func galleryNote(_ items: [ChatGalleryCoverQuery])
     /// Incremental form of `galleryNote`: only items added or whose cover query (or Hide Media
     /// hiding) changed since the last note, and message ids no longer loaded in any tab.
-    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>)
+    /// `hidesMedia` is the chat's Hide Media when the note was queued: each note applies its own,
+    /// so an off and on in quick succession both reach the visit, in order.
+    func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia: Bool)
     /// Runs `changed` at the visit's one change signal: shown messages changed, Hide Again, the
     /// last shown one hidden again, the background, the chat leaving.
     func galleryObserveVisit(_ changed: @escaping @MainActor () -> Void)
@@ -1011,6 +1013,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                                 wall: ContinuousClock.now - landed,
                                 cpu: refreshCPU
                             )
+                            self.pinMoveTurnsForTest = [refreshCPU]
+                            self.pinMoveTurnsTapForTest = nil
                             self.pinMovePhasesForTest = [LandingPhase.cover.rawValue: refreshCPU]
                             #endif
                             Signposts.signposter.endInterval(Signposts.messagesGalleryReadAgainApply, landing)
@@ -1075,9 +1079,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         self.pinMotionTapTurn = 0
                         self.pinMotionOptimisticTurn = 0
                         #if DEBUG
-                        let tap = self.pinActionElapsedForTest ?? (wall: .zero, cpu: .zero)
+                        // Only this move's own tap counts (its turn); another's is dropped.
+                        let ownTap = self.pinActionElapsedForTest.flatMap { $0.turn == tapTurn ? $0 : nil }
+                        let tap = ownTap.map { (wall: $0.wall, cpu: $0.cpu) } ?? (wall: .zero, cpu: .zero)
                         self.pinActionElapsedForTest = nil
                         let refreshCPU = Self.threadCPU() - landedCPU
+                        self.pinMoveTurnsForTest = (ownTap == nil ? [] : [tap.cpu]) + [refreshCPU]
+                        self.pinMoveTurnsTapForTest = ownTap?.turn
                         self.pinMoveElapsedForTest = (
                             wall: tap.wall + (ContinuousClock.now - landed),
                             cpu: tap.cpu + refreshCPU
@@ -1207,11 +1215,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let diff: (NoteState, [ChatGalleryCoverQuery], Set<UUID>)
             do {
                 let filterInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
-                let filter = self.host?.galleryNoteFilter()
-                let effectiveHidesMedia = filter?.hidesMedia ?? hidesMedia
+                // The Hide Media of this note's own moment, never the latest: a note queued
+                // while it was off diffs and delivers as off, even when it is on again by now.
+                var filter = self.host?.galleryNoteFilter()
+                filter?.hidesMedia = hidesMedia
                 Signposts.signposter.endInterval(Signposts.messagesGalleryLandingNotes, filterInterval)
                 diff = await Self.noteDiffOffMain(
-                    all, marks: marks, filter: filter, hidesMedia: effectiveHidesMedia, previous: prev
+                    all, marks: marks, filter: filter, hidesMedia: hidesMedia, previous: prev
                 )
             }
             let (next, changed, removed) = diff
@@ -1222,7 +1232,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             let noteInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryLandingNotes)
             let wallStart = ContinuousClock.now
             let cpuStart = Self.threadCPU()
-            let removedOnlyRule = self.deliverNoteChanges(changed, removed: removed, notify: notify)
+            let removedOnlyRule = self.deliverNoteChanges(changed, removed: removed, hidesMedia: hidesMedia, notify: notify)
             let delivery = NoteDelivery(
                 wall: ContinuousClock.now - wallStart,
                 cpu: Self.threadCPU() - cpuStart,
@@ -1236,12 +1246,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func deliverNoteChanges(
-        _ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, notify: Bool
+        _ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia: Bool, notify: Bool
     ) -> (before: HiddenCoverRule, after: HiddenCoverRule)? {
         var removedOnlyRule: (before: HiddenCoverRule, after: HiddenCoverRule)?
         if !changed.isEmpty || !removed.isEmpty {
             let before = host?.galleryCoverRule()
-            host?.galleryNoteChanges(changed, removed: removed)
+            host?.galleryNoteChanges(changed, removed: removed, hidesMedia: hidesMedia)
             let after = host?.galleryCoverRule()
             if let before, let after, before != after,
                before.marks == after.marks, before.hidesMedia == after.hidesMedia,
@@ -3201,12 +3211,15 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                         self.measurePhase(.layout) { self.collectionView.layoutIfNeeded() }
                     }
                     let totalCPU = landing.cpu + note.cpu + checkCPUDelta + (Self.threadCPU() - startedCPU)
+                    // Two turns: the one the read landed in (`landing`), and this one, the apply's.
+                    let applyTurn = note.cpu + checkCPUDelta + (Self.threadCPU() - startedCPU)
                     if pinMove != nil {
                         self.pinMovesAppliedForTest += 1
                         self.pinMoveCPUForTest.append(totalCPU)
+                        self.pinMoveTurnCPUsForTest.append((tap: nil, moveTap: pinMove?.tapTurn ?? 0, turns: [landing.cpu, applyTurn]))
                     }
                     self.readAgainAppliesForTest.append(landing.wall + note.wall + checkWallDelta + (ContinuousClock.now - started))
-                    self.readAgainCPUForTest.append(totalCPU)
+                    self.readAgainCPUForTest.append(max(landing.cpu, applyTurn))
                     self.finishLandingTracking(totalCPU: totalCPU)
                     self.inLanding = false
                     self.changedForTest()
@@ -5431,7 +5444,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var pinMoveTurn = 0
     #if DEBUG
     /// Main-thread time spent in `setPinned`, folded into the pin move's landing measurement.
-    private var pinActionElapsedForTest: (wall: Duration, cpu: Duration)?
+    /// A pin tap that could not plan at once: its turn (`tapTurn`) and cost, for its own landing.
+    private var pinActionElapsedForTest: (turn: Int, wall: Duration, cpu: Duration)?
+    /// The pin move under way, turn by turn: each main-thread turn's own work (the tap, the
+    /// landing that let it go on, the apply), and the tap turn the tap's work belongs to.
+    private var pinMoveTurnsForTest: [Duration] = []
+    private var pinMoveTurnsTapForTest: Int?
+    /// The next `movePinned` runs in a later turn (after the menu closed).
+    private var pinMoveDeferredTurnForTest = false
     /// Accumulated main-thread time for the pin move currently in flight.
     private var pinMoveElapsedForTest: (wall: Duration, cpu: Duration) = (.zero, .zero)
     /// Accumulated pre-apply phase CPU for the pin move currently in flight.
@@ -5462,6 +5482,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         recordPinTapPhase("moveStart", tapTurn: tapTurn)
         #if DEBUG
+        if pinMoveDeferredTurnForTest {
+            pinMoveDeferredTurnForTest = false
+            pinMoveTurnsForTest.append(.zero)
+        }
         let turnWall = ContinuousClock.now
         let turnCPU = Self.threadCPU()
         func addTurnElapsed() {
@@ -5469,6 +5493,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             pinMoveElapsedForTest.wall += ContinuousClock.now - turnWall
             pinMoveElapsedForTest.cpu += cpuDelta
             pinMovePhasesForTest[LandingPhase.cover.rawValue, default: .zero] += cpuDelta
+            if pinMoveTurnsForTest.isEmpty { pinMoveTurnsForTest = [cpuDelta] } else { pinMoveTurnsForTest[pinMoveTurnsForTest.count - 1] += cpuDelta }
         }
         #endif
         guard !menuClosing else {
@@ -5479,7 +5504,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #if DEBUG
             addTurnElapsed()
             #endif
-            afterMenuCloses = { [weak self] in self?.movePinned(id, tapTurn: tapTurn, optimisticTurn: optimisticTurn, isLocal: isLocal) }
+            afterMenuCloses = { [weak self] in
+                #if DEBUG
+                self?.pinMoveDeferredTurnForTest = true
+                #endif
+                self?.movePinned(id, tapTurn: tapTurn, optimisticTurn: optimisticTurn, isLocal: isLocal)
+            }
             // A close whose end never comes (the interaction torn down) holds nothing for long.
             DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesGalleryMenuCloseWait) { [weak self] in
                 guard let self, self.menuClosing else { return }
@@ -5661,6 +5691,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             wall: priorElapsed.wall + (ContinuousClock.now - setupWall),
             cpu: priorElapsed.cpu + (Self.threadCPU() - setupCPU)
         )
+        // The setup runs in the turn that called it (the tap's, or the landing's); a replan in its own.
+        let setupTurnCPU = Self.threadCPU() - setupCPU
+        var turnsSoFar = replan == 0 ? pinMoveTurnsForTest : []
+        if turnsSoFar.isEmpty { turnsSoFar = [setupTurnCPU] } else { turnsSoFar[turnsSoFar.count - 1] += setupTurnCPU }
+        let priorTurns = turnsSoFar
+        let priorTapTurn = replan == 0 ? pinMoveTurnsTapForTest : nil
+        pinMoveTurnsForTest = []
+        pinMoveTurnsTapForTest = nil
         #endif
         let planTask = Self.startPlanOffMain(inputs)
         recordPinTapPhase(pinMove.isLocal ? "localPlanStart" : "planStart", tapTurn: pinMove.tapTurn)
@@ -5812,10 +5850,18 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 #if DEBUG
                 let totalWall = preApplyWall + (ContinuousClock.now - started)
                 let totalCPU = preApplyCPU + (Self.threadCPU() - startedCPU)
+                // The apply's own turn: whatever was not in an earlier turn (the note's and the
+                // check's cost go here, which can only make this turn read more, not less).
+                let earlier = priorTurns.reduce(Duration.zero, +)
+                let applyTurn = totalCPU > earlier ? totalCPU - earlier : .zero
+                let turns = priorTurns + [applyTurn]
                 self.pinMovesAppliedForTest += 1
+                // The pin's latency: every turn, summed (printed, not held to a frame).
                 self.pinMoveCPUForTest.append(totalCPU)
+                self.pinMoveTurnCPUsForTest.append((tap: priorTapTurn, moveTap: pinMove.tapTurn, turns: turns))
                 self.readAgainAppliesForTest.append(totalWall)
-                self.readAgainCPUForTest.append(totalCPU)
+                // What a frame holds: the move's busiest turn.
+                self.readAgainCPUForTest.append(turns.max() ?? totalCPU)
                 self.finishLandingTracking(totalCPU: totalCPU)
                 self.inLanding = false
                 self.changedForTest()
@@ -5926,8 +5972,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             pinActionElapsedForTest = nil
             pinMoveElapsedForTest = (wall: tapWall, cpu: tapCPU)
             pinMovePhasesForTest = [LandingPhase.cover.rawValue: tapCPU]
+            pinMoveTurnsForTest = [tapCPU]
+            pinMoveTurnsTapForTest = tapTurn
         } else {
-            pinActionElapsedForTest = (wall: tapWall, cpu: tapCPU)
+            pinActionElapsedForTest = (turn: tapTurn, wall: tapWall, cpu: tapCPU)
         }
         #endif
         if canPlanLocally {
@@ -6474,6 +6522,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Main-thread CPU breakdown per landing phase (`CLOCK_THREAD_CPUTIME_ID`), one dictionary
     /// per apply, appended alongside `listAppliesForTest`.
     private(set) var landingPhasesForTest: [[String: Duration]] = []
+    /// Each applied pin move, turn by turn (each held to a frame), with the tap turn whose work it
+    /// counted (nil: none) and the move's own tap turn: the two are the same pin.
+    private(set) var pinMoveTurnCPUsForTest: [(tap: Int?, moveTap: Int, turns: [Duration])] = []
     /// Landing kind (`month-rollover`, `pin-move`, `page`, `read-again`, `first-page`, `sync`)
     /// and total main-thread CPU matching each entry in `landingPhasesForTest`.
     private(set) var landingDetailsForTest: [(kind: String, total: Duration)] = []

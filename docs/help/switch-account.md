@@ -14,5 +14,7 @@ If you sign in with an account that isn't the one on this device, Plain says "Th
 Switching deletes the Messages on this device from your other account.
 
 If your sign-in matches no account, you can tap Use a New Account to start one. That clears them too.
+
+If Messages says Sign in again to use Messages., tap it and sign in.
 <!-- es -->
 Si entras con una cuenta distinta a la de este dispositivo, Plain avisa "This is a different account". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta.

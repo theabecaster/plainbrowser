@@ -5,7 +5,7 @@ import PlainSQLite
 // Plain Team (docs/research/team-friend-design.md §18): the person's typed bodies to it, its
 // account key for the trust anchor, and the kill switch the server keeps.
 extension MessagesEngine {
-    enum TeamSendError: Error { case noPlainTeam, noConversation }
+    enum TeamSendError: Error { case noPlainTeam, noConversation, badClientID }
 
     /// Queues a `team_report`, `team_q` or `team_consent` for Plain Team's devices only: class
     /// `control`, notify `none`, no copy to this account's other devices (§18). Returns the item's
@@ -16,6 +16,9 @@ extension MessagesEngine {
         guard let team = config.plainTeam else { throw TeamSendError.noPlainTeam }
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
+        // The caller's own id must be one the sealer takes (time-ordered, `Identifiers`): any other
+        // would sit in the outbox and fail at its seal, so it is refused here, before it is queued.
+        if let clientID, ID16(uuidString: clientID).flatMap(Identifiers.clientIDTimestamp) == nil { throw TeamSendError.badClientID }
         let client = clientID.flatMap(ID16.init(uuidString:)) ?? Identifiers.makeClientID(nowMs: now)
         let queued = try await store.write { db -> Bool in
             guard let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return false }

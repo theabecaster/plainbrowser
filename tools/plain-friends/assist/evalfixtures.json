@@ -12,7 +12,7 @@
   ]},
   {"build": 2600000300, "version": "1.0", "lines": [
    {"kind": "New", "article": "app-icon", "text": "Pick another look for Plain's Home Screen icon: Settings › App Icon."},
-   {"kind": "Removed", "article": "archived-tabs", "text": "Archived Tabs is gone: tabs no longer move to an archive. Bring back a closed tab with Reopen Closed Tab."},
+   {"kind": "Removed", "article": "archived-tabs", "text": "Archived Tabs is gone: tabs no longer move to an archive. Bring back a closed tab: touch and hold More, then Reopen Closed Tab."},
    {"kind": "Removed", "article": "archive-tabs", "text": "Archive Tabs left Settings: tabs stay open until you close them."}
   ]},
   {"build": 0, "version": "1.0", "lines": [

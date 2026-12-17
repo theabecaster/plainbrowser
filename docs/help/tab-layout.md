@@ -3,7 +3,7 @@ title: Tab Layout: tabs at the side
 title_es: Tab Layout: pestañas al lado
 keys: { en: [show sidebar, hide sidebar, hide titles, show titles, tab layout, tab bar, sidebar, tabs on the side, tab list, vertical tabs, tab strip, ipad tabs], es: [mostrar barra lateral, ocultar barra lateral, disposición de pestañas, pestañas al lado, barra lateral] }
 context: { en: "Settings, Tab Layout: tabs above the page or in a side list.", es: "Settings, Tab Layout: pestañas sobre la página o en una lista lateral." }
-asks: { en: ["put tabs on the side", "move the tab bar", "tabs in a sidebar", "vertical tabs", "tab list is greyed out", "change where my tabs show", "hide the tab list on the side", "show tab names"], es: ["poner las pestañas a un lado", "mover la barra de pestañas", "pestañas en una barra lateral", "pestañas verticales", "la lista de pestañas esta en gris", "cambiar donde salen mis pestañas"] }
+asks: { en: ["put tabs on the side", "move the tab bar", "tabs in a sidebar", "vertical tabs", "where is tab layout", "change where my tabs show", "hide the tab list on the side", "show tab names"], es: ["poner las pestañas a un lado", "mover la barra de pestañas", "pestañas en una barra lateral", "pestañas verticales", "no encuentro tab layout", "cambiar donde salen mis pestañas"] }
 place: settings.tabLayout
 kind: howto
 since: 2612091530
@@ -11,10 +11,12 @@ changed: {}
 ---
 In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.
 
-In a narrow window the row is dimmed: This screen is too narrow for a tab list. Your tabs are then one swipe up on the address bar, or a tap on Tabs where the bar has it.
+Settings shows Tab Layout only where a tab list fits. On a narrow screen your tabs are one swipe up on the address bar, or a tap on Tabs where the bar has it.
 
-Above: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.
+Above: touch and hold a tab for Open in Other Pane (only where two pages fit), Close Tab or Close Other Tabs. A tab in the sidebar has the same menu.
 
 Left or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.
+
+A hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.
 <!-- es -->
-En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha la opción está atenuada. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.
+En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.

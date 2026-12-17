@@ -444,6 +444,63 @@ import UIKit
         #expect(controller.lastReconfiguredItemsForTest == [.pinned])
         #expect(!controller.lastReconfiguredItemsForTest.contains(.requests))
     }
+
+    /// A pinned chat's draft or date is not drawn on its tile: the pinned row is left alone, so a
+    /// finger resting on a tile keeps its target.
+    @Test func aPinnedChatsDraftLeavesThePinnedRowAlone() async {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let tiles = controller.pinnedTilesForTest
+        #expect(tiles.count == 2)
+        let incrementalBefore = controller.incrementalRefreshesForTest
+
+        model.conversations[0].draft = "later"
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+
+        #expect(controller.incrementalRefreshesForTest == incrementalBefore + 1)
+        #expect(!controller.lastReconfiguredItemsForTest.contains(.pinned))
+        #expect(controller.pinnedTilesForTest.count == tiles.count)
+        #expect(zip(controller.pinnedTilesForTest, tiles).allSatisfy { $0 === $1 }, "the same tile views")
+    }
+
+    /// A change a tile draws (unread) updates the tiles in place: the same tile views stay, so
+    /// a finger resting on one keeps its target, and the new look shows.
+    @Test func aPinnedChatsUnreadKeepsTheSameTiles() async {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let tiles = controller.pinnedTilesForTest
+        #expect(tiles.count == 2)
+
+        model.conversations[0].unreadCount = 3
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+
+        #expect(controller.lastReconfiguredItemsForTest == [.pinned])
+        #expect(controller.pinnedTilesForTest.count == tiles.count)
+        #expect(zip(controller.pinnedTilesForTest, tiles).allSatisfy { $0 === $1 }, "the same tile views, held")
+        #expect(controller.pinnedTilesForTest.first?.accessibilityLabel?.contains(MessagesWording.unread) == true)
+        #expect(controller.pinnedTilesForTest.first?.chatID == model.conversations[0].id)
+    }
+
+    private static func showPinnedList() async -> (MessagesFixtureModel, ConversationListViewController, UIWindow) {
+        let model = MessagesFixtureModel(.standard)
+        model.conversations = [
+            Self.row(10, at: 50, pinned: true),
+            Self.row(11, at: 40, pinned: true),
+            Self.row(1, at: 30),
+            Self.row(2, at: 20),
+        ]
+        let controller = ConversationListViewController(model: model, host: StubListHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.flushMain()
+        if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
+        return (model, controller, window)
+    }
     #endif
 }
 

@@ -8,6 +8,11 @@ package main
 // never blocks a TestFlight build of the app.
 //
 // The dev bot (PLAIN_TEAM_ENV=dev) is never gated, so the evals can run there.
+//
+// The records name the answer hash (the help without its release notes,
+// assist.AnswerHashOf): a TestFlight cut that only adds a note keeps the gate
+// open. Each build's note is told only when last-notes.json checked that very
+// note at this answer hash; any other note is left out of every answer.
 
 import (
 	"fmt"
@@ -41,7 +46,30 @@ type aiGateVerdict struct {
 	Model      string   `json:"model"`
 	PromptHash string   `json:"prompt_hash"`
 	HelpHash   string   `json:"help_hash"`
+	AnswerHash string   `json:"answer_hash"`
+	BotHash    string   `json:"bot_hash"`
 	EvalDir    string   `json:"eval_dir"`
+	// Notes are the builds whose notes production tells (checked by
+	// last-notes.json); NotesLeftOut the image's other notes, never told,
+	// with NotesWhy. Both empty on dev and when the gate is shut.
+	Notes        []int64 `json:"notes"`
+	NotesLeftOut []int64 `json:"notes_left_out"`
+	NotesWhy     string  `json:"notes_why,omitempty"`
+	noteAllowed  func(build int64, hash string) bool
+	notesOf      []assist.Release
+}
+
+// NoteAllowed is what the assistant's help source tells from: nil (every
+// note) unless the gate is open in production, then only the notes
+// last-notes.json checked.
+func (v aiGateVerdict) NoteAllowed() func(build int64, hash string) bool {
+	if v.State != aiGateOpen {
+		return nil
+	}
+	if v.noteAllowed == nil {
+		return func(int64, string) bool { return false }
+	}
+	return v.noteAllowed
 }
 
 // gated reports whether production's AI is on in the variables but kept off.
@@ -55,7 +83,11 @@ func (v aiGateVerdict) line() string {
 	case aiGateNoKey:
 		return "AI gate: no PLAIN_TEAM_AI_KEY, the AI is off"
 	case aiGateOpen:
-		return fmt.Sprintf("AI gate: open, the evals passed (retrieval %s, model %s)", v.Retrieval, v.Model)
+		line := fmt.Sprintf("AI gate: open, the evals passed (retrieval %s, model %s)", v.Retrieval, v.Model)
+		if len(v.NotesLeftOut) > 0 {
+			line += fmt.Sprintf("; release notes of %d builds left out of answers: %s", len(v.NotesLeftOut), v.NotesWhy)
+		}
+		return line
 	}
 	return "AI gate: production AI is off: " + strings.Join(v.Reasons, " ")
 }
@@ -64,7 +96,8 @@ func (v aiGateVerdict) line() string {
 // and the records in PLAIN_TEAM_EVAL_DIR (default defaultEvalDir).
 func aiGate(getenv func(string) string) aiGateVerdict {
 	trim := func(k string) string { return strings.TrimSpace(getenv(k)) }
-	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), Reasons: []string{}}
+	v := aiGateVerdict{Retrieval: assist.ParseRetrieval(getenv("PLAIN_TEAM_RETRIEVAL")), PromptHash: assist.PromptHash(), BotHash: botHash(),
+		Reasons: []string{}}
 	provider := trim("PLAIN_TEAM_AI_PROVIDER")
 	v.Model = trim("PLAIN_TEAM_AI_MODEL")
 	if v.Model == "" {
@@ -91,7 +124,10 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	} else if data, err := os.ReadFile(filepath.Join(dir, "help-dev.json")); err != nil {
 		why(fmt.Sprintf("cannot read the image's help-dev.json (%v).", err))
 	} else {
-		v.HelpHash = assist.HashBytes(data)
+		v.HelpHash, v.AnswerHash = assist.HashBytes(data), assist.AnswerHashOf(data)
+		if h, err := assist.ParseHelpJSON(data); err == nil {
+			v.notesOf = h.Releases
+		}
 	}
 
 	bar, err := evalgate.RetrievalBar(filepath.Join(v.EvalDir, evalgate.GatesFile))
@@ -100,8 +136,8 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	}
 	if last, err := evalgate.ReadLastRetrieval(filepath.Join(v.EvalDir, evalgate.LastRetrievalFile)); err != nil {
 		why(fmt.Sprintf("cannot read last-retrieval.json (%v).", err))
-	} else if bar > 0 && v.HelpHash != "" {
-		if r := evalgate.RetrievalReason(last, v.Retrieval, v.HelpHash, bar); r != "" {
+	} else if bar > 0 && v.AnswerHash != "" {
+		if r := evalgate.RetrievalReason(last, v.Retrieval, v.AnswerHash, v.BotHash, bar); r != "" {
 			why(r)
 		}
 	}
@@ -110,13 +146,46 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 		why(fmt.Sprintf("PLAIN_TEAM_AI_PROVIDER (%q) names no known provider, so there is no model to match the smoke eval.", provider))
 	} else if smoke, err := evalgate.ReadLastSmoke(filepath.Join(v.EvalDir, evalgate.LastSmokeFile)); err != nil {
 		why(fmt.Sprintf("cannot read last-smoke.json (%v).", err))
-	} else if v.HelpHash != "" {
-		if r := evalgate.SmokeReason(smoke, v.PromptHash, v.Model, v.HelpHash); r != "" {
+	} else if v.AnswerHash != "" {
+		if r := evalgate.SmokeReason(smoke, v.PromptHash, v.Model, v.AnswerHash, v.BotHash); r != "" {
 			why(r)
 		}
 	}
-	if len(v.Reasons) == 0 {
-		v.State = aiGateOpen
+	if len(v.Reasons) != 0 {
+		return v
+	}
+	v.State = aiGateOpen
+	// The notes: never a reason to shut the gate, only to leave a note out.
+	notes, err := evalgate.ReadLastNotes(filepath.Join(v.EvalDir, evalgate.LastNotesFile))
+	switch {
+	case err != nil:
+		v.NotesWhy = fmt.Sprintf("cannot read last-notes.json (%v)", err)
+	case notes == nil:
+		v.NotesWhy = "no notes record. Record it: " + evalgate.NotesRun
+	case notes.AnswerHash != v.AnswerHash:
+		v.NotesWhy = "the notes record was made on other articles. Record it again: " + evalgate.NotesRun
+	case notes.BotHash != v.BotHash:
+		v.NotesWhy = "the notes record was made on other answer code. Record it again: " + evalgate.NotesRun
+	default:
+		v.NotesWhy = "not checked by the notes record. Record it again: " + evalgate.NotesRun
+	}
+	v.noteAllowed = evalgate.NoteAllowed(notes, v.AnswerHash, v.BotHash)
+	if err != nil {
+		v.noteAllowed = evalgate.NoteAllowed(nil, v.AnswerHash, v.BotHash)
+	}
+	v.Notes, v.NotesLeftOut = []int64{}, []int64{}
+	for _, r := range v.notesOf {
+		if r.Build == 0 {
+			continue // next.md: production never tells it
+		}
+		if v.noteAllowed(r.Build, r.Hash()) {
+			v.Notes = append(v.Notes, r.Build)
+		} else {
+			v.NotesLeftOut = append(v.NotesLeftOut, r.Build)
+		}
+	}
+	if len(v.NotesLeftOut) == 0 {
+		v.NotesWhy = ""
 	}
 	return v
 }

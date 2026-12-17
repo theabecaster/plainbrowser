@@ -1868,6 +1868,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             layout.footer = typingShown ? ChatTypingView.height(fonts: fonts) : 0
             setRowsLayout()
+            #if DEBUG
+            DebugTouchLog.note("chat reload 1871")
+            #endif
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             cancelAutomaticOffsetAnimation()
@@ -2033,6 +2036,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 layout.footer = 0
             }
             setRowsLayout()
+            #if DEBUG
+            DebugTouchLog.note("chat reload 2036")
+            #endif
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             cancelAutomaticOffsetAnimation()
@@ -2115,6 +2121,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             activeSeenGlide?.finish()
             activeSeenGlide = nil
             setRowsLayout()
+            #if DEBUG
+            DebugTouchLog.note("chat reload 2118")
+            #endif
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
             cancelAutomaticOffsetAnimation()
@@ -2417,6 +2426,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return rows.indices.contains(index) && !visible.contains(path) ? path : nil
         }
         guard !kept.isEmpty else { return }
+        #if DEBUG
+        DebugTouchLog.note("chat reconfigure \(kept.count)")
+        #endif
         UIView.performWithoutAnimation { collectionView.reconfigureItems(at: kept) }
     }
 

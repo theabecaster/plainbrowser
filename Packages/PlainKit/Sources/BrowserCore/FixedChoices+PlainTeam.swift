@@ -21,13 +21,56 @@ extension FixedChoices {
     }
 
     /// Filled in by the lead once `plain.team` exists on each server (§13.2's rollout). Until then
-    /// nil, and the chat with any account is an ordinary chat.
+    /// nil, and the chat with any account is an ordinary chat. Debug builds also take
+    /// `-PlainTeamAnchor <server>:<account id>:<account key>` (`debugPlainTeam`).
     public static func plainTeam(for server: MessagesServer) -> PlainTeamAnchor? {
+        #if DEBUG
+        if let anchor = debugPlainTeam(for: server) { return anchor }
+        #endif
         switch server {
-        case .dev: nil
-        case .prod: nil
+        case .dev: return nil
+        case .prod: return prodPlainTeam
         }
     }
+
+    /// Production's `@plain.team` (lead, 2026-12-16: Plain Team launches with production's
+    /// account). Both values are public: the account's id and its account public key. Empty until
+    /// the account is made; then exactly these two lines change, and `PlainTeamAnchorTests` checks
+    /// both are set and well-formed.
+    static let prodPlainTeamAccountID = "ea0eb3ad-3552-4607-8a0c-bb7ae0433c0e"
+    static let prodPlainTeamAccountKey = "YwKC1ivrXtcWPMjZ-tYjfyfkRn2mFRGcsNoob-3l8_g"
+
+    /// Production's anchor once both values are set, else none (no account is Plain Team).
+    static var prodPlainTeam: PlainTeamAnchor? {
+        prodPlainTeamAccountID.isEmpty || prodPlainTeamAccountKey.isEmpty
+            ? nil : PlainTeamAnchor(accountID: prodPlainTeamAccountID, accountKey: prodPlainTeamAccountKey)
+    }
+
+    /// Whether an anchor is well-formed: a lowercase UUID, and an Ed25519 public key in base64url
+    /// without padding (43 characters, 32 bytes).
+    public static func isWellFormed(_ anchor: PlainTeamAnchor) -> Bool {
+        guard UUID(uuidString: anchor.accountID) != nil, anchor.accountID == anchor.accountID.lowercased() else { return false }
+        let key = anchor.accountKey
+        guard key.count == 43, key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return false }
+        var base64 = key.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += "="
+        return Data(base64Encoded: base64)?.count == 32
+    }
+
+    #if DEBUG
+    /// Debug's anchor for an end-to-end run (build/plain-team-e2e/plan.md): `-PlainTeamAnchor
+    /// dev:<account id>:<account key>`. The id and key belong to the server's Plain Team account,
+    /// which may be made anew, so they come from the run, never from the source. A wrong key here
+    /// is how a run checks that the app fails closed (§6.2). Another server's anchor is ignored.
+    public static func debugPlainTeam(
+        for server: MessagesServer, arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> PlainTeamAnchor? {
+        guard let i = arguments.firstIndex(of: "-PlainTeamAnchor"), i + 1 < arguments.count else { return nil }
+        let parts = arguments[i + 1].split(separator: ":", maxSplits: 2).map(String.init)
+        guard parts.count == 3, parts[0] == server.rawValue, UUID(uuidString: parts[1]) != nil, !parts[2].isEmpty else { return nil }
+        return PlainTeamAnchor(accountID: parts[1].lowercased(), accountKey: parts[2])
+    }
+    #endif
 
     /// How long a cloud answer may take before the answer from the help on the phone shows
     /// instead (§1: first words within 3 s is the bar). 9 s since b91 (lead, 2026-12-16): the

@@ -223,7 +223,18 @@ func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *jso
 			}
 		}
 	}
+	start := time.Now().UnixMilli()
 	_, _, err := f.sendMessage(ctx, dm, body, nil)
+	if err == nil {
+		// The runner names the late hop: when this send began and when the
+		// server's accept came back (eval only; nothing else reads it).
+		var head struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(body, &head) == nil && head.ID != "" {
+			enc.Encode(evalwire.Line{Op: "sent", Body: mustJSON(map[string]any{"id": head.ID, "start_ms": start, "done_ms": time.Now().UnixMilli()})})
+		}
+	}
 	var ae *api.Error
 	if err != nil && errors.As(err, &ae) && ae.Status == 429 {
 		wait := ae.RetryAfter

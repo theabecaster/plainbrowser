@@ -20,7 +20,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reopen-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let secrets = InMemorySecretStore()
-        var ana = await TestDevice.make(
+        let ana = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
         )
         try await ana.signUp(name: "ana", handle: "ana")
@@ -41,9 +41,8 @@ import Testing
             OutgoingMessage(text: "a photo before", replyTo: nil, attachments: [OutgoingAttachment(kind: .photo, file: picks.photo(800, 600))]),
             id: photoID, sentAt: Date(), conversationID: chat
         ))
-        let reader = ana
         try await eventually("Ana's photo is here", seconds: 30) {
-            let item = await reader.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }
+            let item = await ana.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }
             return MediaTests.media(item).first?.file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         }
         let photoFile = MediaTests.media(await ana.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }).first?.file
@@ -88,19 +87,19 @@ import Testing
         // After a relaunch, with history read again from the server.
         try await ana.engine.closeForTest()
         await ana.probe.stop()
-        ana = await TestDevice.make(
+        let anaAgain = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
         )
-        try await eventually("Ana is ready") { await ana.probe.account.isReady }
-        await ana.engine.setActive(true)
+        try await eventually("Ana is ready") { await anaAgain.probe.account.isReady }
+        await anaAgain.engine.setActive(true)
         _ = await ben.send("after", in: chat)
-        try await eventually("what came after shows") { await ana.said(in: chat).contains("after") }
-        await nothingFromBefore(ana, "after a relaunch")
-        #expect(await ana.said(in: chat) == ["after"], "only what came after")
+        try await eventually("what came after shows") { await anaAgain.said(in: chat).contains("after") }
+        await nothingFromBefore(anaAgain, "after a relaunch")
+        #expect(await anaAgain.said(in: chat) == ["after"], "only what came after")
 
-        await ana.engine.setActive(false)
+        await anaAgain.engine.setActive(false)
         await ben.engine.setActive(false)
-        await ana.probe.stop()
+        await anaAgain.probe.stop()
         await ben.probe.stop()
     }
 }

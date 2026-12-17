@@ -17,10 +17,10 @@ With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there
 
 Messages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.
 <!-- es -->
-Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username: de 3 a 20 letras, números, puntos o guiones bajos.
+Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con email te llega un código de 6 dígitos; si no llega, mira en spam o pide uno nuevo. Un punto en Messages indica mensajes sin leer.
 
-Tu nombre es opcional y no tiene que ser el real, mientras no se haga pasar por otra persona: escríbelo en el campo Name (optional). Los mensajes tienen cifrado de extremo a extremo: solo los teléfonos de la conversación pueden leerlos, salvo lo que mandas a Plain Team, que Plain lee. Navegar nunca necesita cuenta. Not Now en el paso de Messages de la introducción lo salta, y puedes configurarlo después desde Messages en la barra.
+El username lleva de 3 a 20 letras, números, puntos o guiones bajos. Tu nombre es opcional y no tiene que ser el real, mientras no se haga pasar por otra persona: escríbelo en Name (optional). Los mensajes tienen cifrado de extremo a extremo: solo los teléfonos de la conversación pueden leerlos, salvo lo que mandas a Plain Team, que Plain lee. Navegar nunca necesita cuenta; Not Now en la introducción lo salta.
 
-Con Continue with Email, Plain te manda un código de 6 dígitos. Escríbelo. ¿No llega? Mira en tu carpeta de spam, toca Open Email App, o pide un código nuevo con el botón bajo el campo cuando acabe su cuenta atrás. ¿Escribiste mal la dirección? Toca Change, o toca Did you mean bajo el campo cuando ofrece una corregida. Si Messages dice Update Plain to use Messages., toca Update Plain.
+¿Escribiste mal el email? Toca Change, o Did you mean bajo el campo. También está Open Email App. Si Messages dice Update Plain to use Messages., toca Update Plain.
 
 Messages está en la barra en cada página, también en una pestaña nueva. Un punto en él indica mensajes sin leer; los chats silenciados no cuentan.

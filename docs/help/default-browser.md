@@ -15,7 +15,7 @@ The start screen may also offer Set as Default Browser, which goes to the same p
 
 The × on the start screen's card closes it for good.
 <!-- es -->
-En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain. Así los enlaces de otras apps se abren en Plain, con el bloqueo activado.
+En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.
 
 La pantalla de inicio también puede ofrecer Set as Default Browser, que lleva al mismo sitio.
 

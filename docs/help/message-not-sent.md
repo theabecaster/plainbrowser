@@ -17,7 +17,7 @@ To drop a message that didn't send, touch and hold it and tap Delete.
 
 The line at the top of Messages says what's wrong: you're offline, cellular data is off for Plain, or Messages can't be reached right now. Turn on cellular data for Plain in the iPhone's Settings app, or try again later.
 <!-- es -->
-Un mensaje que no salió muestra Not sent: tócalo y luego Retry (Try Again si falla dos veces). Sin conexión, los mensajes esperan y salen al volver.
+Un mensaje que no salió muestra Not sent: tócalo y luego Retry. Sin conexión, los mensajes esperan y salen al volver. Para quitar un mensaje que no salió, mantenlo pulsado y toca Delete. La línea de arriba en Messages dice qué pasa.
 
 Sends when Ana accepts quiere decir que tu solicitud de amistad aún no se aceptó: sale en cuanto la acepte. Bajo su nombre ves Hasn't accepted yet. Not delivered, con Review, quiere decir que un cambio de clave espera tu Accept.
 

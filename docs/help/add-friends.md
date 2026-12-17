@@ -21,7 +21,7 @@ Requests show under Friend Requests; Show All lists the rest of a long list. Tap
 
 In Site Comments, tap someone's @username for their card, with Add or Message.
 <!-- es -->
-En Messages, toca Add Friends. Escribe su username en Username y toca Add, o toca Show My Code, Scan Code o Share My Link. Show My Code tiene Scan Their Code, y el escáner tiene My Code, para cambiar entre ellos.
+En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link.
 
 Después de Add, su nombre dice Requested hasta que acepte, y luego Friends. Si lo bloqueaste, dice Unblock. Si te lo pidió primero, toca Accept.
 

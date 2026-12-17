@@ -19,7 +19,7 @@ The sheet is titled Summary. After you summarize from More a few times, a tip ca
 
 If a summary can't be written, tap Try Again.
 <!-- es -->
-En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro cuando ya está alejada del todo. Apple Intelligence escribe el resumen en tu iPhone.
+En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri.
 
 Solo está donde Apple Intelligence está activado y puede escribir en el idioma de la página. En una página en otro idioma, Translate ocupa su lugar.
 

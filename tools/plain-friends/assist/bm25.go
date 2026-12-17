@@ -85,13 +85,6 @@ type bm25Index struct {
 // on the tuning cases it lowered BM25 from 96.6 % to 94.0 % (2026-12-10), so
 // it is measured (FrontMatterBM25), not used.
 func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
-	return newBM25Lang(articles, frontMatter, "")
-}
-
-// newBM25Lang is newBM25 with only one language's body ("" for every one): a
-// question in that language is matched against its own words, and a long
-// body in the other language does not dilute it.
-func newBM25Lang(articles []HelpArticle, frontMatter bool, lang string) *bm25Index {
 	ix := &bm25Index{df: map[string]int{}}
 	total := 0.0
 	for _, a := range articles {
@@ -116,10 +109,15 @@ func newBM25Lang(articles []HelpArticle, frontMatter bool, lang string) *bm25Ind
 				add(ask, keysWeight)
 			}
 		}
-		for l, body := range a.Body {
-			if lang == "" || l == lang {
-				add(body, bodyWeight)
+		// The English body whole; another language's first paragraph only
+		// (its answer). A full Spanish body is for the model: indexed whole, its
+		// everyday words pulled questions to the wrong articles (team-es-help,
+		// 2026-12-17, Spanish held-out 147 to 150 of 160 against 153 this way).
+		for lang, body := range a.Body {
+			if lang != "en" {
+				body = firstParagraph(body)
 			}
+			add(body, bodyWeight)
 		}
 		n := 0.0
 		for t, c := range tf {
@@ -179,18 +177,8 @@ func (ix *bm25Index) search(query string) []Hit {
 
 // Search returns the build's articles for a question, best first, at most k.
 func (h *Help) Search(query string, k int) []HelpArticle {
-	return h.SearchLang(query, "", k)
-}
-
-// SearchLang is Search against the bodies of lang only (and every title and
-// key); "" or a language with no index searches every body.
-func (h *Help) SearchLang(query, lang string, k int) []HelpArticle {
-	ix := h.index
-	if l := h.langIndex[langKey(lang)]; l != nil {
-		ix = l
-	}
 	var out []HelpArticle
-	for _, hit := range ix.search(query) {
+	for _, hit := range h.index.search(query) {
 		if len(out) == k {
 			break
 		}
@@ -204,17 +192,11 @@ func (h *Help) SearchLang(query, lang string, k int) []HelpArticle {
 // third slot if it is not already there, so a follow-up ("and just for this
 // one site?") still sees the article it follows up on.
 func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
-	return h.RetrieveLang(question, previousQuestion, "")
-}
-
-// RetrieveLang is Retrieve searching the question's language's bodies
-// (SearchLang); "" searches every body.
-func (h *Help) RetrieveLang(question, previousQuestion, lang string) []HelpArticle {
-	arts := h.withTour(h.SearchLang(question, lang, TopArticles), question, previousQuestion)
+	arts := h.withTour(h.Search(question, TopArticles), question, previousQuestion)
 	if previousQuestion == "" {
 		return arts
 	}
-	prev := h.SearchLang(previousQuestion, lang, 1)
+	prev := h.Search(previousQuestion, 1)
 	if len(prev) == 0 {
 		return arts
 	}
@@ -229,14 +211,11 @@ func (h *Help) RetrieveLang(question, previousQuestion, lang string) []HelpArtic
 	return append(arts, prev[0])
 }
 
-// langKey is "es" for a Spanish question, "en" for any other, "" for none.
-func langKey(lang string) string {
-	l := strings.ToLower(strings.TrimSpace(lang))
-	switch {
-	case l == "":
-		return ""
-	case strings.HasPrefix(l, "es"):
-		return "es"
+// firstParagraph is text up to its first blank line.
+func firstParagraph(text string) string {
+	text = strings.TrimSpace(text)
+	if i := strings.Index(text, "\n\n"); i >= 0 {
+		return text[:i]
 	}
-	return "en"
+	return text
 }

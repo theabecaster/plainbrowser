@@ -21,7 +21,7 @@ func BuildRequest(h *Help, question, lang string, thread []Turn) Request {
 		}
 	}
 	req := Request{Lang: lang}
-	req.useArticles(h, h.RetrieveLang(question, prev, lang), question)
+	req.useArticles(h, h.Retrieve(question, prev), question)
 	req.Turns = append(append([]Turn{}, thread...), Turn{Role: "user", Text: question})
 	req.OffTopicOK = h.Impersonal(question)
 	return req

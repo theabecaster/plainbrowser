@@ -19,7 +19,7 @@ Left or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, 
 
 A hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.
 <!-- es -->
-En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, sobre la página, o en una lista a Left o Right.
+En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.
 
 Settings muestra Tab Layout solo donde cabe una lista de pestañas. En una pantalla estrecha tus pestañas están deslizando hacia arriba en la barra de direcciones, o tocando Tabs donde la barra lo tiene.
 

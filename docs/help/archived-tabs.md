@@ -15,7 +15,7 @@ They're also in the tab switcher's More. Archived tabs are deleted after 30 days
 
 On a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.
 <!-- es -->
-Las pestañas que no abres en un día pasan al archivo (puedes elegir más tiempo). Mantén pulsado More (Tabs en iPad y en el Duo abierto), luego Archived Tabs, y toca una para abrirla otra vez.
+Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete.
 
 También están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo pasan, o apagarlo: Settings › Archive Tabs.
 

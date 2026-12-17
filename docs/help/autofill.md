@@ -17,7 +17,7 @@ Scan Card is at the top of Add Card: hold the card’s number in view. Opening a
 
 On a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.
 <!-- es -->
-Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez que se rellena.
+Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card.
 
 Añade una con Add Card (o Scan Card), o toca Save cuando Plain te lo ofrece después de rellenar un formulario a mano. El código de seguridad nunca se guarda: lo escribes cada vez. Las tarjetas solo se rellenan en páginas seguras y necesitan un código en tu iPhone.
 

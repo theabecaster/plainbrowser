@@ -15,7 +15,7 @@ A group holds up to 32 people. Tap the group's name for its info. Anyone can cha
 
 To set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.
 <!-- es -->
-En Messages, toca New Message y luego New Group. Elige 2 o más personas, ponle un nombre en Group name (optional) si quieres, y toca Create.
+En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo.
 
 Un grupo tiene hasta 32 personas. Toca el nombre del grupo para su info. Cualquiera puede cambiar el Group Name y la foto. Members lista a todos, con Admin marcado; su admin puede Add People o quitarlos. Leave Group también está ahí.
 

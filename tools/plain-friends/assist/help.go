@@ -40,7 +40,6 @@ type Help struct {
 	AnswerHash string
 
 	index     *bm25Index
-	langIndex map[string]*bm25Index // one per body language (bm25.go, SearchLang)
 	names     map[string]bool // folded control names the build's help writes, for the path check
 	vocab     map[string]bool // help-eval.py's Index vocabulary, for small talk
 	vocabOnce sync.Once
@@ -265,7 +264,6 @@ func firstSentences(text string, n, max int) string {
 // and the app map's names and paths (map.go).
 func (h *Help) prepare() {
 	h.index = newBM25(h.Articles, false)
-	h.langIndex = map[string]*bm25Index{"en": newBM25Lang(h.Articles, false, "en"), "es": newBM25Lang(h.Articles, false, "es")}
 	h.names = map[string]bool{}
 	add := func(name string) {
 		if name = strings.Trim(strings.TrimSpace(name), namePunct); name != "" {

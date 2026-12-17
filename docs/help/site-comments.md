@@ -19,14 +19,12 @@ To mention a friend, type @ and tap their name in the strip above the field. Eve
 
 If a comment names you, touch and hold it and tap Remove My Name.
 <!-- es -->
-Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja de comentarios en la barra de direcciones, o More › Comments.
+Cada sitio tiene un hilo público de comentarios en Plain: toca la burbuja en la barra de direcciones, o More › Comments. Escribe en Add a comment; mantén pulsado un comentario para Reply, Like, Report o Block. Son públicos y muestran tu username.
 
-Son públicos y muestran tu username; son de gente que usa Plain, no del sitio. No hay en pestañas privadas.
+Son de gente que usa Plain, no del sitio, y no hay en pestañas privadas. Para escribir, usa Add a comment y toca la flecha. Sin sesión dice Sign In to Comment; mientras Messages se configura, Finish Setting Up to Comment. Al responder sale Replying to con una × para cancelar. Un botón como 2 Replies abre las respuestas; More Replies carga otras y Hide Replies las pliega.
 
-Para escribir, usa Add a comment y toca el botón de flecha al lado. Sin sesión, dice Sign In to Comment; mientras Messages se configura, Finish Setting Up to Comment. Al responder sale Replying to con una × para cancelar. Un botón como 2 Replies abre las respuestas de un comentario; More Replies carga otras y Hide Replies las pliega.
+El corazón es Like (otra vez para Unlike). Mantén pulsado un comentario, o toca …, para Reply, Copy Text, Send in Messages, Report y Block, o Delete en los tuyos. Send in Messages lo pone en un chat como tarjeta que abre el sitio en ese comentario.
 
-El corazón es Like (tócalo otra vez para Unlike). Mantén pulsado un comentario, o toca …, para Reply, Copy Text, Send in Messages, Report y Block, o Delete en los tuyos. Send in Messages lo pone en un chat como tarjeta; toca la tarjeta para abrir el sitio en ese comentario.
-
-Para mencionar a un amigo, escribe @ y toca su nombre en la tira sobre el campo. Todos ven el nombre; tu amigo recibe una notificación y una tarjeta en el chat que abre el comentario. La dirección de la página se ve sobre el campo; toca su × para no incluirla.
+Para mencionar a un amigo, escribe @ y toca su nombre. Todos ven el nombre; tu amigo recibe una notificación y una tarjeta en el chat. La dirección de la página sale sobre el campo; su × la quita.
 
 Si un comentario te nombra, mantenlo pulsado y toca Remove My Name.

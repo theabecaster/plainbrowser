@@ -17,7 +17,7 @@ The sheet shows what Plain gets. Show Nearby Messages shows the messages around 
 
 Reporting a Site Comment works the same. People you blocked are in your Passport, under Blocked.
 <!-- es -->
-En el chat, toca su nombre arriba, luego el botón ••• y Block. En Messages, mantén pulsado el chat para Block también. No pueden escribirte ni añadirte a grupos, y no se les avisa.
+En el chat, toca su nombre arriba, luego el botón ••• y Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas.
 
 Para denunciar un mensaje, mantenlo pulsado y toca Report…. Para denunciar a la persona, está en el mismo sitio que Block. Elige el motivo: Child safety, Threats or self-harm, Harassment or unwanted sexual content, Spam or scam o Something else. Puedes añadir una nota y tocar Send. Un interruptor ahí también la bloquea.
 

@@ -15,7 +15,7 @@ You can't reply to a message that didn't send. Swiping the other way shows the t
 
 Tap a reply's quote to jump to the message it answers. Scrolled up? The arrow above the field goes back to the latest message. Touch and hold a message for Copy, too.
 <!-- es -->
-En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Tu respuesta se ve encima del campo; escribe y envía, y tu mensaje lleva la cita.
+En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita.
 
 No puedes responder a un mensaje que no se envió. Deslizar hacia el otro lado muestra la hora de cada mensaje.
 

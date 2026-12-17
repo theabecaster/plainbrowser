@@ -834,16 +834,39 @@ func (r *agentRunner) send(agent string, args []string) error {
 	// refusal that proves nothing was taken gives the count back.
 	client := proto.NewV7(now)
 	wasRequested := r.item.Requested
+	if len(r.item.Sent) >= agentKeepSent {
+		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent+1:]
+	}
 	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli()})
 	r.item.Requested = true
 	if err := r.f.st.save(); err != nil {
 		return err
 	}
 	r.f.profile(ctx, r.dm())
+	// Whether the message's POST left at all: before it (sealing, device
+	// lookups, a key change) nothing can have reached the server.
+	posted := false
+	hc := http.Client{}
+	if r.f.c.HTTP != nil {
+		hc = *r.f.c.HTTP
+	}
+	base := hc.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	hc.Transport = agentRoundTrip(func(q *http.Request) (*http.Response, error) {
+		if q.Method == "POST" && strings.HasSuffix(q.URL.Path, "/v1/bundles") {
+			posted = true
+		}
+		return base.RoundTrip(q)
+	})
+	plain := r.f.c.HTTP
+	r.f.c.HTTP = &hc
 	_, _, err = r.f.sendAs(ctx, Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
 		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}, client)
+	r.f.c.HTTP = plain
 	if err != nil {
-		if notSent(err) {
+		if !posted || notSent(err) {
 			r.item.Sent = r.item.Sent[:len(r.item.Sent)-1]
 			r.item.Requested = wasRequested
 		}
@@ -871,17 +894,18 @@ func (r *agentRunner) send(agent string, args []string) error {
 	return nil
 }
 
-// notSent reports a send failure that proves the message never reached
-// the server: a refusal (4xx, not id_reused), or a failure before the post
-// (sealing, a device lookup, a key change). A transport failure or a 5xx
-// may have reached it, so it stays counted.
+// notSent reports a failure of a POST that left which proves the server
+// took nothing: a refusal (4xx, not id_reused). A transport failure, a 5xx
+// or an answer that does not parse may have been taken, so it stays
+// counted. (A failure before any POST left is never sent: send checks.)
 func notSent(err error) bool {
 	var ae *api.Error
-	if errors.As(err, &ae) {
-		return ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused"
-	}
-	return !api.Transient(err) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
+	return errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused"
 }
+
+type agentRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f agentRoundTrip) RoundTrip(q *http.Request) (*http.Response, error) { return f(q) }
 
 // inbox reads the queue and prints the owner's messages for agent after
 // since: replies to its own messages and messages that reply to nobody.

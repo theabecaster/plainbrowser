@@ -375,19 +375,24 @@ func (k *keychain) staging() *keychain {
 func (k *keychain) Adopt() ([]byte, error) {
 	st := k.staging()
 	if b, err := st.Load(); err == nil {
-		// An earlier adopt stopped after the copy. If the item is back and
-		// this build reads it, the copy is stale: drop it. Else the copy is
-		// the only one left: finish the move.
-		if cur, lerr := k.Load(); lerr == nil {
-			return cur, st.Delete()
+		// An earlier adopt stopped after the copy. Only when the item is
+		// gone is the copy the one left: finish the move. Readable by this
+		// build: the move finished, the copy is stale. There but not ours:
+		// the old build may have written since, so the copy goes and the
+		// adopt starts over from the item.
+		_, lerr := k.Load()
+		if errors.Is(lerr, errNoItem) {
+			if err := k.Create(b); err != nil {
+				return nil, err
+			}
+			return b, st.Delete()
 		}
-		if err := k.deleteOnly(); err != nil && !errors.Is(err, errNoItem) {
+		if err := st.Delete(); err != nil {
 			return nil, err
 		}
-		if err := k.Create(b); err != nil {
-			return nil, err
+		if lerr == nil {
+			return k.Load()
 		}
-		return b, st.Delete()
 	}
 	s, a := k.cstr()
 	defer C.free(unsafe.Pointer(s))

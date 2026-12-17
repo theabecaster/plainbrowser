@@ -626,8 +626,7 @@ func TestAgentNotSent(t *testing.T) {
 		{&api.Error{Status: 429, Code: "rate_limited"}, true},
 		{&api.Error{Status: 409, Code: "id_reused"}, false},
 		{&api.Error{Status: 503, Code: "unavailable"}, false},
-		{errors.New("nobody to send to"), true},
-		{errRowLater{fail(exitKeychain, "key changed")}, true},
+		{errors.New("invalid character 'x' looking for beginning of value"), false},
 		{context.DeadlineExceeded, false},
 	} {
 		if got := notSent(tc.err); got != tc.want {

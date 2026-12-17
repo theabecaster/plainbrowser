@@ -102,7 +102,7 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 	// An agents' session lives only while the server holds the hash it was
 	// made under, for its account (agent.go); checked before anything, its
 	// expiry included, moves.
-	if strings.HasPrefix(sess.AuthMethod, agentMethodPrefix) && !s.agentSessionLive(sess.AuthMethod, sess.Account) {
+	if (sess.AuthMethod == "agent" || strings.HasPrefix(sess.AuthMethod, agentMethodPrefix)) && !s.agentSessionLive(sess.AuthMethod, sess.Account) {
 		return nil, errSessionInvalid
 	}
 	if now.Sub(lastSeen) > slideAfter {

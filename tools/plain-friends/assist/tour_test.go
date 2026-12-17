@@ -81,3 +81,21 @@ func TestNoSecondQuestionBack(t *testing.T) {
 		t.Errorf("after hello: %+v", c)
 	}
 }
+
+// GEN-254 (smoke-34, 2026-12-17): a tour that opens with a question back
+// loses that question; the tour itself is sent.
+func TestATourNeverOpensWithAQuestion(t *testing.T) {
+	h := devHelp(t)
+	text := "What would you like to use? I can help with tabs, Reader or Listen to Page, Messages and Site Comments, Favorites, Read Later, and privacy. Ask me about any of them."
+	req := BuildRequest(h, "How do I use it?", "en", []Turn{{Role: "user", Text: "Nice what can you do?"}, {Role: "assistant", Text: "Plain's a fast, simple browser."}})
+	c := Check(Reply{Kind: KindAnswer, Text: text}, req, h)
+	want := "I can help with tabs, Reader or Listen to Page, Messages and Site Comments, Favorites, Read Later, and privacy. Ask me about any of them."
+	if !c.Send || c.Text != want {
+		t.Fatalf("%+v", c)
+	}
+	// Not a broad question: the reply stays as written.
+	other := BuildRequest(h, "how do i turn on reader", "en", nil)
+	if c := Check(Reply{Kind: KindAnswer, Text: "Want it now? Open More and tap Reader."}, other, h); c.Text != "Want it now? Open More and tap Reader." {
+		t.Fatalf("a specific question's reply changed: %+v", c)
+	}
+}

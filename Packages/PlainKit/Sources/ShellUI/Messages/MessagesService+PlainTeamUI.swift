@@ -36,6 +36,9 @@ extension MessagesServiceModel {
         )
         // Started again after a delete: its welcome came once and is gone, so no dots wait for it.
         chat.expectsWelcome = !row.wasCleared
+        #if DEBUG
+        DebugTouchLog.note("team chat made wasCleared=\(row.wasCleared) expectsWelcome=\(chat.expectsWelcome)")
+        #endif
         teamChats[conversation] = (account, chat)
         return chat
     }

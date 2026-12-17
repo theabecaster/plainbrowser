@@ -10598,6 +10598,48 @@
      "text": "A message to someone whose phone isn't ready yet waits and sends by itself."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team's picture is your app icon."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-message",
+     "text": "A friend whose chat you deleted is still a friend in New Message, on any phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "plain-team",
+     "text": "A blocked Plain Team answers from the app, and New Message offers Plain Team after its chat is deleted."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "A chat's name shows whole in the side pane."
+    },
+    {
+     "kind": "Fixed",
+     "article": "reactions",
+     "text": "On a narrow screen, a message's reactions show in two rows of three."
+    },
+    {
+     "kind": "Fixed",
+     "article": "share",
+     "text": "The Share sheet closes after Cancel or a send."
+    },
+    {
+     "kind": "Fixed",
+     "article": "appeal",
+     "text": "The article starts with what to do when your account was closed."
+    }
+   ]
   }
  ]
 }

@@ -69,12 +69,13 @@ import Testing
             let summary = await device.probe.conversations.first { $0.id == chat }
             #expect(summary != nil, "listed (\(when))")
             #expect(await !device.texts(in: chat).contains { $0.contains("before") }, "no message from before (\(when))")
-            #expect(summary?.unreadCount == 0, "no unread count from before (\(when))")
+            let shown = await device.texts(in: chat)
+            #expect(summary?.unreadCount == 0, "no unread count from before (\(when)): \(summary?.unreadCount ?? -1), messages \(shown)")
             #expect(summary?.isMarkedUnread == false, "no mark unread (\(when))")
             #expect(summary?.isPinned == false, "no pin (\(when))")
             #expect(summary?.draft == nil, "no draft (\(when))")
             #expect(summary?.hiddenMessageIDs.isEmpty != false, "no Hide mark (\(when))")
-            #expect(!(summary?.preview ?? "").contains("before"), "no preview from before (\(when))")
+            #expect(!(summary?.preview ?? "").contains("before"), "no preview from before (\(when)): \(summary?.preview ?? "-"), messages \(shown)")
             for tab in GalleryTab.allCases {
                 #expect(await device.engine.galleryPage(tab, conversationID: chat, after: nil, includeHidden: true).items.isEmpty,
                         "nothing in the gallery's \(tab) (\(when))")

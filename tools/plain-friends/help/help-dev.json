@@ -10664,6 +10664,18 @@
      "text": "After Plain comes back from the background, the page scrolls again; it could stay frozen under its saved picture."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "On the Duo, the address bar and the side buttons always line up after you come back to Plain."
+    }
+   ]
   }
  ]
 }

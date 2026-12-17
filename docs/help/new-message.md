@@ -13,4 +13,6 @@ In Messages, tap New Message and pick a friend; your chat opens at once.
 
 If Done shows at the top, it closes Messages. Only friends are listed. Someone missing? Tap Add Friends first.
 <!-- es -->
-En Messages, toca New Message y elige a un amigo.
+En Messages, toca New Message y elige a un amigo; el chat se abre al momento.
+
+Done, arriba, cierra Messages. Ahí solo ves a tus amigos. ¿Falta alguien? Toca Add Friends primero.

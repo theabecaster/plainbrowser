@@ -208,11 +208,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.",
-    "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
+    "es": "En Messages, toca Add Friends. Escribe su username en Username y toca Add, o toca Show My Code, Scan Code o Share My Link. Show My Code tiene Scan Their Code, y el escáner tiene My Code, para cambiar entre ellos."
    },
    "body": {
     "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.\n\nAfter Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.\n\nIn Site Comments, tap someone's @username for their card, with Add or Message.",
-    "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
+    "es": "En Messages, toca Add Friends. Escribe su username en Username y toca Add, o toca Show My Code, Scan Code o Share My Link. Show My Code tiene Scan Their Code, y el escáner tiene My Code, para cambiar entre ellos.\n\nDespués de Add, su nombre dice Requested hasta que acepte, y luego Friends. Si lo bloqueaste, dice Unblock. Si te lo pidió primero, toca Accept.\n\nCuando un amigo escanea tu código, te avisa una fila. Toca Accept o Message; la × la cierra.\n\nNearby, cuando tocas Turn On (Turn Off, en el ••• junto a Nearby, lo apaga), encuentra a gente que tiene Add Friends abierto en la misma Wi-Fi o cerca. Si dice que Local Network está apagado para Plain, toca Open Settings y permite Local Network.\n\nLas solicitudes están en Friend Requests; Show All muestra a los demás. Toca Accept, o el ••• para Delete, Report… o Block. Requested lista a quienes les pediste, con Message.\n\nEn Site Comments, toca el @username de alguien para ver su tarjeta, con Add o Message."
    },
    "changed": []
   },
@@ -861,11 +861,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.",
-    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez que se rellena."
    },
    "body": {
     "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nScan Card is at the top of Add Card: hold the card’s number in view. Opening a saved card asks for Face ID, Touch ID or your passcode first; change it and tap Save. To remove one, swipe it left and tap Delete, or open it and tap Delete Card. Addresses work the same way and sync through your iCloud Keychain.\n\nOn a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.",
-    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
+    "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez que se rellena.\n\nAñade una con Add Card (o Scan Card), o toca Save cuando Plain te lo ofrece después de rellenar un formulario a mano. El código de seguridad nunca se guarda: lo escribes cada vez. Las tarjetas solo se rellenan en páginas seguras y necesitan un código en tu iPhone.\n\nScan Card está arriba en Add Card: pon el número de la tarjeta a la vista. Abrir una tarjeta guardada pide antes Face ID, Touch ID o tu código; cámbiala y toca Save. Para quitarla, deslízala a la izquierda y toca Delete, o ábrela y toca Delete Card. Las direcciones funcionan igual y se sincronizan con tu Llavero de iCloud.\n\nEn un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta para tocarla. Sin tarjetas guardadas ofrece Scan Card o Add Card. Para direcciones, mira Save an address for AutoFill."
    },
    "changed": []
   },
@@ -1784,11 +1784,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain. Así los enlaces de otras apps se abren en Plain, con el bloqueo activado."
    },
    "body": {
     "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nThe start screen may also offer Set as Default Browser, which goes to the same place.\n\nThe × on the start screen's card closes it for good.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain. Así los enlaces de otras apps se abren en Plain, con el bloqueo activado.\n\nLa pantalla de inicio también puede ofrecer Set as Default Browser, que lleva al mismo sitio.\n\nLa × de la tarjeta en la pantalla de inicio la cierra para siempre."
    },
    "changed": []
   },
@@ -1848,11 +1848,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you. If you signed in with email, type the 6-digit code Plain emails you, then tap Delete Account.",
-    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada."
+    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada y comprueba que eres tú. Si entraste con email, escribe el código de 6 dígitos que Plain te manda y toca Delete Account."
    },
    "body": {
     "en": "In your Passport, at the bottom: Delete Account. It asks before it deletes anything, and checks it's you. If you signed in with email, type the 6-digit code Plain emails you, then tap Delete Account.\n\nYour Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.",
-    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada."
+    "es": "En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada y comprueba que eres tú. Si entraste con email, escribe el código de 6 dígitos que Plain te manda y toca Delete Account.\n\nSe borran tu Passport, tu username y tus mensajes; tus amigos conservan sus copias. Lo que navegas en este iPhone se queda."
    },
    "changed": []
   },
@@ -2741,11 +2741,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.",
-    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas, ponle un nombre en Group name (optional) si quieres, y toca Create."
    },
    "body": {
     "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.\n\nTo set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.",
-    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
+    "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas, ponle un nombre en Group name (optional) si quieres, y toca Create.\n\nUn grupo tiene hasta 32 personas. Toca el nombre del grupo para su info. Cualquiera puede cambiar el Group Name y la foto. Members lista a todos, con Admin marcado; su admin puede Add People o quitarlos. Leave Group también está ahí.\n\nPara la foto del grupo, toca su nombre, luego Add Photo (o Change Photo) y elige Choose Photo o Take Photo. Remove Photo la quita."
    },
    "changed": []
   },
@@ -4174,11 +4174,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In Messages, tap New Message and pick a friend; your chat opens at once.",
-    "es": "En Messages, toca New Message y elige a un amigo."
+    "es": "En Messages, toca New Message y elige a un amigo; el chat se abre al momento."
    },
    "body": {
     "en": "In Messages, tap New Message and pick a friend; your chat opens at once.\n\nIf Done shows at the top, it closes Messages. Only friends are listed. Someone missing? Tap Add Friends first.",
-    "es": "En Messages, toca New Message y elige a un amigo."
+    "es": "En Messages, toca New Message y elige a un amigo; el chat se abre al momento.\n\nDone, arriba, cierra Messages. Ahí solo ves a tus amigos. ¿Falta alguien? Toca Add Friends primero."
    },
    "changed": []
   },
@@ -5524,11 +5524,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.",
-    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
+    "es": "Abre More › Site Settings. Ahí está lo que este sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiar entre Allowed y Not Allowed Here."
    },
    "body": {
     "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.\n\nThe first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain (or Location Services are off) has Settings, to turn it on. A link to another app asks Open this link in another app? first.",
-    "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
+    "es": "Abre More › Site Settings. Ahí está lo que este sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiar entre Allowed y Not Allowed Here.\n\nOff in Settings quiere decir que tu iPhone lo tiene apagado para Plain: tócalo para abrir Settings. Quitar un permiso recarga la página.\n\nLa primera vez que un sitio lo pide, Plain te pregunta: Allow o Don't Allow. Un aviso de que Camera está apagada para Plain (o de que Location Services está apagado) tiene Settings, para encenderlo. Un enlace a otra app pregunta primero Open this link in another app?"
    },
    "changed": []
   },
@@ -6946,11 +6946,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.",
-    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
+    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Tu respuesta se ve encima del campo; escribe y envía, y tu mensaje lleva la cita."
    },
    "body": {
     "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.\n\nYou can't reply to a message that didn't send. Swiping the other way shows the time of each message.\n\nTap a reply's quote to jump to the message it answers. Scrolled up? The arrow above the field goes back to the latest message. Touch and hold a message for Copy, too.",
-    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
+    "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Tu respuesta se ve encima del campo; escribe y envía, y tu mensaje lleva la cita.\n\nNo puedes responder a un mensaje que no se envió. Deslizar hacia el otro lado muestra la hora de cada mensaje.\n\nToca la cita de una respuesta para ir al mensaje que responde. ¿Subiste mucho? La flecha encima del campo te lleva al último mensaje. Mantén pulsado un mensaje para Copy, también."
    },
    "changed": []
   },
@@ -7279,7 +7279,7 @@
    },
    "body": {
     "en": "That's Settings › Search Engine. Pick Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity or ChatGPT.\n\nGoogle is the default. To use another engine, paste its search address under Custom, with %s where the search words go, then tap Use Custom Engine.",
-    "es": "Está en Settings › Search Engine. Elige Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity o ChatGPT."
+    "es": "Está en Settings › Search Engine. Elige Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity o ChatGPT.\n\nGoogle viene por defecto. Para usar otro buscador, pega su dirección de búsqueda en Custom, con %s donde van las palabras, y toca Use Custom Engine."
    },
    "changed": []
   },
@@ -8226,11 +8226,11 @@
    "since": 2612091530,
    "answer": {
     "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro cuando ya está alejada del todo. Apple Intelligence escribe el resumen en tu iPhone."
    },
    "body": {
     "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. A page summary has no list of sources. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
-    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
+    "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro cuando ya está alejada del todo. Apple Intelligence escribe el resumen en tu iPhone.\n\nSolo está donde Apple Intelligence está activado y puede escribir en el idioma de la página. En una página en otro idioma, Translate ocupa su lugar.\n\nSi Apple Intelligence está apagado, actívalo en Settings de tu iPhone, en Apple Intelligence & Siri. Una pantalla de bienvenida tiene un botón Turn On Apple Intelligence que te lleva ahí. Puede tardar un rato en estar listo.\n\nLa hoja se llama Summary. Después de resumir desde More unas veces, un consejo llamado Pinch to Summarize te enseña el pellizco. Un resumen de página no tiene lista de fuentes. Para avisar de un resumen malo, mira Report a wrong summary.\n\nSi no se puede escribir el resumen, toca Try Again."
    },
    "changed": []
   },
@@ -8427,11 +8427,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.",
-    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, sobre la página, o en una lista a Left o Right."
    },
    "body": {
     "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nSettings shows Tab Layout only where a tab list fits. On a narrow screen your tabs are one swipe up on the address bar, or a tap on Tabs where the bar has it.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit), Close Tab or Close Other Tabs. A tab in the sidebar has the same menu.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.\n\nA hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.",
-    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
+    "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, sobre la página, o en una lista a Left o Right.\n\nSettings muestra Tab Layout solo donde cabe una lista de pestañas. En una pantalla estrecha tus pestañas están deslizando hacia arriba en la barra de direcciones, o tocando Tabs donde la barra lo tiene.\n\nAbove: mantén pulsada una pestaña para Open in Other Pane (solo donde caben dos páginas), Close Tab o Close Other Tabs. Una pestaña de la barra lateral tiene el mismo menú.\n\nLeft o Right: la barra lateral tiene New Tab, Private, All Tabs y More. En Private, New Tab dice New Private Tab. Show Titles o Hide Titles cambia los nombres. Toca Hide Sidebar en la barra para guardarla, y Show Sidebar para traerla.\n\nUna barra lateral oculta también vuelve deslizando desde su borde, y arrastrarla la vuelve a ocultar."
    },
    "changed": []
   },

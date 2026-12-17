@@ -13,4 +13,6 @@ In your Passport, at the bottom: Delete Account. It asks before it deletes anyth
 
 Your Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.
 <!-- es -->
-En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.
+En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada y comprueba que eres tú. Si entraste con email, escribe el código de 6 dígitos que Plain te manda y toca Delete Account.
+
+Se borran tu Passport, tu username y tus mensajes; tus amigos conservan sus copias. Lo que navegas en este iPhone se queda.

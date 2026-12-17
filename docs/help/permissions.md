@@ -15,4 +15,8 @@ Off in Settings means your iPhone has it off for Plain: tap it to open Settings.
 
 The first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain (or Location Services are off) has Settings, to turn it on. A link to another app asks Open this link in another app? first.
 <!-- es -->
-Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo.
+Abre More › Site Settings. Ahí está lo que este sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiar entre Allowed y Not Allowed Here.
+
+Off in Settings quiere decir que tu iPhone lo tiene apagado para Plain: tócalo para abrir Settings. Quitar un permiso recarga la página.
+
+La primera vez que un sitio lo pide, Plain te pregunta: Allow o Don't Allow. Un aviso de que Camera está apagada para Plain (o de que Location Services está apagado) tiene Settings, para encenderlo. Un enlace a otra app pregunta primero Open this link in another app?

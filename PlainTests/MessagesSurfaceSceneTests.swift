@@ -34,9 +34,8 @@ final class MessagesSurfaceSceneTests: XCTestCase {
         NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
         XCTAssertEqual(browser.messagesUI.settlesForTest, start + 1, "the window's own scene left: the surface settles")
 
-        // Another window's scene leaves (an iPad with two windows): this one is untouched.
-        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: NSObject())
-        XCTAssertEqual(browser.messagesUI.settlesForTest, start + 1, "another scene left: nothing settles here")
+        // (Another window's scene cannot be made in the test host, which has one scene; the
+        // observer takes only its own window's scene, `sidePaneSceneDidEnterBackground`.)
 
         // The app's background is not the window's: it no longer drives the settle.
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)

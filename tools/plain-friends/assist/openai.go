@@ -146,6 +146,11 @@ func (p *openAIProvider) call(ctx context.Context, body []byte) (Reply, error) {
 // do sends a request and reads at most 1 MB of the answer. It returns the
 // value of the provider's request id header, for logs.
 func do(hc *http.Client, req *http.Request, idHeader string) ([]byte, int, string, error) {
+	return doLimit(hc, req, idHeader, 1<<20)
+}
+
+// doLimit is do reading at most limit bytes (embeddings: embedReplyBytes).
+func doLimit(hc *http.Client, req *http.Request, idHeader string, limit int64) ([]byte, int, string, error) {
 	resp, err := hc.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -154,7 +159,7 @@ func do(hc *http.Client, req *http.Request, idHeader string) ([]byte, int, strin
 		return nil, 0, "", fmt.Errorf("assist: %s: request failed", req.URL.Host)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, 0, "", fmt.Errorf("assist: %s: reading the answer failed", req.URL.Host)
 	}

@@ -125,6 +125,10 @@ enum MessagesSurfaceMotion {
 final class MessagesShellState: Observable {
     private let observation = ObservationRegistrar()
     /// The full-screen surface (phones), made the first time Messages opens.
+    #if DEBUG
+    /// How often `settleMessagesSurface` ran (tests).
+    var settlesForTest = 0
+    #endif
     var surface: MessagesViewController?
     private var _surfaceTarget = false
     /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
@@ -818,9 +822,12 @@ extension BrowserViewController {
         if surface.center != center { surface.center = center }
     }
 
-    /// The app left the screen mid-way: the surface is put where the state says, so nothing
-    /// comes back half way.
-    @objc func settleMessagesSurface() {
+    /// The window's scene left the screen mid-way (`sidePaneSceneDidEnterBackground`): the surface
+    /// is put where the state says, so nothing comes back half way.
+    func settleMessagesSurface() {
+        #if DEBUG
+        messagesUI.settlesForTest += 1
+        #endif
         let state = messagesUI
         guard let surface = state.surface, state.zoom == nil else { return }
         let moving = state.surfaceDriver.isRunning || surface.view.layer.animation(forKey: "opacity") != nil

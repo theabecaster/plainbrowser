@@ -18534,6 +18534,18 @@ What stays final: a block either way, a ban, Delete Account, and a chat the pers
 ## No code reaches Plain Team's account (lead, 2026-12-16, fix-review-team-signin)
 
 `plain-server review setup` makes `@plain.team` with a review address that takes the fixed six-digit `PLAIN_REVIEW_TEAM_CODE`. Once that account is Plain Team, anyone with the code could sign in as it on a new device, which every person would see as a key change and could use to write as Plain Team. Now, while `PLAIN_TEAM_ACCOUNT` names the account, no email code (review or random) signs in to it or re-checks it, and the answers are those of an address nobody reads, so nothing can be learned from outside. Only the bot's 256-bit secret (`POST /v1/auth/team`) reaches it. The reviewer's account is untouched.
+
+## Plain Team: a deleted chat starts fresh, the AI Answers choice included (2026-12-16, plain-team-new-message)
+
+Deleting Plain Team's chat erases its help log on every phone of the account (the deletion's
+`teamHelp` erase), and the AI Answers choice lives in that log, so a chat started again from New
+Message asks the consent card again at its first question. Kept that way (lead, 2026-12-16):
+delete means a fresh start, and a card asked again costs one tap, while a choice that survived a
+delete would be the one thing the person could not wipe. The same chat comes back from New
+Message (Plain Team is always offered there while it can be reached), empty, with no welcome
+dots (its welcome came once); while Plain Team is blocked it answers on the phone, as offline,
+and offers nothing that would send.
+
 ## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
 
 Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
@@ -18542,10 +18554,6 @@ Every TestFlight cut changed `help-dev.json` (its release note), so the gate shu
 - Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
 - Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
 - The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
-
-## No code reaches Plain Team's account (lead, 2026-12-16, fix-review-team-signin)
-
-`plain-server review setup` makes `@plain.team` with a review address that takes the fixed six-digit `PLAIN_REVIEW_TEAM_CODE`. Once that account is Plain Team, anyone with the code could sign in as it on a new device, which every person would see as a key change and could use to write as Plain Team. Now, while `PLAIN_TEAM_ACCOUNT` names the account, no email code (review or random) signs in to it or re-checks it, and the answers are those of an address nobody reads, so nothing can be learned from outside. Only the bot's 256-bit secret (`POST /v1/auth/team`) reaches it. The reviewer's account is untouched.
 
 ## The gate's records name the bot's answer code too (lead, 2026-12-16, team-friend-fix3)
 

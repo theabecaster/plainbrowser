@@ -240,6 +240,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Plain Team's help chat in the team scenarios.
     @ObservationIgnored private var teamChat: TeamChat?
+    @ObservationIgnored private var emptyTeamChat: (@MainActor () -> TeamChat)?
     /// Uploads and downloads in progress, by message.
     var transfers: [UUID: Double] = [:]
     var membership: [UUID: [ChatMember]] = [:]
@@ -1276,6 +1277,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func delete(_ conversation: UUID) {
+        if conversation == Conversation.plainTeam, let emptyTeamChat {
+            teamChat?.close()
+            teamChat = emptyTeamChat()
+        }
         conversations.removeAll { $0.id == conversation }
         history[conversation] = nil
         windows[conversation] = nil
@@ -1292,7 +1297,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
         galleryRevisions[conversation, default: 0] += 1
     }
 
+    /// Plain Team while the made-up data trusts it.
+    public private(set) var plainTeamPerson: ChatPerson?
+    public private(set) var plainTeamID: UUID?
+
     public func startConversation(with people: [UUID], name: String?) async -> UUID? {
+        // Plain Team's chat comes back as itself, empty, after a delete.
+        if people.count == 1, let team = plainTeamPerson, people[0] == team.id {
+            if !conversations.contains(where: { $0.id == Conversation.plainTeam }) {
+                conversations.insert(ChatSummary(id: Conversation.plainTeam, title: team.name, isGroup: false, people: [team], preview: "", date: Date()), at: 0)
+                conversations[0].isHelpChat = true
+                setHistory([], for: Conversation.plainTeam)
+            }
+            return Conversation.plainTeam
+        }
         let picked = friends.filter { people.contains($0.id) }
         if picked.count == 1, let existing = conversations.first(where: { !$0.isGroup && $0.people.first?.id == picked[0].id }) {
             return existing.id
@@ -1801,7 +1819,13 @@ extension MessagesFixtureModel {
 
     private func buildTeam(_ scenario: Scenario) {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
+        #if os(iOS)
+        // Its picture is the app icon, as the live app's (`PlainTeamPicture`).
+        PlainTeamPicture.shared.accountID = team.id
+        #endif
         let trusted = scenario != .teamUntrusted
+        plainTeamPerson = trusted ? team : nil
+        plainTeamID = team.id
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,
@@ -1890,6 +1914,15 @@ extension MessagesFixtureModel {
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
         )
+        // Deleting the chat erases its help log here, as the app's service does: a chat made again
+        // is empty.
+        emptyTeamChat = { [deviceFacts, deviceModel] in
+            let chat = TeamChat(conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts, logURL: nil, entries: [],
+                                consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() })
+            // Started again after a delete: its welcome came once.
+            chat.expectsWelcome = false
+            return chat
+        }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-PlainTeamAnswerDelay"), index + 1 < arguments.count,

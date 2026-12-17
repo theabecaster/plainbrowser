@@ -168,6 +168,29 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertFalse(app.otherElements["favoritesSheet"].exists)
     }
 
+    /// No line under the list explains the actions (lead's design read, 2026-12-16): each is
+    /// where people look. While editing, a tap on a row renames it, as the swipe right does.
+    func testEditingFavoritesATapRenamesAndNoHintShows() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        pageMenu(app, pick: "Add to Favorites")
+        pageMenu(app, pick: "menu.editFavorites")
+        let row = app.buttons["favoriteRow"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Swipe right to rename, left to delete. Tap Edit to reorder."].exists, "no hint under the list")
+        shotEveryScreen("favorites-1-list")
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitFor(timeout: 3))
+        edit.tap()
+        row.waitForStableFrame()
+        shotEveryScreen("favorites-2-editing")
+        row.tap()
+        XCTAssertTrue(app.alerts["Rename Favorite"].waitFor(timeout: 3), "a tap while editing renames")
+        shotEveryScreen("favorites-3-rename")
+        app.alerts["Rename Favorite"].buttons["Cancel"].tap()
+        XCTAssertTrue(row.waitFor(timeout: 2) && row.isHittable, "still on the list: the tap did not open the page")
+    }
+
     func testAddedFavoriteShowsAboveTheKeyboardAndOpensTheEditor() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")

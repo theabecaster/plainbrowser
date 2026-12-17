@@ -180,8 +180,9 @@ final class PlainTeamLiveTests: XCTestCase {
         // Blocked: the chat's menu now offers Unblock.
         if more.waitFor(timeout: 3) { more.tap() }
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unblock'")).firstMatch.waitFor(timeout: 5), "blocked: Unblock offered")
-        // The menu closes with a tap on Info's title, which does nothing itself.
-        app.staticTexts["Info"].firstMatch.tap()
+        // The menu closes with a tap in the sheet's empty lower part (its title lies under the
+        // menu's Report item).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         closeInfo(app)
         ask("how do I change my search engine", in: app)
         XCTAssertTrue(place("Search Engine", in: app).waitFor(timeout: 3), "the phone still answers while blocked")

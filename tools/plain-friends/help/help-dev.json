@@ -139,7 +139,7 @@
    },
    "body": {
     "en": "Open More and tap Favorite. Tap it again to remove it.\n\nYour favorites are in More › Favorites, and show when you tap the address bar. From another app, pick Plain in its share sheet, then Add to Favorites.",
-    "es": "Abre More y toca Favorite. Tus favoritos están en More › Favorites.\n\nTócalo otra vez para quitarlo. Los favoritos también salen al tocar la barra de direcciones. Desde otra app, elige Plain en su hoja de compartir y luego Add to Favorites."
+    "es": "Abre More y toca Favorite. Tus favoritos están en More › Favorites.\n\nToca Favorite otra vez para quitarlo. Los favoritos también salen al tocar la barra de direcciones. Desde otra app, elige Plain en su hoja de compartir y luego Add to Favorites."
    },
    "changed": []
   },
@@ -573,7 +573,7 @@
    },
    "body": {
     "en": "That's Settings › Appearance: System follows your iPhone, or pick Light or Dark. It changes Plain itself, not websites.\n\nTo make websites dark, that's Page Appearance: Settings › Page Appearance for every site, or the moon at the start of the address bar for one site.",
-    "es": "Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web.\n\nPara oscurecer las páginas web, eso es Page Appearance: Settings › Page Appearance para todos los sitios, o la luna al inicio de la barra de direcciones para un sitio."
+    "es": "Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web.\n\nPara ver las páginas web en oscuro, usa Page Appearance: Settings › Page Appearance para todos los sitios, o la luna al inicio de la barra de direcciones para un sitio."
    },
    "changed": []
   },
@@ -1128,11 +1128,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Plain stops pages that only serve ads or tracking. If you need it, tap Open Anyway: Plain remembers that site, and ads and trackers stay blocked.",
-    "es": "Plain detiene páginas que solo sirven anuncios o rastreo. Si la necesitas, toca Open Anyway."
+    "es": "Plain bloquea las páginas que solo sirven para anuncios o rastreo. Si la necesitas, toca Open Anyway."
    },
    "body": {
     "en": "Plain stops pages that only serve ads or tracking. If you need it, tap Open Anyway: Plain remembers that site, and ads and trackers stay blocked.\n\nTo undo it, open More › Site Settings and tap Open Blocked Pages.",
-    "es": "Plain detiene páginas que solo sirven anuncios o rastreo. Si la necesitas, toca Open Anyway.\n\nPlain recuerda ese sitio, y los anuncios y rastreadores siguen bloqueados. Para deshacerlo, abre More › Site Settings y toca Open Blocked Pages."
+    "es": "Plain bloquea las páginas que solo sirven para anuncios o rastreo. Si la necesitas, toca Open Anyway.\n\nPlain recuerda ese sitio, y los anuncios y rastreadores siguen bloqueados. Para deshacerlo, abre More › Site Settings y toca Open Blocked Pages."
    },
    "changed": []
   },
@@ -1617,7 +1617,7 @@
    },
    "body": {
     "en": "Plain's ad and tracker blocking can break a site now and then. Open More › Site Settings and turn off Content Blocking for this site; the page reloads.\n\nBlocking is always on everywhere else; there's no switch for every site. If the site still doesn't work, tell me what happens and you can send it to the team.",
-    "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio.\n\nLa página se recarga. En todos los demás sitios el bloqueo sigue activado; no hay interruptor para todos. Si el sitio sigue sin funcionar, cuéntame qué pasa y puedes mandárselo al equipo."
+    "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio.\n\nLa página se recarga. En los demás sitios el bloqueo sigue activado; no se puede apagar para todos a la vez. Si el sitio sigue sin funcionar, cuéntame qué pasa y puedes mandárselo al equipo."
    },
    "changed": []
   },
@@ -2258,11 +2258,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold your message. Edit works for 15 minutes after you send it: the text goes back in the field under Editing, change it and send, or tap × to stop; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
-    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
+    "es": "Mantén pulsado tu mensaje. Tienes 15 minutos para Edit y 2 para Undo Send después de enviarlo. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
    },
    "body": {
     "en": "Touch and hold your message. Edit works for 15 minutes after you send it: the text goes back in the field under Editing, change it and send, or tap × to stop; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.\n\nAn edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.\n\nDelete for Me, in a message's menu (in the chat or its gallery), removes it from your devices only; the others still have it.",
-    "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores.\n\nAl editar, el texto vuelve al campo bajo Editing: cámbialo y envíalo, o toca × para dejarlo. Undo Send deja You unsent a message. en su lugar. Hide Edits guarda las versiones anteriores.\n\nDelete for Me, en el menú de un mensaje (en el chat o en su galería), lo quita solo de tus dispositivos; los demás lo siguen teniendo."
+    "es": "Mantén pulsado tu mensaje. Tienes 15 minutos para Edit y 2 para Undo Send después de enviarlo. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores.\n\nAl editar, el texto vuelve al campo bajo Editing: cámbialo y envíalo, o toca × para dejarlo. Undo Send deja «You unsent a message.» en su lugar. Hide Edits oculta las versiones anteriores.\n\nDelete for Me, en el menú de un mensaje (en el chat o en su galería), lo quita solo de tus dispositivos; los demás lo siguen teniendo."
    },
    "changed": []
   },
@@ -2414,11 +2414,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too. In the side pane, Find has a field that says Find on Page, and it says No matches when nothing is found.",
-    "es": "Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente."
+    "es": "Abre More, toca Find y escribe lo que buscas. Las flechas van de una coincidencia a la siguiente."
    },
    "body": {
     "en": "Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too. In the side pane, Find has a field that says Find on Page, and it says No matches when nothing is found.",
-    "es": "Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente.\n\nTambién funciona en Reader. En el panel lateral, Find tiene un campo que dice Find on Page, y dice No matches cuando no encuentra nada."
+    "es": "Abre More, toca Find y escribe lo que buscas. Las flechas van de una coincidencia a la siguiente.\n\nTambién funciona en Reader. En el panel lateral, Find tiene un campo que dice Find on Page, y dice No matches cuando no encuentra nada."
    },
    "changed": []
   },
@@ -3120,7 +3120,7 @@
    },
    "body": {
     "en": "Yes, with iCloud on for Plain: your favorites, reading list, profiles, the last month of history and your open tabs sync through your own iCloud account.\n\nAnother device's tabs are under On Other Devices: touch and hold More (Tabs on iPad and the unfolded Duo). Private tabs never sync. Plain has no switch for it: turn iCloud off for Plain in your iPhone's Settings app.\n\nOn Other Devices is also in the tab switcher's More. Tap a page to open it in a new tab here. If Plain says iCloud is full, see iCloud is full, so Plain can't sync.",
-    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas.\n\nSe sincronizan con tu propia cuenta de iCloud. Las pestañas de otro dispositivo están en On Other Devices: mantén pulsado More (Tabs en iPad y en el Duo abierto). Las pestañas privadas nunca se sincronizan. Plain no tiene interruptor para esto: apaga iCloud para Plain en la app Settings del iPhone.\n\nToca una página para abrirla aquí en una pestaña nueva. Si Plain dice que iCloud está lleno, mira iCloud is full, so Plain can't sync."
+    "es": "Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas.\n\nSe sincronizan con tu propia cuenta de iCloud. Las pestañas de otro dispositivo están en On Other Devices: mantén pulsado More (Tabs en iPad y en el Duo abierto). Las pestañas privadas nunca se sincronizan. Para dejar de sincronizar, apaga iCloud para Plain en la app Settings del iPhone; Plain no tiene un interruptor propio.\n\nToca una página para abrirla aquí en una pestaña nueva. Si Plain dice que iCloud está lleno, mira iCloud is full, so Plain can't sync."
    },
    "changed": []
   },
@@ -3264,7 +3264,7 @@
    },
    "body": {
     "en": "That's Settings › Import from Another Browser. Pick the browser or a file it exported, and Plain brings in your bookmarks, history and reading list. The buttons are in Import step by step.\n\nBookmarks become Favorites, in one list: no folders. Safari's Reading List goes to your Reading List. History comes in for the last year. Passwords and cards are never imported, and nothing is sent anywhere.\n\nYou can also tap Import on a new tab's start screen until you've imported, or Import from Another Browser in an empty Favorites.",
-    "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista.\n\nLos botones están en Import step by step. No hay carpetas. La Reading List de Safari va a tu Reading List. El historial llega del último año. Las contraseñas y las tarjetas nunca se importan, y no se envía nada a ningún sitio.\n\nTambién puedes tocar Import en la pantalla de inicio de una pestaña nueva hasta que importes, o Import from Another Browser en Favorites vacío."
+    "es": "Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista.\n\nLos botones están en Import step by step. No hay carpetas. La Reading List de Safari va a tu Reading List. Se importa el historial del último año. Las contraseñas y las tarjetas nunca se importan, y no se envía nada a ningún sitio.\n\nTambién puedes tocar Import en la pantalla de inicio de una pestaña nueva hasta que importes, o Import from Another Browser cuando Favorites está vacío."
    },
    "changed": []
   },
@@ -4767,11 +4767,11 @@
    "since": 2612091530,
    "answer": {
     "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.",
-    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal."
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice qué regla se aplicó y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal."
    },
    "body": {
     "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.\n\nEach entry is titled Account Closed, Comment Hidden, Comment Removed, Report Reviewed or Decision Reversed. It names the rule and says who decided. A person at Plain makes every final decision.\n\nPlain may also show a short message when you open it, like \"Plain removed your comment\". Tap Show to read the entry.\n\nA long entry shows Show All; Show Less folds it again. Rules opens Plain's rules, and Questions at the end says where to write.\n\nIf you can appeal, the entry has an Appeal button. See \"If your account was closed or a comment removed\".",
-    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal.\n\nCada aviso se titula Account Closed, Comment Hidden, Comment Removed, Report Reviewed o Decision Reversed. Una persona de Plain toma cada decisión final.\n\nPlain también puede mostrar un mensaje corto al abrirlo, como Plain removed your comment. Toca Show para leer el aviso.\n\nUn aviso largo muestra Show All; Show Less lo pliega. Questions, al final, dice dónde escribir. Para apelar, mira If your account was closed or a comment removed."
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice qué regla se aplicó y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal.\n\nCada aviso se titula Account Closed, Comment Hidden, Comment Removed, Report Reviewed o Decision Reversed. Una persona de Plain toma cada decisión final.\n\nPlain también puede mostrar un mensaje corto al abrirlo, como Plain removed your comment. Toca Show para leer el aviso.\n\nSi el aviso es largo, Show All lo muestra entero y Show Less lo vuelve a acortar. Questions, al final, dice dónde escribir. Para apelar, mira If your account was closed or a comment removed."
    },
    "changed": []
   },
@@ -4912,11 +4912,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it, then Turn On Notifications, or Open Settings if your iPhone has them off for Plain.",
-    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas."
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala y luego Turn On Notifications. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas."
    },
    "body": {
     "en": "Your Passport's Notifications row shows On, Off, Delivered Quietly or Not set up. Tap it, then Turn On Notifications, or Open Settings if your iPhone has them off for Plain.\n\nMessages from people you've accepted notify you; requests arrive quietly. To quiet one chat, swipe it left and Mute.\n\nIn a chat, a line above the field may ask \"Know when Ana replies.\" Tap Turn On to allow them, or the × to say not now. It shows once and doesn't come back. After you sign up, a card asks too: Turn On, or Not Now.",
-    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas.\n\nLa fila muestra On, Off, Delivered Quietly o Not set up. Tócala y luego Turn On Notifications, u Open Settings si tu iPhone las tiene apagadas para Plain.\n\nLos mensajes de gente que aceptaste te avisan; las solicitudes llegan en silencio. Para silenciar un chat, deslízalo a la izquierda y toca Mute.\n\nEsa línea del chat dice, por ejemplo, Know when Ana replies.: toca Turn On para permitirlas, o la × para dejarlo para luego. Sale una vez y no vuelve. Después de registrarte, una tarjeta también pregunta: Turn On o Not Now."
+    "es": "La fila Notifications de tu Passport muestra si están activas. Tócala y luego Turn On Notifications. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas.\n\nLa fila muestra On, Off, Delivered Quietly o Not set up. Tócala y luego Turn On Notifications, u Open Settings si tu iPhone las tiene apagadas para Plain.\n\nLos mensajes de gente que aceptaste te avisan; las solicitudes llegan en silencio. Para silenciar un chat, deslízalo a la izquierda y toca Mute.\n\nEsa línea dice, por ejemplo, «Know when Ana replies.»: toca Turn On para activarlas, o la × para dejarlo para luego. Sale una vez y no vuelve. Después de registrarte, una tarjeta también pregunta: Turn On o Not Now."
    },
    "changed": []
   },
@@ -5389,7 +5389,7 @@
    },
    "body": {
     "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card (it shows your name once you've set one). Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.\n\nIf it says Camera is off for Plain, tap Settings to allow the camera.",
-    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.\n\nLa tarjeta muestra tu username, cuándo te uniste (Member since) y tu número.\n\nEn Name and Photo (muestra tu nombre cuando ya pusiste uno), escribe un nombre. Toca la foto y elige Choose Photo, Take Photo o Remove Photo. En Move and Scale, arrastra y pellizca, y toca Choose. Tus amigos ven tu nombre y tu foto.\n\nTambién tiene Add Friends, Blocked, Read Receipts, Notifications, Sign Out y, al final, Delete Account.\n\nEn Settings, la primera fila dice Messages hasta que inicias sesión; luego muestra tu nombre y username. Si dice que Camera está apagada para Plain, toca Settings para permitir la cámara."
+    "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.\n\nLa tarjeta muestra tu username, cuándo te uniste (Member since) y tu número.\n\nEn Name and Photo (muestra tu nombre cuando ya pusiste uno), escribe un nombre. Toca la foto y elige Choose Photo, Take Photo o Remove Photo. En Move and Scale, arrastra y pellizca, y toca Choose. Tus amigos ven tu nombre y tu foto.\n\nTambién tiene Add Friends, Blocked, Read Receipts, Notifications, Sign Out y, al final, Delete Account.\n\nEn Settings, la primera fila dice Messages hasta que inicias sesión; luego muestra tu nombre y username. Si ves «Camera is off for Plain», toca Settings para darle acceso a la cámara."
    },
    "changed": []
   },
@@ -7017,7 +7017,7 @@
    },
    "body": {
     "en": "Tell me what happened in your own words, and I'll show a Send to the Team card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. It's shared with the team.\n\nTo change the words first, tap Edit on the card.",
-    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team. No se envía nada hasta que la toques.\n\nLa tarjeta muestra todo lo que se envía: tus palabras, la versión de Plain, la de iOS, tu tipo de dispositivo y tu idioma. Se comparte con el equipo.\n\nPara cambiar las palabras antes, toca Edit en la tarjeta."
+    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team. No se envía nada hasta que la toques.\n\nLa tarjeta muestra todo lo que se envía: tus palabras, la versión de Plain, la de iOS, tu tipo de dispositivo y tu idioma. Se comparte con el equipo.\n\nSi quieres cambiar lo que escribiste antes de enviarlo, toca Edit en la tarjeta."
    },
    "changed": []
   },
@@ -8653,11 +8653,11 @@
    "since": 2612091530,
    "answer": {
     "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.",
-    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica."
+    "es": "Necesitas tener 13 años o más, y cada cuenta es de una sola persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica."
    },
    "body": {
     "en": "You need to be 13 or older, one person to an account. No threats, harassment, private images or information, unwanted sexual content, spam or scams, and no pretending to be someone else.\n\nIn Site Comments there are two more: Others' work (no copying long passages of other people's work) and Explicit content in public (no sexual content, nudity or graphic violence).\n\nIf your account is closed, the Reason names the rule, like Child safety, Threats and violence, Harassment or Private images and information. Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.",
-    "es": "Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica.\n\nTampoco imágenes o información privada, contenido sexual no deseado ni estafas. En Site Comments esas dos reglas se llaman Others' work y Explicit content in public.\n\nSi cierran tu cuenta, el Reason dice la regla, como Child safety, Threats and violence, Harassment o Private images and information. Plain lee cada denuncia y actúa en 24 horas, y solo una persona cierra una cuenta. El texto completo está en Settings › About › Terms of Use."
+    "es": "Necesitas tener 13 años o más, y cada cuenta es de una sola persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica.\n\nTampoco imágenes o información privada, contenido sexual no deseado ni estafas. En Site Comments esas dos reglas se llaman Others' work y Explicit content in public.\n\nSi cierran tu cuenta, en Reason verás qué regla se aplicó, como Child safety, Threats and violence, Harassment o Private images and information. Plain lee cada denuncia y actúa en 24 horas, y solo una persona cierra una cuenta. El texto completo está en Settings › About › Terms of Use."
    },
    "changed": []
   },
@@ -8731,11 +8731,11 @@
    "since": 2612091530,
    "answer": {
     "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.",
-    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate."
+    "es": "En una página en un idioma que no entiendes, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate."
    },
    "body": {
     "en": "On a page in a language you don't read, open More and tap Translate. It runs on your iPhone, and works offline once the language is downloaded.\n\nThe tab keeps translating its next pages until you tap Translated in More to see the original.\n\nThe first time you open a page in another language, a note says This page is in that language, with a Translate button. It comes only once; after that use More › Translate.",
-    "es": "En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate.\n\nFunciona sin conexión cuando el idioma ya está descargado. La pestaña sigue traduciendo las páginas siguientes hasta que tocas Translated en More para ver el original.\n\nEse aviso dice que la página está en ese idioma, con un botón Translate, y solo sale una vez."
+    "es": "En una página en un idioma que no entiendes, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate.\n\nFunciona sin conexión cuando el idioma ya está descargado. La pestaña sigue traduciendo las páginas siguientes hasta que tocas Translated en More para ver el original.\n\nEse aviso dice que la página está en ese idioma, con un botón Translate, y solo sale una vez."
    },
    "changed": []
   },
@@ -8861,7 +8861,7 @@
    },
    "body": {
     "en": "Under New in Plain, Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.\n\nAlso new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.\n\nAfter an update, a New in Plain screen may show once, with what's new. Skip or Not Now closes it; Done ends it.",
-    "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat.\n\nEstá en New in Plain. El menú More más simple trae Zoom y Hide Distracting Items en Site Settings, y desde la hoja de compartir de otras apps también puedes usar Add to Favorites. Los grupos tienen fotos y nombres. Tu versión está en Settings › About.\n\nDespués de una actualización, una pantalla New in Plain puede salir una vez con las novedades. Skip o Not Now la cierra; Done la termina."
+    "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat.\n\nEstá en New in Plain. El menú More más simple trae Zoom y Hide Distracting Items en Site Settings, y desde la hoja de compartir de otras apps también puedes usar Add to Favorites. Los grupos tienen fotos y nombres. Tu versión está en Settings › About.\n\nDespués de una actualización, una pantalla New in Plain puede salir una vez con las novedades. Skip o Not Now la cierra, y Done también."
    },
    "changed": []
   },

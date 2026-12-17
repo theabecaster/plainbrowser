@@ -19,4 +19,4 @@ Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team.
 
 La tarjeta muestra todo lo que se envía: tus palabras, la versión de Plain, la de iOS, tu tipo de dispositivo y tu idioma. Se comparte con el equipo.
 
-Para cambiar las palabras antes, toca Edit en la tarjeta.
+Si quieres cambiar lo que escribiste antes de enviarlo, toca Edit en la tarjeta.

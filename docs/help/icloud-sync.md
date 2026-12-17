@@ -17,6 +17,6 @@ On Other Devices is also in the tab switcher's More. Tap a page to open it in a 
 <!-- es -->
 Sí, con iCloud activado para Plain: tus favoritos, lista de lectura, perfiles, el último mes de historial y tus pestañas abiertas se sincronizan. On Other Devices también está en More del selector de pestañas.
 
-Se sincronizan con tu propia cuenta de iCloud. Las pestañas de otro dispositivo están en On Other Devices: mantén pulsado More (Tabs en iPad y en el Duo abierto). Las pestañas privadas nunca se sincronizan. Plain no tiene interruptor para esto: apaga iCloud para Plain en la app Settings del iPhone.
+Se sincronizan con tu propia cuenta de iCloud. Las pestañas de otro dispositivo están en On Other Devices: mantén pulsado More (Tabs en iPad y en el Duo abierto). Las pestañas privadas nunca se sincronizan. Para dejar de sincronizar, apaga iCloud para Plain en la app Settings del iPhone; Plain no tiene un interruptor propio.
 
 Toca una página para abrirla aquí en una pestaña nueva. Si Plain dice que iCloud está lleno, mira iCloud is full, so Plain can't sync.

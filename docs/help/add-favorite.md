@@ -15,4 +15,4 @@ Your favorites are in More › Favorites, and show when you tap the address bar.
 <!-- es -->
 Abre More y toca Favorite. Tus favoritos están en More › Favorites.
 
-Tócalo otra vez para quitarlo. Los favoritos también salen al tocar la barra de direcciones. Desde otra app, elige Plain en su hoja de compartir y luego Add to Favorites.
+Toca Favorite otra vez para quitarlo. Los favoritos también salen al tocar la barra de direcciones. Desde otra app, elige Plain en su hoja de compartir y luego Add to Favorites.

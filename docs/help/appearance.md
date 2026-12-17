@@ -15,4 +15,4 @@ To make websites dark, that's Page Appearance: Settings › Page Appearance for 
 <!-- es -->
 Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web.
 
-Para oscurecer las páginas web, eso es Page Appearance: Settings › Page Appearance para todos los sitios, o la luna al inicio de la barra de direcciones para un sitio.
+Para ver las páginas web en oscuro, usa Page Appearance: Settings › Page Appearance para todos los sitios, o la luna al inicio de la barra de direcciones para un sitio.

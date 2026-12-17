@@ -13,8 +13,8 @@ In Site Comments there are two more: Others' work (no copying long passages of o
 
 If your account is closed, the Reason names the rule, like Child safety, Threats and violence, Harassment or Private images and information. Plain reads every report and acts within 24 hours, and only a person ends an account. The full text is Settings › About › Terms of Use.
 <!-- es -->
-Necesitas tener 13 años o más, una cuenta por persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica.
+Necesitas tener 13 años o más, y cada cuenta es de una sola persona. Nada de amenazas, acoso, spam ni suplantación. En Site Comments tampoco se copian textos largos de otras personas ni se publica contenido sexual, desnudos o violencia gráfica.
 
 Tampoco imágenes o información privada, contenido sexual no deseado ni estafas. En Site Comments esas dos reglas se llaman Others' work y Explicit content in public.
 
-Si cierran tu cuenta, el Reason dice la regla, como Child safety, Threats and violence, Harassment o Private images and information. Plain lee cada denuncia y actúa en 24 horas, y solo una persona cierra una cuenta. El texto completo está en Settings › About › Terms of Use.
+Si cierran tu cuenta, en Reason verás qué regla se aplicó, como Child safety, Threats and violence, Harassment o Private images and information. Plain lee cada denuncia y actúa en 24 horas, y solo una persona cierra una cuenta. El texto completo está en Settings › About › Terms of Use.

@@ -19,4 +19,4 @@ Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por siti
 
 Está en New in Plain. El menú More más simple trae Zoom y Hide Distracting Items en Site Settings, y desde la hoja de compartir de otras apps también puedes usar Add to Favorites. Los grupos tienen fotos y nombres. Tu versión está en Settings › About.
 
-Después de una actualización, una pantalla New in Plain puede salir una vez con las novedades. Skip o Not Now la cierra; Done la termina.
+Después de una actualización, una pantalla New in Plain puede salir una vez con las novedades. Skip o Not Now la cierra, y Done también.

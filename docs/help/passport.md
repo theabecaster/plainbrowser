@@ -29,4 +29,4 @@ En Name and Photo (muestra tu nombre cuando ya pusiste uno), escribe un nombre. 
 
 También tiene Add Friends, Blocked, Read Receipts, Notifications, Sign Out y, al final, Delete Account.
 
-En Settings, la primera fila dice Messages hasta que inicias sesión; luego muestra tu nombre y username. Si dice que Camera está apagada para Plain, toca Settings para permitir la cámara.
+En Settings, la primera fila dice Messages hasta que inicias sesión; luego muestra tu nombre y username. Si ves «Camera is off for Plain», toca Settings para darle acceso a la cámara.

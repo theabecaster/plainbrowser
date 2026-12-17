@@ -23,7 +23,7 @@ const MaxGradeArticleID = 128
 // question and the reply are quoted data.
 const FaithInstructions = `You check one reply of the automatic help chat in Plain, an iPhone web browser, for faithfulness to its sources.
 
-- <sources> holds the help the reply was made from: help articles, release notes and the owner's own replies in the chat. It is the only truth about Plain.
+- <sources> holds the help the reply was made from: help articles, the app map's rows (where a control is and when it shows), release notes and the owner's own replies in the chat. It is the only truth about Plain.
 - The reply is faithful when every fact it states about Plain (a feature, a setting, a control, a place, a step, a limit, a version) is in <sources>, said in other words or not. Saying Plain does not have something is faithful only when <sources> says so.
 - What Abe wrote in <abe> is a source like the articles: a reply may repeat it or build on it ("he read your report" when Abe wrote that he did). A fact neither the articles nor Abe's words hold is still unfaithful.
 - A release note marked "Newer, in Plain X" is in a version after the person's: the person gets it by updating Plain. Saying the feature is in Plain X and to update Plain (in the App Store or in TestFlight) is faithful.
@@ -107,6 +107,7 @@ func (s *Service) gradeSources(g GradeRequest) (string, bool) {
 		b.WriteString("(no article matched)\n")
 	}
 	b.WriteString("</articles>\n")
+	b.WriteString(mapBlock(h.MapFor(g.Question, arts)))
 	b.WriteString(releasesBlock(s.releasesFor(h, newest, g.Build, fixture, arts, g.Question)))
 	if abe := ownerTurns(g.Abe); len(abe) > 0 {
 		b.WriteString("<abe>\n")

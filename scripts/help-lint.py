@@ -30,6 +30,12 @@ Rules:
      app has, by rule 3 (a Removed line's bold names are the gone controls and are not checked);
      nothing internal, by deny.txt; and an article whose `since` is a shipped build is named in
      that build's note.
+     The app map (docs/help/map.tsv, team-app-knowledge-plan.md part 1): every such row has a
+     map line with what it does and when it shows (split per condition, each line naming its own
+     names), and rules 3 and 4 hold for those words.
+  9. The map's stamps: every state-rules.md row a map line names carries the stamp of that row as
+     it was checked; a changed or gone row fails until the map line is checked and restamped
+     (scripts/help-build.sh --restamp '<area> › <control>').
   8. The Swift parity golden file (BrowserCoreTests/Fixtures/help-eval-decisions.json) was made
      from this help bundle, these eval rows and this help-eval.py (its .inputs.sha256).
 Also: the bundle is fresh (help-build.sh --check), lines.json has every line, and no `everyday`
@@ -275,34 +281,11 @@ def quoted_names(text):
 
 def state_rule_controls():
     """[(key)] "<section> | <control>" for every row of the control tables in state-rules.md."""
-    lines = open(os.path.join(ROOT, "docs", "state-rules.md"), encoding="utf-8").read().splitlines()
-    section, header, keys = "", None, []
-    sep = re.compile(r"^\|[-| :]+\|\s*$")
-    for i, line in enumerate(lines):
-        if line.startswith("#"):
-            section = line.lstrip("#").strip()
-            section = re.sub(r"\s*\(.*\)\s*$", "", section)
-            header = None
-            continue
-        if line.startswith("|") and i + 1 < len(lines) and sep.match(lines[i + 1]):
-            header = line.split("|")[1].strip()
-            continue
-        if sep.match(line):
-            continue
-        if line.startswith("|") and header in CONTROL_HEADERS:
-            keys.append(f"{section} | {control_name(line.split('|')[1])}")
-        elif not line.startswith("|"):
-            header = None
-    return keys
+    return [k for k, _ in hb.state_rule_rows()]
 
 
 def control_name(cell):
-    """A table cell as a short key: no code spans, no parentheses, at most 60 characters."""
-    c = re.sub(r"`[^`]*`", "", cell)
-    while re.search(r"\([^()]*\)", c):
-        c = re.sub(r"\s*\([^()]*\)", "", c)
-    c = re.sub(r"\s+", " ", c).strip(" ,;:")
-    return c[:60].strip()
+    return hb.state_control_name(cell)
 
 
 def coverage():
@@ -464,6 +447,73 @@ def code_coverage(arts, rows_path=COVERAGE_CODE, ignore_path=COVERAGE_IGNORE, co
     return problems
 
 
+MAP_DOES_MAX, MAP_SHOWS_MAX = 90, 200
+
+
+def map_problems(rows_path=COVERAGE_CODE, map_path=None, stamps=None, text_of_code=None):
+    """Rule 6 for the app map, and rule 9: every dev coverage row (and a merged lane's) has a map
+    line with does and shows; every name of the row is on one of its lines; every map line names a
+    coverage row and only its names; and every state-rules row a line names still has the stamp it
+    was checked at. The keyword arguments let --self-test run it on made-up files."""
+    problems = []
+    map_path = map_path or hb.MAP
+    stamps = hb.state_stamps() if stamps is None else stamps
+    try:
+        lines = hb.map_lines(map_path, known=stamps)
+    except hb.HelpError as e:
+        return [f"rule 6: {e}"]
+    if not os.path.exists(map_path):
+        return ["rule 6: docs/help/map.tsv is missing"]
+    cov = hb.coverage_index(rows_path)
+    text_of_code = code_text() if text_of_code is None else text_of_code
+    lane_names = {}
+    for c in cov.values():
+        if c["branch"] != "dev":
+            lane_names.setdefault(c["branch"], []).extend(x for x in c["names"] if not x.startswith("("))
+    landed = {b for b, ns in lane_names.items() if ns and all(in_code(x, text_of_code) for x in ns)}
+    by_row = {}
+    for ln in lines:
+        where = f"map.tsv:{ln['n']}"
+        c = cov.get(ln["row"])
+        if c is None:
+            problems.append(f"rule 6: {where}: {ln['row']!r} is not an `Area › Control` row of coverage-code.tsv")
+            continue
+        by_row.setdefault(ln["row"], []).append(ln)
+        for x in ln["names"]:
+            if x not in c["names"]:
+                problems.append(f"rule 6: {where}: {x!r} is not one of the names of {ln['row']} ({' | '.join(c['names'])})")
+        for col, most in (("does", MAP_DOES_MAX), ("shows", MAP_SHOWS_MAX)):
+            if not ln[col]:
+                problems.append(f"rule 6: {where}: {ln['row']} needs {col}: what it does, and when it shows and hides")
+            elif len(ln[col]) > most:
+                problems.append(f"rule 6: {where}: {col} has {len(ln[col])} characters, max {most}")
+        # 9. the stamp
+        for key, stamp in ln["rules"]:
+            if key not in stamps:
+                problems.append(f"rule 9: {where}: state-rules.md no longer has {key!r}; check map row {ln['row']} "
+                                f"against state-rules.md and fix its rules, then scripts/help-build.sh --restamp '{ln['row']}'")
+            elif stamp != stamps[key]:
+                how = "has no stamp" if stamp is None else "changed"
+                problems.append(f"rule 9: state-rules › {key} {how}; check map row {ln['row']} (map.tsv:{ln['n']}), "
+                                f"then scripts/help-build.sh --restamp '{ln['row']}'")
+    for key, c in cov.items():
+        if c["branch"] != "dev" and c["branch"] not in landed:
+            continue
+        mine = by_row.get(key, [])
+        if not mine:
+            problems.append(f"rule 6: {key} (coverage-code.tsv:{c['n']}) has no app map line: add it to docs/help/map.tsv "
+                            f"with what it does and when it shows")
+            continue
+        if len(mine) > 1 and any(not ln["names"] for ln in mine):
+            problems.append(f"rule 6: {key} is split over {len(mine)} map lines, so each line names its own names")
+        named = {x for ln in mine for x in ln["names"]}
+        if all(ln["names"] for ln in mine):
+            for x in c["names"]:
+                if x not in named:
+                    problems.append(f"rule 6: {key}: name {x!r} is on no map line")
+    return problems
+
+
 def release_problems(ids, known_name, arts, deny=(), folder=None):
     """Rule 7 on the release notes in `folder` (docs/help/releases)."""
     folder = folder or hb.RELEASES
@@ -537,7 +587,7 @@ def context_asks_problems(a, shown_checks=None):
 
 
 def self_test():
-    """Rules 6 and 7 on made-up rows and notes: each case must give (or not give) the problem it names."""
+    """Rules 6, 7 and 9 on made-up rows, notes and map lines: each case must give (or not give) the problem it names."""
     import tempfile
     head = "area\tcontrol\tnames\twhere\tbranch\tarticle\tstatus\tnote\n"
     code = "Button(\"Pin\")\nButton(\"Mute\")\nButton(\"Lane Thing\")"
@@ -632,6 +682,38 @@ def self_test():
         failed += 1
         print("help lint self-test: FAIL a good context/asks gave problems", file=sys.stderr)
     cases_all += 2
+    # Rules 6 (the map) and 9 on made-up coverage rows, map lines and state-rules stamps.
+    rows9 = ("Chats\tPin a chat\tPin\tx\tdev\tchats\tcovered\t\n"
+             "Chats\tClose all\t(Close All N Tabs) | (Close All N Private Tabs)\tx\tdev\tchats\tcovered\t\n")
+    mhead = "row\tnames\tdoes\tshows\trules\n"
+    good = ("Chats › Pin a chat\t\tkeeps a chat on top\talways, on a chat\tChats | Pin#aaaaaaaa\n"
+            "Chats › Close all\t(Close All N Tabs)\tcloses every tab\tin a regular tab\t\n"
+            "Chats › Close all\t(Close All N Private Tabs)\tcloses every private tab\tin a private tab\t\n")
+    stamps9 = {"Chats | Pin": "aaaaaaaa"}
+    cases9 = [
+        ("a full, stamped map passes", good, stamps9, None),
+        ("a changed state-rules row fails, naming the row and the restamp",
+         good, {"Chats | Pin": "bbbbbbbb"}, "state-rules › Chats | Pin changed; check map row Chats › Pin a chat"),
+        ("a gone state-rules row fails", good, {}, "state-rules.md no longer has 'Chats | Pin'"),
+        ("an unstamped rule fails", good.replace("#aaaaaaaa", ""), stamps9, "has no stamp"),
+        ("a coverage row with no map line fails", good.split("\n", 1)[1], stamps9, "Chats › Pin a chat (coverage-code.tsv:2) has no app map line"),
+        ("a map line without shows fails", good.replace("always, on a chat", ""), stamps9, "needs shows"),
+        ("a split row must name each line's names", good.replace("(Close All N Private Tabs)\tcloses", "\tcloses"), stamps9, "is split over 2 map lines"),
+        ("a name on no line fails", good.rsplit("Chats › Close all", 1)[0], stamps9, "name '(Close All N Private Tabs)' is on no map line"),
+        ("a map line for no coverage row fails", good + "Chats › Gone\t\tx\ty\t\n", stamps9, "'Chats › Gone' is not an `Area › Control` row"),
+        ("a name the row does not have fails", good.replace("\t\tkeeps", "\tMute\tkeeps"), stamps9, "'Mute' is not one of the names"),
+    ]
+    with tempfile.TemporaryDirectory() as d:
+        rp, mp = os.path.join(d, "rows.tsv"), os.path.join(d, "map.tsv")
+        open(rp, "w", encoding="utf-8").write(head + rows9)
+        for name, lines9, st, want in cases9:
+            open(mp, "w", encoding="utf-8").write(mhead + lines9)
+            got = map_problems(rows_path=rp, map_path=mp, stamps=st, text_of_code=code)
+            ok = (not got) if want is None else any(want in g for g in got)
+            if not ok:
+                failed += 1
+                print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
+    cases_all += len(cases9)
     print(f"help lint self-test: {cases_all - failed}/{cases_all} pass")
     return 1 if failed else 0
 
@@ -784,6 +866,22 @@ def main():
             hit = he.first_phrase(he.fold(s), safety)
             if hit:
                 problems.append(f"phrases.json: everyday {s!r} sets off safety ({hit!r})")
+
+    # 6 and 9. the app map; 3 and 4 on its words (the bot reads them, and may repeat them)
+    problems += map_problems()
+    try:
+        map_lines = hb.map_lines()
+    except hb.HelpError:
+        map_lines = []
+    cov_rows = hb.coverage_index()
+    for ln in map_lines:
+        shown_checks(f"map.tsv:{ln['n']} (does, shows)", ln["does"] + ". " + ln["shows"] + ".")
+        c = cov_rows.get(ln["row"])
+        if c:
+            for rx in deny:
+                m = rx.search(c["where"])
+                if m:
+                    problems.append(f"rule 4: coverage-code.tsv:{c['n']} where: {m.group(0)!r} (deny.txt: {rx.pattern})")
 
     # 7. release notes
     problems += release_problems(ids, lambda c: known(c, pieces, system), arts, deny=deny)

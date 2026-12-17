@@ -27,6 +27,8 @@ type Help struct {
 	// Releases are the release notes the bundle holds (releases.go): only
 	// the bot's copies have them, never the app's bundle.
 	Releases []Release
+	// Map is the app map's rows (map.go): only the bot's copies have them.
+	Map []MapRow
 	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
 	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
 	Hash string
@@ -93,6 +95,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		Lines    map[string]json.RawMessage `json:"lines"`
 		Strings  []string                   `json:"strings"`
 		Releases []Release                  `json:"releases"`
+		Map      []MapRow                   `json:"map"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("help bundle: %w", err)
@@ -100,7 +103,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 	if raw.Build < 0 || len(raw.Articles) == 0 {
 		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
-	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases,
+	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases, Map: raw.Map,
 		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data), AnswerHash: AnswerHashOf(data)}
 	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
 	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
@@ -256,8 +259,9 @@ func firstSentences(text string, n, max int) string {
 // prepare builds the search index and the set of control names: the
 // build's string table when the bundle has one, every article title, every
 // step of a › path and every **bolded** name the articles write (the help
-// lint checks those against the app's strings), and every run of capitalised
-// words inside a sentence (not its first word, where any word is capitalised).
+// lint checks those against the app's strings), every run of capitalised
+// words inside a sentence (not its first word, where any word is capitalised),
+// and the app map's names and paths (map.go).
 func (h *Help) prepare() {
 	h.index = newBM25(h.Articles, false)
 	h.names = map[string]bool{}
@@ -277,6 +281,7 @@ func (h *Help) prepare() {
 			}
 		}
 	}
+	h.addMapNames(add)
 }
 
 var reBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)

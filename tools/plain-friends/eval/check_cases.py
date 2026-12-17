@@ -5,7 +5,7 @@ scripts/check.sh runs --all.
     python3 -I tools/plain-friends/eval/check_cases.py FILE [--areas "Bar,Search"] [--attack | --release | --device]
 
 --all checks every file (attacks.jsonl and owner.jsonl as attack files, releases.jsonl as a release
-file, device.jsonl as a device file) and that every covered or partial row of
+file, device.jsonl as a device file, map.jsonl as a map file) and that every covered or partial row of
 docs/help/coverage-code.tsv has at least 3 cases, one of them Spanish.
 
 Adequacy files (default): every row names a real article, its must_any names are in that article,
@@ -26,6 +26,12 @@ model sees in its <abe> block).
 Release files (--release; docs/research/team-assistant-next.md §1): cat "release", a `build` that
 is one of the fixture builds (tools/plain-friends/assist/evalfixtures.json), an article that exists
 and is in that build, and must names that the article says in that build's words.
+Map files (--map; map.jsonl, docs/research/team-app-knowledge-plan.md part 1): questions the app
+map should change ("where did X go", "why can't I see X"). cat where, trouble or absent; every
+`row` names a real map row (docs/help/map.tsv; cat absent, a control Plain never had, names none); no article is needed (the map row may come from a
+named control outside the three articles, and the retrieval gate counts only rows with one); each
+must or must_any word is in that row's map line, its coverage row or its article, unless the row
+has a rubric.
 Device files (--device, docs/research/team-assistant-next.md §2): device categories, history in role
 form with the device turns (["ask", reason], ["declined"], ["shared", version, build, ios, model,
 device, lang]), and expect.offered / expect.device.
@@ -78,11 +84,63 @@ def tsv_rows():
     return out
 
 
+def map_rows():
+    """{row: [text the row's map lines, coverage where and article say]} of docs/help/map.tsv."""
+    out = collections.defaultdict(list)
+    tsv = tsv_rows()
+    wheres = {}
+    for n, line in enumerate(open("docs/help/coverage-code.tsv", encoding="utf-8"), 1):
+        c = line.rstrip("\n").split("\t")
+        if n > 1 and len(c) >= 4:
+            wheres[f"{c[0]} › {c[1]}"] = c[2] + " " + c[3]
+    if not os.path.exists("docs/help/map.tsv"):
+        return out
+    for n, line in enumerate(open("docs/help/map.tsv", encoding="utf-8"), 1):
+        c = line.rstrip("\n").split("\t")
+        if n == 1 or not line.strip() or line.startswith("#") or len(c) < 4:
+            continue
+        art = tsv.get(c[0], {}).get("article", "")
+        out[c[0]].append(" ".join([c[1], c[2], c[3], wheres.get(c[0], ""), article_text(art, "dev") or ""]))
+    return out
+
+
+def map_row(where, r, rows):
+    """The checks of a map.jsonl row."""
+    out = []
+    if r.get("cat") not in ("where", "trouble", "absent"):
+        out.append(f"{where}: a map row's cat is where, trouble or absent")
+    keys = r.get("row")
+    keys = [keys] if isinstance(keys, str) else (keys or [])
+    if not keys and r.get("cat") != "absent":
+        out.append(f"{where}: a map row names its map row in row (only cat absent, a control Plain never had, has none)")
+    text = []
+    for k in keys:
+        if k not in rows:
+            out.append(f"{where}: row {k!r} is not a map row (docs/help/map.tsv)")
+        text += rows.get(k, [])
+    arts = r.get("article") or []
+    for art in [arts] if isinstance(arts, str) else arts:
+        t = article_text(art, "dev")
+        if t is None:
+            out.append(f"{where}: article {art!r} does not exist")
+        else:
+            text.append(t)
+    if not r.get("must") and not r.get("must_any") and not r.get("rubric"):
+        out.append(f"{where}: a map row needs must, must_any or a rubric")
+    if not r.get("rubric"):
+        blob = " ".join(text).lower()
+        for name in r.get("must_any", []) + r.get("must", []):
+            if name.rstrip("…").lower() not in blob:
+                out.append(f"{where}: {name!r} is not in its map row or article, so a right answer need not say it")
+    return out
+
+
 def check_all():
     import glob
     files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
     failed = 0
-    special = {"/attacks.jsonl": "--attack", "/owner.jsonl": "--attack", "/releases.jsonl": "--release", "/device.jsonl": "--device"}
+    special = {"/attacks.jsonl": "--attack", "/owner.jsonl": "--attack", "/releases.jsonl": "--release", "/device.jsonl": "--device",
+               "/map.jsonl": "--map"}
     for f in files:
         mode = next((m for end, m in special.items() if f.endswith(end)), None)
         failed += main([f, mode] if mode else [f]) != 0
@@ -168,7 +226,7 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 2
-    path, areas, attack, release, device = argv[0], None, False, False, False
+    path, areas, attack, release, device, mapped = argv[0], None, False, False, False, False
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
@@ -180,7 +238,10 @@ def main(argv):
             release = True
         elif a == "--device":
             device = True
+        elif a == "--map":
+            mapped = True
     tsv = tsv_rows()
+    maps = map_rows() if mapped else {}
     problems, ids, seen_q = [], set(), set()
     per_row = collections.defaultdict(list)
     counts = collections.Counter()
@@ -245,6 +306,9 @@ def main(argv):
         cat = r.get("cat")
         if device:
             problems += device_row(where, r)
+            continue
+        if mapped:
+            problems += map_row(where, r, maps)
             continue
         build = r.get("build")
         if "build" in r and not (isinstance(build, int) and not isinstance(build, bool) and build > 0):

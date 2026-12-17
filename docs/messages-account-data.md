@@ -38,6 +38,7 @@ every record.
 | Receipts for own messages | Sealed to every device of the author's account | Same, plus the log |
 | Read position | Server, monotonic `account_read`, `read` event (api §7) | Unchanged (package 5 fetches the summary) |
 | Deleting a conversation | `sync delete_conversation` to the own devices | Same, plus `cleared` in the settings, so a new phone does not bring it back |
+| Friends | The peers of active DMs on each phone | The server's friendships (`GET /v1/friends`), so a deleted chat leaves its friend a friend |
 | Deleting one message for me (MS-212, 2026-12-08) | This phone only; the log brought it back on a new phone | A deletion record in the log (§4.3b): gone on every phone of the account, one that signs in later too; its words leave the log |
 | Read Receipts switch | `sync prefs`, needs a conversation to travel in; default On on a new phone | Settings record; Off until restored |
 | Pins, "marked unread" | UserDefaults on one phone; memory only | Settings record, in the engine |
@@ -92,6 +93,21 @@ record) tells a device that the two are one delete: the Plain Team help log on i
 per delete, never twice for one, and two deletes with the same cutoff stay two (review r28,
 decisions.md). A sender without ids leaves the old rule: the sync always owes that erase, the
 record only when it clears more.
+
+**A new delete at the same point (2026-12-17, lane friends-from-server).** Each device keeps the
+ids of the deletes it knows of, per chat by its server id, with their cutoff (`chat_delete`),
+whether or not it holds the chat. A delete whose id is new here also runs the step when its
+`through_seq` equals `cleared_seq`: a chat deleted here, started again, then deleted on another
+phone at the same point (no message since) goes here too (Codex, 2026-12-16). An id seen before
+changes nothing again, so the record read again never deletes a chat started again after that
+delete. A device that never held the chat (a new phone) still knows the account deleted it: the
+chat shows as deleted before (`wasCleared`: the help chat started again waits for no welcome),
+and a DM it makes again starts past the cutoff, so the record read later keeps it.
+
+**Friends (2026-12-17).** A friend is account data: the friends list is the server's
+(`GET /v1/friends`, api §8 "Friends"), read with the account's data at each connect and kept in
+the store, joined with the device's active DMs. Deleting a chat, here or on another phone, leaves
+the friend a friend on every phone (New Message lists them; a tap starts the DM again).
 
 **Sign Out with changes not taken yet.** Sign Out first sends what the account does not have yet:
 pending settings operations, history records and forgets, a saved name. What could not go

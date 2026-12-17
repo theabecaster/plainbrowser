@@ -44,6 +44,20 @@ import UIKit
         #expect(frames.title.height > ceil(TeamCardMetrics.titleFont(fonts).lineHeight) * 1.5)
     }
 
+    /// The report card promises nothing about replies (owner, 2026-12-17): ready, it has no footer
+    /// line and its buttons follow the device line; only a failed send says so in the footer.
+    @Test func theReportFooterShowsOnlyAFailedSend() {
+        let fonts = ChatFonts(category: .large)
+        let draft = TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank.")
+        let ready = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts)
+        let failed = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts, failed: true)
+        #expect(ready.footer.height == 0)
+        #expect(failed.footer.height > 0)
+        #expect(ready.buttons.minY < failed.buttons.minY)
+        #expect(ready.buttons.minY - ready.device.maxY == failed.buttons.minY - failed.footer.maxY)
+        #expect(TeamWording.reportTitle == "Send to the Team" && TeamWording.sendToTeam == "Send to the Team")
+    }
+
     /// The card as drawn: every label and button of a place, a report and a consent card, at
     /// the largest sizes and narrowest widths, is as tall as its words need at its width.
     @Test func everyDrawnControlFitsItsWords() {

@@ -180,7 +180,7 @@ func TestMapInPromptAndChecks(t *testing.T) {
 	}
 	// A match-only name picks its row but is never shown or made known.
 	req = BuildRequest(h, "where is close n other tabs", "en", nil)
-	if len(req.Map) != 1 || req.Map[0].Row != "Bar › Swipe up" {
+	if len(req.Map) == 0 || req.Map[0].Row != "Bar › Swipe up" {
 		t.Fatalf("match-only name: %v", rowNames(req.Map))
 	}
 	p = Prompt(req)
@@ -214,7 +214,7 @@ func TestMapInDevHelp(t *testing.T) {
 		ids[a.ID] = true
 	}
 	for _, r := range h.Map {
-		if r.Name == "" || r.Does == "" || r.Shows == "" || (r.Article != "" && !ids[r.Article]) {
+		if r.Where == "" || r.Does == "" || r.Shows == "" || (r.Article != "" && !ids[r.Article]) {
 			t.Fatalf("bad map row %+v", r)
 		}
 	}

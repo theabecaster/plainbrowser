@@ -60,9 +60,9 @@ final class PanSurvivalTests: XCTestCase {
     /// A relaunch: the launch search over the last tab, closed by a tap on the page's ground; then
     /// Messages straight from the open search.
     func testDragsSurviveTheLaunchSearch() throws {
-        let app = launchOnTwoTabs(["-PlainTestStore", "-PlainResetStore"])
-        app.launchArguments.removeAll { $0 == "-PlainResetStore" }
-        app.terminate()
+        launchOnTwoTabs(["-PlainTestStore", "-PlainResetStore"]).terminate()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "crowd", "-PlainGestureProbe", "-PlainTestStore"]
         app.launch()
         pause(2.5)
         let field = app.textFields["searchField"]

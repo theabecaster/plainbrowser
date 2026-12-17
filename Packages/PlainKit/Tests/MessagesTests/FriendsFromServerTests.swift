@@ -100,7 +100,11 @@ import Testing
         // Started again on both phones, nothing sent.
         _ = try await p.ana.engine.openConversation(withAccount: ben)
         _ = try await ana2.engine.openConversation(withAccount: ben)
-        try await eventually("listed on both") { await listed(p.ana, p.conversation) && listed(ana2, p.conversation) }
+        try await eventually("listed on both") {
+            let first = await listed(p.ana, p.conversation)
+            let second = await listed(ana2, p.conversation)
+            return first && second
+        }
         // The account's record, read again, holds the first delete: it does not delete the chat
         // started again.
         _ = await p.ana.engine.syncSettings()

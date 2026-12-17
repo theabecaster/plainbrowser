@@ -445,3 +445,12 @@ landing adds was cut by the time box): a pin tap whose landing took that path le
 and a later pin's landing counts it as its own, about 2 ms. Fix idea: consume (clear)
 `pinActionElapsedForTest` on every landing path, and record which tap turn it belongs to so a
 landing adds only its own tap. The limit stays 8.3 ms.
+
+## Reactors read under load, 2026-12-16 (lane `plain-team-new-message`; logged for the end-of-work perf pass)
+
+`ReactorsCostTests.readingWhoReactedAt60And3000` (median read under 16 ms) missed twice inside
+the whole MessagesTests target on a busy test Mac: 20.0 ms (`local`) and 22.6 ms (mac1). Run
+alone, back to back on `local`, it passed 3 of 3 at dev's tip d7c91916c (tree fa03132c) and 3 of
+3 at the lane's 4ba5749f4 (tree 51d1c088), each whole test 0.17 to 0.21 s: not this lane's
+change. The miss comes with the full target's load; the perf pass looks at whether the bound
+should hold under a full run or the test should run alone.

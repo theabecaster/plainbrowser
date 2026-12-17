@@ -23,6 +23,7 @@
       ],
       "classes": [
         "LaunchTests",
+        "ReturnScrollTests",
         "RelaunchHoldCaptureTests",
         "LaunchSplashTests",
         "StaySignedInTests",

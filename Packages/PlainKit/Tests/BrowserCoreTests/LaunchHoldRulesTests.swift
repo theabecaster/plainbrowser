@@ -48,4 +48,22 @@ import Testing
         #expect(LaunchHoldRules.isEased(at(3)))
         #expect(LaunchHoldRules.isEased(at(40)))
     }
+
+    /// A load that ended with no paint seen lets the picture go (2026-12-17: the probe missed a
+    /// page that had drawn, and the picture, taking every touch, froze it for good).
+    @Test func aLoadThatEndedWithNoPaintSeenLetsGo() {
+        let after = FixedChoices.launchHoldAfterLoad
+        func ended(_ seconds: TimeInterval?, loading: Bool = false, stopped: Bool = false) -> S {
+            S(held: 30, restoredFor: 29, hasBegun: true, isLoading: loading, hasPainted: false, stopped: stopped, loadEndedFor: seconds)
+        }
+        #expect(LaunchHoldRules.step(ended(after - 0.1)) == .hold)
+        #expect(LaunchHoldRules.step(ended(after)) == .drop(.loaded))
+        #expect(LaunchHoldRules.step(ended(60)) == .drop(.loaded))
+        // Still loading: the load ends it (its paint, its failure), not this.
+        #expect(LaunchHoldRules.step(ended(nil, loading: true)) == .hold)
+        // Stopped by the person: the picture stays, eased, with Reload (a touch ends it).
+        #expect(LaunchHoldRules.step(ended(60, stopped: true)) == .hold)
+        // Painted or failed come first.
+        #expect(LaunchHoldRules.step(S(held: 30, restoredFor: 29, hasBegun: true, isLoading: false, hasPainted: true, loadEndedFor: 60)) == .drop(.painted))
+    }
 }

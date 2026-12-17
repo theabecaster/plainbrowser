@@ -85,35 +85,28 @@ import Testing
         await p.stop()
     }
 
-    /// Codex (2026-12-16): a chat deleted on one phone, started again, then deleted again at the
-    /// same point (no message since). The second delete is a new one: it deletes the chat on the
-    /// other phone too, though its cutoff is the one that phone already applied. (A phone's own
-    /// delete takes no `seq` it reads back, so the same phone deleting twice gives one cutoff.)
-    @Test func aSecondDeleteAtTheSamePointDeletesOnTheOtherPhone() async throws {
+    /// Codex (2026-12-16): a chat deleted on one phone and started again there, then deleted on
+    /// Ana's other phone at the same point before that phone heard of the first delete (it was
+    /// offline; no message since). The second delete is a new one: it deletes the chat started
+    /// again, though its cutoff is the one the first phone already applied.
+    @Test func aSecondDeleteAtTheSamePointDeletesTheChatStartedAgain() async throws {
         let p = try await friends()
         let ben = await p.ben.accountID
         let ana2 = try await secondPhone(of: p)
         try await eventually("the second phone has the chat") { await ana2.said(in: p.conversation).contains("hi ana") }
         // No receipt from Ben moves the chat past the delete point.
         try await p.ben.engine.closeForTest()
-        /// Both phones start the chat again, nothing sent.
-        func startAgain() async throws {
-            _ = try await p.ana.engine.openConversation(withAccount: ben)
-            _ = try await ana2.engine.openConversation(withAccount: ben)
-            try await eventually("listed on both") {
-                let first = await listed(p.ana, p.conversation)
-                let second = await listed(ana2, p.conversation)
-                return first && second
-            }
-        }
-        try await ana2.engine.deleteConversation(conversationID: p.conversation)
-        try await eventually("the first delete reached the first phone") { await !listed(p.ana, p.conversation) }
-        try await startAgain()
+        await ana2.engine.setActive(false)
+        try await p.ana.engine.deleteConversation(conversationID: p.conversation)
+        _ = try await p.ana.engine.openConversation(withAccount: ben)
+        try await eventually("started again") { await listed(p.ana, p.conversation) }
         // The account's record, read again, holds the first delete: it does not delete the chat
         // started again.
         _ = await p.ana.engine.syncSettings()
         #expect(await listed(p.ana, p.conversation), "the first delete deleted the chat started again")
+        // Offline, the second phone still shows the chat, and deletes it at the same point.
         try await ana2.engine.deleteConversation(conversationID: p.conversation)
+        await ana2.engine.setActive(true)
         try await eventually("the second delete reached the first phone") { await !listed(p.ana, p.conversation) }
         await ana2.engine.setActive(false)
         await ana2.probe.stop()

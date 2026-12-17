@@ -425,13 +425,16 @@ struct DarkPagesTests {
                 <div class=band><img id=on-dark src="/wordmark.png" width=200 height=50></div>
                 """))
         case "/logo-swap":
-            // One black-and-white mark and three colored ones, whose pictures the test swaps.
+            // One black-and-white mark and three colored ones, whose pictures the test swaps, and
+            // the grey photo too large to be a logo (never read), so it stays loaded and shows at
+            // once wherever it is swapped in.
             return .html(page(style: base + " img{display:block;margin:8px 0}", body: """
                 <p id=text>Logos</p>
                 <img id=w src="/wordmark.png" width=200 height=50>
                 <img id=p src="/red-mark.png" width=200 height=50>
                 <img id=q src="/red-mark.png" width=200 height=50>
                 <img id=r src="/red-mark.png" width=200 height=50>
+                <img id=keep src="/grey-photo.png" width=800 height=200>
                 """))
         case "/shadow":
             // Web components: an open shadow root with its own <style>, one with an adopted sheet

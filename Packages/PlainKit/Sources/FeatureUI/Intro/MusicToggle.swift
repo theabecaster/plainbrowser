@@ -120,7 +120,8 @@ public struct MusicToggle: View {
                     if sliderShown {
                         slider(volume)
                             .frame(width: Self.sliderWidth)
-                            .alignmentGuide(.leading) { $0[.trailing] }
+                            // Its trailing end at the glyph's leading edge.
+                            .offset(x: -Self.sliderWidth)
                             // Grows out of the glyph.
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
                     }

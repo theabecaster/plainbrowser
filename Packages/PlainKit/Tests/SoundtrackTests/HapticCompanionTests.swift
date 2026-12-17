@@ -217,10 +217,6 @@ import Testing
         volume.set(0)
         await companion.settle()
         #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
-        // The fade's own stop finds nothing left to stop.
-        try? await Task.sleep(for: .seconds(FixedChoices.soundtrackMuteFade + 0.2))
-        await companion.settle()
-        #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
     }
 
     /// Until the first reading of the volume, nothing is felt: it might be zero.

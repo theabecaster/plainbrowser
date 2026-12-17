@@ -66,7 +66,9 @@ import UIKit
         let back = bar.button(.back)
         UIView.animate(withDuration: 0.3) { bar.setVisibility(.hidden, for: .back, animatesAlpha: false) }
         #expect(back.isHidden && back.alpha == 0)
-        #expect(back.layer.animationKeys()?.isEmpty ?? true, "no inherited animation on a hidden layer")
+        // The caller's block may still move frames; the fade is what must not ride along.
+        let keys = back.layer.animationKeys() ?? []
+        #expect(!keys.contains("opacity") && !keys.contains(ButtonBar.fadeKey), "no inherited fade on a hidden layer: \(keys)")
     }
 
     /// A fade cut by a hide ends with it: nothing of ours stays on the layer.

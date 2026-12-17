@@ -688,6 +688,7 @@ extension BrowserViewController {
         // The divider's settle first: while it runs the pane's settle leaves the pane to it.
         sidePaneUI.divider?.settleNow()
         settleSidePane()
+        settleMessagesSurface()
     }
 
     /// Settles a side-pane slide in flight (the scene left the screen or the window changed size),

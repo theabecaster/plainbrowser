@@ -881,7 +881,7 @@ struct DarkPagesTests {
                 if (!done && globalThis.__plainDarkPages.stats.logosRead > \(reads)) {
                   done = true; window.requestIdleCallback = real;
                   const p = document.querySelector('#p'); p.src = '/wordmark.png';
-                  globalThis.__swappedInRead = p.complete && p.currentSrc.endsWith('/wordmark.png');
+                  globalThis.__swappedInRead = p.complete && p.naturalWidth > 0 && p.currentSrc.endsWith('/wordmark.png');
                 }
                 fn(d);
               }, o);
@@ -900,9 +900,10 @@ struct DarkPagesTests {
         let complete = try await harness.evaluate("""
             (() => { const q = document.createElement('img'); q.id = 'q'; q.width = 200; q.height = 50; q.src = '/grey-photo.png';
               const r = document.createElement('img'); r.id = 'r'; r.width = 200; r.height = 50; r.src = '/wordmark.png';
-              document.body.appendChild(q); document.body.appendChild(r); return q.complete && r.complete; })()
+              document.body.appendChild(q); document.body.appendChild(r);
+              return q.complete && r.complete && q.naturalWidth > 0 && r.naturalWidth > 0; })()
             """, in: tab) as? Bool
-        try #require(complete == true, "both pictures shown at once")
+        try #require(complete == true, "both pictures loaded and shown at once")
         #expect(try await waitFor("getComputedStyle(document.querySelector('#r')).filter.includes('invert')", in: tab, harness: harness))
         #expect(try await style("filter", of: "#q", in: tab, harness: harness) == "none", "the photo keeps its colors")
     }

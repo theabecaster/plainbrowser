@@ -784,6 +784,9 @@ extension BrowserViewController {
     /// gives the page back beside it at the window's width.
     @discardableResult
     func toggleSidePaneTakeOver(cause: PaneCause) -> Bool {
+        // Full Width tapped under the search (its button acts before the search closes,
+        // `SidePaneTouchWatcher.onControlLift`): the search ends first, as the tap asks.
+        if cause.isUser, isEditingAddress { dismissSearchSheet(.messages) }
         guard sidePaneDividerMayAct, let divider = sidePaneUI.divider else { return false }
         return divider.move(to: sidePaneUI.takesOver ? .rest(sidePaneUI.restWidth) : .takeOver, cause: cause)
     }

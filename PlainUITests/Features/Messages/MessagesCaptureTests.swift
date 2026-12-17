@@ -214,6 +214,27 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A message's menu on the engine's preview: Report… on someone else's recent message (the
+    /// report sheet's rule; never on one it could not send).
+    func testCapture8ServiceMessageMenuReport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
+        app.launch()
+        let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Ana")), timeout: 30)
+        XCTAssertTrue(row.waitFor(timeout: 30), "Ana's conversation shows")
+        row.tap()
+        let bubble = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+            .matching(NSPredicate(format: "label CONTAINS %@", "olive oil")))
+        XCTAssertTrue(bubble.waitFor(timeout: 10), "Ana's last message")
+        pause(1)
+        bubble.press(forDuration: 0.6)
+        XCTAssertTrue(app.buttons["menu.report"].firstMatch.waitFor(timeout: 5), "Report… on a message the sheet can send")
+        pause(0.8)
+        shot("service-message-menu-report")
+        app.terminate()
+    }
+
     /// A conversation's Info on the engine's preview: Report and Block are there, without a
     /// menu (review package 4), and Block asks first.
     func testCapture7ServiceInfoSafety() throws {

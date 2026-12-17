@@ -783,7 +783,7 @@ extension MessagesEngine {
             // A ready row whose content changed during the seal (a card's picture ref arrived) is
             // not sealed from the old content: it is read again (nil) and goes as it is now.
             try db.execute(
-                sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND (state = 2 OR (state = 1 AND (? IS NULL OR content = ?)))",
+                sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
                 arguments: item.rowArguments(after: data, item.contentData, item.contentData)
             )
             if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return true }

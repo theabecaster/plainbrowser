@@ -63,6 +63,30 @@ import Testing
         await until("the chat saved") { FileManager.default.fileExists(atPath: file.path) }
     }
 
+    /// Seed 2124687589 of TeamHelpLogRemovalTests' class test: the help chat is deleted while a
+    /// chat's open waits. The chat held the deleted chat: it ends, and what was asked meanwhile is
+    /// never saved.
+    @Test func aChatWhoseOpenWaitsAcrossADeleteEndsAndSavesNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "PlainTeam/log.json")
+        let store = TeamLogStore()
+        let (held, release) = AsyncStream<Void>.makeStream()
+        let queued = Task { for await _ in held { break } }
+        let chat = TeamChat(
+            conversation: UUID(), transport: Recorder(), facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: file, logStore: store, logAfter: queued, helpData: { TeamChatTests.data() }
+        )
+        chat.ask("where is my history")
+        store.gate.chatDeleted()
+        release.yield()
+        release.finish()
+        await until("the chat ended") { chat.isClosed }
+        #expect(chat.logLease == 0)
+        await settle()
+        #expect(!FileManager.default.fileExists(atPath: file.path), "what was asked before the delete was saved")
+    }
+
     @Test func aDeviceThatNeverShowedTheNoticeSendsNothing() async {
         let recorder = Recorder()
         let chat = await make(recorder)

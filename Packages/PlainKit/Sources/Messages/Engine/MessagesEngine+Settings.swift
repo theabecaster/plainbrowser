@@ -842,6 +842,7 @@ extension MessagesEngine {
         let wasOn = await readReceiptsOn()
         let keys = accountDataKeys()
         let team = config.plainTeam
+        let gate = teamLogGate
         let now = nowMs
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
@@ -919,7 +920,12 @@ extension MessagesEngine {
                     if let by = clearedBy[c] { _ = try Self.noteTeamHelpEraseSeen(by, in: db) }
                     continue
                 }
-                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) { teamHelp = true }
+                if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) {
+                    // Before the erase owed can be read: a help chat made before this delete
+                    // never opens after it.
+                    gate?.chatDeleted()
+                    teamHelp = true
+                }
                 let stateBefore = try db.int("SELECT state FROM conversation WHERE id = ?", [id])
                 let clearedBefore = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id])
                 let clearedTargets = try Self.applyClear(id, server: server, through: through, deleteID: clearedBy[c], in: db)

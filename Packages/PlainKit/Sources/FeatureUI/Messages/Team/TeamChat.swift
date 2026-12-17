@@ -411,6 +411,13 @@ public final class TeamChat {
             (stored, lease) = await logStore.open(logURL, account: account)
             // Closed while the open waited (review r25): nothing more to load or save.
             if Task.isCancelled { return }
+            // Refused: the account left, or the help chat was deleted, after this chat was made.
+            // It held what was deleted, so it ends with nothing saved, also what was asked while
+            // the open waited; the next chat starts on what is left.
+            if lease == 0 {
+                if !isClosed { close() }
+                return
+            }
         }
         let (log, decider) = await Task.detached(priority: .userInitiated) { [stored] () -> (TeamLogFile?, HelpDecider?) in
             let log = stored.flatMap { try? JSONDecoder().decode(TeamLogFile.self, from: $0) }

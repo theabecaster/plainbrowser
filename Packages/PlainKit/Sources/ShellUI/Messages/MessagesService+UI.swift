@@ -1108,16 +1108,29 @@ final class MessagesServiceModel: MessagesUIModel {
     /// silent nothing (live run, 2026-12-16: Plain Team's chat made again did not open).
     private func listed(_ id: UUID?) async -> UUID? {
         guard let id else { return nil }
+        // The service's own list, not the model's rows: a look costs a scan of ids, nothing made.
+        let key = Self.string(id)
+        func has() -> Bool { service.conversations.contains { $0.id.lowercased() == key } }
         let deadline = ContinuousClock.now + newChatListWait
-        while summary(id) == nil, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+        #if DEBUG
+        if !has() { debugWaitsForList += 1 }
+        #endif
+        while !has(), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
         }
-        guard summary(id) != nil else {
+        // The sheet closed meanwhile: nothing to open, and no line over another screen.
+        if Task.isCancelled { return nil }
+        guard has() else {
             failure = .other
             return nil
         }
         return id
     }
+
+    #if DEBUG
+    /// How many starts waited for the list (tests: the start is waiting, not answered early).
+    @ObservationIgnored private(set) var debugWaitsForList = 0
+    #endif
 
     func rename(_ conversation: UUID, to name: String) {
         run { try await self.service.renameGroup(Self.string(conversation), name: name) }

@@ -298,6 +298,7 @@ struct PeoplePickerView: View {
     @State private var groupName = ""
     /// The conversation being made: the row tapped (one person), or the group.
     @State private var starting: Starting?
+    @State private var startTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
 
     private enum Starting: Equatable { case person(UUID), group }
@@ -453,6 +454,8 @@ struct PeoplePickerView: View {
             }
         }
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesNew, "open") }
+        // Closed while a chat is being made: its wait ends, and nothing shows over another screen.
+        .onDisappear { startTask?.cancel() }
     }
 
     private var title: String {
@@ -546,7 +549,7 @@ struct PeoplePickerView: View {
     private func start(_ people: [UUID], name: String?, as kind: Starting) {
         guard let onStart else { return onPick(people, name) }
         starting = kind
-        Task {
+        startTask = Task {
             let started = await onStart(people, name)
             if !started { starting = nil }
         }

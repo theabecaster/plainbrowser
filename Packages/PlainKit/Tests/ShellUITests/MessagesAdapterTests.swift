@@ -60,10 +60,12 @@ struct MessagesAdapterTests {
         }
     }
 
+    #if DEBUG
     /// A first chat with a friend opens: the start answers only once the list has the new DM
     /// (live run, 2026-12-16: the engine's id came before the list's publish, and the screen,
     /// which opens what the list knows, opened nothing). The preview holds that publish until
-    /// the test lets it go, so the race is forced, not hoped for.
+    /// the test lets it go, so the race is forced, not hoped for: the test lets it go only once
+    /// the start says it waits for the list, or has answered (the old code, early).
     @Test func aFirstChatOpensOnceTheListHasIt() async throws {
         let service = MessagesService.preview()
         let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
@@ -79,10 +81,8 @@ struct MessagesAdapterTests {
             answered = true
             return (id, id.map { model.summary($0) != nil } ?? false)
         }
-        // The DM is made and its list held. A start that answers before the list has the chat
-        // does so now; one that waits for the list cannot, until the hold is let go.
-        while !(await service.debugPreviewHoldsNewDM()) { await Task.yield() }
-        for _ in 0..<2000 where !answered { await Task.yield() }
+        await until { answered || model.debugWaitsForList == 1 }
+        #expect(await service.debugPreviewHoldsNewDM(), "the DM was made and its list held")
         await service.debugPreviewHoldNewDMList(false)
         let (id, listedThen) = await start.value
         #expect(id != nil, "the start answered with the chat")
@@ -101,11 +101,15 @@ struct MessagesAdapterTests {
         let friend = try #require(UUID(uuidString: account))
         await until { model.friends.contains { $0.id == friend } }
         await service.debugPreviewHoldNewDMList(true)
+        let began = ContinuousClock.now
         let id = await model.startConversation(with: [friend], name: nil)
+        #expect(await service.debugPreviewHoldsNewDM(), "the DM was made and its list held: the wait, not the making, failed")
+        #expect(ContinuousClock.now - began >= .milliseconds(300), "it waited for the list")
         #expect(id == nil, "no chat to open")
         #expect(model.failure == .other, "the failure line")
         await service.debugPreviewHoldNewDMList(false)
     }
+    #endif
 
     /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
     /// because its thread was let go and read again before it loaded.

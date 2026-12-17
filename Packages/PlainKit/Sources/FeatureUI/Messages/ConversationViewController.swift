@@ -5522,6 +5522,8 @@ final class ConversationTitleButton: UIControl {
         mutedGlyph.tintColor = Palette.inkSecondary
         mutedGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption2)
         mutedGlyph.setContentHuggingPriority(.required, for: .horizontal)
+        // The bell keeps its size: the name gives way before it (Codex code round 1).
+        mutedGlyph.setContentCompressionResistancePriority(.required, for: .horizontal)
         // In a narrow header the header's centring gives way first (`ChatHeaderView.centring`),
         // then the line under the name, and the name last: it is cut at its end only when no
         // width can hold it (VoiceOver reads it whole from the label below).

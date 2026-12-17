@@ -294,18 +294,27 @@ final class ChatHeaderView: UIView {
         trailing.isUserInteractionEnabled = shown
         trailing.accessibilityElementsHidden = !shown
         trailing.isAccessibilityElement = shown
-        // The title gives the control its room back, or takes the room it leaves, in the same move.
-        let relayout = titleBeforeTrailing.map { $0.isActive != shown } ?? false
-        titleBeforeTrailing?.isActive = shown
+        // The title and the control never overlap, even mid fade: the title gives the room back
+        // before the control fades in, and takes the room only once the control has faded out.
+        let titleMoves = titleBeforeTrailing.map { $0.isActive != shown } ?? false
+        if shown, titleMoves {
+            titleBeforeTrailing?.isActive = true
+            UIView.performWithoutAnimation { row.layoutIfNeeded() }
+        }
         if animated {
             // `Motion.quick`'s curve as a Core Animation spring: drawn at the screen's rate, where
             // UIKit's stepping of the SwiftUI animation ran at 60 Hz on a 120 Hz phone.
             Motion.animate(spring: .snappy(duration: 0.15)) {
                 self.trailing.alpha = shown ? 1 : 0
-                if relayout { self.row.layoutIfNeeded() }
+            } completion: {
+                // Shown again meanwhile: that call kept the room.
+                guard !shown, titleMoves, !self.trailing.isUserInteractionEnabled else { return }
+                self.titleBeforeTrailing?.isActive = false
+                Motion.animate(spring: .snappy(duration: 0.15)) { self.row.layoutIfNeeded() }
             }
         } else {
             trailing.alpha = shown ? 1 : 0
+            if !shown, titleMoves { titleBeforeTrailing?.isActive = false }
         }
     }
 

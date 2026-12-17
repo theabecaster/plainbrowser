@@ -41,7 +41,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// (`holdsHidden(in:)`).
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
     @ObservationIgnored private let builder = CardBuilder()
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []

@@ -34,14 +34,27 @@ extension MessagesServiceModel {
             conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
             logAfter: service.teamLogQueued, cloudHealth: teamCloudHealth, helpData: { TeamHelpResource.data() }
         )
-        // Started again after a delete: its welcome came once and is gone, so no dots wait for it.
-        chat.expectsWelcome = !row.wasCleared
+        // Its welcome came once: a chat started again after a delete waits for none (the welcome is
+        // remembered per account, since a deleted chat may leave nothing of itself behind).
+        if row.previewTeamKind == .welcome { noteTeamWelcomed(account: account) }
+        chat.expectsWelcome = !row.wasCleared && !teamWelcomed(account: account)
         #if DEBUG
-        DebugTouchLog.note("team chat made wasCleared=\(row.wasCleared) expectsWelcome=\(chat.expectsWelcome)")
+        DebugTouchLog.note("team chat made wasCleared=\(row.wasCleared) welcomed=\(teamWelcomed(account: account)) expectsWelcome=\(chat.expectsWelcome)")
         #endif
         teamChats[conversation] = (account, chat)
         return chat
     }
+
+    /// Whether this account has seen Plain Team's welcome on this phone (a message it marked
+    /// `welcome`): a chat started again after a delete then waits for none.
+    func teamWelcomed(account: String) -> Bool { defaults.bool(forKey: Self.teamWelcomedKey(account)) }
+
+    func noteTeamWelcomed(account: String) {
+        guard !teamWelcomed(account: account) else { return }
+        defaults.set(true, forKey: Self.teamWelcomedKey(account))
+    }
+
+    nonisolated static func teamWelcomedKey(_ account: String) -> String { "messages.plainTeam.welcomed.\(account)" }
 
     /// The help log's file for an account: inside Messages' folder, so leaving the account erases it.
     func teamLogURL(account: String) -> URL? { service.teamHelpLogURL(account: account) }
@@ -79,6 +92,7 @@ extension MessagesServiceModel {
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
             var message = message
             // The welcome in the app's language, from this build's help (owner, 2026-12-16).
+            if mark.kind == .welcome, let account = service.account.account?.id.lowercased() { noteTeamWelcomed(account: account) }
             if mark.kind == .welcome, message.kind == .message {
                 message.text = Self.shownWelcome(
                     message.text, isWelcome: true, trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes

@@ -111,6 +111,20 @@ struct MessagesAdapterTests {
     }
     #endif
 
+    /// Plain Team's welcome is remembered per account on this phone: a chat started again after
+    /// a delete (which may leave nothing of itself behind) waits for no welcome; another account
+    /// still does (live run 2125: the dots showed in the reopened chat).
+    @Test func theWelcomeIsRememberedPerAccount() {
+        let defaults = UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!
+        let model = MessagesServiceModel(service: .preview(), defaults: defaults)
+        #expect(!model.teamWelcomed(account: "a"))
+        model.noteTeamWelcomed(account: "a")
+        #expect(model.teamWelcomed(account: "a"))
+        #expect(!model.teamWelcomed(account: "b"), "another account has had none")
+        let again = MessagesServiceModel(service: .preview(), defaults: defaults)
+        #expect(again.teamWelcomed(account: "a"), "after a relaunch too")
+    }
+
     /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
     /// because its thread was let go and read again before it loaded.
     @Test func sendsToFiveChatsAreAllSeenLeaving() async throws {

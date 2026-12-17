@@ -57,7 +57,12 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         return await profileData.database(for: id)
     }
 
-    func otherDevicesChanged() async {}
+    /// The switcher's More shows for On Other Devices alone: each window reads them again.
+    func otherDevicesChanged() async {
+        await MainActor.run {
+            for browser in services?.browsers.allObjects ?? [] { browser.refreshOtherDevices() }
+        }
+    }
 
     func iCloudFull() async {
         await MainActor.run {

@@ -32,14 +32,39 @@ extension BrowserViewController {
         otherDevicesMenuElement(profile: profile)
     }
 
-    private func otherDevicesMenu(_ devices: [OtherDevice]) -> [UIMenuElement] {
-        // Only pages Plain can open; a device with none is not listed.
-        let openable = devices.compactMap { device -> OtherDevice? in
+    func galleryHasOtherDevices(profile: ProfileID) -> Bool {
+        tabsUI.otherDevicesProfiles.contains(profile)
+    }
+
+    /// Reads which profiles another device sent open tabs of, off the main thread, so the
+    /// switcher's More knows before it opens that On Other Devices has something (a menu button
+    /// with an item always shows; docs/state-rules.md). On the switcher's open and when sync
+    /// says the devices changed.
+    public func refreshOtherDevices() {
+        tabsUI.otherDevicesRead += 1
+        let request = tabsUI.otherDevicesRead
+        let profileData = session.profileData
+        Task { [weak self] in
+            let devices = await (try? profileData.database(for: Profile.defaultID)?.otherDevices()) ?? []
+            guard let self, tabsUI.otherDevicesRead == request else { return }
+            let profiles = Set(Self.openable(devices).flatMap { $0.tabs.map(\.profileID) })
+            guard profiles != tabsUI.otherDevicesProfiles else { return }
+            tabsUI.otherDevicesProfiles = profiles
+            tabsUI.gallery?.reloadTabs(animated: false)
+        }
+    }
+
+    /// Only pages Plain can open; a device with none is not listed.
+    private static func openable(_ devices: [OtherDevice]) -> [OtherDevice] {
+        devices.compactMap { device -> OtherDevice? in
             var device = device
             device.tabs = device.tabs.filter { ["http", "https"].contains($0.url.scheme?.lowercased()) }
             return device.tabs.isEmpty ? nil : device
         }
-        let menus = openable.enumerated().map { index, device -> UIMenuElement in
+    }
+
+    private func otherDevicesMenu(_ devices: [OtherDevice]) -> [UIMenuElement] {
+        let menus = Self.openable(devices).enumerated().map { index, device -> UIMenuElement in
             let tabs = device.tabs
             let actions = tabs.map { tab -> UIMenuElement in
                 let host = tab.url.host(percentEncoded: false).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }

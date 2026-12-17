@@ -57,6 +57,19 @@ public enum ReportTarget: Hashable, Sendable {
     }
 }
 
+extension ReportTarget {
+    /// Whether a menu offers Report… for it. A message: only one a report can send
+    /// (`MessageItem.isReportable`), so Report… never opens on "No messages to report."
+    /// (docs/state-rules.md, "Report… (message menu)"). A conversation or a person: always; the
+    /// sheet offers Block when nothing can be sent.
+    public func offersReport(now: Date = Date()) -> Bool {
+        switch self {
+        case .message(let item): item.isReportable(now: now)
+        case .conversation, .person: true
+        }
+    }
+}
+
 /// A one-line preview of a message as the report sheet lists it.
 extension MessageItem {
     var reportText: String? {
@@ -83,9 +96,10 @@ extension MessageItem {
         }
     }
 
-    /// A message this device received with text in it, inside the 30 days its evidence is kept
-    /// (storage D6): the ones a report can send.
-    func isReportable(now: Date) -> Bool {
+    /// A message this device received with text, a card, media or a file in it, inside the 30
+    /// days its evidence is kept (storage D6): the ones a report can send. The report sheet's
+    /// choices and the message menu's Report… both read it (`ReportTarget.offersReport`).
+    public func isReportable(now: Date) -> Bool {
         !sender.isMe && reportText != nil && now.timeIntervalSince(sentAt) < 30 * 24 * 3600
     }
 

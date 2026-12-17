@@ -294,6 +294,28 @@ import Testing
         #expect(noticed == 6)
     }
 
+    /// The message menu's Report… shows only on a message the sheet can send (docs/state-rules.md,
+    /// "Report… (message menu)"): never one that would open on "No messages to report."
+    @Test func messageMenuOffersReportOnlyForAReportableMessage() {
+        let now = Date(timeIntervalSince1970: 100 * 24 * 3600)
+        let ana = MessageItem.Sender(accountID: "a1", handle: "ana", isMe: false)
+        let me = MessageItem.Sender(accountID: "me", handle: "me", isMe: true)
+        func offers(_ sender: MessageItem.Sender, _ content: MessageItem.Content, daysAgo: Double = 1) -> Bool {
+            let item = MessageItem(id: "m", conversationID: "c", sender: sender, sentAt: now.addingTimeInterval(-daysAgo * 24 * 3600), content: content)
+            return ReportTarget.message(item).offersReport(now: now)
+        }
+        #expect(offers(ana, .text("hi")))
+        #expect(offers(ana, .text("hi"), daysAgo: 29.9))
+        #expect(!offers(ana, .text("hi"), daysAgo: 30), "its evidence is kept 30 days")
+        #expect(!offers(ana, .text("hi"), daysAgo: 45))
+        #expect(!offers(me, .text("hi")), "never one's own")
+        #expect(!offers(ana, .unsent))
+        #expect(!offers(ana, .unreadable))
+        #expect(!offers(ana, .unsupported))
+        #expect(ReportTarget.conversation(id: "c").offersReport(now: now))
+        #expect(ReportTarget.person(Friend(id: "a1", handle: "ana")).offersReport(now: now))
+    }
+
     @Test func aPersonWithNothingToReportIsEmpty() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)

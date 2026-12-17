@@ -769,17 +769,7 @@ import Testing
     @Test func aLargeChatPagesQuickly() async throws {
         var world = try World()
         try await world.setUp()
-        for i in 0..<1_200 {
-            let m = try await world.message(kind: .media)
-            try await world.attach(m.row, kind: i % 5 == 0 ? .video : .photo, position: 0)
-            try await world.attach(m.row, kind: .photo, position: 1)
-            if i % 3 == 0 { try await world.message(kind: .text, body: "https://example.com/\(i) and more words. then some") }
-            if i % 6 == 0 {
-                let f = try await world.message(kind: .file)
-                try await world.attach(f.row, kind: .file, position: 0, name: "file\(i).pdf")
-            }
-            for j in 0..<4 { try await world.message(kind: .text, body: "chatter \(i) \(j)") }
-        }
+        try await Self.fill(&world, rounds: 1_200)
         let clock = ContinuousClock()
         let started = clock.now
         try await world.findLinks()
@@ -801,28 +791,68 @@ import Testing
         print("gallery 3000: \(times.count) media pages, slowest \(slowest), link finder first pass over 7,400 messages \(linkPass)")
         #expect(slowest < .milliseconds(150), "a page: \(slowest)")
         // The gate reads one item, whatever is loaded: each tab's, from the newest to the oldest.
-        // Its cost is the instructions of the read itself, against a page's: wall time measured
-        // the store's queue on a loaded Mac (8.6 to 16.7 ms against an 8 ms bound in 3 of 12 full
-        // runs, 2026-12-15). One item that read like a page would be a pass over the tab.
-        var itemTimes = [Duration]()
-        var itemWork = [Double]()
+        // Its cost is the instructions of the read itself (wall time measured the store's queue on
+        // a loaded Mac: 8.6 to 16.7 ms against an 8 ms bound in 3 of 12 full runs, 2026-12-15),
+        // and it must not grow with the chat: the heaviest item here against the heaviest in a
+        // chat 100 times smaller. One item that read like a page, or a pass over the tab, would
+        // cost 10 to 300 times more here; a read of that one message costs the same in both. (A
+        // bound of a tenth of a page's instructions sat at the iOS simulator's own ratio, 9.8 to
+        // 10.4, and failed the gate on b97 with no change to the read, 2026-12-17.)
+        let large = try await Self.itemReads(world)
+        var small = try World()
+        try await small.setUp()
+        try await Self.fill(&small, rounds: 12)
+        try await small.findLinks()
+        let few = try await Self.itemReads(small)
+        let slowestItem = large.times.max() ?? .zero
+        try #require(
+            !pageWork.isEmpty && pageWork.count == times.count && large.work.count == large.times.count && few.work.count == few.times.count,
+            "this host counts a thread's instructions"
+        )
+        let pageMedian = pageWork.sorted()[pageWork.count / 2]
+        let heaviestItem = large.work.max() ?? .infinity, heaviestSmall = few.work.max() ?? .infinity
+        print(
+            "gallery 3000 gate: \(large.times.count) single-item reads, slowest \(slowestItem); work: heaviest item \(heaviestItem)M instructions "
+                + "(\(few.times.count) in a chat of 12 rounds: \(heaviestSmall)M), median page \(pageMedian)M"
+        )
+        #expect(heaviestItem < 1.5 * heaviestSmall, "one item: \(heaviestItem)M instructions in the large chat against \(heaviestSmall)M in a small one")
+        #expect(heaviestItem < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
+        #expect(try await world.all(.links).count == 400)
+        #expect(try await world.all(.files).count == 200)
+    }
+
+    /// `rounds` rounds of a busy chat: two media items each (every fifth a video), a link every
+    /// third, a file every sixth, and four lines of chatter.
+    static func fill(_ world: inout World, rounds: Int) async throws {
+        for i in 0..<rounds {
+            let m = try await world.message(kind: .media)
+            try await world.attach(m.row, kind: i % 5 == 0 ? .video : .photo, position: 0)
+            try await world.attach(m.row, kind: .photo, position: 1)
+            if i % 3 == 0 { try await world.message(kind: .text, body: "https://example.com/\(i) and more words. then some") }
+            if i % 6 == 0 {
+                let f = try await world.message(kind: .file)
+                try await world.attach(f.row, kind: .file, position: 0, name: "file\(i).pdf")
+            }
+            for j in 0..<4 { try await world.message(kind: .text, body: "chatter \(i) \(j)") }
+        }
+    }
+
+    /// The gate's single-item reads over each tab, about 20 per tab from the newest to the
+    /// oldest: each read's wall time and instructions (none on a host that does not count them).
+    static func itemReads(_ world: World) async throws -> (times: [Duration], work: [Double]) {
+        let clock = ContinuousClock()
+        var times = [Duration](), work = [Double]()
         for tab in [GalleryTab.media, .links, .files] {
             let items = try await world.all(tab)
             for item in stride(from: 0, to: items.count, by: max(1, items.count / 20)).map({ items[$0] }) {
                 let t0 = clock.now
-                let (read, work) = try await world.itemCost(item.key)
-                itemTimes.append(clock.now - t0)
-                if let work { itemWork.append(work) }
+                let (read, instructions) = try await world.itemCost(item.key)
+                times.append(clock.now - t0)
+                if let instructions { work.append(instructions) }
                 #expect(read?.key == item.key)
             }
         }
-        let slowestItem = itemTimes.max() ?? .zero
-        try #require(!pageWork.isEmpty && pageWork.count == times.count && itemWork.count == itemTimes.count, "this host counts a thread's instructions")
-        let pageMedian = pageWork.sorted()[pageWork.count / 2], heaviestItem = itemWork.max() ?? .infinity
-        print("gallery 3000 gate: \(itemTimes.count) single-item reads, slowest \(slowestItem); work: heaviest item \(heaviestItem)M instructions, median page \(pageMedian)M")
-        #expect(heaviestItem * 10 < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
-        #expect(try await world.all(.links).count == 400)
-        #expect(try await world.all(.files).count == 200)
+        return (times, work)
     }
 
     /// `.messagesCommitted` advances `galleryRevisions` (by lowercased conversation id) before

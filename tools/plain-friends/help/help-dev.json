@@ -14260,6 +14260,23 @@
      "text": "On the Duo, the address bar and the side buttons always line up after you come back to Plain."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team answers every question with Plain's AI right away, marked AI; it no longer asks first."
+    },
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team's chat no longer names a person; Send to the Team shares a report with the team."
+    }
+   ]
   }
  ]
 }

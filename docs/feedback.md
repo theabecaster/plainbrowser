@@ -1063,6 +1063,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
      dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
      no field reports the focus while the menu is up, so the cause is not known yet. To check
      on a Duo first: the simulator may be alone in this.
+     Closed 2026-12-16 (ui-followups): the simulator's, not Plain's. A `-PlainIdleProbe` run of
+     `MessageHoldTests/testCaptureHolds` on the iPhone 17 logged every `becomeFirstResponder`:
+     under all eight held menus with the keyboard drawn, the first responder stayed the browser,
+     no field took focus and no keyboard-will-show came (docs/testing.md, "A keyboard with no
+     first responder"; the 14 Pro showed none, 6 of 6). One hold on the 14 Pro is in the device
+     pass.
   8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
      0.7 s after the blur clears: the system keeps the lifted message until it reports the
      close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not

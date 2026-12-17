@@ -11,15 +11,22 @@ changed: {}
 ---
 The message under the comment field says why. Change the comment and tap the arrow button again.
 
-- New accounts can post links after a while. Remove the link to post now.
-- A comment can't have many links. Remove some.
+- This comment can't be posted. Change it and try again.
+- New accounts can post links after a week. Remove the link to post now.
+- A comment can have 2 links. Remove the others.
 - This link can't be posted. Remove it.
 - You already posted this. Write something different.
-- You can post again in a little while. Wait, then try again.
+- You can post again in … , with a countdown. Wait for it, then try again.
 - You're offline. Connect, then try again.
+
+Near the length limit, a number beside the field shows the characters left. Past it, it turns red and the arrow dims until you shorten the comment.
 
 Sign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.
 
-If you see Commenting is paused right now, the thread is closed for writing. The owner of the website may have turned it off, or Plain did for a while.
+If the field's place says Commenting is paused right now, or that commenting is off, nobody can write there for now. The website's owner may have turned it off, or Plain did.
 <!-- es -->
-El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos.
+El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.
+
+Las cuentas nuevas pueden publicar enlaces después de una semana, y un comentario puede tener 2 enlaces. Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan; en rojo, acórtalo.
+
+Si en lugar del campo dice Commenting is paused right now, o que están desactivados, nadie puede escribir ahí por ahora.

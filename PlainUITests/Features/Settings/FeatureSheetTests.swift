@@ -86,6 +86,15 @@ final class FeatureSheetTests: XCTestCase {
         let engineRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
         XCTAssertTrue(engineRow.waitFor(timeout: 3))
         XCTAssertEqual(engineRow.label, "Search Engine, Google")
+        // Too narrow for a tab list (every compact width): no Tab Layout row, and no line saying
+        // why (docs/state-rules.md, "Settings → Tab Layout").
+        // Archive Tabs, the row before it in the same card, is on screen, so the card's end is.
+        if app.windows.firstMatch.horizontalSizeClass == .compact {
+            let archive = app.descendants(matching: .any)["settings.archiveTabs"].firstMatch
+            XCTAssertTrue(archive.waitFor(timeout: 3) && archive.isHittable, "the card's rows are on screen")
+            XCTAssertFalse(app.descendants(matching: .any)["settings.tabLayout"].exists, "no Tab Layout row")
+            XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'too narrow'")).firstMatch.exists)
+        }
         engineRow.tap()
         let duck = app.buttons["DuckDuckGo"]
         XCTAssertTrue(duck.waitFor(timeout: 2))

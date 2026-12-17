@@ -16,6 +16,8 @@ Running late? I can't send it for you: write to your friend in your chat, or tap
 Touch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.
 
 A countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.
+
+A friend's countdown notification has I'm in, Late and Can't: touch and hold it to answer.
 <!-- es -->
 En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown.
 

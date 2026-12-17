@@ -21,6 +21,7 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 	if cfg.AIOff {
 		c.Off = true // the production AI gate is shut (team_aigate.go): never call the provider
 	}
+	c.NoteAllowed = cfg.NoteAllowed // only the notes the gate's records checked
 	// The safety identifier's key, derived from the bot's secret; the secret
 	// itself never reaches the assistant.
 	c.SafetyKey = assist.DeriveSafetyKey(cfg.Secret)
@@ -67,6 +68,7 @@ func (a assistAdapter) Handle(ctx context.Context, q AssistQuestion) (AssistOutc
 	out := AssistOutcome{Send: o.Send, Kind: o.Kind, Text: o.Text, Place: o.Place, Offer: o.Offer, Reason: o.Reason, Deadline: o.Deadline, AI: o.AI,
 		Flag: o.Flag, Meta: o.Meta, Stop: o.Stop}
 	if o.Trace != nil {
+		o.Trace.BotHash = botHash() // the assist package's and the bot's own answer code (team_botcode.go)
 		b, _ := json.Marshal(o.Trace)
 		json.Unmarshal(b, &out.Trace)
 	}

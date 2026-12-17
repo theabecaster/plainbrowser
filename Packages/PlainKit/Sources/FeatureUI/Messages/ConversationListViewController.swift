@@ -367,6 +367,10 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         set { isStale = newValue }
     }
     var hasDrawnForTest: Bool { hasDrawn }
+    /// The pinned grid's tiles on screen, in order.
+    var pinnedTilesForTest: [PinnedTile] {
+        dataSource.indexPath(for: .pinned).flatMap { collectionView.cellForItem(at: $0) as? PinnedCell }?.tilesForTest ?? []
+    }
     /// The row on screen for a conversation, if it is laid out.
     func rowCellForTest(_ id: UUID) -> ConversationRowCell? {
         dataSource.indexPath(for: .conversation(id)).flatMap { collectionView.cellForItem(at: $0) as? ConversationRowCell }
@@ -701,6 +705,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     }
 
     private func refresh(animated: Bool) {
+        #if DEBUG
+        DebugTouchLog.note("list refresh animated=\(animated)")
+        #endif
         let oldRequestCount = requestCount
         let oldBanner = banner
         let oldSetup = setup
@@ -850,7 +857,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         case .requests:
             requestCount != oldRequestCount
         case .pinned:
-            pinned != oldPinned
+            // Only what a tile draws: a pinned chat's draft or date changing must not touch it.
+            pinned.map(PinnedTile.Look.init) != oldPinned.map(PinnedTile.Look.init)
         default:
             false
         }
@@ -909,7 +917,16 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, didHighlightItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list highlight \(indexPath.item)")
+        #endif
+    }
+
     func collectionView(_ collectionView: UICollectionView, didUnhighlightItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list unhighlight \(indexPath.item)")
+        #endif
         DispatchQueue.main.async { [weak self] in self?.reorderIfWaiting() }
     }
 
@@ -940,6 +957,9 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        #if DEBUG
+        DebugTouchLog.note("list select \(indexPath.item)")
+        #endif
         collectionView.deselectItem(at: indexPath, animated: true)
         switch dataSource.itemIdentifier(for: indexPath) {
         case .conversation(let id): host?.listOpen(id)
@@ -1471,8 +1491,20 @@ final class PinnedCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The tiles shown, in order. Kept while the pinned chats and their order stay, so a finger
+    /// resting on a tile keeps its target when a tile's look changes.
+    private var tiles: [PinnedTile] = []
+    #if DEBUG
+    var tilesForTest: [PinnedTile] { tiles }
+    #endif
+
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
+        if tiles.map(\.chatID) == pinned.map(\.id) {
+            for (tile, summary) in zip(tiles, pinned) { tile.bind(summary, open: open, menu: menu) }
+            return
+        }
         for view in stack.arrangedSubviews { view.removeFromSuperview() }
+        tiles = []
         let perRow = 3
         var index = 0
         while index < pinned.count {
@@ -1482,9 +1514,8 @@ final class PinnedCell: UICollectionViewListCell {
             let slice = pinned[index..<min(index + perRow, pinned.count)]
             for summary in slice {
                 let tile = PinnedTile()
-                tile.show(summary)
-                tile.addAction(UIAction { _ in open(summary.id) }, for: .touchUpInside)
-                tile.menuProvider = { menu(summary.id) }
+                tile.bind(summary, open: open, menu: menu)
+                tiles.append(tile)
                 row.addArrangedSubview(tile)
             }
             // Every tile keeps a third of the width; a short row (one or two pinned, or the
@@ -1512,6 +1543,36 @@ final class PinnedTile: UIControl {
     /// corner (review §4: a pinned chat hid both).
     private let mark = UIImageView()
     var menuProvider: () -> UIMenu? = { nil }
+    private var onOpen: () -> Void = {}
+    private(set) var chatID: UUID?
+
+    /// What `show` draws from a summary, and nothing else (a pinned row reconfigures only when
+    /// this changes).
+    struct Look: Equatable {
+        let id: UUID
+        let title: String
+        let isGroup: Bool
+        let people: [ChatPerson]
+        let typing: [ChatPerson]
+        let preview: String
+        let isUnread: Bool
+        let hasUnreadMention: Bool
+        let hasFailed: Bool
+        let keyChanged: [ChatPerson]
+
+        init(_ summary: ChatSummary) {
+            id = summary.id
+            title = summary.title
+            isGroup = summary.isGroup
+            people = summary.people
+            typing = summary.typing
+            preview = summary.preview
+            isUnread = summary.isUnread
+            hasUnreadMention = summary.hasUnreadMention
+            hasFailed = summary.hasFailed
+            keyChanged = summary.keyChanged
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1556,6 +1617,16 @@ final class PinnedTile: UIControl {
         accessibilityIdentifier = "messages.pinned"
         showsLargeContentViewer = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (tile: PinnedTile, _) in tile.ringDot() }
+        addAction(UIAction { [weak self] _ in self?.onOpen() }, for: .touchUpInside)
+    }
+
+    /// Shows `summary` and points the tile's tap and menu at its chat.
+    func bind(_ summary: ChatSummary, open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
+        let id = summary.id
+        chatID = id
+        onOpen = { open(id) }
+        menuProvider = { menu(id) }
+        show(summary)
     }
 
     @available(*, unavailable)

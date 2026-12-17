@@ -61,6 +61,11 @@ public struct HelpBundle: Codable, Sendable, Equatable {
         }
     }
 
+    /// The welcome in each language the help has it in (`lines.json`'s `welcome`).
+    public var welcomes: [String: String] {
+        lines.compactMapValues { $0[HelpLine.welcome.rawValue].flatMap { $0.isEmpty ? nil : $0 } }
+    }
+
     /// A fixed line in `lang`, else English, else the built-in default (so a help file without
     /// lines still answers).
     public func line(_ key: HelpLine, lang: String) -> String {

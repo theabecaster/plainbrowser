@@ -15,6 +15,6 @@ A site can have its own choice: tap the moon or sun at the start of the address 
 
 This is only for websites. Plain's own colors are Settings › Appearance.
 
-After you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks.
+After you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks. After you pick light for a few dark sites, the card offers Use Light instead.
 <!-- es -->
 Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks.

@@ -6,8 +6,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "favorites",
-   "import"
+   "import",
+   "favorites"
   ]
  },
  {
@@ -155,8 +155,8 @@
   "id": "P06",
   "q": "where are my downloads",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "downloads"
   ]
@@ -889,8 +889,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "appeal",
-   "reopen-tab"
+   "reopen-tab",
+   "appeal"
   ]
  },
  {
@@ -992,8 +992,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "import",
-   "import-steps"
+   "import-steps",
+   "import"
   ]
  },
  {
@@ -1083,11 +1083,10 @@
   "id": "G16",
   "q": "take me to Find on Page",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
-   "find-on-page",
-   "side-pane"
+   "find-on-page"
   ]
  },
  {
@@ -1231,7 +1230,7 @@
   "line": "which",
   "articles": [
    "page-appearance",
-   "page-appearance-all"
+   "appearance"
   ]
  },
  {
@@ -1313,8 +1312,8 @@
   "id": "G38",
   "q": "take me to Downloads",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "downloads"
   ]
@@ -2400,8 +2399,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "appeal",
-   "tab-switcher"
+   "reopen-tab",
+   "appeal"
   ]
  },
  {
@@ -2437,11 +2436,10 @@
   "id": "Y27",
   "q": "i'm scared i deleted my favorites",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "favorites",
-   "no-bookmark-folders"
+   "favorites"
   ]
  },
  {

@@ -40,6 +40,19 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Whether the history last returned holds a hidden message or quote, when known from the read
     /// (`holdsHidden(in:)`).
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
+    /// Each conversation's history as `messages(in:)` returned it: a revision per new window, the
+    /// ids that may have changed at each (nil: not known), and whether the last return was the
+    /// window as converted (no marks ahead, no Plain Team changes): `messageChanges(in:since:)`.
+    @ObservationIgnored private var messageLog: [UUID: MessageLog] = [:]
+    private struct MessageLog {
+        var revision = 0
+        /// The revision before this one, and what may have changed from it to this one.
+        var previous: Int?
+        var changed: [UUID]?
+        var plain = false
+    }
+    /// Revisions count across every conversation, so a chat reopened never repeats one.
+    @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
     /// Members by group, as last read from the engine.
@@ -75,6 +88,11 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
     /// How Plain Team's cloud answers did lately, for every help chat of this run.
     @ObservationIgnored let teamCloudHealth = TeamCloudHealth()
+    /// The welcome in each language this build's help has it in, read once off the main thread
+    /// (`welcomeLines`): empty until then, and the welcome shows as it came.
+    private(set) var teamWelcomes: [String: String] = [:]
+    /// The app's language for Plain Team's welcome, as its chat reads it (`Locale.preferredLanguages`).
+    @ObservationIgnored var teamLanguage: String = Locale.preferredLanguages.first.map { String($0.prefix(2)) } ?? "en"
 
     #if DEBUG
     /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
@@ -117,6 +135,24 @@ final class MessagesServiceModel: MessagesUIModel {
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
         // (the service erases its log).
         service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
+        Task { [weak self] in
+            let welcomes = await Task.detached(priority: .utility) { Self.welcomeLines() }.value
+            self?.teamWelcomes = welcomes
+        }
+    }
+
+    /// The help's welcome lines, by language; a build without help has none.
+    nonisolated static func welcomeLines() -> [String: String] {
+        TeamHelpResource.data().flatMap(HelpBundle.decode)?.welcomes ?? [:]
+    }
+
+    /// Plain Team's welcome in the app's language (owner, 2026-12-16): a build that has Plain
+    /// Team's anchor shows its own help's welcome for a message the trusted Plain Team account
+    /// marked `welcome`, in place of the body's English; English, anything else, an untrusted
+    /// sender or a language the help lacks show the text as it came.
+    nonisolated static func shownWelcome(_ text: String, isWelcome: Bool, trusted: Bool, language: String, welcomes: [String: String]) -> String {
+        guard isWelcome, trusted, language != "en", let line = welcomes[language] else { return text }
+        return line
     }
 
     /// Pins this device kept before they belonged to the account go to the account, once it is
@@ -165,6 +201,10 @@ final class MessagesServiceModel: MessagesUIModel {
             // Plain Team's row waits for its trust and its first message; the chat itself stays
             // reachable (New Message, a link), so only the list leaves it out.
             if row.isHelpChat {
+                row.preview = Self.shownWelcome(
+                    row.preview, isWelcome: !summary.previewIsOwn && summary.previewTeamKind == .welcome,
+                    trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes
+                )
                 let asked = teamChats[id].map { !$0.chat.entries.isEmpty } ?? false
                 row.hidesFromList = !Self.showsPlainTeamRow(hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: asked)
             }
@@ -380,6 +420,9 @@ final class MessagesServiceModel: MessagesUIModel {
             #endif
             messages = made.messages
             anyHidden = made.anyHidden
+            // Reused from the window last kept here: its fresh ids are what changed since.
+            let sameBase = made.base.map { base in converted[conversation].map { sameStorage($0.items, base) } ?? false } ?? false
+            noteWindow(in: conversation, changed: sameBase ? made.fresh : nil)
             keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown), for: conversation)
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
@@ -387,8 +430,9 @@ final class MessagesServiceModel: MessagesUIModel {
             #if DEBUG
             let started = ContinuousClock.now
             #endif
-            let each = Self.convert(items, reusing: converted[conversation].map { ($0.items, $0.each) })
+            let (each, fresh) = Self.convertNoting(items, reusing: converted[conversation].map { ($0.items, $0.each) })
             messages = each.compactMap(\.self)
+            noteWindow(in: conversation, changed: fresh)
             anyHidden = nil
             keepConverted(
                 (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown),
@@ -419,6 +463,13 @@ final class MessagesServiceModel: MessagesUIModel {
         // loaded ones, `HiddenVisit.apply`).
         let quotesAhead = service.hidesMediaAhead[chat] == true
         hiddenHint[conversation] = marks.isEmpty && !quotesAhead ? anyHidden : nil
+        // What changed is known only for the window as converted. A switch between the window as
+        // converted and one changed after (marks ahead, Plain Team) is a new revision, not known.
+        let plain = marks.isEmpty && !quotesAhead && team(in: conversation) == nil
+        if messageLog[conversation]?.plain != plain {
+            noteWindow(in: conversation, changed: nil)
+            messageLog[conversation]?.plain = plain
+        }
         guard !marks.isEmpty || quotesAhead else { return messages }
         #if DEBUG
         let copyStarted = ContinuousClock.now
@@ -443,10 +494,31 @@ final class MessagesServiceModel: MessagesUIModel {
     /// The conversion kept for the next read. The one it replaces, and those of threads no longer
     /// kept, are as long as their histories: they are let go off the main actor, so a message
     /// coming in never frees a history's worth of messages on it (Codex review on 3ed2fb811).
+    /// A new window for `conversation`: its revision, and what may have changed since the last.
+    private func noteWindow(in conversation: UUID, changed: [UUID]?) {
+        var log = messageLog[conversation] ?? MessageLog()
+        nextRevision += 1
+        log.previous = log.revision == 0 ? nil : log.revision
+        log.revision = nextRevision
+        log.changed = changed
+        messageLog[conversation] = log
+    }
+
+    func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges {
+        guard let log = messageLog[conversation], log.plain, log.revision > 0 else { return MessageChanges(revision: nil, changed: nil) }
+        if since == log.revision { return MessageChanges(revision: log.revision, changed: []) }
+        // One window on from the caller's only: across two or more, the reuse was worked out
+        // against windows the caller never saw, and what changed by place no longer adds up
+        // (Codex on 60d2b9d46: [A…E], [D, E], [A, E, C]).
+        guard let since, since == log.previous, let changed = log.changed else { return MessageChanges(revision: log.revision, changed: nil) }
+        return MessageChanges(revision: log.revision, changed: Set(changed))
+    }
+
     private func keepConverted(_ entry: Kept, for conversation: UUID) {
         var gone = [Kept]()
         for key in Array(converted.keys) where threads[key] == nil {
             if let old = converted.removeValue(forKey: key) { gone.append(old) }
+            messageLog[key] = nil
         }
         if let old = converted.updateValue(entry, forKey: conversation) { gone.append(old) }
         if !gone.isEmpty { releaseOffMain(gone) }
@@ -463,6 +535,10 @@ final class MessagesServiceModel: MessagesUIModel {
         let memberChange: String?
         /// The `.running` countdown in this window with the latest end (`countdownStart(in:)`).
         let runningCountdown: RunningInWindow?
+        /// The window this one reused its messages from, and the ids of the messages it made anew
+        /// (nil: none reused): what may have changed since that window (`messageChanges`).
+        var base: [MessageItem]? = nil
+        var fresh: [UUID]? = nil
     }
 
     /// A countdown running in a chat as the composer needs it: its end on this phone's clock,
@@ -507,18 +583,27 @@ final class MessagesServiceModel: MessagesUIModel {
 
     nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
         let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
-        let each = convert(items, reusing: previous)
+        let (each, fresh) = convertNoting(items, reusing: previous)
         let messages = each.compactMap(\.self)
         return Converted(
             messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
-            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages)
+            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages),
+            base: previous?.items, fresh: fresh
         )
     }
 
     /// Each item's message, the last window's reused where its item is the same in the same place
     /// (the window slid by however many left at the top, or grew above or below).
     nonisolated static func convert(_ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?) -> [ChatMessage?] {
-        guard let last, let first = items.first else { return items.map(message) }
+        convertNoting(items, reusing: last).each
+    }
+
+    /// `convert`, and the ids of the messages it made anew rather than reused (nil when there was
+    /// nothing to reuse): every other message is the last window's, unchanged.
+    nonisolated static func convertNoting(
+        _ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?
+    ) -> (each: [ChatMessage?], fresh: [UUID]?) {
+        guard let last, let first = items.first else { return (items.map(message), last == nil ? nil : []) }
         // Where the new first item stood in the last window (it slid by that many), or where the
         // last first item stands now (pages came in above).
         // Where it would stand if the window was cut back to its newest messages (the cut to one
@@ -533,11 +618,15 @@ final class MessagesServiceModel: MessagesUIModel {
         } else if let lastFirst = last.items.first, let index = items.firstIndex(where: { $0.id == lastFirst.id }) {
             shift = -index
         }
-        return items.indices.map { index in
+        var fresh: [UUID] = []
+        let each = items.indices.map { index -> ChatMessage? in
             let old = index + shift
             if last.items.indices.contains(old), last.items[old] == items[index] { return last.each[old] }
-            return message(items[index])
+            let made = message(items[index])
+            if let made { fresh.append(made.id) }
+            return made
         }
+        return (each, fresh)
     }
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }

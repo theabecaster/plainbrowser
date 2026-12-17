@@ -4,6 +4,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Chat header in the narrow side pane truncates the title to a few letters (open; lead 2026-12-16):**
+  the back button and the trailing space take the room ("Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane). Picture: build/team-avatar-proof/matrix-duo/sheets/team-avatar-chat.png (duo-inner).
 - **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
   on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
   and launch opens the address field's search with its keyboard beside it. That search has no

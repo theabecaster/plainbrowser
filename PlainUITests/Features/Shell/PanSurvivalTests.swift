@@ -60,7 +60,8 @@ final class PanSurvivalTests: XCTestCase {
     /// A relaunch: the launch search over the last tab, closed by a tap on the page's ground; then
     /// Messages straight from the open search.
     func testDragsSurviveTheLaunchSearch() throws {
-        let app = launchOnTwoTabs()
+        let app = launchOnTwoTabs(["-PlainTestStore", "-PlainResetStore"])
+        app.launchArguments.removeAll { $0 == "-PlainResetStore" }
         app.terminate()
         app.launch()
         pause(2.5)
@@ -107,6 +108,54 @@ final class PanSurvivalTests: XCTestCase {
         pause(1)
         app.go(to: server.address("/long"), heading: "Long Read")
         assertDragsWork(app, after: "a link menu let go")
+    }
+
+    /// The page's own sheet and what it opens, the search field opened and cancelled, a text
+    /// selection, a pinch.
+    func testDragsSurviveSheetsAndTheField() throws {
+        let app = launchOnTwoTabs()
+        let more = app.buttons["more"].firstMatch
+        if more.waitFor(timeout: 3) {
+            more.tap()
+            XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 4), "the page sheet")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+            pause(1.2)
+            assertDragsWork(app, after: "the page sheet closed by a tap above")
+            more.tap()
+            XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 4), "the page sheet again")
+            app.buttons["menu.settings"].firstMatch.tap()
+            pause(1.5)
+            let done = app.buttons["Done"].firstMatch
+            if done.waitFor(timeout: 4) { done.tap() } else { app.swipeDown(velocity: .fast) }
+            pause(1.2)
+            assertDragsWork(app, after: "Settings and Done")
+        }
+        app.buttons["addressPill"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 4), "the field opens")
+        pause(1)
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 2) { cancel.tap() } else { app.typeKey(".", modifierFlags: .command) }
+        pause(1.2)
+        assertDragsWork(app, after: "the field opened and cancelled")
+        app.buttons["addressPill"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 4), "the field opens again")
+        pause(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        pause(1.2)
+        assertDragsWork(app, after: "the field closed by a tap outside")
+        let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph 2.'")).firstMatch
+        if text.waitFor(timeout: 3) {
+            text.press(forDuration: 1.0)
+            pause(1)
+            app.webViews.staticTexts["Long Read"].firstMatch.tap()
+            pause(1)
+            assertDragsWork(app, after: "a text selection")
+        }
+        app.webViews.firstMatch.pinch(withScale: 1.6, velocity: 2)
+        pause(1)
+        app.webViews.firstMatch.pinch(withScale: 0.6, velocity: -2)
+        pause(1.5)
+        assertDragsWork(app, after: "a pinch")
     }
 
     /// DIAGNOSIS ONLY (removed before merge): every bridged completion dropped.
@@ -175,7 +224,9 @@ final class PanSurvivalTests: XCTestCase {
         page.swipeDown(velocity: .fast)
         pause(0.8)
         let heading = page.staticTexts["Long Read"].firstMatch
-        let before = heading.exists ? heading.frame.minY : .greatestFiniteMagnitude
+        if !heading.waitFor(timeout: 3) { attachProbe(app, "no page after \(step)") }
+        XCTAssertTrue(heading.exists, "the long page shows after \(step)", file: file, line: line)
+        let before = heading.frame.minY
         page.swipeUp(velocity: .fast)
         pause(1.2)
         let after = heading.exists ? heading.frame.minY : -.greatestFiniteMagnitude

@@ -19,7 +19,7 @@ func TestMapLeavesOutANewerFeature(t *testing.T) {
 		t.Fatalf("dictate is not newer for the fixture build: %+v", req.Releases)
 	}
 	var dictation MapRow
-	for _, r := range h.Map {
+	for _, r := range devHelp(t).Map { // the map is the newest build's (a fixture help has none)
 		if r.Article == "dictate" {
 			dictation = r
 			break

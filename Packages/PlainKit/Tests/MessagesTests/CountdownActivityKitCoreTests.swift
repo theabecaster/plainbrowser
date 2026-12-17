@@ -650,7 +650,12 @@ struct CountdownActivityKitCoreTests {
         }
 
         await h.runner.handleLaunch()
-        let settled = await h.runner.waitUntilSettled(within: 10)
+        // A guard against a hang, never a measurement (docs/testing.md: 30 s for our own
+        // pipelines). Unlike the other bounded waits here, which follow `runPassAndWait()`, this
+        // one holds the whole launch pass (three card ends and the catch-up read): in a loaded,
+        // parallel MessagesTests run this suite's tests took 20-35 s each and the 10 s it had ran
+        // out with the pass still going (flakes-5 jobB 2/5, jobC 3/8; flakes-6).
+        let settled = await h.runner.waitUntilSettled(within: 30)
         #expect(settled == true)
 
         let liveAfterLaunch = await h.core.liveActivities()

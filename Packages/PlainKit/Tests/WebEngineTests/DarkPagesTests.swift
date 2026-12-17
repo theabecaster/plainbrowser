@@ -881,20 +881,24 @@ struct DarkPagesTests {
             return (read ?? 0) >= 2
         }
         let reads = try #require(try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int)
-        // The next read (the grey photo's) waits for idle time before it draws: the first idle
-        // callback after it began swaps the picture for the loaded wordmark, inside the read.
+        // The next read (the grey photo's) waits for idle time before it draws (an idle callback,
+        // or a 16 ms timer where WebKit has none): the first such callback after the read began
+        // swaps the picture for the loaded wordmark, inside the read. Both are wrapped, as the
+        // engine looks them up when it waits.
         _ = try await engine("""
-            (() => { const real = window.requestIdleCallback; let done = false;
-              globalThis.__hookCalls = 0; globalThis.__swappedInRead = false;
-              window.requestIdleCallback = (fn, o) => real.call(window, (d) => {
+            (() => { let done = false; globalThis.__hookCalls = 0; globalThis.__swappedInRead = false;
+              const swap = () => {
                 globalThis.__hookCalls++;
-                if (!done && globalThis.__plainDarkPages.stats.logosRead > \(reads)) {
-                  done = true; window.requestIdleCallback = real;
-                  const p = document.querySelector('#p'); p.src = '/wordmark.png';
-                  globalThis.__swappedInRead = p.complete && p.naturalWidth > 0 && p.currentSrc.endsWith('/wordmark.png');
-                }
-                fn(d);
-              }, o);
+                if (done || globalThis.__plainDarkPages.stats.logosRead <= \(reads)) return;
+                done = true;
+                const p = document.querySelector('#p'); p.src = '/wordmark.png';
+                globalThis.__swappedInRead = p.complete && p.naturalWidth > 0 && p.currentSrc.endsWith('/wordmark.png');
+              };
+              for (const name of ['requestIdleCallback', 'setTimeout']) {
+                const real = window[name];
+                if (typeof real !== 'function') continue;
+                window[name] = (fn, ...rest) => real.call(window, typeof fn === 'function' ? (...a) => { swap(); return fn(...a); } : fn, ...rest);
+              }
               return 1; })()
             """, in: tab, harness: harness)
         _ = try await harness.evaluate("document.querySelector('#p').src = '/grey-photo.png'; 1", in: tab)

@@ -288,6 +288,12 @@ final class CountdownTests: XCTestCase {
         XCTAssertTrue(ten.waitFor(timeout: 5), "holding Send offers the countdown presets")
         pause(1)
         shot("countdown-6-start-menu")
+        // The menu closing: only Send's circle lands back, on no platter of its own.
+        again.descendants(matching: .any)["chat.messages"].firstMatch
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        shot("countdown-7-start-menu-closing")
+        pause(1)
+        shot("countdown-8-start-menu-closed")
     }
 
     /// The frame strips: a capsule folding into its face, and zero's flip, at a quarter speed.

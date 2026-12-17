@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import Foundation
 @testable import ShellUI
 import Testing
@@ -50,8 +51,45 @@ import UIKit
         #expect(back.layer.animationKeys()?.isEmpty ?? true, "no animation under a hidden row")
     }
 
-    @Test func aButtonThatKeepsItsSlotStillFades() throws {
+    /// Hidden inside a caller's animation block: still no animation (an inherited one would be
+    /// the same never-ending state).
+    @Test func aButtonHiddenInsideAnAnimationIsNotAnimated() throws {
         try #require(UIView.areAnimationsEnabled)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
+        let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 600, height: 50))
+        window.addSubview(bar)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        bar.setBesidePill(true)
+        bar.setVisibility(.shown, for: .back, animatesAlpha: false)
+        bar.layoutIfNeeded()
+        let back = bar.button(.back)
+        UIView.animate(withDuration: 0.3) { bar.setVisibility(.hidden, for: .back, animatesAlpha: false) }
+        #expect(back.isHidden && back.alpha == 0)
+        #expect(back.layer.animationKeys()?.isEmpty ?? true, "no inherited animation on a hidden layer")
+    }
+
+    /// A fade cut by a hide ends with it: nothing of ours stays on the layer.
+    @Test func aFadeCutByAHideEnds() throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
+        let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 600, height: 50))
+        window.addSubview(bar)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        bar.setVisibility(.shown, for: .back, animatesAlpha: false)
+        bar.layoutIfNeeded()
+        let back = bar.button(.back)
+        bar.setVisibility(.hidden, for: .back)
+        #expect(back.layer.animationKeys() == [ButtonBar.fadeKey])
+        bar.setBesidePill(true)
+        bar.setVisibility(.hidden, for: .back)
+        #expect(back.isHidden)
+        #expect(back.layer.animationKeys()?.isEmpty ?? true, "the running fade ended with the hide")
+    }
+
+    @Test func aButtonThatKeepsItsSlotStillFades() throws {
+        try #require(UIView.areAnimationsEnabled && !Motion.prefersCrossfade)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 100))
         let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 600, height: 50))
         window.addSubview(bar)

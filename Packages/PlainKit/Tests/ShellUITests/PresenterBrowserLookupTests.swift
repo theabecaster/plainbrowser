@@ -17,17 +17,23 @@ import UIKit
         let front = Browser(), back = Browser()
         let frontWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let backWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
-        backWindow.rootViewController = back
+        // The presenter is not under the browser: only the shared window ties them.
+        let container = UIViewController()
+        backWindow.rootViewController = container
+        for child in [back, UIViewController()] {
+            container.addChild(child)
+            container.view.addSubview(child.view)
+            child.didMove(toParent: container)
+        }
+        let presenter = container.children[1]
         frontWindow.rootViewController = front
         frontWindow.isHidden = false
         backWindow.isHidden = false
         defer { frontWindow.isHidden = true; backWindow.isHidden = true }
-        let presenter = UIViewController()
-        back.addChild(presenter)
-        back.view.addSubview(presenter.view)
-        presenter.didMove(toParent: back)
         // The front window's browser is listed first; the presenter's window still decides.
         #expect(PresenterBrowserLookup.browser(for: presenter, among: [front, back]) === back)
+        // Without the window match nothing up the presenter's chain is a browser.
+        #expect(PresenterBrowserLookup.browser(for: presenter, among: [front]) == nil)
     }
 
     @Test func offScreenThePresentersChainDecides() {

@@ -14,11 +14,16 @@ pill fills a lane of ~80...466, i.e. a lane laid out when the bar's column was n
 - 597e31e4d: `-PlainPaneProbe` reports bar mode, lane (applied vs wanted), pill, isResizing;
   UI test DuoReturnLayoutTests (Duo + TEST_RUNNER_PLAIN_DUO_STEPS=1; job script
   build/fix-duo-mixed-layout-proof/duo-steps-job.zsh presses Device Hub turns/folds).
-- (next) fix: ensured resize end, bar mode re-derived each pass, lane reconciled when the layout
+- 6a293365f, bea12a319, 1148c9b10: fix: ensured resize end, bar mode re-derived each pass, lane reconciled when the layout
   is unchanged, relayout on scene active; unit tests ShellUITests/StaleLayoutTests.
 
-## Runs
-- build-597e31e4d.log, red-597e31e4d/ (Duo steps on dev code + probe).
+## Runs (build/fix-duo-mixed-layout-proof/)
+- red-597e31e4d/: dev + probe, Duo outer, 8 Device Hub steps (turns active/away, fold open/close
+  away): all consistent, PASSED. Not reproduced. Normal pill 12...370 in lane 0+382; owner's pill
+  ~96...453 = lane 84...466, i.e. a lane from a moment with the bar's 84 pt column on the LEFT
+  (upside down). Device Hub cannot turn the Duo upside down (R,R gave landscape).
+- red-unit-81233e6d4.log: fix taken out (RED ONLY commit, never merge): StaleLayoutTests 5 of 6 fail.
+- tier1-1148c9b10.log: tier 1 on the fix. green-1148c9b10-outer/-inner: Duo proof on the fix.
 
 ## Cleanup owed
 Worktrees fix-duo-mixed-layout, fix-duo-mixed-layout-run (+ branches once merged).

@@ -188,8 +188,7 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertTrue(app.alerts["Rename Favorite"].waitFor(timeout: 3), "a tap while editing renames")
         shotEveryScreen("favorites-3-rename")
         app.alerts["Rename Favorite"].buttons["Cancel"].tap()
-        XCTAssertFalse(app.webViews.staticTexts["Page A"].waitFor(timeout: 1) && !app.otherElements["favoritesSheet"].exists,
-                       "the tap did not open the page")
+        XCTAssertTrue(row.waitFor(timeout: 2) && row.isHittable, "still on the list: the tap did not open the page")
     }
 
     func testAddedFavoriteShowsAboveTheKeyboardAndOpensTheEditor() throws {

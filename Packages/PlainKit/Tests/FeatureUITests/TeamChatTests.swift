@@ -155,7 +155,8 @@ import Testing
         #expect(chat.entries.last?.places == [])
         #expect(chat.entries.last?.report?.words == "can I save my credit card")
         #expect(recorder.sent.isEmpty)
-        #expect(chat.label == "Automatic answers")
+        // The header says who answers whenever Plain Team can be reached safely.
+        #expect(chat.label == "Answers with AI")
     }
 
     @Test func safetyAndTellTheTeamAreFixedLines() async {

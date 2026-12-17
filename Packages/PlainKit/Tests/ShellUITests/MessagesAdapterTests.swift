@@ -239,10 +239,11 @@ struct MessagesAdapterTests {
         let read = (0..<6).map { item("line \($0)", $0 % 2 == 0 ? ana : me, nil) }
         let sentID = UUID().uuidString
         // The window the screen never reads also changes another message (an edit), which the
-        // store's answer keeps: both are named.
+        // store's answer keeps, and the answer changes a third: all are named.
         var edited = read
         edited[2] = item("line 2, edited", ana, nil, id: read[2].id)
         let bubble = edited + [item("Coming", me, .sending, id: sentID)]
+        edited[4] = item("line 4, edited", ana, nil, id: read[4].id)
         let answer = edited + [item("Coming", me, .sent, id: sentID)]
         func derive(_ items: [MessageItem], from last: MessagesThread.Derived?) throws -> MessagesThread.Derived {
             let made = try #require(MessagesServiceModel.derive(items, last: last) as? MessagesServiceModel.Converted)
@@ -256,10 +257,11 @@ struct MessagesAdapterTests {
         }
         let made = try window(answered)
         let sent = try #require(UUID(uuidString: sentID)), line2 = try #require(UUID(uuidString: read[2].id))
+        let line4 = try #require(UUID(uuidString: read[4].id))
         let seenWindow = try window(seen).window, bubbleWindow = try window(withBubble).window
         let unrelated = try window(derive(read, from: nil)).window
-        #expect(made.changed(since: seenWindow).map(Set.init) == [sent, line2], "both, named through the window never read")
-        #expect(made.changed(since: bubbleWindow).map(Set.init) == [sent], "since the bubble's window: the send's answer only")
+        #expect(made.changed(since: seenWindow).map(Set.init) == [sent, line2, line4], "all, named through the window never read")
+        #expect(made.changed(since: bubbleWindow).map(Set.init) == [sent, line4], "since the bubble's window: the answer's own changes only")
         #expect(made.changed(since: unrelated) == nil, "a conversion it was not made from is not known")
         // Further back than the steps kept is not known.
         var last = answered

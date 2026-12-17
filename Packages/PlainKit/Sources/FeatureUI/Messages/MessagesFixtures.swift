@@ -1801,6 +1801,8 @@ extension MessagesFixtureModel {
 
     private func buildTeam(_ scenario: Scenario) {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
+        // Its picture is the app icon, as the live app's (`PlainTeamPicture`).
+        PlainTeamPicture.shared.accountID = team.id
         let trusted = scenario != .teamUntrusted
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(

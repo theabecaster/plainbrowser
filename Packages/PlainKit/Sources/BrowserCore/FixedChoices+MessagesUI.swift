@@ -148,6 +148,12 @@ extension FixedChoices {
     /// Decoded avatars kept in memory: a long list's rows and a few headers (about 8 MB at
     /// row size). The rest decode again when they show (off the main thread).
     public static let messagesAvatarCacheCount = 120
+    /// Plain Team's picture is the app icon (owner, 2026-12-16), drawn as an icon: a rounded
+    /// square with continuous corners at this share of its side, the corner Settings > App Icon
+    /// gives its 48 pt tiles (11 pt) and close to the Home Screen's. A circle would cut the icon's
+    /// corners and read as a person's photo; the square says "Plain itself" beside friends' round
+    /// faces, in the same frame, so rows stay lined up.
+    public static let plainTeamAvatarCornerShare = 11.0 / 48.0
     /// Send in Plain says "Sent" once its messages have left; this long without that (no
     /// network), it says "Waiting to send" instead. A send online takes well under a second.
     public static let messagesSendConfirmWait: Duration = .seconds(4)

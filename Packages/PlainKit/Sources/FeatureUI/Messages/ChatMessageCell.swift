@@ -11,7 +11,8 @@ import UIKit
 /// wash of the brand's colors (the same wash for the same person everywhere), or the group glyph.
 /// A person's photo is the one in `person.avatar`, else the one Messages holds for their account
 /// (`ProfilePhotos`); the view follows that one by itself, so a photo that arrives while it shows
-/// fades in without the screen asking.
+/// fades in without the screen asking. Plain Team wears the app icon the person chose, as an icon:
+/// a rounded square in the same frame (`PlainTeamPicture`), following a change of icon.
 final class ChatAvatarView: UIView {
     private let imageView = UIImageView()
     private let label = UILabel()
@@ -23,8 +24,14 @@ final class ChatAvatarView: UIView {
     /// The group shown, when it is one: its photo is looked up by the conversation's id.
     private var group: ChatSummary?
     private var observing = false
+    private let teamPicture: PlainTeamPicture
+    /// The app icon shown, while this is Plain Team's avatar.
+    private(set) var shownIcon: AppIconChoice?
 
-    override init(frame: CGRect) {
+    override convenience init(frame: CGRect) { self.init(frame: frame, teamPicture: .shared) }
+
+    init(frame: CGRect, teamPicture: PlainTeamPicture) {
+        self.teamPicture = teamPicture
         super.init(frame: frame)
         clipsToBounds = true
         imageView.contentMode = .scaleAspectFill
@@ -44,6 +51,8 @@ final class ChatAvatarView: UIView {
         self.person = person
         group = nil
         observePhotos()
+        if let icon = teamPicture.icon(for: person.id) { return showIcon(icon, of: person.id) }
+        if shownIcon != nil { leaveIcon() }
         // The name can change under the same person (the handle first, then the profile's name).
         let initial = person.name.first.map { String($0).uppercased() } ?? "?"
         let file = person.avatar == nil ? ProfilePhotos.shared.file(for: person.id.uuidString) : nil
@@ -91,6 +100,7 @@ final class ChatAvatarView: UIView {
         person = nil
         group = summary
         observePhotos()
+        if shownIcon != nil { leaveIcon() }
         // A group's photo, where a person's would be; with none, the group's glyph as before.
         let file = ProfilePhotos.shared.file(forGroup: summary.id.uuidString)
         guard shown != summary.id || shownPhoto != file?.id || glyph.image == nil else { return }
@@ -128,12 +138,57 @@ final class ChatAvatarView: UIView {
         }
     }
 
-    /// Shows again when Messages' photos change (one arrived, one was removed).
+    /// Plain Team's avatar: the chosen app icon, clipped as an icon. A new icon fades over the one
+    /// before where it stands.
+    private func showIcon(_ icon: AppIconChoice, of id: UUID) {
+        guard shownIcon != icon || shown != id else { return }
+        let changed = shownIcon != nil && shown == id
+        shown = id
+        shownIcon = icon
+        shownPhoto = nil
+        backgroundColor = .clear
+        label.isHidden = true
+        glyph.isHidden = true
+        setNeedsLayout()
+        if let ready = teamPicture.cached(icon) {
+            if changed, window != nil {
+                UIView.transition(with: imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) { self.imageView.image = ready }
+            } else {
+                imageView.image = ready
+            }
+            return
+        }
+        if !changed { imageView.image = nil }
+        Task { [weak self] in
+            guard let image = await self?.teamPicture.image(icon), let self, self.shownIcon == icon, self.shown == id else { return }
+            UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
+                self.imageView.image = image
+            }
+        }
+    }
+
+    var initialForTest: String? { label.isHidden ? nil : label.text }
+    var photoKeyForTest: String? { shownPhoto }
+    var imageForTest: UIImage? { imageView.image }
+
+    /// Back to a person's or a group's round picture (a reused row).
+    private func leaveIcon() {
+        shownIcon = nil
+        shown = nil
+        shownPhoto = nil
+        imageView.image = nil
+        setNeedsLayout()
+    }
+
+    /// Shows again when Messages' photos change (one arrived, one was removed), or Plain Team's
+    /// icon or account does.
     private func observePhotos() {
         guard !observing else { return }
         observing = true
         withObservationTracking {
             _ = ProfilePhotos.shared.files
+            _ = teamPicture.icon
+            _ = teamPicture.accountID
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -145,7 +200,13 @@ final class ChatAvatarView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.width / 2
+        if shownIcon != nil {
+            layer.cornerCurve = .continuous
+            layer.cornerRadius = bounds.width * FixedChoices.plainTeamAvatarCornerShare
+        } else {
+            layer.cornerCurve = .circular
+            layer.cornerRadius = bounds.width / 2
+        }
         for view in [label, glyph, imageView] { view.frame = bounds }
         label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
         glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration

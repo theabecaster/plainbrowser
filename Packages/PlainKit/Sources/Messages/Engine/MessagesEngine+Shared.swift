@@ -379,10 +379,15 @@ extension MessagesEngine: HandoffOutbox {
             return
         }
         guard s.live else { return }
+        // Plain Team's picture is the app icon the app handed over (`setPlainTeamPicture`), never
+        // a photo its account sent.
+        let teamPicture = config.plainTeam != nil ? plainTeamPicture : nil
+        let teamPictureName = teamPicture.map(TrustSnapshot.avatarFileName)
         let inputs = SnapshotInputs(
             generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked,
             hidden: Set(read.conversations.filter(\.hides).map(\.id)), marked: read.marked,
             shown: read.conversations.map { "\($0.id)|\($0.title ?? "")|\($0.photo ?? "")" } + read.contacts.map { "\($0.account)|\($0.name)|\($0.photo ?? "")" }
+                + ["plain.team|\(teamPictureName ?? "")"]
         )
         guard inputs != s.snapshotInputs else { return }
 
@@ -394,7 +399,10 @@ extension MessagesEngine: HandoffOutbox {
             guard let account = ID16(uuidString: c.account), account != own.account, let pin = await pin(of: account) else { continue }
             guard s.live else { return }
             var avatar: String?
-            if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
+            if account == config.plainTeam, let teamPictureName {
+                avatars[teamPictureName] = ""
+                avatar = teamPictureName
+            } else if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
                 let name = String(file.dropFirst("avatar-".count).dropLast(".jpg".count))
                 avatars[name] = file
                 avatar = name
@@ -429,6 +437,7 @@ extension MessagesEngine: HandoffOutbox {
         // Signed out, or another sign-in, while this was read: neither avatar pruning, snapshot-key
         // creation nor publishing may run for a retired session (design §9 [r15]).
         guard s.live, !signOutQuarantined, s.own?.account == own.account, s.own?.device == own.device, s.stored?.enrolled == true else { return }
+        if let teamPicture, let teamPictureName { copyAvatarForExtensions(teamPicture, name: teamPictureName) }
         keepExtensionAvatars(avatars)
         // The snapshot key: 32 random bytes in the shared Keychain group, made once.
         let key: Data

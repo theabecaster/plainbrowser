@@ -333,6 +333,51 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   `/v1/auth/dev`) answers `{"code"}`, the last code sent to the address by this process, so tests
   and the simulator can finish without a mailbox.
 
+## 4B. The agents' account, @plain.dev (2026-12-17, plain-dev-cli)
+
+The agents on the owner's Mac write to the owner, and read his replies, from one account,
+`@plain.dev`, through the `plain-dev` CLI (`tools/plain-friends/agent*.go`;
+`docs/decisions.md`, "plain-dev: agents write to the owner"). It is an ordinary Messages account
+in everything but how it is made and how it signs in:
+
+- **Made by the operator, once:** `plain-server agent setup plain.dev` makes an active account
+  with the handle `plain.dev`, which handle rules 5 and 6 reserve, so nobody else can take it. It
+  gets no email, no Apple or passkey sign-in, no keys and no friends. The command takes no other
+  handle and refuses while `plain.dev` is live (active, or held by an account that still exists)
+  or held for good (a hold with no end, as a banned account's deletion leaves); a handle held for
+  a while after the account was deleted (`plain-dev forget`) is taken back for a new account. It
+  prints only the account id.
+- **Signed in by a secret only the Mac holds:** `POST /v1/auth/agent {"account_id",
+  "device_id", "secret"}`. The CLI makes the 32-byte secret in the Mac's login Keychain and
+  prints only `base64url(SHA-256(label "plain.agent.secret\0" || secret))`, which the operator
+  sets as `PLAIN_AGENT_SECRET_HASH` beside `PLAIN_AGENT_ACCOUNT`. Unlike Plain Team, the server
+  never holds the secret. The hash is compared in constant time.
+- **Answers:** 200 `SignedIn` as the team sign-in answers (`messages-api.md` §3B): a live
+  device of the account is bound at once, its earlier session ending; a device id never seen
+  gets an unbound session, to publish the first identity or enroll. **Every refusal is the same
+  401 `agent_sign_in_refused`**: a wrong secret or account, a short secret, a device that is gone
+  or another account's, no device, a body that does not parse, a banned account, an account
+  without the handle `plain.dev` (whatever `PLAIN_AGENT_ACCOUNT` names). The one exception is 429
+  `rate_limited` past §11's two rows (every try counts, successes too, before anything is
+  compared).
+- **Revoke:** each session is bound to the hash it was made under (`auth_method` is `agent:` and
+  the hash's first 8 bytes in hex; the hash is not a secret), and works only while the server
+  holds that hash for its account, checked before anything else, its expiry included. So with
+  either variable unset the route answers 404 and every session stops working; a new secret
+  ends every older session for good; only the same hash set again brings them back. The server
+  starts with one variable alone (then not checked further), so unsetting one is the whole revoke;
+  `check-config` refuses one alone (exit 2), and prints `agent sign-in on` or `off` otherwise,
+  never a value. A malformed value with both set stops the start, as every variable does.
+- **No grant:** its sessions are made without the re-authentication grant a sign-in gives (§7),
+  and the account has no method to re-authenticate with, so it can never link a sign-in method
+  or Start Fresh. Delete Account needs no grant for an account without a method (§8): the CLI's
+  `forget` uses it.
+- **Logged:** each try with the kind `agent_sign_in` and its outcome; the account id only on a
+  sign-in. Never the secret, the device or the address.
+- **Reaching the owner:** its first message is an ordinary DM request; the owner's Accept is
+  the only friendship. Plain Team never befriends or greets it (not at its first identity, not by
+  backfill: both skip the handle `plain.dev`).
+
 ## 5. Passkeys (WebAuthn Level 3, platform authenticators)
 
 **Phase 2 (owner, 2026-12-05).** Continue with Apple is the only way in for now: the server and
@@ -1240,6 +1285,8 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | `GET /account/profile` | account | 120 | 1 hour |
 | `PUT /account/profile` | account | 30 | 1 hour |
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
+| `POST /auth/agent` (§4B), every try | address | 5 | 1 hour |
+| Same | whole service | 5 | 1 hour (a flood locks the CLI out for the rest of the hour; its session lasts 90 days, so it rarely signs in) |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
 - Delete Account is checked first and counted only when an attempt gets past the re-check: it

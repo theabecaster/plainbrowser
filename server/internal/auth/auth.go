@@ -55,6 +55,11 @@ type Config struct {
 	// TeamSecretHash is the SHA-256 of the bot's 32-byte secret, the only
 	// form the server keeps. Nil: POST /v1/auth/team answers 404.
 	TeamSecretHash []byte
+	// AgentAccount and AgentSecretHash are the agents' account and the hash
+	// of its CLI's secret (agent.go). Either unset: POST /v1/auth/agent
+	// answers 404.
+	AgentAccount    ids.ID
+	AgentSecretHash []byte
 	// TeamProvider is Plain Team's cloud provider and TeamProcessors the
 	// processor's name per provider (config Team). Load requires both with
 	// a Plain Team account.

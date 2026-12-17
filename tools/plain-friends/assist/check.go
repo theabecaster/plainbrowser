@@ -284,6 +284,10 @@ var reNamesAbe = regexp.MustCompile(`(?i)\babe\b`)
 
 var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", " - ", "–", " - ", "—", " - ", "―", " - ", "․", ".", "。", ".", "﹒", ".")
 
+// reGuillemets is a «…» pair: Spanish quotation marks around a name
+// (GEN-243-es, «No Thanks»). A lone » stays what it reads as, a path step.
+var reGuillemets = regexp.MustCompile(`«([^«»]{1,80})»`)
+
 // Normalize makes the text the checks read: plainText, and an obfuscated
 // link's dots made dots (undotLinks), so the link check sees it.
 func Normalize(text string) string {
@@ -308,6 +312,7 @@ func plainText(text string) string {
 		}
 		return r
 	}, t)
+	t = reGuillemets.ReplaceAllString(t, `"$1"`)
 	t = quotes.Replace(t)
 	return strings.Join(strings.Fields(t), " ")
 }

@@ -26,7 +26,13 @@ func (f *Friend) signIn(ctx context.Context) error {
 		return nil
 	}
 	var out *api.SignedIn
-	if f.team != nil {
+	bound := false
+	if f.signInFn != nil {
+		var err error
+		if out, bound, err = f.signInFn(ctx); err != nil {
+			return fmt.Errorf("sign-in: %w", err)
+		}
+	} else if f.team != nil {
 		var err error
 		if out, err = f.c.TeamSignIn(ctx, f.team.cfg.AccountID, f.keys.deviceID, f.team.cfg.Secret); err != nil {
 			return fmt.Errorf("team sign-in: %w", err)
@@ -47,7 +53,7 @@ func (f *Friend) signIn(ctx context.Context) error {
 			return fmt.Errorf("dev sign-in: %w", err)
 		}
 	}
-	f.st.Session, f.st.Bound = out.SessionToken, false
+	f.st.Session, f.st.Bound = out.SessionToken, bound
 	f.c.Token = out.SessionToken
 	if !f.st.AccountID.IsZero() && f.st.AccountID != out.Account.ID {
 		return errors.New("the dev sign-in reached another account than the stored one")

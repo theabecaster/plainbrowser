@@ -313,6 +313,8 @@ func TestBannedSessionRoutes(t *testing.T) {
 		"POST /v1/ai-reports": true,
 		// Plain Team's bot signs in with its secret, not a session (404 where it is not set).
 		"POST /v1/auth/team": true,
+		// The agents' CLI signs in with its secret too (404 where it is not set).
+		"POST /v1/auth/agent": true,
 	}
 	// Covered by passkey_flow_test: its finish checks the ceremony before
 	// the session, and refuses a banned one there.

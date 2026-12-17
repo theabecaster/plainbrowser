@@ -26,7 +26,7 @@ extension Motion {
     /// animation's `completion:`, so its clock starts with the animation.
     /// - Parameter duration: when the animation is at rest: its delay plus its curve's length
     ///   (a spring's `settlingDuration`).
-    public static func ensured(within duration: TimeInterval, _ work: @escaping @MainActor () -> Void) -> () -> Void {
+    public static func ensured(within duration: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
         let once = EnsuredCompletion(work)
         DispatchQueue.main.asyncAfter(deadline: .now() + ensuredWait(within: duration)) {
             MainActor.assumeIsolated { once.run(missed: true) }
@@ -47,7 +47,7 @@ extension Motion {
     /// `ensured(within:)` for an animation made from `spring` (`Animation.spring(spring)`, or a
     /// token whose `Spring` twin is `spring`), started after `delay`.
     public static func ensured(
-        _ spring: Spring, delay: TimeInterval = 0, _ work: @escaping @MainActor () -> Void
+        _ spring: Spring, delay: TimeInterval = 0, _ work: @escaping () -> Void
     ) -> () -> Void {
         ensured(within: delay + spring.settlingDuration, work)
     }
@@ -61,9 +61,9 @@ extension Motion {
 
 /// Runs its work once, whichever caller comes first.
 private final class EnsuredCompletion {
-    private var work: (@MainActor () -> Void)?
+    private var work: (() -> Void)?
 
-    init(_ work: @escaping @MainActor () -> Void) {
+    init(_ work: @escaping () -> Void) {
         self.work = work
     }
 

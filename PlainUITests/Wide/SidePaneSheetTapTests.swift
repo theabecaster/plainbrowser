@@ -274,6 +274,32 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-3-passport")
     }
 
+    /// The baseline for the one-tap test above: with the launch search ended first (Escape), Start
+    /// Fresh opens the Passport with its question. Tells a tap the search swallowed from a
+    /// Passport that does not open on this screen at all.
+    func testStartFreshWithTheSearchEndedOpensThePassport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        if waitUntil(timeout: 5, { searchField.exists && searchField.hasKeyboardFocus }) {
+            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+            XCTAssertTrue(waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus }, "Escape did not end the search")
+        }
+        let startFresh = app.buttons.matching(identifier: "messages.setup.startFresh").allElementsBoundByIndex
+            .first { $0.exists && $0.isHittable }
+        let button = try XCTUnwrap(startFresh, "no Start Fresh on the pane's list")
+        button.waitForStableFrame()
+        app.tapMiddle(of: button)
+        XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10), "the Passport did not open from Start Fresh")
+        shot("pane-launch-6-passport-baseline")
+    }
+
     /// The launch search beside the side pane has a visible way out, Cancel, and Command-period
     /// ends it as everywhere else (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard
     /// and no Cancel, and Command-period did nothing).

@@ -201,6 +201,8 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     /// The kind of Plain Team's mark on the message `preview` stands for (`welcome`: the app may
     /// show its own words for it in the app's language), nil for any other message.
     public var previewTeamKind: TeamMark.Kind?
+    /// Deleted here (or on another phone of the account) before: what it held then is gone.
+    public var wasCleared = false
     /// The chat's marked messages (client ids): a delivered notification of one goes
     /// (`NotificationRows.revealing`), and a Hide made here knows the list has it.
     public var hiddenMessageIDs: Set<String> = []

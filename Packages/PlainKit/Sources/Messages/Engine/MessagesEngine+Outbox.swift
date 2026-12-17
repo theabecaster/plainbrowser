@@ -31,6 +31,9 @@ extension MessagesEngine {
         /// `outbox.last_error` when the item was read: `prekey_wait` marks a send waiting for a
         /// member's usable prekey, which never gives up for it (kept across a relaunch).
         var lastError: String? = nil
+        /// `outbox.content` as read: a bundle sealed from it is stored only while the row still
+        /// holds it (a card's picture ref written during the seal wins, `storeBundle`).
+        var contentData: Data? = nil
         static let prekeyWait = "prekey_wait"
 
         /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
@@ -226,7 +229,7 @@ extension MessagesEngine {
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
                         createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"],
                         countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"],
-                        lastError: row["last_error"]
+                        lastError: row["last_error"], contentData: row["content"]
                     ),
                     next,
                     waitingForClockSample,
@@ -672,9 +675,11 @@ extension MessagesEngine {
                 // (an unsend before it left) is not sent.
                 guard let bundle, let data = try? Wire.encode(bundle) else { return .gone }
                 switch await storeBundle(item, data) {
-                case true?: break
-                case false?: return .gone
-                case nil: return .notStored
+                case .stored: break
+                // Changed while sealed (a card's picture ref arrived): nothing was posted, and the
+                // loop reads it again at once, as it is now.
+                case .gone, .changed: return .gone
+                case .failed: return .notStored
                 }
             }
             guard s.live, s.token == token else { return .stop }
@@ -773,13 +778,23 @@ extension MessagesEngine {
         return .retry(after: nil)
     }
 
-    /// False when the item is no longer in the outbox; nil when the write failed.
-    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool? {
-        guard let store else { return false }
-        return await store.attempt("messages.storeBundle") { db -> Bool in
-            try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND state IN (1, 2)", arguments: item.rowArguments(after: data))
-            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil
+    enum StoredBundle: Sendable { case stored, gone, changed, failed }
+
+    /// `.gone` when the item is no longer in the outbox, `.changed` when it is still ready but
+    /// holds other content than it was sealed from, `.failed` when the write failed.
+    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> StoredBundle {
+        guard let store else { return .gone }
+        let stored = await store.attempt("messages.storeBundle") { db -> StoredBundle in
+            // A ready row whose content changed during the seal (a card's picture ref arrived) is
+            // not sealed from the old content: it is read again and goes as it is now.
+            try db.execute(
+                sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
+                arguments: item.rowArguments(after: data, item.contentData, item.contentData)
+            )
+            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return .stored }
+            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 1", item.rowArguments()) != nil ? .changed : .gone
         }
+        return stored ?? .failed
     }
 
     /// Stores what the server answered for an item. False when that write failed: the item is
@@ -1642,7 +1657,18 @@ extension MessagesEngine {
     func createDM(with peer: ID16, replacing: Bool = false, asksFirst: Bool = false) async throws -> ID16 {
         guard let s = scope, let own = s.own, let deviceKey = s.deviceKey, let startStore = s.store else { throw MessagesError.notSignedIn }
         let conversation = Identifiers.dmConversationID(own.account, peer)
-        if !replacing, try await startStore.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
+        if !replacing, let row = try await startStore.read({ db in try db.conversationRowID(conversation) }), await chain(of: conversation) != nil {
+            // A DM deleted here and started again (New Message, a friend's or Plain Team's) comes
+            // back, empty of what was deleted, as the full path below brings it back: kept deleted,
+            // it never listed and the chat never opened (Plain Team live run, 2026-12-16).
+            let revived: Bool
+            do {
+                revived = try await startStore.write("messages.reopenDM") { db -> Bool in
+                    try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [row])
+                    return db.changesCount > 0
+                }
+            } catch { throw surfaced(error) }
+            if revived { await publishAll() }
             return conversation
         }
         // The other side must have keys before anything can be sealed to it.

@@ -11,6 +11,23 @@ extension MessagesService {
     public static func preview(signedIn: Bool = true) -> MessagesService {
         MessagesService(backend: PreviewBackend(signedIn: signedIn))
     }
+
+    #if DEBUG
+    /// Preview only (tests): a new DM's list publish waits until `false` releases it.
+    public func debugPreviewHoldNewDMList(_ hold: Bool) async {
+        await (backend as? PreviewBackend)?.debugHoldNewDMList(hold)
+    }
+
+    /// Preview only (tests): whether a new DM's list publish is being held now.
+    public func debugPreviewHoldsNewDM() async -> Bool {
+        await (backend as? PreviewBackend)?.heldNewDMList ?? false
+    }
+
+    /// Preview only (tests): a friend with no chat yet; its account id.
+    public func debugPreviewFriendWithoutChat() async -> String? {
+        await (backend as? PreviewBackend)?.debugFriendWithoutChat()
+    }
+    #endif
 }
 
 /// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so
@@ -209,7 +226,11 @@ actor PreviewBackend: MessagesBackend {
                 FriendRequest(id: c.summary.id, direction: .incoming, from: $0, preview: c.summary.preview, receivedAt: c.summary.lastActivity)
             }
         }))
-        emit(.friends(accepted.compactMap(\.peer).sorted { $0.handle < $1.handle }))
+        var friends = accepted.compactMap(\.peer)
+        #if DEBUG
+        friends += friendsWithoutChat.filter { person in !friends.contains { $0.id == person.id } }
+        #endif
+        emit(.friends(friends.sorted { $0.handle < $1.handle }))
         emit(.blocked(blocked))
     }
 
@@ -441,9 +462,40 @@ actor PreviewBackend: MessagesBackend {
         )
         order.append(id)
         outgoingWaiting.insert(id)
+        #if DEBUG
+        // A test holds the list a beat behind the new DM's id, as the engine's next publish is.
+        if holdsNewDMList {
+            heldNewDMList = true
+            return id
+        }
+        #endif
         publishLists()
         return id
     }
+
+    #if DEBUG
+    /// Test hooks (`MessagesService.debugPreview…`): a new DM's list publish waits until released,
+    /// and a person from the directory is a friend with no chat yet.
+    private var holdsNewDMList = false
+    private(set) var heldNewDMList = false
+    private var friendsWithoutChat: [Friend] = []
+
+    func debugHoldNewDMList(_ hold: Bool) {
+        holdsNewDMList = hold
+        if !hold, heldNewDMList {
+            heldNewDMList = false
+            publishLists()
+        }
+    }
+
+    func debugFriendWithoutChat() -> String? {
+        let chatting = Set(byID.values.compactMap { $0.summary.peer?.id })
+        guard let person = directory.values.sorted(by: { $0.handle < $1.handle }).first(where: { !chatting.contains($0.id) && !blocked.contains($0.id) }) else { return nil }
+        friendsWithoutChat.append(person)
+        publishLists()
+        return person.id
+    }
+    #endif
 
     func accept(requestID: String) throws {
         guard byID[requestID] != nil else { throw MessagesError.notFound }

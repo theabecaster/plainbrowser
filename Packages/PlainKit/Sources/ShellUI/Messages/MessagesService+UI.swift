@@ -35,7 +35,9 @@ final class MessagesServiceModel: MessagesUIModel {
     /// (`members(of:)`) and the latest end of any running countdown in it, found with the
     /// conversion: off the main actor for a read.
     private typealias Kept = (
-        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?
+        items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?,
+        /// The off-main conversion this window was (nil: made here): `Converted.changed(since:)`.
+        window: Converted.Window?
     )
     /// Whether the history last returned holds a hidden message or quote, when known from the read
     /// (`holdsHidden(in:)`).
@@ -54,7 +56,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Revisions count across every conversation, so a chat reopened never repeats one.
     @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
@@ -130,6 +132,8 @@ final class MessagesServiceModel: MessagesUIModel {
         // account (design §10.1), not only when a chat is next opened.
         service.onAccountChange = { [weak self] state in
             guard let self else { return }
+            // Another account's Plain Team trust is read again when New Message asks.
+            self.lastTeamTrustAsk = nil
             if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
@@ -257,6 +261,29 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
+
+    /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not
+    /// while it is blocked (a block is undone from its chat or Settings, not by a new chat).
+    var plainTeamPerson: ChatPerson? {
+        // Not read yet this run (its chat was deleted before, so no list asked): read off the
+        // main thread, again at most every few seconds while it stays unknown (a store that could
+        // not be read); New Message offers it when the answer comes.
+        if service.plainTeamAnchor != nil, service.plainTeamTrust == nil,
+           lastTeamTrustAsk.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
+            lastTeamTrustAsk = Date()
+            Task { [service] in _ = await service.plainTeamTrusted() }
+        }
+        return Self.plainTeamPerson(anchor: service.plainTeamAnchor, trust: service.plainTeamTrust, blocked: service.blockedAccountIDs)
+    }
+    @ObservationIgnored private var lastTeamTrustAsk: Date?
+
+    var plainTeamID: UUID? { service.plainTeamAnchor.flatMap { UUID(uuidString: $0.accountID) } }
+
+    nonisolated static func plainTeamPerson(anchor: FixedChoices.PlainTeamAnchor?, trust: Bool?, blocked: Set<String>) -> ChatPerson? {
+        guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID),
+              !blocked.contains(where: { $0.lowercased() == anchor.accountID.lowercased() }) else { return nil }
+        return ChatPerson(id: id, name: "Plain Team", handle: "plain.team")
+    }
     var requested: [ChatPerson] {
         service.requests.filter { $0.direction == .outgoing && !$0.isGroup && !$0.from.isBlocked }.map { Self.person($0.from) }
     }
@@ -420,10 +447,13 @@ final class MessagesServiceModel: MessagesUIModel {
             #endif
             messages = made.messages
             anyHidden = made.anyHidden
-            // Reused from the window last kept here: its fresh ids are what changed since.
-            let sameBase = made.base.map { base in converted[conversation].map { sameStorage($0.items, base) } ?? false } ?? false
-            noteWindow(in: conversation, changed: sameBase ? made.fresh : nil)
-            keepConverted((items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown), for: conversation)
+            // Made from the window last kept here, directly or through windows made off the main
+            // actor since that never showed (a send's bubble, then the store's answer, between
+            // two reads): the ids made anew on the way are what changed since.
+            noteWindow(in: conversation, changed: converted[conversation]?.window.flatMap { made.changed(since: $0) })
+            keepConverted(
+                (items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown, made.window), for: conversation
+            )
         } else {
             // Changed here on the main actor (a send's bubble before the store has it, the cut
             // back to one page): made here, from the last.
@@ -435,7 +465,7 @@ final class MessagesServiceModel: MessagesUIModel {
             noteWindow(in: conversation, changed: fresh)
             anyHidden = nil
             keepConverted(
-                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown),
+                (items, messages, each, nil, Self.memberChange(items), converted[conversation]?.runningCountdown, nil),
                 for: conversation
             )
             #if DEBUG
@@ -535,10 +565,35 @@ final class MessagesServiceModel: MessagesUIModel {
         let memberChange: String?
         /// The `.running` countdown in this window with the latest end (`countdownStart(in:)`).
         let runningCountdown: RunningInWindow?
-        /// The window this one reused its messages from, and the ids of the messages it made anew
-        /// (nil: none reused): what may have changed since that window (`messageChanges`).
-        var base: [MessageItem]? = nil
-        var fresh: [UUID]? = nil
+        /// This conversion's identity: a step names the window it was made from by it, not by
+        /// holding that window's history-long items (freed wherever the step goes).
+        let window = Window()
+        /// The conversions this one was made from, oldest first, each with the ids of the messages
+        /// made anew from it (nil: none reused): what may have changed since (`messageChanges`).
+        var steps: [Step] = []
+
+        nonisolated final class Window: Sendable {}
+
+        nonisolated struct Step: Sendable {
+            let base: Window
+            let fresh: [UUID]?
+        }
+
+        /// The windows a conversion goes back through: the screen reads after each one or two
+        /// (a send's bubble, then the store's answer), so a few cover it.
+        static let stepsKept = 3
+
+        /// The ids that may differ from the messages of conversion `base`, when this window was
+        /// made from it through the kept steps; nil when not, or a step reused nothing.
+        func changed(since base: Window) -> [UUID]? {
+            guard let start = steps.lastIndex(where: { $0.base === base }) else { return nil }
+            var changed = [UUID]()
+            for step in steps[start...] {
+                guard let fresh = step.fresh else { return nil }
+                changed += fresh
+            }
+            return changed
+        }
     }
 
     /// A countdown running in a chat as the composer needs it: its end on this phone's clock,
@@ -582,13 +637,14 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     nonisolated static func derive(_ items: [MessageItem], last: MessagesThread.Derived?) -> any Sendable {
-        let previous = last.flatMap { last in (last.output as? Converted).map { (items: last.items, each: $0.each) } }
+        let lastConverted = last?.output as? Converted
+        let previous = last.flatMap { last in lastConverted.map { (items: last.items, each: $0.each) } }
         let (each, fresh) = convertNoting(items, reusing: previous)
         let messages = each.compactMap(\.self)
+        let steps = lastConverted.map { last in last.steps.suffix(Converted.stepsKept - 1) + [Converted.Step(base: last.window, fresh: fresh)] } ?? []
         return Converted(
             messages: messages, each: each, anyHidden: messages.contains { $0.isHidden || $0.quote?.isHidden == true },
-            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages),
-            base: previous?.items, fresh: fresh
+            memberChange: memberChange(items), runningCountdown: runningCountdown(in: messages), steps: steps
         )
     }
 
@@ -1111,18 +1167,64 @@ final class MessagesServiceModel: MessagesUIModel {
                 let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
                 return UUID(uuidString: id)
             }
+            // Plain Team, offered by New Message while it can be reached: its DM, made again after a
+            // delete (the server keeps the sign-up friendship).
+            if people.count == 1, people[0] == plainTeamID {
+                // Only while it can still be reached when the tap lands (Codex, 2026-12-16).
+                guard let team = plainTeamPerson else {
+                    failure = .other
+                    return nil
+                }
+                if let existing = conversations.first(where: { $0.isHelpChat })?.id { return existing }
+                let friend = Friend(id: Self.string(team.id), handle: team.handle, name: team.name)
+                return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
+            }
             guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
                 // Never silent: the sheet that asked says it did not go through.
                 failure = .other
                 return nil
             }
             if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
-            return UUID(uuidString: try await service.openConversation(with: friend))
+            return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
         } catch {
             failure = (error as? MessagesError) == .offline ? .offline : .other
             return nil
         }
     }
+
+    /// How long a DM just made may take to reach the list before the start says it did not go
+    /// through (tests shorten it).
+    @ObservationIgnored var newChatListWait: Duration = .seconds(5)
+
+    /// A DM just made is opened only once the list has it (the screen opens what the list knows):
+    /// the engine answers with its id before the list's next publish. Waits for that publish; if
+    /// it never comes, the sheet says it did not go through (the usual failure line), never a
+    /// silent nothing (live run, 2026-12-16: Plain Team's chat made again did not open).
+    private func listed(_ id: UUID?) async -> UUID? {
+        guard let id else { return nil }
+        // The service's own list, not the model's rows: a look costs a scan of ids, nothing made.
+        let key = Self.string(id)
+        func has() -> Bool { service.conversations.contains { $0.id.lowercased() == key } }
+        let deadline = ContinuousClock.now + newChatListWait
+        #if DEBUG
+        if !has() { debugWaitsForList += 1 }
+        #endif
+        while !has(), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+        }
+        // The sheet closed meanwhile: nothing to open, and no line over another screen.
+        if Task.isCancelled { return nil }
+        guard has() else {
+            failure = .other
+            return nil
+        }
+        return id
+    }
+
+    #if DEBUG
+    /// How many starts waited for the list (tests: the start is waiting, not answered early).
+    @ObservationIgnored private(set) var debugWaitsForList = 0
+    #endif
 
     func rename(_ conversation: UUID, to name: String) {
         run { try await self.service.renameGroup(Self.string(conversation), name: name) }

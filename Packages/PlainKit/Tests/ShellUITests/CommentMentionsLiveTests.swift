@@ -414,7 +414,8 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
     /// `blockedAccountIDs`), a group, or a request drops `page` so a tap opens the site's root.
     @Test func mentionCardOpensItsPageOnlyInAnUnblockedAcceptedDM() async throws {
         let service = MessagesService.preview()
-        await until { service.conversations.contains { $0.peer?.id == Self.ana } }
+        // The preview sends its chats and its requests as two events: wait for both.
+        await until { service.conversations.contains { $0.peer?.id == Self.ana } && !service.requests.isEmpty }
         let anaChat = try #require(service.conversations.first { $0.peer?.id == Self.ana })
         let group = try #require(service.conversations.first { $0.kind == .group })
         let request = try #require(service.requests.first)

@@ -6571,11 +6571,13 @@
      "saved pages",
      "read later list",
      "saved articles",
-     "offline articles"
+     "offline articles",
+     "where did my reading list go"
     ],
     "es": [
      "lista de lectura",
-     "páginas guardadas"
+     "páginas guardadas",
+     "dónde quedó mi lista de lectura"
     ]
    },
    "context": {
@@ -6591,7 +6593,8 @@
      "search my saved pages",
      "what's unread in my list",
      "where did read later put it",
-     "clean up what i saved"
+     "clean up what i saved",
+     "where did my reading list go"
     ],
     "es": [
      "donde estan los articulos que guarde",
@@ -6599,7 +6602,8 @@
      "marcar un articulo como leido",
      "borrar de mi lista guardada",
      "buscar entre mis paginas guardadas",
-     "que no he leido en mi lista"
+     "que no he leido en mi lista",
+     "donde quedo mi lista de lectura"
     ]
    },
    "place": "readingList",
@@ -10238,6 +10242,7 @@
    "tooMany": "That's a lot for today. Try again tomorrow?",
    "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
    "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
+   "blocked": "You blocked Plain Team. Unblock it in Info to send this to Abe.",
    "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
    "whoAuto": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
    "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
@@ -10267,6 +10272,7 @@
    "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
    "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
    "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
+   "blocked": "Bloqueaste a Plain Team. Desbloquéalo en Info para mandárselo a Abe.",
    "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "whoAuto": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
    "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
@@ -10558,6 +10564,38 @@
      "kind": "Fixed",
      "article": "side-pane",
      "text": "Dragging the divider under the search works on the first try."
+    }
+   ]
+  },
+  {
+   "build": 2612162246,
+   "order": 2612162246,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The side pane opens on Find when the page has no article; Reader comes back once it has one."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The search beside the side pane always shows Cancel, and one tap on the pane both closes the search and acts."
+    },
+    {
+     "kind": "Fixed",
+     "article": "favorites",
+     "text": "After Done in the Favorites editor opened from the search, the search comes back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-phone",
+     "text": "Start Fresh and the Passport's questions no longer block each other."
+    },
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A message to someone whose phone isn't ready yet waits and sends by itself."
     }
    ]
   }

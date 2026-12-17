@@ -33,6 +33,16 @@ extension MessagesEngine {
         return client.uuidString
     }
 
+    /// Plain Team's picture in notifications: the app icon in use (a PNG preview, at most
+    /// `snapshotAvatarMaxBytes`). The trust snapshot is written again with it, so a notification
+    /// from Plain Team wears the icon, and a new icon, without a relaunch.
+    func setPlainTeamPicture(_ png: Data?) async {
+        let kept = png.flatMap { $0.isEmpty || $0.count > MessagesRules.snapshotAvatarMaxBytes ? nil : $0 }
+        guard kept != plainTeamPicture else { return }
+        plainTeamPicture = kept
+        await writeTrustSnapshotIfNeeded()
+    }
+
     /// Whether `conversation` is the DM with Plain Team (read from the store's members).
     func isPlainTeamDM(_ conversation: ID16) async -> Bool {
         guard let team = config.plainTeam, let store else { return false }

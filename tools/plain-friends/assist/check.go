@@ -256,7 +256,10 @@ var (
 
 // quotes maps the punctuation a model may use for the plain forms the checks
 // look for (it’s, “Abe”), so a curly apostrophe cannot hide "I’m Abe".
-var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", "-", "–", "-", "—", "-", "․", ".", "。", ".", "﹒", ".")
+// An en or em dash (or a figure dash) is a break between words, never a
+// hyphen inside one: "Open Copied Link—the link…" names Open Copied Link
+// (smoke 24, BRA-097-en). Hyphens stay hyphens (Pop-ups).
+var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", " - ", "–", " - ", "—", " - ", "―", " - ", "․", ".", "。", ".", "﹒", ".")
 
 // Normalize makes the text the checks read: plainText, and an obfuscated
 // link's dots made dots (undotLinks), so the link check sees it.

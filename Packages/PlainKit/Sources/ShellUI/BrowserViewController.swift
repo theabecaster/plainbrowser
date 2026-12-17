@@ -427,11 +427,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil
         )
-        // Left mid-way, Messages' surface is put where the state says before the app returns.
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
-        )
-        // Left mid-way, this window's side pane is put where the state says before its scene returns.
+        // Left mid-way, this window's side pane and Messages' surface are put where the state says
+        // before its scene returns: its own scene's background, not the app's (an iPad with two
+        // windows sends one window to the background while the app stays active).
         NotificationCenter.default.addObserver(
             self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil

@@ -171,6 +171,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, \(waits) AS outgoing_request,
+                      c.cleared_seq AS cleared,
                       c.pin_order, c.marked_unread, c.hides_media,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
@@ -323,6 +324,7 @@ extension MessagesEngine {
                 summary.hidesMedia = hidesMedia
                 summary.previewMessageID = lastClient
                 summary.previewIsHidden = previewIsHidden
+                summary.wasCleared = (r["cleared"] as Int64? ?? 0) > 0
                 // Plain Team's mark on the last message (stored for its account only): its kind.
                 if hasMessage, !own, !lastUnsent, !previewIsHidden, let team = r["m_team"] as String? {
                     summary.previewTeamKind = (try? JSONDecoder().decode(TeamMark.self, from: Data(team.utf8)))?.kind

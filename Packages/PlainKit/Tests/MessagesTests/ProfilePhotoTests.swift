@@ -34,11 +34,14 @@ import UniformTypeIdentifiers
         return out as Data
     }
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), shared: MessagesSharedFiles? = nil) async -> TestDevice {
+    private func device(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), shared: MessagesSharedFiles? = nil,
+        configure: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
+    ) async -> TestDevice {
         let clock = clock
         return await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: root.appending(path: UUID().uuidString),
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared, configure: configure
         )
     }
 
@@ -318,6 +321,60 @@ import UniformTypeIdentifiers
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
         try await eventually("the copy is gone", seconds: 30) { files.avatar(named: name) == nil }
         await stop(ana, ben)
+    }
+
+    /// Plain Team's notification picture is the app icon the app hands over (owner, 2026-12-16),
+    /// never the photo its account sent, and it follows a change of icon; a friend keeps theirs.
+    @Test func plainTeamsSnapshotPictureIsTheAppIcon() async throws {
+        await server.useClock(clock)
+        let files = MessagesSharedFiles(container: root.appending(path: "group"))
+        let team = try await signUp("team")
+        let ana = try await signUp("ana")
+        let teamID = await team.accountID
+        let anaID = await ana.accountID
+        let ben = await device(shared: files, configure: { $0.plainTeam = ID16(uuidString: teamID) })
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await online(ben)
+        let teamPhoto = Self.photo(red: 0.9, green: 0.1)
+        let anaPhoto = Self.photo(red: 0.2, blue: 0.6)
+        try await team.engine.setProfile(MessagesProfile(name: "Plain Team", photoJPEG: teamPhoto))
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: anaPhoto))
+        _ = await team.send("hi", in: try await dm(team, with: "ben"))
+        _ = await ana.send("hi", in: try await dm(ana, with: "ben"))
+        try await eventually("ben has both photos", seconds: 30) {
+            let teams = await photo(ben, of: teamID)
+            let anas = await photo(ben, of: anaID)
+            return teams == teamPhoto && anas == anaPhoto
+        }
+        @Sendable func avatar(_ account: String) -> String? {
+            guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: ben.secrets, session: session) else { return nil }
+            return snapshot.contacts.first { $0.accountID.uuidString == account }?.avatar
+        }
+
+        // Before the app hands the icon over, Plain Team has no picture: never its account's photo.
+        try await eventually("the snapshot names Ana's photo", seconds: 30) { avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto) }
+        #expect(avatar(teamID) == nil)
+        #expect(files.avatar(named: TrustSnapshot.avatarFileName(teamPhoto)) == nil)
+
+        // Stand-ins for two icons' previews: any bytes the snapshot takes.
+        let dawn = Self.photo(red: 0.3, green: 0.7, blue: 0.9)
+        let night = Self.photo(red: 0.1, green: 0.1, blue: 0.4)
+        await ben.engine.setPlainTeamPicture(dawn)
+        let dawnName = TrustSnapshot.avatarFileName(dawn)
+        try await eventually("the snapshot names the icon", seconds: 30) { avatar(teamID) == dawnName }
+        #expect(files.avatar(named: dawnName) == dawn)
+        #expect(files.avatar(named: TrustSnapshot.avatarFileName(teamPhoto)) == nil)
+        #expect(avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto))
+        #expect(files.avatar(named: TrustSnapshot.avatarFileName(anaPhoto)) == anaPhoto)
+
+        // A new icon: the new picture, and the old one's copy leaves.
+        await ben.engine.setPlainTeamPicture(night)
+        let nightName = TrustSnapshot.avatarFileName(night)
+        try await eventually("the snapshot follows the icon", seconds: 30) { avatar(teamID) == nightName }
+        #expect(files.avatar(named: nightName) == night)
+        #expect(files.avatar(named: dawnName) == nil)
+        #expect(avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto))
+        await stop(team, ana, ben)
     }
 
     private func dump(_ devices: TestDevice...) async -> String {

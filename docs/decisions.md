@@ -5508,6 +5508,21 @@ keyboard as they were.
   stay), and a list or a tile's icon that lands on a sheet not on screen changes without a
   fade. At normal speed the same cut needs a list to land in the close's last 0.2 s. Rejected:
   a longer allowance for the test (the wait stays).
+- A fifth, Plain's own (2026-12-16, ci-green-3-return-idle): a change animated while its window's
+  scene was not foregroundActive. On a return after a long time, `sceneWillEnterForeground` begins
+  the fresh search, and the start screen's recede (`EmptyTabView.setReceded`, `Motion.animate`, a
+  SwiftUI animation through `UIView.animate`) started there; its UIKit animation state never
+  stopped (`-PlainIdleProbe`), and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`
+  waited 60 s at every step. Now `Motion.animate(_:crossfading:)` makes the change without
+  animation, and runs its completion at once, while the given view's scene is not
+  foregroundActive (a return from the background; Control Center, Notification Center or a call
+  banner over Plain). Such a change, a deferred or cancelled one included, snaps there. Whether
+  SwiftUI's animation bridge itself leaves the state open outside foregroundActive is not proven
+  (Codex, gpt-6.3-astra): the same class has also come from a Core Animation spring on a hidden
+  button (ButtonBar) and a `UIView.transition` on a hidden layer (above), so the rule is about
+  where an animation starts, not which API runs it. Open follow-up: every `Motion.animate` names
+  its target view, so this check (scene active, no hidden ancestor) covers the callers that pass
+  none, such as the start screen's button fade on a return to an empty tab.
 
 **Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
 path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
@@ -18519,6 +18534,17 @@ What stays final: a block either way, a ban, Delete Account, and a chat the pers
 ## No code reaches Plain Team's account (lead, 2026-12-16, fix-review-team-signin)
 
 `plain-server review setup` makes `@plain.team` with a review address that takes the fixed six-digit `PLAIN_REVIEW_TEAM_CODE`. Once that account is Plain Team, anyone with the code could sign in as it on a new device, which every person would see as a key change and could use to write as Plain Team. Now, while `PLAIN_TEAM_ACCOUNT` names the account, no email code (review or random) signs in to it or re-checks it, and the answers are those of an address nobody reads, so nothing can be learned from outside. Only the bot's 256-bit secret (`POST /v1/auth/team`) reaches it. The reviewer's account is untouched.
+
+## Plain Team: a deleted chat starts fresh, the AI Answers choice included (2026-12-16, plain-team-new-message)
+
+Deleting Plain Team's chat erases its help log on every phone of the account (the deletion's
+`teamHelp` erase), and the AI Answers choice lives in that log, so a chat started again from New
+Message asks the consent card again at its first question. Kept that way (lead, 2026-12-16):
+delete means a fresh start, and a card asked again costs one tap, while a choice that survived a
+delete would be the one thing the person could not wipe. The same chat comes back from New
+Message (Plain Team is always offered there while it can be reached), empty, with no welcome
+dots (its welcome came once); while Plain Team is blocked it answers on the phone, as offline,
+and offers nothing that would send.
 
 ## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
 

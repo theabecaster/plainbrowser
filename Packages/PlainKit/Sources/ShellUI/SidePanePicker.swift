@@ -142,8 +142,17 @@ final class SidePanePicker: UIControl {
         applyDots()
     }
 
+    /// Dims `section`'s segment while it cannot work here (`SidePanePickerSegment.isEnabled`).
+    func setUsable(_ usable: Bool, for section: SidePaneSection) {
+        segments.first { $0.section == section }?.isEnabled = usable
+    }
+
+    #if DEBUG
+    func isUsableForTest(_ section: SidePaneSection) -> Bool? { segments.first { $0.section == section }?.isEnabled }
+    #endif
+
     private func tapped(_ index: Int) {
-        guard index != selectedIndex else { return }
+        guard index != selectedIndex, segments.indices.contains(index), segments[index].isEnabled else { return }
         select(index, animated: true)
         sendActions(for: .valueChanged)
         onSelect(index)
@@ -355,8 +364,22 @@ final class SidePanePickerSegment: UIButton {
     }
 
     override var accessibilityTraits: UIAccessibilityTraits {
-        get { isSelected ? [.button, .selected] : .button }
+        get {
+            var traits: UIAccessibilityTraits = isSelected ? [.button, .selected] : .button
+            if !isEnabled { traits.insert(.notEnabled) }
+            return traits
+        }
         set {}
+    }
+
+    /// Dimmed where it cannot work for the page (Reader on a page with no article): its state
+    /// says so, never an empty screen behind it.
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            glyph.tintColor = isEnabled ? .label : .tertiaryLabel
+            label.textColor = isEnabled ? .label : .tertiaryLabel
+        }
     }
 
     var glyphWidth: CGFloat { glyph.image?.size.width ?? 0 }

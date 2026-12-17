@@ -47,6 +47,13 @@ extension MessagesService {
         return try await backend.sendTeamBody(body, conversationID: conversationID, clientID: clientID)
     }
 
+    /// Plain Team's picture where the extensions draw it (a notification): the app icon in use,
+    /// as a PNG. Its chats in the app draw the icon themselves.
+    public func setPlainTeamPicture(_ png: Data?) async {
+        guard plainTeamAnchor != nil else { return }
+        await backend.setPlainTeamPicture(png)
+    }
+
     /// Whether `conversationID` is the DM with Plain Team: nothing typed goes there as a message.
     public func isPlainTeamChat(_ conversationID: String) -> Bool {
         conversations.first { $0.id == conversationID }.map { $0.kind == .dm && ($0.peer.map { isPlainTeam($0.id) } ?? false) } ?? false

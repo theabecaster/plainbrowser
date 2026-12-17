@@ -6539,7 +6539,8 @@
      "search my saved pages",
      "what's unread in my list",
      "where did read later put it",
-     "clean up what i saved"
+     "clean up what i saved",
+     "where did my reading list go"
     ],
     "es": [
      "donde estan los articulos que guarde",
@@ -6547,7 +6548,8 @@
      "marcar un articulo como leido",
      "borrar de mi lista guardada",
      "buscar entre mis paginas guardadas",
-     "que no he leido en mi lista"
+     "que no he leido en mi lista",
+     "donde quedo mi lista de lectura"
     ]
    },
    "place": "readingList",

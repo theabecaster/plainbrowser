@@ -26,6 +26,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   are refused at the block (one gate for every body to Plain Team); the queued one is not. Fix
   idea: a block withdraws Plain Team's queued bodies (the outbox rows to its account) and the
   cards they belong to show "Couldn't send".
+  And a fourth (lead, 2026-12-16): whether this account has seen Plain Team's welcome is
+  remembered per phone (plain-team-new-message), so on a new phone, after the help chat was
+  deleted, its empty chat can show the welcome's dots for up to 15 s. Account data follows the
+  account: the lasting fix is a delete marker the account carries (in its settings record, like
+  `cleared`), read by every phone, with the friends-from-server work above.
 
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar

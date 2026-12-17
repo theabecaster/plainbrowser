@@ -1829,7 +1829,7 @@ extension MessagesFixtureModel {
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,
-            text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
+            text: HelpLine.welcome.fallback,
             date: at(60 * 24)
         )
         welcome.team = trusted ? ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice)
@@ -1861,20 +1861,20 @@ extension MessagesFixtureModel {
                 ),
                 TeamEntry(date: at(20), role: .me, text: "the page goes blank when I rotate my phone"),
                 TeamEntry(
-                    date: at(20), role: .assistant, text: "Ah, sorry about that. Want me to pass it to Abe?",
+                    date: at(20), role: .assistant, text: "Ah, sorry about that. Want me to pass it to the team?",
                     report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001301", subject: "The page goes blank when I rotate my phone",
                                             words: "the page goes blank when I rotate my phone")
                 ),
-                TeamEntry(date: at(10), role: .me, text: "tell Abe the share sheet is slow"),
+                TeamEntry(date: at(10), role: .me, text: "tell the team the share sheet is slow"),
             ]
             var sent = TeamEntry(
-                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to Abe.",
-                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell Abe the share sheet is slow",
-                                        words: "tell Abe the share sheet is slow")
+                date: at(10), role: .assistant, text: HelpLine.passOn.fallback,
+                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell the team the share sheet is slow",
+                                        words: "tell the team the share sheet is slow")
             )
             sent.reportState = .sent
             entries.append(sent)
-            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Done, it's with Abe. He reads these himself."))
+            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: HelpLine.sent.fallback))
             var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
             reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)
@@ -1895,7 +1895,7 @@ extension MessagesFixtureModel {
                     device: TeamDeviceCard(questionID: "00000000-0000-4000-8000-000000001310", question: question, reason: .problem,
                                            details: details, choice: .declined)
                 ),
-                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Want me to pass it to Abe?",
+                TeamEntry(date: at(19.5), role: .assistant, text: "I can't check that without them. Want me to pass it to the team?",
                           layer: 2, ai: true),
             ]
         }

@@ -162,7 +162,8 @@ nonisolated enum TeamCardMetrics {
 
     /// `sent`: once the server took it, the card folds to its title, the message and "Sent": the
     /// person reviewed the rest before sending, and the chat says it was sent. `failed`: the last
-    /// send did not go; the footer says so ("Couldn't send") and the button is Try Again.
+    /// send did not go; the footer says so ("Couldn't send") and the button is Try Again. The footer
+    /// shows only then: the card promises nothing about who answers (owner, 2026-12-17).
     static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, sent: Bool = false, failed: Bool = false) -> Report {
         let inner = width - pad * 2
         var y = pad
@@ -182,13 +183,14 @@ nonisolated enum TeamCardMetrics {
             return Report(height: state.maxY + pad, title: title, subject: subject, words: words, device: empty, footer: empty, buttons: state)
         }
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
-        let footer = block(ChatMeasurer.height(of: failed ? MessagesWording.couldNotSend : TeamWording.reportFooter, font: fonts.cardMeta, width: inner))
+        let footer = failed ? block(ChatMeasurer.height(of: MessagesWording.couldNotSend, font: fonts.cardMeta, width: inner))
+            : CGRect(x: pad, y: device.maxY, width: inner, height: 0)
         y += gap
         // The buttons' room, which "Sending…" takes over while it goes: tall enough for either.
         let buttons = CGRect(
             x: pad, y: y, width: inner,
             height: max(
-                buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToAbe, width: inner, fonts: fonts).height,
+                buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToTeam, width: inner, fonts: fonts).height,
                 ChatMeasurer.height(of: TeamWording.sending, font: fonts.cardAuthor, width: inner)
             )
         )
@@ -608,11 +610,12 @@ final class TeamReportCard: UIView {
         // The last send did not go: said where the footer is, in the failed red, and the button
         // tries again (the chat's own words for a send that did not go).
         let failedHere = ready && failed
-        footer.text = failedHere ? MessagesWording.couldNotSend : TeamWording.reportFooter
-        footer.textColor = failedHere ? MessagesDesign.failed : Palette.inkSecondary
+        footer.text = failedHere ? MessagesWording.couldNotSend : nil
+        footer.textColor = MessagesDesign.failed
         footer.frame = metrics.footer
-        for label in [device, footer] { label.isHidden = value == .sent }
-        let sendTitle = failedHere ? MessagesWording.tryAgain : TeamWording.sendToAbe
+        device.isHidden = value == .sent
+        footer.isHidden = !failedHere
+        let sendTitle = failedHere ? MessagesWording.tryAgain : TeamWording.sendToTeam
         edit.set(TeamWording.edit, font: fonts.cardCaption)
         send.set(sendTitle, font: fonts.cardAuthor)
         layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: sendTitle, in: metrics.buttons, fonts: fonts)
@@ -636,8 +639,9 @@ final class TeamReportCard: UIView {
         edit.isEnabled = ready
         send.isEnabled = ready
         let shownSubject: [UIView] = draft.showsSubject ? [subject] : []
-        accessibilityElements = ready ? [title] + shownSubject + [words, device, footer, edit, send]
-            : value == .sent ? [title] + shownSubject + [words, state] : [title] + shownSubject + [words, device, footer]
+        let shownFooter: [UIView] = failedHere ? [footer] : []
+        accessibilityElements = ready ? [title] + shownSubject + [words, device] + shownFooter + [edit, send]
+            : value == .sent ? [title] + shownSubject + [words, state] : [title] + shownSubject + [words, device]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

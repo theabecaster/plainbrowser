@@ -237,7 +237,7 @@ struct TeamReportEditor: View {
                         }
                         .accessibilityIdentifier("team.report.words")
                 } footer: {
-                    Text("\(line)\n\(TeamWording.reportFooter)").foregroundStyle(.secondary)
+                    Text(line).foregroundStyle(.secondary)
                 }
                 .paperRows()
             }

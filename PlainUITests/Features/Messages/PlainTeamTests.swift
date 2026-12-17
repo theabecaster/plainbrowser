@@ -12,7 +12,7 @@ final class PlainTeamTests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Every answer state at once: the header's line, Abe's welcome and reply with his name, the
+    /// Every answer state at once: the header's line, the welcome and a reply with no byline, the
     /// automatic answers with theirs, a place card, the one-question form's two cards, a report
     /// card ready and one sent.
     func testTheChatShowsWhoWroteWhatAndItsCards() throws {
@@ -23,7 +23,7 @@ final class PlainTeamTests: XCTestCase {
             .waitFor(timeout: 5), "the header says answers are automatic")
         // The welcome is the first message: the chat opens at the newest, so it is further up.
         let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
-        let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I made Plain.")).firstMatch
+        let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The team reads this chat too.")).firstMatch
         for _ in 0..<4 where !welcome.exists { messages.swipeDown() }
         XCTAssertTrue(welcome.waitFor(timeout: 3), "the welcome")
         // Down through the chat: the cards come into view one screen at a time.
@@ -199,14 +199,14 @@ final class PlainTeamTests: XCTestCase {
         shot("team-place-opened")
     }
 
-    /// Send to Abe: the card's button, then "Sent" once taken, and the assistant says so.
-    func testSendToAbe() throws {
+    /// Send to the Team: the card's button, then "Sent" once taken, and the assistant says so.
+    func testSendToTeam() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the ready card")
         send.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with Abe. He reads these himself.")).element(boundBy: 1)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
             .waitFor(timeout: 5), "the second Sent line")
         shot("team-sent")
     }

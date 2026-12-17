@@ -114,7 +114,7 @@ import Testing
 
     @Test func aMissingLineFallsBackToTheBuiltInWords() {
         #expect(Self.bundle.line(.welcome, lang: "es")
-            == "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.")
+            == "Hey, I'm Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. The team reads this chat too.")
     }
 
     /// With AI answers off the identity lines are the auto-helper's (lead's ruling, 2026-12-10);

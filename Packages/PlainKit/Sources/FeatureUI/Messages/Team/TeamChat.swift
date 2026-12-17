@@ -1456,13 +1456,13 @@ nonisolated public enum TeamWording {
     /// Under each run of answers the AI wrote (owner, 2026-12-10).
     public static let ai = "AI"
     public static let composerPlaceholder = "Ask about Plain…"
-    public static let sendToAbe = "Send to Abe"
+    /// The report card's button and title: the team, never a person's name (owner, 2026-12-17).
+    public static let sendToTeam = "Send to the Team"
     public static let edit = "Edit"
     public static let sending = "Sending…"
     public static let sent = "Sent"
     public static let open = "Open"
-    public static let reportTitle = "Send to Abe"
-    public static let reportFooter = "He gets this by email and may reply here."
+    public static let reportTitle = "Send to the Team"
     public static let consentTitle = "Answers with AI"
     /// The consent card's yes, in Plain Team's voice (owner, 2026-12-10: casual, short).
     public static let consentYes = "Sure"
@@ -1515,7 +1515,7 @@ nonisolated public enum TeamWording {
     }
 
     /// Plain Team's AI answers' own label while Plain Team's key is not the shipped one: under each
-    /// of its messages that would otherwise carry none (and so read as Abe's) (lead, 2026-12-16).
+    /// of its messages that would otherwise carry none (and so read as the team's) (lead, 2026-12-16).
     public static let notVerified = "Not verified"
 
 }

@@ -29,12 +29,28 @@ import Testing
         let benID = await ben.accountID
         let chat = try await ana.engine.openConversation(withAccount: benID)
 
-        // Before the delete: words both ways, a Hide mark, a draft, a pin, a mark unread.
+        // Before the delete: words both ways (one with a link), a photo, a Hide mark, a draft, a
+        // pin, a mark unread.
         _ = await ana.send("mine before", in: chat)
         try await eventually("Ben has it") { await ben.said(in: chat).contains("mine before") }
-        _ = await ben.send("theirs before", in: chat)
-        try await eventually("Ana has it") { await ana.said(in: chat).contains("theirs before") }
-        let theirs = try #require(await ana.item("theirs before", in: chat))
+        _ = await ben.send("theirs before https://example.com/before", in: chat)
+        try await eventually("Ana has it") { await ana.said(in: chat).contains { $0.hasPrefix("theirs before") } }
+        let picks = MediaTests.Picks()
+        let photoID = Identifiers.makeClientID(nowMs: await ben.engine.nowMs).uuidString
+        #expect(await ben.engine.send(
+            OutgoingMessage(text: "a photo before", replyTo: nil, attachments: [OutgoingAttachment(kind: .photo, file: picks.photo(800, 600))]),
+            id: photoID, sentAt: Date(), conversationID: chat
+        ))
+        var photoFile: URL?
+        try await eventually("Ana's photo is here", seconds: 30) {
+            let item = await ana.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }
+            photoFile = MediaTests.media(item).first?.file
+            return photoFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }
+        for tab in [GalleryTab.media, .links] {
+            #expect(await !ana.engine.galleryPage(tab, conversationID: chat, after: nil, includeHidden: true).items.isEmpty, "\(tab) before the delete")
+        }
+        let theirs = try #require(await ana.item("theirs before https://example.com/before", in: chat))
         _ = await ana.engine.setHidden(true, messageID: theirs.id, conversationID: chat)
         await ana.engine.setDraft("a draft from before", conversationID: chat)
         await ana.engine.setPinned(true, conversationID: chat)
@@ -60,6 +76,11 @@ import Testing
             #expect(summary?.draft == nil, "no draft (\(when))")
             #expect(summary?.hiddenMessageIDs.isEmpty != false, "no Hide mark (\(when))")
             #expect(!(summary?.preview ?? "").contains("before"), "no preview from before (\(when))")
+            for tab in GalleryTab.allCases {
+                #expect(await device.engine.galleryPage(tab, conversationID: chat, after: nil, includeHidden: true).items.isEmpty,
+                        "nothing in the gallery's \(tab) (\(when))")
+            }
+            #expect(photoFile.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false, "the photo's file is gone (\(when))")
         }
         try await eventually("listed again") { await ana.probe.conversations.contains { $0.id == chat } }
         await nothingFromBefore(ana, "revived")

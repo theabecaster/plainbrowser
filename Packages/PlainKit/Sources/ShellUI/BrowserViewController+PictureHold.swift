@@ -59,18 +59,21 @@ final class PictureHold {
         cover.accessibilityLabel = String(localized: "Loading")
         cover.accessibilityTraits = [.updatesFrequently]
         cover.accessibilityViewIsModal = true
-        // The picture takes every touch while it holds; the first one ends the hold, so the page
-        // is the person's from their next touch, never frozen under a picture that waits on.
+        // The picture takes every touch while it holds; a touch ends the hold once the load has
+        // begun, so the page is the person's, never frozen under a picture that waits on.
         let touch = PictureTouch { [weak self] in self?.touched() }
         cover.addGestureRecognizer(touch.recognizer)
         touchWatch = touch
     }
 
-    /// A finger came down on the held picture.
+    /// A finger came down on the picture: the next beat lets it go once the tab's load has begun
+    /// (until then the hold's own start and give-up still run: a page that never starts must not
+    /// be left blank with no Reload).
+    private var wasTouched = false
+
     private func touched() {
-        guard !ended, let onEnd else { return }
-        Signposts.signposter.emitEvent(Signposts.launchPictureHandoff, "touched")
-        finish(.touched, onEnd)
+        guard !ended else { return }
+        wasTouched = true
     }
 
     /// The tab under the picture, once it is known (a launch learns it when the session is back).
@@ -113,11 +116,16 @@ final class PictureHold {
         if tab.showsPostFrame {
             let phase = tab.postFrame?.phase
             ease(LaunchHoldRules.isEased(LaunchHoldRules.State(held: held, restoredFor: 0, hasBegun: true, isLoading: true, hasPainted: false)))
+            if wasTouched { return .touched }
             return phase != nil && phase != .idle && phase != .loading ? .painted : nil
         }
         let isLive = tab.tier == .live && pool.hasWebView(for: tab)
         probe(tab, isLive: isLive)
         let began = tab.isLoading || tab.navigationCount != navigationsAtArrival || paintedNavigation == tab.navigationCount
+        if wasTouched, began {
+            Signposts.signposter.emitEvent(Signposts.launchPictureHandoff, "touched")
+            return .touched
+        }
         if began, !tab.isLoading {
             if loadEndedAt == nil { loadEndedAt = now }
         } else {

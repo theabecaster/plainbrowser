@@ -358,3 +358,7 @@ This plan already builds the pieces:
    today, before any of this plan.
 
 The flow list in part 2 is a first guess until the sources marked "not yet read" there are read.
+
+## Owner decisions (2026-12-17)
+
+Decisions 1-3 and 5-8: the recommended defaults. Decision 4 (privacy words): to approve with the final text when phase 3 is built.

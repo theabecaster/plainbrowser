@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -627,5 +628,89 @@ func TestOpenAIEmbedderBody(t *testing.T) {
 	}
 	if _, _, err := parseEmbeddings([]byte(`{"data":[{"index":0,"embedding":[1,2]}]}`), 1); err == nil {
 		t.Fatal("a short vector passed")
+	}
+}
+
+// A whole help's article texts come back as several MB of JSON: the build
+// splits them into batches whose replies fit embedReplyBytes, and each
+// reply is read whole (dev, 2026-12-17: one 600-text batch was cut at 1 MB,
+// "unreadable embeddings"). The local server answers like the provider,
+// pretty printed, with long floats.
+func TestEmbedBatchesFitTheirReply(t *testing.T) {
+	var batches []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &req)
+		batches = append(batches, len(req.Input))
+		var data []any
+		for i := range req.Input {
+			vec := make([]float32, EmbedDimensions)
+			for j := range vec {
+				vec[j] = -0.012345678 - float32(j)*1e-9
+			}
+			data = append(data, map[string]any{"object": "embedding", "index": i, "embedding": vec})
+		}
+		out, _ := json.MarshalIndent(map[string]any{"object": "list", "data": data, "model": EmbedModel,
+			"usage": map[string]any{"prompt_tokens": 10 * len(req.Input), "total_tokens": 10 * len(req.Input)}}, "", "    ")
+		w.Write(out)
+	}))
+	defer srv.Close()
+	e := &openAIEmbedder{key: "sk-test", base: srv.URL, hc: srv.Client()}
+	inputs := make([]string, embedReplyInputs)
+	for i := range inputs {
+		inputs[i] = "where are my tabs"
+	}
+	vecs, _, err := e.Embed(context.Background(), inputs, "")
+	if err != nil || len(vecs) != len(inputs) {
+		t.Fatalf("a full batch: %d vectors, %v", len(vecs), err)
+	}
+	if embedReplyInputs < 64 || embedReplyInputs >= 600 {
+		t.Fatalf("embedReplyInputs %d: a help (about 600 texts) must take more than one batch, and a batch at least 64", embedReplyInputs)
+	}
+	batches = nil
+	h := devHelp(t)
+	s := embedService(t, &fakeAnswerer{}, newClock(), e, RetrievalHybrid, func(cfg *Config) {
+		cfg.Help = SeedSource{H: h}
+		cfg.DailyUSD, cfg.MonthlyUSD = 5, 50
+	})
+	if err := s.WarmRetrieval(context.Background(), h); err != nil {
+		t.Fatalf("the dev help's vectors: %v", err)
+	}
+	for _, n := range batches {
+		if n > embedReplyInputs {
+			t.Fatalf("a batch of %d inputs, over %d", n, embedReplyInputs)
+		}
+	}
+	if len(batches) < 2 {
+		t.Fatalf("batches %v", batches)
+	}
+}
+
+// A reply of exactly embedReplyBytes is read whole; one byte more is refused
+// as too long, never parsed cut off. Both are valid JSON padded with spaces.
+func TestEmbedReplyLimit(t *testing.T) {
+	vec := make([]float32, EmbedDimensions)
+	vec[0] = 1
+	body, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": vec}}, "usage": map[string]any{"prompt_tokens": 3}})
+	for _, extra := range []int{0, 1} {
+		padded := append(append([]byte{}, body[:len(body)-1]...), bytes.Repeat([]byte(" "), embedReplyBytes-len(body)+extra)...)
+		padded = append(padded, '}')
+		if len(padded) != embedReplyBytes+extra {
+			t.Fatalf("padded to %d", len(padded))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(padded) }))
+		e := &openAIEmbedder{key: "sk-test", base: srv.URL, hc: srv.Client()}
+		vecs, _, err := e.Embed(context.Background(), []string{"where are my tabs"}, "")
+		srv.Close()
+		var m *malformedError
+		switch {
+		case extra == 0 && (err != nil || len(vecs) != 1):
+			t.Fatalf("exactly the limit: %d vectors, %v", len(vecs), err)
+		case extra == 1 && (!errors.As(err, &m) || m.why != "embeddings: reply too long"):
+			t.Fatalf("one byte over: %v", err)
+		}
 	}
 }

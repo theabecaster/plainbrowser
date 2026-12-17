@@ -79,6 +79,16 @@ const (
 	embedMaxInputBytes  = 8000
 	embedMaxBatchInputs = 2048
 	embedMaxBatchTokens = 250000
+	// embedReplyInputs bounds a batch by its reply too. embedVectorBytes is
+	// an estimate of one vector's JSON (26 bytes a float, 128 for the
+	// object), not a strict bound: four-space pretty printing takes about 30
+	// a float. The halving is the margin (about 52 bytes a float), so a batch
+	// of embedReplyInputs fits in embedReplyBytes. One batch of every article text (about 600) was over
+	// the 1 MB every other call reads, and arrived cut off: "unreadable
+	// embeddings" on dev every 5 minutes (2026-12-17).
+	embedVectorBytes = EmbedDimensions*26 + 128
+	embedReplyBytes  = 8 << 20
+	embedReplyInputs = embedReplyBytes / embedVectorBytes / 2
 	// embedTextVersion names how article texts are made: changing it re-keys
 	// the cache.
 	embedTextVersion = "1"
@@ -298,12 +308,15 @@ func (e *openAIEmbedder) Embed(ctx context.Context, inputs []string, user string
 	}
 	hr.Header.Set("Authorization", "Bearer "+e.key)
 	hr.Header.Set("Content-Type", "application/json")
-	data, status, reqID, err := do(e.hc, hr, "x-request-id")
+	data, status, reqID, err := doLimit(e.hc, hr, "x-request-id", embedReplyBytes+1)
 	if err != nil {
 		return nil, 0, err
 	}
 	if status != http.StatusOK {
 		return nil, 0, &StatusError{Provider: ProviderOpenAI, Status: status, RequestID: reqID}
+	}
+	if len(data) > embedReplyBytes {
+		return nil, 0, &malformedError{why: "embeddings: reply too long"}
 	}
 	return parseEmbeddings(data, len(inputs))
 }
@@ -660,7 +673,7 @@ func (s *Service) buildIndex(ctx context.Context, h *Help) (*embedIndex, error) 
 	var callErr error
 	for start := 0; start < len(inputs) && callErr == nil; {
 		end, tokens := start, int64(0)
-		for end < len(inputs) && end-start < embedMaxBatchInputs && tokens+int64(MaxTokens(inputs[end])) <= embedMaxBatchTokens {
+		for end < len(inputs) && end-start < min(embedMaxBatchInputs, embedReplyInputs) && tokens+int64(MaxTokens(inputs[end])) <= embedMaxBatchTokens {
 			tokens += int64(MaxTokens(inputs[end]))
 			end++
 		}

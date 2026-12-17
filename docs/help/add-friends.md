@@ -18,5 +18,7 @@ When a friend scans your code, a row says so. Tap Accept, or Message. The × clo
 Nearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.
 
 Requests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.
+
+In Site Comments, tap someone's @username for their card, with Add or Message.
 <!-- es -->
 En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link.

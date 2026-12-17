@@ -5508,6 +5508,21 @@ keyboard as they were.
   stay), and a list or a tile's icon that lands on a sheet not on screen changes without a
   fade. At normal speed the same cut needs a list to land in the close's last 0.2 s. Rejected:
   a longer allowance for the test (the wait stays).
+- A fifth, Plain's own (2026-12-16, ci-green-3-return-idle): a change animated while its window's
+  scene was not foregroundActive. On a return after a long time, `sceneWillEnterForeground` begins
+  the fresh search, and the start screen's recede (`EmptyTabView.setReceded`, `Motion.animate`, a
+  SwiftUI animation through `UIView.animate`) started there; its UIKit animation state never
+  stopped (`-PlainIdleProbe`), and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`
+  waited 60 s at every step. Now `Motion.animate(_:crossfading:)` makes the change without
+  animation, and runs its completion at once, while the given view's scene is not
+  foregroundActive (a return from the background; Control Center, Notification Center or a call
+  banner over Plain). Such a change, a deferred or cancelled one included, snaps there. Whether
+  SwiftUI's animation bridge itself leaves the state open outside foregroundActive is not proven
+  (Codex, gpt-6.3-astra): the same class has also come from a Core Animation spring on a hidden
+  button (ButtonBar) and a `UIView.transition` on a hidden layer (above), so the rule is about
+  where an animation starts, not which API runs it. Open follow-up: every `Motion.animate` names
+  its target view, so this check (scene active, no hidden ancestor) covers the callers that pass
+  none, such as the start screen's button fade on a return to an empty tab.
 
 **Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
 path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,

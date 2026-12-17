@@ -557,7 +557,7 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	if len(rec.last.Abe) != 1 || rec.last.Abe[0] != "Favorites live under More <b>." {
 		t.Fatalf("abe %q", rec.last.Abe)
 	}
-	if prompt := assist.Prompt(rec.last); !strings.Contains(prompt, "<abe>\nAbe: Favorites live under More ＜b＞.\n</abe>") {
+	if prompt := assist.Prompt(rec.last); !strings.Contains(prompt, "<abe>\nTeam: Favorites live under More ＜b＞.\n</abe>") {
 		t.Fatalf("prompt %s", prompt)
 	}
 	if fx.count(`SELECT count(*) FROM assist_turns WHERE text LIKE '%CANARY%'`) != 0 {

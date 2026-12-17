@@ -91,6 +91,15 @@ struct SearchSheetPaneTapTests {
         disabled.isEnabled = false
         #expect(!SidePaneTouchWatcher.isControl(disabled), "a disabled control acts on nothing")
 
+        // The lift closes the search on the next turn of the main loop, after the control acts.
+        watcher.debugLiftControl()
+        #expect(lifts == 0, "nothing closes before the control's own action")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(lifts == 1, "the search closes right after the lift")
+        watcher.debugLiftControl()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        #expect(lifts == 1, "one lift, one close")
+
         let plain = SidePaneTouchWatcher(target: nil, action: nil)
         var plainNonText = 0
         plain.shouldTrack = { true }

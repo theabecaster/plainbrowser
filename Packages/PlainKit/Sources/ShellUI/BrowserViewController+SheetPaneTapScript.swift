@@ -83,6 +83,8 @@ extension BrowserViewController {
                     if let segment, hitView.isDescendant(of: segment), let control = segment as? UIControl {
                         control.sendActions(for: .primaryActionTriggered)
                     }
+                    // A finger lifts after the control acts (`SidePaneTouchWatcher.onControlLift`).
+                    watcher.debugLiftControl()
                 }
             } else {
                 hit = "nowatcher"

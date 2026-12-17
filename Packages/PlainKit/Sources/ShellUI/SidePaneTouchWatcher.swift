@@ -139,12 +139,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
             // the pane laid out again under the finger, and a control that moved with it (Start
             // Fresh, centred above the keyboard) saw its touch end outside and did nothing
             // (ship-gaps-2, 2026-12-16). The control acts first, where the finger left it.
-            trackingControl = false
-            isTracking = false
-            if shouldTrack() {
-                let lift = onControlLift
-                DispatchQueue.main.async { lift() }
-            }
+            liftControl()
             state = .failed
             return
         }
@@ -170,6 +165,26 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         // from an active state.
         state = state == .possible ? .failed : .cancelled
     }
+
+    /// The tracked control's touch lifted: the search closes on the next turn of the main loop,
+    /// after the control's own action (`touchesEnded`).
+    private func liftControl() {
+        trackingControl = false
+        isTracking = false
+        touchCount = 0
+        guard shouldTrack() else { return }
+        let lift = onControlLift
+        DispatchQueue.main.async { lift() }
+    }
+
+    #if DEBUG
+    /// The lift of a control touch begun with `began(on:)`, for scripts and tests that route a
+    /// touch without a `UITouch` (`-PlainSheetPaneTapAfter`).
+    func debugLiftControl() {
+        guard trackingControl else { return }
+        liftControl()
+    }
+    #endif
 
     override func reset() {
         super.reset()

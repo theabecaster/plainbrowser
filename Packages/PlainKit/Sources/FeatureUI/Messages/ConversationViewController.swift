@@ -580,12 +580,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
     var team: TeamChat? {
-        if let resolvedTeam { return resolvedTeam }
-        resolvedTeam = model.team(in: conversationID)
-        if resolvedTeam != nil, isViewLoaded { composer.setHelpChat() }
+        if let resolvedTeam, !resolvedTeam.isClosed { return resolvedTeam }
+        // None yet, or the one held ended (a delete, a sign-out): asked again, so a question never
+        // goes to a chat that drops it. One that ended stays while no other can be made.
+        guard let found = model.team(in: conversationID) else { return resolvedTeam }
+        resolvedTeam = found
+        if isViewLoaded { composer.setHelpChat() }
         // A failed message there offers no Retry (`takesRetries`): the rows change.
-        if resolvedTeam != nil { inputsVersion &+= 1 }
-        return resolvedTeam
+        inputsVersion &+= 1
+        return found
     }
     private var resolvedTeam: TeamChat?
 

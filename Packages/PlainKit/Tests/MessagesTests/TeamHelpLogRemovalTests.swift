@@ -318,7 +318,7 @@ struct TeamHelpLogRemovalTests {
         var events = 0
         /// The service on a delete's event (MessagesService.teamChatDeleted): it reads the erase the
         /// engine owes; the log's owner ends the leases from before that delete, and the service
-        /// closes those chats and the chats still opening; then the erase.
+        /// closes those chats (one made before it and still opening ends by itself); then the erase.
         func deliver() {
             let now = store, id = storeID, close = closer(storeID)
             world.queue { process in
@@ -328,7 +328,7 @@ struct TeamHelpLogRemovalTests {
                 switch state {
                 case .owed(let token):
                     let ended = await now.deleted(file, through: token)
-                    await world.closeByEvent(ended.union([0]), serial: TeamEraseToken.serial(token), store: id, file: file)
+                    await world.closeByEvent(ended, serial: TeamEraseToken.serial(token), store: id, file: file)
                 case .none:
                     break
                 case .unknown:
@@ -681,8 +681,12 @@ private final class Removal: @unchecked Sendable {
         guard var chat = chats[id] else { return }
         chat.lease = lease
         // An open refused (the account left, or a delete came after the chat was made): the chat
-        // ends by itself, as TeamChat does.
-        if lease == 0 { chat.closed = true }
+        // ends by itself, as TeamChat does. A chat made after the last delete, sign-out and
+        // relaunch is never refused.
+        if lease == 0 {
+            if chat.fresh, !chat.closed { failure = "chat \(id), made after the last delete, was refused" }
+            chat.closed = true
+        }
         chats[id] = chat
         guard let data else { return }
         guard let text = try? JSONDecoder().decode(TeamHelpLogRemovalTests.Entry.self, from: data).text,
@@ -711,11 +715,11 @@ private final class Removal: @unchecked Sendable {
     /// Deletes made so far.
     private var commits = 0
 
-    /// A delete's event closes the chats holding these leases (0: still opening). A chat that
-    /// opened after that delete, with a lease, is never closed by it (Codex r30).
+    /// A delete's event closes the chats holding these leases. A chat made after that delete is
+    /// never closed by it (Codex r30), also while it is still opening.
     func closeByEvent(_ leases: Set<Int>, serial: UInt64, store: Int, file: URL) {
         for chat in chats.values where chat.store == store && !chat.closed && leases.contains(chat.lease) {
-            if chat.lease > 0, UInt64(chat.seen) >= serial {
+            if UInt64(chat.seen) >= serial {
                 failure = "chat \(chat.id), opened after delete \(serial), was closed by its event"
             }
             chats[chat.id]?.closed = true

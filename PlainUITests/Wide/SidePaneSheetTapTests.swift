@@ -274,6 +274,37 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-3-passport")
     }
 
+    /// The launch search beside the side pane has a visible way out, Cancel, and Command-period
+    /// ends it as everywhere else (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard
+    /// and no Cancel, and Command-period did nothing).
+    func testTheLaunchSearchBesideThePaneHasCancelAndCommandPeriodEndsIt() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
+        guard picker.waitFor(timeout: 10) else {
+            app.terminate()
+            throw XCTSkip("no side pane on this screen")
+        }
+        let searchField = app.textFields["searchField"].firstMatch
+        try XCTSkipUnless(
+            waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
+            "launch opened no search here"
+        )
+        let cancel = app.buttons["search.cancel"].firstMatch
+        searchField.waitForStableFrame()
+        shot("pane-launch-4-cancel")
+        XCTAssertTrue(cancel.exists && cancel.isHittable, "no Cancel beside the launch search")
+
+        app.typeKey(".", modifierFlags: .command)
+
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "Command-period did not end the launch search"
+        )
+        shot("pane-launch-5-ended")
+    }
+
     private func launchWithPaneAndStartPageSearchSheet() throws -> (
         app: XCUIApplication,
         searchField: XCUIElement,

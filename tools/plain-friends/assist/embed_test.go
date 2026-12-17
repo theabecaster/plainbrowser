@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -685,5 +686,31 @@ func TestEmbedBatchesFitTheirReply(t *testing.T) {
 	}
 	if len(batches) < 2 {
 		t.Fatalf("batches %v", batches)
+	}
+}
+
+// A reply of exactly embedReplyBytes is read whole; one byte more is refused
+// as too long, never parsed cut off. Both are valid JSON padded with spaces.
+func TestEmbedReplyLimit(t *testing.T) {
+	vec := make([]float32, EmbedDimensions)
+	vec[0] = 1
+	body, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"index": 0, "embedding": vec}}, "usage": map[string]any{"prompt_tokens": 3}})
+	for _, extra := range []int{0, 1} {
+		padded := append(append([]byte{}, body[:len(body)-1]...), bytes.Repeat([]byte(" "), embedReplyBytes-len(body)+extra)...)
+		padded = append(padded, '}')
+		if len(padded) != embedReplyBytes+extra {
+			t.Fatalf("padded to %d", len(padded))
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(padded) }))
+		e := &openAIEmbedder{key: "sk-test", base: srv.URL, hc: srv.Client()}
+		vecs, _, err := e.Embed(context.Background(), []string{"where are my tabs"}, "")
+		srv.Close()
+		var m *malformedError
+		switch {
+		case extra == 0 && (err != nil || len(vecs) != 1):
+			t.Fatalf("exactly the limit: %d vectors, %v", len(vecs), err)
+		case extra == 1 && (!errors.As(err, &m) || m.why != "embeddings: reply too long"):
+			t.Fatalf("one byte over: %v", err)
+		}
 	}
 }

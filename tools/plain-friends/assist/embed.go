@@ -79,10 +79,11 @@ const (
 	embedMaxInputBytes  = 8000
 	embedMaxBatchInputs = 2048
 	embedMaxBatchTokens = 250000
-	// embedReplyInputs bounds a batch by its reply too: a vector comes back
-	// as up to embedVectorBytes of JSON (EmbedDimensions floats of up to 26
-	// bytes, pretty printed), so a batch of embedReplyInputs fits in
-	// embedReplyBytes. One batch of every article text (about 600) was over
+	// embedReplyInputs bounds a batch by its reply too. embedVectorBytes is
+	// an estimate of one vector's JSON (26 bytes a float, 128 for the
+	// object), not a strict bound: four-space pretty printing takes about 30
+	// a float. The halving is the margin (about 52 bytes a float), so a batch
+	// of embedReplyInputs fits in embedReplyBytes. One batch of every article text (about 600) was over
 	// the 1 MB every other call reads, and arrived cut off: "unreadable
 	// embeddings" on dev every 5 minutes (2026-12-17).
 	embedVectorBytes = EmbedDimensions*26 + 128

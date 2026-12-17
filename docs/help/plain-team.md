@@ -15,6 +15,6 @@ When you tap Send to the Team, what the card shows is shared with the team. You 
 
 Touch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.
 <!-- es -->
-Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas van marcadas como IA. No veo chats de otros ni envío mensajes por ti.
+Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti.
 
 Mantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí.

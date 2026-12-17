@@ -205,7 +205,7 @@ func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 		t.Fatalf("an article the build has got the newer line: %+v", c)
 	}
 	// A reply that is not an answer is left as it is.
-	if c := Check(Reply{Kind: KindUnknown, Text: "Not sure on that one. Want me to pass it to Abe?"},
+	if c := Check(Reply{Kind: KindUnknown, Text: "Not sure on that one. Want me to share it with the team?"},
 		Request{Lang: "en", Releases: SelectReleasesAsked(h.Releases, 2600000100, nil, "translate", true)}, h); !c.Send || strings.HasPrefix(c.Text, h.Line("newer", "en")) {
 		t.Fatalf("a not-sure reply got the newer line: %+v", c)
 	}

@@ -385,8 +385,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
 	},
 	"provider": {
-		"en": "I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "Soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"safety": {
 		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
@@ -401,8 +401,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",
 	},
 	"passOn": {
-		"en": "Sure. Check this and tap Send to Abe.",
-		"es": "Claro. Revisa esto y toca Send to Abe.",
+		"en": "Sure. Check this and tap Send to the team.",
+		"es": "Claro. Revisa esto y toca Enviar al equipo.",
 	},
 	"thanks": {
 		"en": "Anytime.",
@@ -417,12 +417,12 @@ var defaultLines = map[string]map[string]string{
 		"es": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
 	},
 	"person": {
-		"en": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Nope, I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "No, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"bot": {
-		"en": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Yep, I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "Sí, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	// The identity lines with AI answers off (lead's ruling, 2026-12-10). The
 	// bot answers only under a current yes, so it never sends them; they are
@@ -432,12 +432,12 @@ var defaultLines = map[string]map[string]string{
 		"es": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
 	},
 	"personAuto": {
-		"en": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
-		"es": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Nope, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
+		"es": "No, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"botAuto": {
-		"en": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
-		"es": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
+		"es": "Sí, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	// "Which company gets my questions?" (owner, 2026-12-10): where the policy
 	// is, and nothing more. The only fixed line that names the policy.
@@ -450,8 +450,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
 	},
 	"notSure": {
-		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can pass it to Abe.",
-		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O se lo paso a Abe.",
+		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",
+		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O lo comparto con el equipo.",
 	},
 }
 

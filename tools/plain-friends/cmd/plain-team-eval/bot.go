@@ -497,7 +497,7 @@ func (a dryAnswerer) Answer(_ context.Context, req assist.Request) (assist.Reply
 // says at its plainest.
 func dryReply(req assist.Request) (assist.Reply, error) {
 	if len(req.Articles) == 0 {
-		return assist.Reply{Kind: assist.KindUnknown, Text: "I'm not sure. Want me to send it to Abe?", Offer: assist.OfferReport}, nil
+		return assist.Reply{Kind: assist.KindUnknown, Text: "I'm not sure. Want me to share it with the team?", Offer: assist.OfferReport}, nil
 	}
 	a := req.Articles[0]
 	return assist.Reply{Kind: assist.KindAnswer, Text: strings.TrimSpace(a.Answer), Place: a.Place}, nil

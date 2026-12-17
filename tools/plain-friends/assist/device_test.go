@@ -244,7 +244,7 @@ func TestFollowUpAnswersTheQuestionWithTheBlock(t *testing.T) {
 	}
 	// The follow-up asks again (a device reply now gets the "not sure" line):
 	// never two asks in a row.
-	*reply = Reply{Kind: KindAnswer, Text: "Sorry about that. I can pass it to Abe."}
+	*reply = Reply{Kind: KindAnswer, Text: "Sorry about that. I can share it with the team."}
 	fq := deviceQ(c, "device-q1", "")
 	fq.FollowUp = "q1"
 	out, err := s.Handle(ctx, fq)

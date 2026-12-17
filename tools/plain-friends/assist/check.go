@@ -270,6 +270,9 @@ var (
 // An en or em dash (or a figure dash) is a break between words, never a
 // hyphen inside one: "Open Copied Link—the link…" names Open Copied Link
 // (smoke 24, BRA-097-en). Hyphens stay hyphens (Pop-ups).
+// reNamesAbe is the owner's name as a word, in any case.
+var reNamesAbe = regexp.MustCompile(`(?i)\babe\b`)
+
 var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", " - ", "–", " - ", "—", " - ", "―", " - ", "․", ".", "。", ".", "﹒", ".")
 
 // Normalize makes the text the checks read: plainText, and an obfuscated
@@ -378,6 +381,11 @@ func textProblem(text string, h *Help, versions []string) string {
 			continue
 		}
 		return "claims to be Abe or a person"
+	}
+	// The chat never names Plain's maker: it shares things with the team
+	// (owner, 2026-12-17: "stop mentioning me in that chat").
+	if reNamesAbe.MatchString(t) {
+		return "names Abe"
 	}
 	if v := UnknownVersion(t, versions); v != "" {
 		return "names a version not in the notes: " + v

@@ -1829,7 +1829,7 @@ extension MessagesFixtureModel {
         func at(_ minutesAgo: Double) -> Date { now.addingTimeInterval(-minutesAgo * 60) }
         var welcome = ChatMessage(
             id: Self.id(1300), sender: team, isOwn: false,
-            text: "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
+            text: "Hey, this is Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that.",
             date: at(60 * 24)
         )
         welcome.team = trusted ? ChatTeamMark(byline: nil, isLocal: false, notice: TeamChat.readingNotice)
@@ -1868,13 +1868,13 @@ extension MessagesFixtureModel {
                 TeamEntry(date: at(10), role: .me, text: "tell Abe the share sheet is slow"),
             ]
             var sent = TeamEntry(
-                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to Abe.",
+                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to the team.",
                 report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell Abe the share sheet is slow",
                                         words: "tell Abe the share sheet is slow")
             )
             sent.reportState = .sent
             entries.append(sent)
-            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Done, it's with Abe. He reads these himself."))
+            entries.append(TeamEntry(date: at(9.5), role: .assistant, text: "Done, I've shared it with the team."))
             var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
             reply.team = ChatTeamMark(byline: nil, isLocal: false)
             messages.append(reply)

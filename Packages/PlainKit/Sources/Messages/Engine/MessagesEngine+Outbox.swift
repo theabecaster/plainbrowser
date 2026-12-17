@@ -957,8 +957,11 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                // A body a block withdrew while it was on its way (`withdrawTeamBodies`) stays
+                // refused: the server drops it between blocked accounts, whatever it answered.
                 if toPlainTeam {
-                    try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                    let verb = db.changesCount > 0 ? "INSERT OR REPLACE" : "INSERT OR IGNORE"
+                    try db.execute(sql: "\(verb) INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
                 }
                 return removedLinkClient
             }) else { return false }
@@ -1715,6 +1718,9 @@ extension MessagesEngine {
         // (the server answers `exists` and its commit is adopted).
         do { try await writeStore.write("messages.createDM") { db -> Void in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
+            // One the account deleted (on another phone, before this one held it) starts past
+            // the delete, as it would there: the record read again keeps the chat just started.
+            try Self.startPastDeletes(conversation, in: db)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])

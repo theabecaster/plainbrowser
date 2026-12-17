@@ -129,6 +129,9 @@ import Testing
         try await eventually("listed and marked deleted before") {
             await ana2.probe.conversations.first { $0.id.lowercased() == p.conversation.lowercased() }?.wasCleared == true
         }
+        // The account's record, read again, keeps the chat just started.
+        _ = await ana2.engine.syncSettings()
+        #expect(await listed(ana2, p.conversation), "the record deleted the chat just started")
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
         await p.stop()

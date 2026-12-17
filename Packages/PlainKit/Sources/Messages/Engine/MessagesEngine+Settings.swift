@@ -910,12 +910,21 @@ extension MessagesEngine {
             var removedByConversation: [ID16: [ID16]] = [:]
             var teamHelp = false
             for (c, through) in cleared {
-                guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
+                guard let server = ID16(uuidString: c) else { continue }
+                // The account deleted this chat, whether or not this phone holds it (a new phone).
+                guard let id = try db.conversationRowID(server) else {
+                    try Self.noteChatDelete(server, clearedBy[c], through: through, in: db)
+                    continue
+                }
                 if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) { teamHelp = true }
-                if let applied = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]), UInt64(applied) < through {
+                let stateBefore = try db.int("SELECT state FROM conversation WHERE id = ?", [id])
+                let clearedBefore = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id])
+                let clearedTargets = try Self.applyClear(id, server: server, through: through, deleteID: clearedBy[c], in: db)
+                // Cleared more, or a chat started again went (a new delete at the same point).
+                let stateAfter = try db.int("SELECT state FROM conversation WHERE id = ?", [id])
+                if let clearedBefore, UInt64(max(0, clearedBefore)) < through || stateBefore != stateAfter {
                     deleted.insert(c)
                 }
-                let clearedTargets = try Self.applyClear(id, server: server, through: through, in: db)
                 forget += clearedTargets
                 let removed = clearedTargets.filter { $0.seq != nil }.map(\.client)
                 if !removed.isEmpty { removedByConversation[server, default: []] += removed }

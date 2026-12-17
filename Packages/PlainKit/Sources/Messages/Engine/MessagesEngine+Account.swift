@@ -1840,7 +1840,10 @@ extension MessagesEngine {
                         in: db
                     )
                 }
-                if ID16(uuidString: account) == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
+                if let team, ID16(uuidString: account) == team {
+                    try Self.teamForgetBlocked(nowMs: now, in: db)
+                    try Self.withdrawTeamBodies(team: team, since: nil, nowMs: now, in: db)
+                }
             }
             for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }

@@ -96,6 +96,7 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/blocks/{account_id}", dv.HandleBlock)
 	app("DELETE /v1/blocks/{account_id}", dv.HandleUnblock)
 	app("GET /v1/blocks", dv.HandleBlocks)
+	app("GET /v1/friends", dv.HandleFriends)
 	app("POST /v1/conversations/{id}/read", dv.HandleRead)
 	app("GET /v1/unread", dv.HandleUnread)
 	app("PUT /v1/conversations/{id}/mute", dv.HandleMute)

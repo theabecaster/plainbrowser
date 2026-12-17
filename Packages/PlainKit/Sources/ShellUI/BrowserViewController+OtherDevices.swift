@@ -45,17 +45,23 @@ extension BrowserViewController {
         let request = tabsUI.otherDevicesRead
         let profileData = session.profileData
         Task { [weak self] in
-            let devices = await (try? profileData.database(for: Profile.defaultID)?.otherDevices()) ?? []
+            let profiles = await Self.otherDeviceProfiles(in: profileData.database(for: Profile.defaultID))
             guard let self, tabsUI.otherDevicesRead == request else { return }
-            let profiles = Set(Self.openable(devices).flatMap { $0.tabs.map(\.profileID) })
             guard profiles != tabsUI.otherDevicesProfiles else { return }
             tabsUI.otherDevicesProfiles = profiles
             tabsUI.gallery?.reloadTabs(animated: false)
         }
     }
 
+    /// The profiles whose tabs another device sent, read, decoded and filtered off the main thread.
+    @concurrent
+    private nonisolated static func otherDeviceProfiles(in database: AppDatabase?) async -> Set<ProfileID> {
+        let devices = (try? await database?.otherDevices()) ?? []
+        return Set(openable(devices).flatMap { $0.tabs.map(\.profileID) })
+    }
+
     /// Only pages Plain can open; a device with none is not listed.
-    private static func openable(_ devices: [OtherDevice]) -> [OtherDevice] {
+    private nonisolated static func openable(_ devices: [OtherDevice]) -> [OtherDevice] {
         devices.compactMap { device -> OtherDevice? in
             var device = device
             device.tabs = device.tabs.filter { ["http", "https"].contains($0.url.scheme?.lowercased()) }

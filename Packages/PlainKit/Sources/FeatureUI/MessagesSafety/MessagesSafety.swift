@@ -41,6 +41,10 @@ public final class MessagesSafety {
         return controller
     }
 
+    /// Whether a message menu offers Report… on `item`: only where the sheet has it to send
+    /// (`MessagesSafetyEngine.canReport`).
+    public func offersReport(on item: MessageItem) -> Bool { engine.canReport(item) }
+
     /// "Report…" for a menu: opens the report sheet over `presenter`.
     public func reportAction(for target: ReportTarget, presenter: @escaping () -> UIViewController?) -> UIAction {
         let action = UIAction(title: String(localized: "Report…"), image: UIImage(glyph: .report)) { [weak self] _ in

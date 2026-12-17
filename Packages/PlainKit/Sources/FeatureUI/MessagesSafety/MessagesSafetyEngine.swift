@@ -36,6 +36,24 @@ extension MessagesService: MessagesSafetyEngine {
 extension MessagesSafetyEngine {
     public func mediaHiddenAhead(in conversationID: String) -> Bool? { nil }
     public func hiddenAheadIDs(in conversationID: String) -> Set<String> { [] }
+
+    /// Which of `messages` are hidden on this account now: marked, a photo, video, file or link in
+    /// a Hide Media chat, or a Hide set on this device that is not published yet. Ids lowercased.
+    /// A hidden message is never a report's choice nor its context (docs/state-rules.md,
+    /// "Messages: hidden messages"), even while its cover is lifted for a look.
+    func hiddenIDs(in conversationID: String, among messages: some Sequence<MessageItem>) -> Set<String> {
+        let hidesMedia = mediaHiddenAhead(in: conversationID)
+            ?? conversations.first { $0.id == conversationID }?.hidesMedia ?? false
+        return Set(messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map { $0.id.lowercased() })
+            .union(hiddenAheadIDs(in: conversationID))
+    }
+
+    /// Whether a report of `item` could send it: the report sheet's choices (`ReportModel.load`)
+    /// and the message menu's Report… both read this, so Report… never opens on "No messages to
+    /// report." (docs/state-rules.md, "Report… (message menu)").
+    public func canReport(_ item: MessageItem, now: Date = Date()) -> Bool {
+        item.isReportable(now: now) && !hiddenIDs(in: item.conversationID, among: [item]).contains(item.id.lowercased())
+    }
 }
 
 /// What a report is about. Msg-ui's menus build it from what was long-pressed.
@@ -53,19 +71,6 @@ public enum ReportTarget: Hashable, Sendable {
         case .message(let m): m.conversationID
         case .conversation(let id): id
         case .person(let f): f.conversationID
-        }
-    }
-}
-
-extension ReportTarget {
-    /// Whether a menu offers Report… for it. A message: only one a report can send
-    /// (`MessageItem.isReportable`), so Report… never opens on "No messages to report."
-    /// (docs/state-rules.md, "Report… (message menu)"). A conversation or a person: always; the
-    /// sheet offers Block when nothing can be sent.
-    public func offersReport(now: Date = Date()) -> Bool {
-        switch self {
-        case .message(let item): item.isReportable(now: now)
-        case .conversation, .person: true
         }
     }
 }
@@ -97,9 +102,9 @@ extension MessageItem {
     }
 
     /// A message this device received with text, a card, media or a file in it, inside the 30
-    /// days its evidence is kept (storage D6): the ones a report can send. The report sheet's
-    /// choices and the message menu's Report… both read it (`ReportTarget.offersReport`).
-    public func isReportable(now: Date) -> Bool {
+    /// days its evidence is kept (storage D6): the ones a report can send, unless hidden
+    /// (`MessagesSafetyEngine.canReport`).
+    func isReportable(now: Date) -> Bool {
         !sender.isMe && reportText != nil && now.timeIntervalSince(sentAt) < 30 * 24 * 3600
     }
 

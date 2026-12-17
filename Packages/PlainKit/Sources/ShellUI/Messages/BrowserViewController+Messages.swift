@@ -551,11 +551,9 @@ extension BrowserViewController {
             }
             controller.messageMenuItems = { [weak adapter] conversation, message in
                 // Report… only where the sheet has something to send: someone else's message with
-                // text, a card, media or a file, under 30 days old (the sheet's own rule).
-                guard let item = adapter?.engineMessage(message, in: conversation) else { return [] }
-                let target = ReportTarget.message(item)
-                guard target.offersReport() else { return [] }
-                return [safety.reportAction(for: target, presenter: presenter)]
+                // text, a card, media or a file, under 30 days old, not hidden (the sheet's rule).
+                guard let item = adapter?.engineMessage(message, in: conversation), safety.offersReport(on: item) else { return [] }
+                return [safety.reportAction(for: .message(item), presenter: presenter)]
             }
             controller.conversationMenuItems = { [weak adapter] conversation in
                 var items: [UIMenuElement] = [

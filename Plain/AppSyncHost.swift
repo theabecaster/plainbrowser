@@ -72,7 +72,12 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         }
     }
 
+    /// Sync started or stopped: Clear History's wording, and the other devices' tabs it held
+    /// back until the account was known (the switcher's More reads them again).
     func syncRunning(_ running: Bool) async {
-        await MainActor.run { CloudSyncStatus.isOn = running }
+        await MainActor.run {
+            CloudSyncStatus.isOn = running
+            for browser in services?.browsers.allObjects ?? [] { browser.refreshOtherDevices() }
+        }
     }
 }

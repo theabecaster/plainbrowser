@@ -80,6 +80,10 @@ final class OtherDevicesTests: XCTestCase {
         attachMainScreen("switcher-more-other-devices")
         more.tap()
         XCTAssertTrue(app.buttons["otherDevice.0"].waitFor(timeout: 3), "its menu lists the other devices")
+        for item in ["gallery.searchTabs", "gallery.archive", "gallery.newProfile", "gallery.closeAll"] {
+            XCTAssertFalse(app.buttons[item].exists, "\(item): On Other Devices is More's only item here")
+        }
+        XCTAssertFalse(app.buttons["Reopen Closed Tab"].exists, "nothing was closed")
         attachMainScreen("switcher-more-other-devices-menu")
     }
 }

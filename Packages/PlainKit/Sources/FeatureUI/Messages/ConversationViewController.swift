@@ -1041,7 +1041,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let team {
             // An empty Plain Team chat (got into before its welcome came): the welcome's place
             // shows as loading, the typing dots, for a while (lead, 2026-12-16).
-            typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome) ? summary.people : [])
+            #if DEBUG
+            DebugTouchLog.note("team dots writing=\(team.isWriting) awaits=\(team.awaitsWelcome) empty=\(messages.isEmpty) blocked=\(team.isBlockedNow)")
+            #endif
+            typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome && !team.isBlockedNow) ? summary.people : [])
         }
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
@@ -4416,9 +4419,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
             }
-            let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: quick)
-            palette.preferredElementSize = .small
-            sections.append(palette)
+            for row in Self.reactionRows(quick, width: collectionView.bounds.width) {
+                let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: row)
+                palette.preferredElementSize = .small
+                sections.append(palette)
+            }
         }
         var actions: [UIMenuElement] = []
         if failed {
@@ -4501,6 +4506,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         action.accessibilityIdentifier = "chat.menu.removeMyName"
         return action
+    }
+
+    /// The quick reactions as palette rows: one row of six, or two rows of three, in the same
+    /// order, where the conversation is too narrow for the menu to hold six
+    /// (`FixedChoices.messagesReactionsOneRowMinWidth`; from the bounds the menu gets, never the
+    /// device).
+    static func reactionRows<Element>(_ quick: [Element], width: CGFloat) -> [[Element]] {
+        guard width < CGFloat(FixedChoices.messagesReactionsOneRowMinWidth), quick.count > 3 else { return [quick] }
+        let half = (quick.count + 1) / 2
+        return [Array(quick.prefix(half)), Array(quick.dropFirst(half))]
     }
 
     /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):
@@ -4595,9 +4610,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.endMenuLift()
             self.releaseRows(heldBy: hold)
         }
-        return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
+        let configuration = UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
+        // Two rows of reactions read top to bottom wherever the menu opens: the system's own
+        // order would flip them when the menu sits above the message (Codex, ui-reaction-rows).
+        if Self.reactionRows(FixedChoices.messagesQuickReactions, width: collectionView.bounds.width).count > 1 {
+            configuration.preferredMenuElementOrder = .fixed
+        }
+        return configuration
     }
 
     /// The keyboard steps aside for a message's menu, as in Messages: the menu and the lifted
@@ -5504,6 +5525,18 @@ final class ConversationTitleButton: UIControl {
         mutedGlyph.tintColor = Palette.inkSecondary
         mutedGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .caption2)
         mutedGlyph.setContentHuggingPriority(.required, for: .horizontal)
+        // The bell keeps its size: the name gives way before it (Codex code round 1).
+        mutedGlyph.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // In a narrow header the header's centring gives way first (`ChatHeaderView.centring`),
+        // then the line under the name, and the name last: it is cut at its end only when no
+        // width can hold it (VoiceOver reads it whole from the label below).
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultHigh + 2, for: .horizontal)
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
+        // Never wider than its words to get closer to the centre: the muted glyph stays by the name.
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        detail.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let nameRow = UIStackView(arrangedSubviews: [name, mutedGlyph])
         nameRow.spacing = Spacing.xs
         nameRow.alignment = .center
@@ -5530,6 +5563,9 @@ final class ConversationTitleButton: UIControl {
         accessibilityIdentifier = "chat.title"
         Pointer.highlight(self, .rounded(Radius.large))
     }
+
+    /// The name and the line under it, for tests that check what a narrow header cuts.
+    var labelsForTest: (name: UILabel, detail: UILabel) { (name, detail) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }

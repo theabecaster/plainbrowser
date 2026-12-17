@@ -702,30 +702,47 @@ extension MessagesEngine {
             }
             if shouldUploadPicture, var withPicture = card, let jpeg = message.cardImage {
                 // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
-                let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
+                let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID, client: client)
                 guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return .failed }
                 withPicture.imageRef = ref
                 let final = content(withPicture, reply: reply)
                 let after = nowMs
                 // Lost, the stored body goes after its wait as the card without the picture.
-                await refStore.attempt("messages.cardPictureRef") { db -> Void in
-                    // The picture did not go up (a request takes only its one message's picture, api
-                    // §9, and a server from before 2026-12-07 none; no network): the card goes as its
-                    // title, host and text, never failed, and this device's own bubble shows the
-                    // same, never the room of a picture that is not coming.
-                    if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
-                        kept.imageAspect = nil
-                        kept.thumb = nil
-                        try db.execute(
-                            sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ?",
-                            arguments: [try JSONEncoder().encode(kept), messageID, client.bytes]
-                        )
-                    }
+                let leftBare = await refStore.attempt("messages.cardPictureRef") { db -> Bool in
                     try db.execute(
                         sql: "UPDATE outbox SET content = ?, next_attempt_at = ? WHERE client_id = ? AND state = 1",
                         arguments: [try JSONEncoder().encode(final), Int64(after), client.bytes]
                     )
+                    // The card already left without its ref: its wait (`messagesCardUploadWait`) ended
+                    // while the upload ran (a slow link). The picture never reaches the others, so this
+                    // device's bubble drops it too: both sides show the same card (lead, 2026-12-16;
+                    // the picture following as an edit is planned protocol work).
+                    let late = ref != nil && db.changesCount == 0
+                    // The picture did not go up (a request takes only its one message's picture, api
+                    // §9, and a server from before 2026-12-07 none; no network), or went up too late:
+                    // the card goes as its title, host and text, never failed, and this device's own
+                    // bubble shows the same, never the room of a picture that is not coming.
+                    if ref == nil || late, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
+                        kept.imageAspect = nil
+                        kept.thumb = nil
+                        // A live card only: an unsent one keeps nothing of its card (review, ci-green-3).
+                        try db.execute(
+                            sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ? AND state != ? AND card_url IS NOT NULL",
+                            arguments: [try JSONEncoder().encode(kept), messageID, client.bytes, StoredMessageState.unsent.rawValue]
+                        )
+                    }
+                    if late {
+                        // This message's own picture only: a row number reused by a later message
+                        // (an Undo Send removed this one) names that message's picture.
+                        try db.execute(
+                            sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 1 AND EXISTS (SELECT 1 FROM message WHERE id = ? AND client_id = ?)",
+                            arguments: [messageID, messageID, client.bytes]
+                        )
+                    }
+                    return late
                 }
+                // Its file goes with its row.
+                if leftBare == true { await sweepAttachmentFiles() }
                 emit(.messagesChanged(conversationID: conversationID))
             }
             if !cancelRequested {
@@ -1627,6 +1644,10 @@ extension MessagesEngine {
             let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [id]) ?? 0
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
+            // The chat's Hide marks go with its messages, here and in the account's record: a chat
+            // started again never carries one from before (lead, 2026-12-16).
+            let marks = try String.fetchAll(db, sql: "SELECT message FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
+            try db.execute(sql: "DELETE FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
@@ -1639,7 +1660,7 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             try Self.keepSettings(
                 [.clear(conversationID, through), .clearedBy(conversationID, deleteID.uuidString), .pin(conversationID, false),
-                 .mark(conversationID, false)],
+                 .mark(conversationID, false)] + marks.map { .hideMessage(conversationID, $0, false) },
                 in: db
             )
             return (through, teamHelp, forget.map(\.client))

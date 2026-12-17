@@ -322,6 +322,8 @@ protocol MessagesBackend: Sendable {
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState]
     /// Plain Team's pinned account key (base64url), nil before it is known.
     func plainTeamAccountKey() async -> String?
+    /// Plain Team's picture in notifications: the app icon in use, as a PNG; nil for none.
+    func setPlainTeamPicture(_ png: Data?) async
     /// The cloud provider while the server lets cloud answers run, else nil.
     func teamAssist() async -> TeamAssistOffer?
     /// The erase of this phone's help log owed after a delete: its token, none, or unknown (the
@@ -412,6 +414,7 @@ extension MessagesBackend {
     func sendTeamBody(_ body: Data, conversationID: String, clientID: String?) async throws -> String { throw MessagesError.notAllowed }
     func teamSendStates(_ clientIDs: [String]) async -> [String: TeamSendState] { [:] }
     func plainTeamAccountKey() async -> String? { nil }
+    func setPlainTeamPicture(_ png: Data?) async {}
     func teamAssist() async -> TeamAssistOffer? { nil }
     func teamHelpEraseState() async -> TeamHelpEraseState { .none }
     func teamHelpEraseOwed() async -> String? { nil }

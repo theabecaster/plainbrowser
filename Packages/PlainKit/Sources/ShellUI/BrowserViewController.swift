@@ -219,7 +219,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var pullHapticPrepared = false
     private var suggestionTask: Task<Void, Never>?
     /// Runs when the presented feature sheet closes, by Done or by a swipe.
-    private var sheetClosed: (() -> Void)?
+    private var sheetClosed = SheetCloseAction()
 
     /// - Parameters:
     ///   - session: the web view pool, tabs, content blocking and reader mode.
@@ -355,7 +355,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
         installSearchSheetGestures()
-        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
+        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true, fromField: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
         sheet.favoriteIcons = FavoriteIcons(
             cached: { [weak self] url, pixelSize in
@@ -427,11 +427,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil
         )
-        // Left mid-way, Messages' surface is put where the state says before the app returns.
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(settleMessagesSurface), name: UIApplication.didEnterBackgroundNotification, object: nil
-        )
-        // Left mid-way, this window's side pane is put where the state says before its scene returns.
+        // Left mid-way, this window's side pane and Messages' surface are put where the state says
+        // before its scene returns: its own scene's background, not the app's (an iPad with two
+        // windows sends one window to the background while the app stays active).
         NotificationCenter.default.addObserver(
             self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil
@@ -2687,7 +2685,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// From the favorites strip's Edit Favorites (the search field is open: it closes for the
     /// sheet, which opens editing, and opens again after, showing the edited favorites) or from
     /// the page sheet's Favorites chip. A favorite tapped there opens in the tab, as History's do.
-    func showFavoritesEditor(editing: Bool = false) {
+    /// - Parameter fromField: opened from the search field's favorites (their tile's menu): the
+    ///   field comes back after the sheet even when the menu already ended the editing (a covering
+    ///   presentation does, fix-hold-keyboard).
+    func showFavoritesEditor(editing: Bool = false, fromField: Bool = false) {
         var opened = false
         let editor = sheets.favoritesEditor(
             startsEditing: editing,
@@ -2703,13 +2704,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             onDone: { [weak self] in self?.closeSheet() }
         )
         guard let editor else { return }
-        let wasEditing = isEditingAddress
+        let wasEditing = fromField || isEditingAddress
         if wasEditing { endEditing() }
-        present(editor, signpost: Signposts.favoritesEditorOpen) { [weak self] in
-            guard let self, !opened else { return }
-            // Focusing reloads the favorites (textFieldDidBeginEditing).
-            if !(wasEditing && self.pill.beginEditing()) { self.loadFavorites() }
+        // Opened from the field: the field comes back once the sheet has gone, never under it or
+        // under what took its place (a field out of sight keeps no keyboard, fix-hold-keyboard).
+        // The favorites are read again when the sheet closes (`sheetDidClose`).
+        let reopen: () -> Void = { [weak self] in
+            guard let self, wasEditing, !opened, self.presentedViewController == nil, !self.addressBarIsCovered, !self.isPrivateLocked
+            else { return }
+            _ = self.pill.beginEditing()
         }
+        present(editor, signpost: Signposts.favoritesEditorOpen, onClose: reopen)
     }
 
     /// - Parameter shown: runs once the sheet is on screen and settled.
@@ -2719,20 +2724,23 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard let controller, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(signpost)
         controller.presentationController?.delegate = self
-        sheetClosed = onClose
+        sheetClosed.set(onClose, for: controller)
         present(controller, animated: true, completion: shown)
     }
 
     /// Dismisses the feature sheet, then runs `completion` and the sheet's close action.
     func closeSheet(then completion: (() -> Void)? = nil) {
         guard presentedViewController != nil else { return }
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentedViewController)
         dismiss(animated: true) { [weak self] in
             completion?()
             closed?()
             self?.sheetDidClose()
         }
+    }
+
+    private func takeSheetClosed(for sheet: UIViewController?) -> (() -> Void)? {
+        sheetClosed.take(for: sheet)
     }
 
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have
@@ -2752,8 +2760,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The sheet was swiped down.
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentationController.presentedViewController)
         closed?()
         sheetDidClose()
     }

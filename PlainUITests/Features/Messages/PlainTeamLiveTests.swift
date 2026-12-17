@@ -144,7 +144,8 @@ final class PlainTeamLiveTests: XCTestCase {
         let moreForDelete = app.buttons["chat.info.more"].firstMatch
         XCTAssertTrue(moreForDelete.waitFor(timeout: 5), "Info's More")
         moreForDelete.tap()
-        let delete = app.buttons["chat.info.delete"].firstMatch
+        // A menu's item keeps its label, not its identifier.
+        let delete = app.buttons["Delete Conversation"].firstMatch
         XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
         delete.tap()
         let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
@@ -155,12 +156,16 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(plainTeamRow(app).waitForAbsence(timeout: 10), "the chat is gone")
         shot("09-deleted")
         app.buttons["messages.new"].firstMatch.tap()
-        app.typeText("plain.team")
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
+        search.tap()
+        search.typeText("plain.team")
         let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
         XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
         found.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat again")
         XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "empty: the welcome does not come back")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots: its welcome came once")
         shot("09-back-empty")
 
         // 10. Block: sends stop; the phone still answers.
@@ -176,8 +181,9 @@ final class PlainTeamLiveTests: XCTestCase {
         // Blocked: the chat's menu now offers Unblock.
         if more.waitFor(timeout: 3) { more.tap() }
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unblock'")).firstMatch.waitFor(timeout: 5), "blocked: Unblock offered")
-        // The menu closes with a tap on Info's title, which does nothing itself.
-        app.staticTexts["Info"].firstMatch.tap()
+        // The menu closes with a tap in the sheet's empty lower part (its title lies under the
+        // menu's Report item).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         closeInfo(app)
         ask("how do I change my search engine", in: app)
         XCTAssertTrue(place("Search Engine", in: app).waitFor(timeout: 3), "the phone still answers while blocked")

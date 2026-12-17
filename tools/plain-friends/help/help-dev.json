@@ -211,7 +211,7 @@
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
    },
    "body": {
-    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.\n\nAfter Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.",
+    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.\n\nAfter Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.\n\nIn Site Comments, tap someone's @username for their card, with Add or Message.",
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
    },
    "changed": []
@@ -500,12 +500,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "For a comment, open Passport › Notices: its entry names the rule, and Appeal by with the last day you can. Tap Appeal, write in What did Plain get wrong? and tap the arrow at the field's end, or Cancel. The entry then says Appeal sent with the date.",
-    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada (Appeal by dice hasta cuándo puedes). Escribe en What did Plain get wrong? y toca la flecha. Luego la entrada dice Appeal sent."
+    "en": "If Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices.",
+    "es": "Si Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio."
    },
    "body": {
-    "en": "For a comment, open Passport › Notices: its entry names the rule, and Appeal by with the last day you can. Tap Appeal, write in What did Plain get wrong? and tap the arrow at the field's end, or Cancel. The entry then says Appeal sent with the date.\n\nIf Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
-    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada (Appeal by dice hasta cuándo puedes). Escribe en What did Plain get wrong? y toca la flecha. Luego la entrada dice Appeal sent.\n\nSi Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio."
+    "en": "If Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices.\n\nA person reads every appeal, and the answer shows in the same place, one appeal for each decision.\n\nFor a comment, open Passport › Notices: its entry names the rule, and Appeal by with the last day you can. Tap Appeal, write in What did Plain get wrong? and tap the arrow at the field's end, or Cancel. The entry then says Appeal sent with the date.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "es": "Si Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio.\n\nPara un comentario, abre Passport › Notices y toca Appeal en su entrada (Appeal by dice hasta cuándo puedes). Escribe en What did Plain get wrong? y toca la flecha. Luego la entrada dice Appeal sent."
    },
    "changed": []
   },
@@ -928,6 +928,58 @@
    "body": {
     "en": "Touch and hold Back in the bar. A list shows the pages you went through in this tab, nearest first. Tap one to jump straight to it.\n\nTouch and hold Forward to see the pages ahead. On a narrow iPhone bar there's no Forward button, so Back's list shows them too, in a second group with a forward arrow.\n\nEach tab keeps its own list. The History in More is a different list: everything you visited, in every tab.",
     "es": "Mantén pulsado Back en la barra. Verás las páginas por las que pasaste en esta pestaña, la más cercana primero. Toca una para ir directo. Mantén pulsado Forward para ver las de adelante. En una barra estrecha, la lista de Back también las muestra."
+   },
+   "changed": []
+  },
+  {
+   "id": "bar-shrinks",
+   "title": "The address bar got small",
+   "titles": {
+    "en": "The address bar got small",
+    "es": "La barra de direcciones se hizo pequeña"
+   },
+   "keys": {
+    "en": [
+     "address bar disappeared",
+     "bar got small",
+     "bar shrinks when scrolling",
+     "where is the address bar",
+     "bar went away",
+     "toolbar hides"
+    ],
+    "es": [
+     "la barra desapareció",
+     "la barra se hizo pequeña",
+     "se esconde la barra"
+    ]
+   },
+   "context": {
+    "en": "The bar shrinks while you scroll down a page; a tap brings it back.",
+    "es": "La barra se encoge al bajar por una página; un toque la trae de vuelta."
+   },
+   "asks": {
+    "en": [
+     "my address bar disappeared",
+     "the bar at the bottom got tiny",
+     "how do i get the full bar back",
+     "why does the bar shrink when i scroll"
+    ],
+    "es": [
+     "se me fue la barra de direcciones",
+     "la barra de abajo se hizo chiquita",
+     "como recupero la barra"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "As you scroll down a page, the bar shrinks to give the page more room. Tap it, or scroll back to the top, and it comes back.",
+    "es": "Al bajar por una página, la barra se encoge para dejar más espacio. Tócala, o vuelve arriba del todo, y regresa."
+   },
+   "body": {
+    "en": "As you scroll down a page, the bar shrinks to give the page more room. Tap it, or scroll back to the top, and it comes back.",
+    "es": "Al bajar por una página, la barra se encoge para dejar más espacio. Tócala, o vuelve arriba del todo, y regresa."
    },
    "changed": []
   },
@@ -5333,7 +5385,7 @@
     "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "body": {
-    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card (it shows your name once you've set one). Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.",
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card (it shows your name once you've set one). Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.\n\nIf it says Camera is off for Plain, tap Settings to allow the camera.",
     "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "changed": []
@@ -5924,8 +5976,8 @@
     "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
    },
    "body": {
-    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
    },
    "changed": []
   },
@@ -7570,7 +7622,7 @@
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
    },
    "body": {
-    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.",
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.",
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel."
    },
    "changed": []
@@ -8339,7 +8391,7 @@
     "es": "Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Swipe up on the address bar. On iPhone, More also has All Tabs; on iPad and the unfolded Duo, tap Tabs (the two squares in the bar). To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.\n\nTouch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu: Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs.",
+    "en": "Swipe up on the address bar. On iPhone, More also has All Tabs; on iPad and the unfolded Duo, tap Tabs (the two squares in the bar). To close a tab there, swipe its card up or tap its ×.\n\nSwipe the address bar left or right to go to the next tab. The switcher's More has Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices and Close All Tabs.\n\nTouch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next Tab and Show All Tabs. In the switcher, More › Search Tabs lets you type part of a tab's title or address. Touch and hold a card for its own menu: Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs.\n\nTap or swipe up on the space around the cards to go back to your tab.",
     "es": "Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú."
    },
    "changed": []
@@ -10190,6 +10242,7 @@
    "tooMany": "That's a lot for today. Try again tomorrow?",
    "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
    "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
+   "blocked": "You blocked Plain Team. Unblock it in Info to send this to Abe.",
    "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
    "whoAuto": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
    "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
@@ -10219,6 +10272,7 @@
    "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
    "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
    "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
+   "blocked": "Bloqueaste a Plain Team. Desbloquéalo en Info para mandárselo a Abe.",
    "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "whoAuto": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
    "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
@@ -10510,6 +10564,38 @@
      "kind": "Fixed",
      "article": "side-pane",
      "text": "Dragging the divider under the search works on the first try."
+    }
+   ]
+  },
+  {
+   "build": 2612162246,
+   "order": 2612162246,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The side pane opens on Find when the page has no article; Reader comes back once it has one."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The search beside the side pane always shows Cancel, and one tap on the pane both closes the search and acts."
+    },
+    {
+     "kind": "Fixed",
+     "article": "favorites",
+     "text": "After Done in the Favorites editor opened from the search, the search comes back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-phone",
+     "text": "Start Fresh and the Passport's questions no longer block each other."
+    },
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A message to someone whose phone isn't ready yet waits and sends by itself."
     }
    ]
   }

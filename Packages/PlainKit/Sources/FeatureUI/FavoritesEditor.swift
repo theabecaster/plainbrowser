@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The Favorites sheet: tap a favorite to open it, as people expect of a list of pages (clarity
 /// audit 7). Rename and Delete are a swipe away and in the row's menu (touch and hold); Edit
-/// shows the reorder handles and the delete buttons.
+/// shows the reorder handles and the delete buttons, and while editing a tap on a row renames.
+/// No line under the list: each action is where people look for it (owner: no explanatory hints).
 ///
 /// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet.
 public struct FavoritesEditor: View {
@@ -43,8 +44,6 @@ public struct FavoritesEditor: View {
                     }
                     .onMove { model.move(fromOffsets: $0, toOffset: $1) }
                     .onDelete { model.delete(atOffsets: $0) }
-                } footer: {
-                    if !model.favorites.isEmpty { Text(Wording.favoritesFooter).foregroundStyle(.secondary) }
                 }
                 .paperRows()
             }
@@ -106,7 +105,9 @@ public struct FavoritesEditor: View {
 
     private func row(_ favorite: Favorite) -> some View {
         Button {
-            onOpen(favorite.url)
+            // Editing (the minus and the handles showing): a tap renames, as the swipe right does;
+            // otherwise it opens the page.
+            if isEditing { rename(favorite) } else { onOpen(favorite.url) }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(FavoritesModel.displayTitle(favorite))
@@ -123,7 +124,7 @@ public struct FavoritesEditor: View {
         }
         .tint(.primary)
         .accessibilityIdentifier("favoriteRow")
-        .accessibilityHint("Opens this page")
+        .accessibilityHint(isEditing ? "Renames this favorite" : "Opens this page")
         .swipeActions(edge: .leading) {
             Button("Rename", systemImage: "pencil") { rename(favorite) }
                 .tint(Style.accent)

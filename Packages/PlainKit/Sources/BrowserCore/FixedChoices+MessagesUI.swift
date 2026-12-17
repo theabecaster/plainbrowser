@@ -98,6 +98,11 @@ extension FixedChoices {
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
+    /// The conversation's width below which a message menu's reactions go in two rows of three:
+    /// UIKit's menu is about 250 pt wide and holds the six small reactions in one row; in a
+    /// narrower conversation (the side pane at its narrowest, about 250 pt) the menu shrinks with
+    /// it and the sixth was cut off. Same six, same order, everywhere (lead, 2026-12-16).
+    public static let messagesReactionsOneRowMinWidth: Double = 300
     /// How often the Messages list looks again at an order that waits for the person's hands
     /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
     /// enough that the move reads as an answer to letting go, rare enough to cost nothing.
@@ -148,6 +153,12 @@ extension FixedChoices {
     /// Decoded avatars kept in memory: a long list's rows and a few headers (about 8 MB at
     /// row size). The rest decode again when they show (off the main thread).
     public static let messagesAvatarCacheCount = 120
+    /// Plain Team's picture is the app icon (owner, 2026-12-16), drawn as an icon: a rounded
+    /// square with continuous corners at this share of its side, the corner Settings > App Icon
+    /// gives its 48 pt tiles (11 pt) and close to the Home Screen's. A circle would cut the icon's
+    /// corners and read as a person's photo; the square says "Plain itself" beside friends' round
+    /// faces, in the same frame, so rows stay lined up.
+    public static let plainTeamAvatarCornerShare = 11.0 / 48.0
     /// Send in Plain says "Sent" once its messages have left; this long without that (no
     /// network), it says "Waiting to send" instead. A send online takes well under a second.
     public static let messagesSendConfirmWait: Duration = .seconds(4)

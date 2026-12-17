@@ -18,6 +18,8 @@ import Testing
         var sentIDs: [String] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
         var failSends = false
+        var blocked = false
+        func isBlocked() -> Bool { blocked }
         /// Every report reads as still on its way (the test decides its fate once it has seen it).
         var holdsAll = false
         /// Ids the outbox never got (the app ended between choosing one and queuing it).
@@ -244,6 +246,44 @@ import Testing
         await until("sent") { !recorder.sent.isEmpty }
         #expect(recorder.sent[0]["subject"] as? String == TeamReportDraft.subject(from: "Video stops when I lock the phone."))
         #expect(chat.entries.first { $0.id == card.id }?.report?.showsSubject == false)
+    }
+
+    /// Blocked, Plain Team is as offline (lead, 2026-12-16): with cloud answers on and a yes
+    /// given, a question is answered on the phone and nothing is sent (no question, no log), and
+    /// "tell Abe" offers no Send to Abe.
+    @Test func aBlockedPlainTeamGetsNothing() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        recorder.blocked = true
+        let chat = await make(recorder)
+        chat.ask("why does a site look different in reader view than on my laptop")
+        await until("the answer") { answered(chat) }
+        #expect(!chat.entries.contains { $0.consent != nil }, "no consent card")
+        chat.ask("tell Abe the share sheet is slow")
+        await until("the answer") { answered(chat) }
+        #expect(chat.merged([], me: ChatPerson(id: UUID(), name: "Me", handle: "me"), plainTeam: nil).allSatisfy { $0.team?.report == nil },
+                "no Send to Abe offered")
+        #expect(chat.entries.last?.text == HelpLine.blocked.fallback, "it says how to send it: unblock")
+        #expect(recorder.sent.isEmpty, "nothing sent while blocked")
+    }
+
+    /// An offer of Send to Abe shown before a block says the blocked line once the block lands,
+    /// with no card; unblocked, the offer is back as it was.
+    @Test func aBlockLandingOnAnOfferSaysHowToSendIt() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("tell Abe the share sheet is slow")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
+        func shown() -> ChatMessage? { chat.merged([], me: me, plainTeam: nil).first { $0.id == card.id } }
+        #expect(shown()?.team?.report != nil)
+        recorder.blocked = true
+        #expect(shown()?.team?.report == nil, "no card while blocked")
+        #expect(shown()?.text == HelpLine.blocked.fallback, "the blocked line, not \"tap Send to Abe\"")
+        recorder.blocked = false
+        #expect(shown()?.team?.report != nil, "unblocked: the offer is back")
+        #expect(shown()?.text == card.text)
     }
 
     /// The report card shows the message once, as its quote: a subject made from the words is

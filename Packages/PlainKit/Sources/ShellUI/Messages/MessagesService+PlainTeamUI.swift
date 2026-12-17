@@ -128,7 +128,10 @@ final class ServiceTeamTransport: TeamChatTransport {
     func isTrusted() async -> Bool { await service.plainTeamTrusted() }
     func assistOffer() async -> TeamAssistOffer? { await service.teamAssist() }
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
-        try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
+        // Blocked: nothing goes to Plain Team, whatever asks (a question, its log, a consent word,
+        // a device card, a report): one gate for every body (Codex, 2026-12-16).
+        guard !isBlocked() else { throw MessagesError.notAllowed }
+        return try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
     }
     func states(_ ids: [String]) async -> [String: TeamSendState] { await service.teamSendStates(ids) }
     func trustNow() -> Bool? { service.plainTeamTrust }

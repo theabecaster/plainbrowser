@@ -569,7 +569,8 @@ public final class TeamChat {
             case .safety, .passOn, .smalltalk: true
             default: false
             }
-            if !local, !offline, isTrusted, let provider {
+            // Read again now: a block made while it waited counts (Codex, 2026-12-16).
+            if !local, !offline, !transport.isBlocked(), isTrusted, let provider {
                 if let consent, consent.provider == provider, consent.cardVersion == FixedChoices.teamConsentCardVersion {
                     if consent.yes {
                         await askCloud(text, decision: decision, lang: lang, provider: provider, epoch: consent.epoch, interval: interval, asker: asker)

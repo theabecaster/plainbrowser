@@ -338,6 +338,25 @@ struct TierTests {
         harness.server.requests.filter { $0.method == "POST" && (path == nil || $0.path == path) }.count
     }
 
+    /// Posts a form to each of `paths` in turn, each waited for until its result has committed.
+    /// The server's count and the title can both read done first: every result is titled B, and
+    /// the network process sends the post before the app hears that the load started, so on a
+    /// loaded Mac the wait ended on the page before, and the history read next lacked the last
+    /// result (b101: Back from the restored tab went to /form, not /b?first).
+    private func postForms(_ paths: [String], in tab: Tab, _ harness: Harness) async throws {
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        for (sent, path) in paths.enumerated() {
+            _ = try await harness.evaluate(
+                "var f = document.createElement('form'); f.method = 'post'; f.action = '\(path)'; document.body.appendChild(f); f.submit(); 0",
+                in: tab
+            )
+            let result = harness.server.url(path)
+            try await waitUntil("form result \(path)") {
+                posts(harness) == sent + 1 && webView.backForwardList.currentItem?.url == result && !webView.isLoading && !tab.isLoading
+            }
+        }
+    }
+
     /// The state of a tab showing the result of one form post to /b, or of posts to each of
     /// `paths` in turn (each a page titled B), and the tab closed.
     private func formResultState(_ harness: Harness, paths: [String] = []) async throws -> TabRestorationState {
@@ -351,13 +370,7 @@ struct TierTests {
             _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
             try await waitUntil("form result") { posts(harness) == 1 && tab.title == "B" && !tab.isLoading }
         }
-        for (sent, path) in paths.enumerated() {
-            _ = try await harness.evaluate(
-                "var f = document.createElement('form'); f.method = 'post'; f.action = '\(path)'; document.body.appendChild(f); f.submit(); 0",
-                in: tab
-            )
-            try await waitUntil("form result \(path)") { posts(harness) == sent + 1 && tab.title == "B" && !tab.isLoading }
-        }
+        try await postForms(paths, in: tab, harness)
         let state = await tab.restorationState()
         #expect(state.isFormResult)
         harness.pool.close(tab)
@@ -494,13 +507,7 @@ struct TierTests {
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/form", in: tab)
-        for (sent, path) in ["/b?first", "/b?second"].enumerated() {
-            _ = try await harness.evaluate(
-                "var f = document.createElement('form'); f.method = 'post'; f.action = '\(path)'; document.body.appendChild(f); f.submit(); 0",
-                in: tab
-            )
-            try await waitUntil("form result \(path)") { posts(harness) == sent + 1 && tab.title == "B" && !tab.isLoading }
-        }
+        try await postForms(["/b?first", "/b?second"], in: tab, harness)
         // Back to the first result (WebKit may send it again, or show it from its cache), so the
         // second is Forward.
         tab.goBack()

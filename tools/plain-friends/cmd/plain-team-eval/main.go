@@ -354,7 +354,7 @@ func run(ctx context.Context, args []string, e env) int {
 	if *resume != "" {
 		serverRun = runID + "-r" + e.now().UTC().Format("150405")
 	}
-	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results, thirdForDeadline: *suite == "notes",
+	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results, thirdForDeadline: *suite == "notes" || *suite == "smoke",
 		left: int64(ceiling * 1e9)}
 	worst := func(r Row) int64 {
 		return rowWorst(r, g.Model, g.Grader[faithTier(*tier, r)], g.Grader[rubricTier(*tier, r)])
@@ -618,9 +618,11 @@ const articleTokens = 1200
 type runState struct {
 	bot                      Bot
 	run, tier, grader, cache string
-	// thirdForDeadline: the notes record's run (-suite notes): a row whose
-	// only failure on both tries was the deadline is asked a third time
-	// (lead, 2026-12-16: a slow model call is timing, not content).
+	// thirdForDeadline: the notes and smoke runs (-suite notes, -suite
+	// smoke): a row whose only failure on both tries was the deadline is
+	// asked a third time (lead, 2026-12-16: a slow model call is timing, not
+	// content; smoke too since 2026-12-17, after smoke-34's two deadline-only
+	// rows). Any content failure still counts at once.
 	thirdForDeadline bool
 
 	mu      sync.Mutex

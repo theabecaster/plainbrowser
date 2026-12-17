@@ -39,6 +39,8 @@ public final class HapticCompanion {
     @ObservationIgnored private let mode: Mode
     @ObservationIgnored private let soundtrack: Soundtrack?
     @ObservationIgnored private let backend: HapticBackend?
+    /// The device's output volume: at zero the haptic music stops (nothing is heard to follow).
+    @ObservationIgnored private let volume: SystemVolume?
     @ObservationIgnored private var messages: AsyncStream<HapticCompanionPlayer.Message>.Continuation?
     @ObservationIgnored private var forwarder: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
@@ -58,7 +60,7 @@ public final class HapticCompanion {
     /// The app's companion: its mode read from the launch, following `Soundtrack.shared`.
     public convenience init() {
         let arguments = ProcessInfo.processInfo.arguments
-        self.init(mode: Self.launchMode(arguments: arguments), soundtrack: .shared, backend: nil)
+        self.init(mode: Self.launchMode(arguments: arguments), soundtrack: .shared, backend: nil, volume: .shared)
         #if DEBUG
         if let index = arguments.firstIndex(of: "-PlainIntroHapticsInject"), index + 1 < arguments.count {
             injected = Set(arguments[index + 1].split(separator: ",").map(String.init))
@@ -70,10 +72,12 @@ public final class HapticCompanion {
     ///   - soundtrack: the music to follow, its clock and its glyph. nil: the caller feeds
     ///     `receive`, `audibility` and `followMusic` (tests).
     ///   - backend: nil: the recorder for `fake`, the Taptic Engine otherwise.
-    init(mode: Mode, soundtrack: Soundtrack?, backend: HapticBackend?) {
+    ///   - volume: the device's output volume; nil: always heard (tests).
+    init(mode: Mode, soundtrack: Soundtrack?, backend: HapticBackend?, volume: SystemVolume? = nil) {
         self.mode = mode
         self.soundtrack = soundtrack
         self.backend = backend
+        self.volume = volume
         conditions.on = soundtrack?.music != .off
     }
 

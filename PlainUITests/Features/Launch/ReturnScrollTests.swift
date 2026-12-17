@@ -49,13 +49,46 @@ final class ReturnScrollTests: XCTestCase {
         assertPageScrolls(app, "after the fresh search closed by a tap on the page")
     }
 
+    /// The system ended Plain while it was away (it does, in the background): coming back is a
+    /// launch, with the page's picture over the restored page until the live page has painted.
+    /// The picture takes every touch while it holds, so it must go.
+    func testAPageRestoredAtLaunchScrolls() throws {
+        try assertRestoredPageScrolls("/long")
+    }
+
+    /// The same with an address whose query WebKit and Foundation write differently (`|`).
+    func testAPageWithAnUnusualAddressRestoredAtLaunchScrolls() throws {
+        try assertRestoredPageScrolls("/long?q=a|b")
+    }
+
     // MARK: Helpers
 
-    private func launch(_ extra: [String]) -> XCUIApplication {
+    private func assertRestoredPageScrolls(_ path: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let first = launch([], path: path)
+        XCUIApplication.leaveForAnotherApp()
+        // The picture has up to 2 s to come back, then is encoded and written.
+        pause(3)
+        first.terminate()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        let picture = app.otherElements["launchPicture"]
+        let gone = waitUntil(timeout: 12) { !picture.exists || !picture.isHittable }
+        if !gone {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "picture still holding \(path)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(gone, "the remembered picture lets the page go (\(path))", file: file, line: line)
+        assertPageScrolls(app, "after a launch onto \(path)", file: file, line: line)
+    }
+
+    private func launch(_ extra: [String], path: String = "/long") -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"] + extra
         app.launch()
-        app.go(to: server.address("/long"), heading: "Long Read")
+        app.go(to: server.address(path), heading: "Long Read")
         pause(1)
         return app
     }

@@ -148,6 +148,7 @@ plain-server log --op <token> [--json] [--database <url>]   (whether an op ran: 
 plain-server ops cancel --op <token> [--json]   (takes the token, so a write sent with it never runs; an op that ran or is pending is said, not changed)
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
+plain-server agent setup plain.dev   (once: the agents' account @plain.dev, no sign-in method, no friends; prints its id for PLAIN_AGENT_ACCOUNT)
 plain-server team status [--database <url>]
 plain-server team backfill [--dry-run] [--account <id>]   (Plain Team for existing accounts: 200 a day)
 Free text may be given as --note-b64 or --reason-b64 <base64url of UTF-8> (with --json, text that starts with "--" must be).
@@ -386,6 +387,8 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 		return e.testers(ctx, pos[1:], flags["invites"])
 	case "review":
 		return e.reviewRun(ctx, arg(1))
+	case "agent":
+		return e.agentRun(ctx, pos)
 	case "team":
 		return e.teamRun(ctx, pos, flags)
 	case "moderators":

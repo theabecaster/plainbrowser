@@ -97,6 +97,13 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	if cfg.Team.Account != ids.Nil {
 		fmt.Fprintln(out, cfg.Team.AISummary())
 	}
+	// The agents' sign-in (POST /v1/auth/agent): on with both variables,
+	// off with neither; one alone failed Load above.
+	if cfg.Agent.On() {
+		fmt.Fprintln(out, "agent sign-in on")
+	} else {
+		fmt.Fprintln(out, "agent sign-in off")
+	}
 	return 0
 }
 

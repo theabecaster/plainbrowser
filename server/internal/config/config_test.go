@@ -570,6 +570,47 @@ func TestTeamSettings(t *testing.T) {
 	}
 }
 
+// The agents' sign-in: both variables or neither, the hash 32 bytes,
+// never Plain Team's account; errors never echo a value.
+func TestAgentSettings(t *testing.T) {
+	const id = "4f6a2d1c-8e3b-4c7a-9b5d-2e1f0a9c8b7d"
+	hash := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	base := func(m map[string]string) map[string]string {
+		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+		for k, v := range m {
+			out[k] = v
+		}
+		if out["PLAIN_TEAM_ACCOUNT"] != "" {
+			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"], out["PLAIN_TEAM_AI_RETENTION_DAYS"] = "openai", "Example Co.", "30"
+		}
+		return out
+	}
+	c, err := Load(env(base(nil)))
+	if err != nil || c.Agent.On() || c.Agent.SecretHash != nil {
+		t.Fatalf("unset: %+v %v", c.Agent, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_AGENT_ACCOUNT": strings.ToUpper(id), "PLAIN_AGENT_SECRET_HASH": hash + "="})))
+	if err != nil || !c.Agent.On() || c.Agent.Account.String() != id || !bytes.Equal(c.Agent.SecretHash, bytes.Repeat([]byte{9}, 32)) {
+		t.Fatalf("set: %+v %v", c.Agent, err)
+	}
+	short := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 16))
+	for want, m := range map[string]map[string]string{
+		"set both or neither": {"PLAIN_AGENT_ACCOUNT": id},
+		"go together":         {"PLAIN_AGENT_SECRET_HASH": hash},
+		"PLAIN_AGENT_ACCOUNT must be an account id":    {"PLAIN_AGENT_ACCOUNT": "plain.dev", "PLAIN_AGENT_SECRET_HASH": hash},
+		"PLAIN_AGENT_SECRET_HASH must be 32 bytes":     {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": short},
+		"PLAIN_AGENT_ACCOUNT must not be Plain Team's": {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": hash, "PLAIN_TEAM_ACCOUNT": id},
+	} {
+		_, err := Load(env(base(m)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), hash) || strings.Contains(err.Error(), short)) {
+			t.Errorf("the error echoes the hash")
+		}
+	}
+}
+
 func TestModNoticesVariableIsIgnored(t *testing.T) {
 	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})

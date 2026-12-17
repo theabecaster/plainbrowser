@@ -154,6 +154,9 @@ type Config struct {
 	// Team is Plain Team, everyone's first friend
 	// (docs/research/team-friend-design.md §7, §8.2, §13.2).
 	Team Team
+	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4C):
+	// the owner's Mac's agents write to the owner through it.
+	Agent Agent
 	// BlockedWords is the Site Comments word list
 	// (docs/research/private-tuning-design.md §2): PLAIN_BLOCKED_WORDS,
 	// the base64 of the gzip of a list that replaces the built-in one;
@@ -539,6 +542,9 @@ func Load(get Getenv) (Config, error) {
 	team, teamErrs := loadTeam(get)
 	c.Team = team
 	errs = append(errs, teamErrs...)
+	agent, agentErrs := loadAgent(get, team.Account)
+	c.Agent = agent
+	errs = append(errs, agentErrs...)
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -619,6 +625,51 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 		errs = append(errs, "PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_TEAM_EMAIL, and their codes, must differ")
 	}
 	return out, errs
+}
+
+// Agent is the agents' account's sign-in (POST /v1/auth/agent). Both
+// fields or neither: with either unset the route answers 404, so unsetting
+// one is the revoke.
+type Agent struct {
+	// Account is PLAIN_AGENT_ACCOUNT: the account id of @plain.dev.
+	Account ids.ID
+	// SecretHash is PLAIN_AGENT_SECRET_HASH decoded: the 32-byte hash of
+	// the CLI's secret (auth.AgentSecretHash). The secret itself never
+	// leaves the owner's Mac; the server holds only this.
+	SecretHash []byte
+}
+
+// On reports whether the agents' sign-in is configured.
+func (a Agent) On() bool { return a.Account != ids.Nil && len(a.SecretHash) == 32 }
+
+// loadAgent reads the agents' account's settings: both or neither, the
+// hash exactly 32 bytes of base64url, never Plain Team's account. Errors
+// name the variable, never its value.
+func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
+	var a Agent
+	var errs []string
+	acct := strings.TrimSpace(get("PLAIN_AGENT_ACCOUNT"))
+	hash := strings.TrimSpace(get("PLAIN_AGENT_SECRET_HASH"))
+	if acct == "" && hash == "" {
+		return a, nil
+	}
+	if acct == "" || hash == "" {
+		return a, []string{"PLAIN_AGENT_ACCOUNT and PLAIN_AGENT_SECRET_HASH go together: set both or neither"}
+	}
+	id, err := ids.Parse(strings.ToLower(acct))
+	if err != nil || id == ids.Nil {
+		errs = append(errs, "PLAIN_AGENT_ACCOUNT must be an account id")
+	} else if id == team {
+		errs = append(errs, "PLAIN_AGENT_ACCOUNT must not be Plain Team's account")
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(hash, "="))
+	if err != nil || len(b) != 32 {
+		errs = append(errs, "PLAIN_AGENT_SECRET_HASH must be 32 bytes in base64url")
+	}
+	if len(errs) > 0 {
+		return Agent{}, errs
+	}
+	return Agent{Account: id, SecretHash: b}, nil
 }
 
 // loadTeam reads Plain Team's settings. The secret needs the account; the secret is exactly 32 bytes of base64url, so it

@@ -195,6 +195,15 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 	if req.DeviceID == ids.Nil {
 		return nil, "malformed", errBadRequest
 	}
+	return s.botSession(ctx, s.Cfg.TeamAccount, req.DeviceID, "team", errTeamSecretWrong)
+}
+
+// botSession is a bot's sign-in once its secret checked out (Plain Team's
+// and the agents', agent.go): a live device of the account gets its
+// session bound at once (the device's earlier session ends); a device id
+// never seen gets an unbound session, to enroll it; any other device is
+// errSessionInvalid. A missing or banned account is gone.
+func (s *Service) botSession(ctx context.Context, account, device ids.ID, method string, gone error) (*signedIn, string, error) {
 	var out *signedIn
 	outcome := "bound"
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -203,18 +212,18 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 		// The account row, then its identity row (lock 3) FOR SHARE, the
 		// order an identity replace takes: a list change that removes the
 		// device cannot commit between the check and the binding.
-		a, err := lockAccount(ctx, tx, s.Cfg.TeamAccount)
+		a, err := lockAccount(ctx, tx, account)
 		if err != nil {
 			return err
 		}
 		if a == nil || a.Banned {
-			return errTeamSecretWrong
+			return gone
 		}
 		// The new session first: it may end the account's expired sessions,
 		// whose devices are then signed out under lock 3 taken exclusively.
 		// Only then lock 3 shared, gate first, as every reader takes it, so
 		// this transaction never upgrades a lock it holds.
-		token, expires, err := s.newSession(ctx, tx, a.ID, "team", now)
+		token, expires, err := s.newSession(ctx, tx, a.ID, method, now)
 		if err != nil {
 			return err
 		}
@@ -228,7 +237,7 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 		var live bool
 		err = tx.QueryRow(ctx, `SELECT d.account_id, d.in_list AND d.signed_out_at IS NULL
 				AND EXISTS (SELECT 1 FROM device_queues q WHERE q.device_id = d.device_id)
-			FROM devices d WHERE d.device_id = $1`, req.DeviceID).Scan(&owner, &live)
+			FROM devices d WHERE d.device_id = $1`, device).Scan(&owner, &live)
 		fresh := errors.Is(err, pgx.ErrNoRows)
 		if err != nil && !fresh {
 			return err
@@ -240,7 +249,7 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 		if !fresh {
 			// One session per device: the device's earlier session ends
 			// (its open stream closes), the device itself stays.
-			rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = $1 RETURNING id`, req.DeviceID)
+			rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = $1 RETURNING id`, device)
 			if err != nil {
 				return err
 			}
@@ -265,7 +274,7 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 			if err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE token_hash = $1`, sha(raw)).Scan(&session); err != nil {
 				return err
 			}
-			if err := BindSession(ctx, tx, session, req.DeviceID, now); err != nil {
+			if err := BindSession(ctx, tx, session, device, now); err != nil {
 				return err
 			}
 			expires = now.Add(boundLife)

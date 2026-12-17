@@ -16,3 +16,7 @@ To bring them back, Site Settings › Hidden Items › Show Hidden Items.
 Once a site has hidden items, the row becomes Hidden Items (More › Site Settings › Hidden Items). It has Hide More Items and Show Hidden Items.
 <!-- es -->
 Abre More › Site Settings › Hide Distracting Items, toca lo que quieras ocultar y luego Done. Con elementos ocultos, la fila pasa a Hidden Items, con Hide More Items y Show Hidden Items.
+
+Para que vuelvan, Site Settings › Hidden Items › Show Hidden Items.
+
+Cuando un sitio tiene elementos ocultos, la fila pasa a Hidden Items (More › Site Settings › Hidden Items). Tiene Hide More Items y Show Hidden Items.

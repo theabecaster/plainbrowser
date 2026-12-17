@@ -18,3 +18,9 @@ Touch and hold More (Tabs on iPad and the unfolded Duo) for Previous Tab, Next T
 Tap or swipe up on the space around the cards to go back to your tab.
 <!-- es -->
 Desliza hacia arriba la barra de direcciones. En el iPhone, More también tiene All Tabs; en iPad y en el Duo abierto, toca Tabs (los dos cuadrados). Para cerrar una pestaña, desliza su tarjeta hacia arriba. More › Search Tabs busca por título o dirección. Mantén pulsada una tarjeta para ver su menú.
+
+Desliza la barra de direcciones a la izquierda o a la derecha para ir a la siguiente pestaña. En el More del selector están Search Tabs, Reopen Closed Tab, Archived Tabs, On Other Devices y Close All Tabs.
+
+Mantén pulsado More (Tabs en iPad y en el Duo abierto) para Previous Tab, Next Tab y Show All Tabs. En el selector, More › Search Tabs te deja escribir parte del título o la dirección de una pestaña. Mantén pulsada una tarjeta para su propio menú: Open in Other Pane, Copy Link, Share, Close Tab y Close Other Tabs.
+
+Toca o desliza hacia arriba el espacio alrededor de las tarjetas para volver a tu pestaña.

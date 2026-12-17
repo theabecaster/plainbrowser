@@ -14,3 +14,5 @@ Open More and tap Send. In Send To, pick one or more friends, type a note in Add
 It shows once you're signed in to Messages and have a chat, and never in private tabs. Each friend gets it in your chat with them.
 <!-- es -->
 Abre More y toca Send. Elige a uno o más amigos, añade un mensaje si quieres y toca Send.
+
+En Send To eliges a los amigos, y la nota va en Add a message. Sale cuando ya iniciaste sesión en Messages y tienes un chat, y nunca en pestañas privadas. Cada amigo lo recibe en tu chat con él.

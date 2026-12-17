@@ -1083,10 +1083,11 @@
   "id": "G16",
   "q": "take me to Find on Page",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "find-on-page"
+   "find-on-page",
+   "switch-to-tab"
   ]
  },
  {

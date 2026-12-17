@@ -14,3 +14,5 @@ That's Settings › Search Engine. Pick Google, DuckDuckGo, Bing, Brave Search, 
 Google is the default. To use another engine, paste its search address under Custom, with %s where the search words go, then tap Use Custom Engine.
 <!-- es -->
 Está en Settings › Search Engine. Elige Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity o ChatGPT.
+
+Google viene por defecto. Para usar otro buscador, pega su dirección de búsqueda en Custom, con %s donde van las palabras, y toca Use Custom Engine.

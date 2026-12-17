@@ -14,3 +14,5 @@ In your Passport, at the bottom: Delete Account. It asks before it deletes anyth
 Your Passport, username and messages are deleted; friends keep their copies. Your browsing on this iPhone stays.
 <!-- es -->
 En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.
+
+Se borran tu Passport, tu username y tus mensajes; tus amigos conservan sus copias. Tu navegación en este iPhone se queda.

@@ -89,6 +89,32 @@ final class ReturnScrollTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 1.5) { !picture.exists || !picture.isHittable }, "a touch on the picture lets it go")
     }
 
+    /// Return after return, the bar comes back exactly as it was: one layout, the pill where it
+    /// rested, the page scrolling. Once (b99, the Duo's outer screen, 10:57) a return brought the
+    /// vertical bar and the bottom pill at once, the pill too wide and under the bar, and the page
+    /// frozen; another return fixed it.
+    func testTheBarComesBackAsItWasAfterEveryReturn() throws {
+        let app = launch([])
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitFor(timeout: 5), "the pill")
+        let rest = pill.frame
+        let window = app.windows.firstMatch.frame
+        for round in 1...8 {
+            leaveAppAndReturn(app, away: round % 2 == 0 ? 4 : 1.2)
+            pause(1.2)
+            let now = pill.frame
+            let same = abs(now.minX - rest.minX) <= 1 && abs(now.width - rest.width) <= 1 && abs(now.minY - rest.minY) <= 1
+            if !same || now.maxX > window.maxX {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "bar after return \(round)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            XCTAssertTrue(same, "the pill rests where it did after return \(round): \(now) (was \(rest))")
+            if round % 4 == 0 { assertPageScrolls(app, "after return \(round)") }
+        }
+    }
+
     // MARK: Helpers
 
     private func assertRestoredPageScrolls(_ path: String, file: StaticString = #filePath, line: UInt = #line) throws {

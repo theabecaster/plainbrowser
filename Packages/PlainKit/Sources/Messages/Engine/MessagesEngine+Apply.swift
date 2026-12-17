@@ -1485,7 +1485,9 @@ extension MessagesEngine {
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through {
             // A friend stays one with no chat (api §8 "Friends").
-            try MessagesEngine.keepFriend(of: id, waits: "(c.outgoing_request = 1)", in: db)
+            // Proved accepts only (the strictest wait, whatever the date): one the server's word
+            // alone made comes from the server's list instead.
+            try MessagesEngine.keepFriend(of: id, waits: "(c.outgoing_request = 1 OR \(unprovenSQL))", in: db)
             try hideCleared(id, in: db)
         }
         // The delete left the chat deleted here too: a deleted chat keeps no name or photo,

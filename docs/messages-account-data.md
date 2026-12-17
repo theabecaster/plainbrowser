@@ -100,7 +100,8 @@ whether or not it holds the chat. A delete whose id is new here also runs the st
 `through_seq` equals `cleared_seq`: a chat deleted here, started again, then deleted on another
 phone at the same point (no message since) goes here too (Codex, 2026-12-16). An id seen before
 changes nothing again, so the record read again never deletes a chat started again after that
-delete. A device that never held the chat (a new phone) still knows the account deleted it: the
+delete. A new id counts so only once the device knew of an earlier delete of the chat: a device
+from before these ids takes the record's last delete as applied, never as new. A device that never held the chat (a new phone) still knows the account deleted it: the
 chat shows as deleted before (`wasCleared`: the help chat started again waits for no welcome),
 and a DM it makes again starts past the cutoff, so the record read later keeps it.
 

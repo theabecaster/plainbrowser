@@ -214,9 +214,12 @@ extension MessagesEngine {
         try await withSession {
             guard let s = scope, let account = ID16(uuidString: accountID), let startStore = s.store else { throw MessagesError.notFound }
             s.blocksInFlight += 1
-            // Before the server hears of it: a body to Plain Team it takes from now on is dropped.
-            let blockStart = nowMs
+            // Before the server hears of it: a body to Plain Team answered from now on may have
+            // been dropped by the block, so it settles as refused (`settle`).
+            let blocksTeam = blocked && account == config.plainTeam
+            if blocksTeam { s.teamBlocksInFlight += 1 }
             defer {
+                if blocksTeam { s.teamBlocksInFlight -= 1 }
                 s.blocksInFlight -= 1
                 s.blockChanges += 1
             }
@@ -249,7 +252,7 @@ extension MessagesEngine {
                         try Self.dropOwedAccepts(of: account.uuidString, in: db)
                         if account == team, let team {
                             try Self.teamForgetBlocked(nowMs: now, in: db)
-                            try Self.withdrawTeamBodies(team: team, since: blockStart, nowMs: now, in: db)
+                            try Self.withdrawTeamBodies(team: team, serverSince: nil, nowMs: now, in: db)
                         }
                         if let preparedCut {
                             return try Self.applyBlockCutInTransaction(

@@ -1040,7 +1040,7 @@ extension MessagesEngine {
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
                     if r.accountID == team, let team {
                         try Self.teamForgetBlocked(nowMs: now, in: db)
-                        try Self.withdrawTeamBodies(team: team, since: nil, nowMs: now, in: db)
+                        try Self.withdrawTeamBodies(team: team, serverSince: r.at, nowMs: now, in: db)
                     }
                     if let preparedCut {
                         cutLc = try Self.applyBlockCutInTransaction(

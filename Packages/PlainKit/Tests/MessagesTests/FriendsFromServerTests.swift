@@ -108,6 +108,12 @@ import Testing
         try await ana2.engine.deleteConversation(conversationID: p.conversation)
         await ana2.engine.setActive(true)
         try await eventually("the second delete reached the first phone") { await !listed(p.ana, p.conversation) }
+        // Two deletes, one cutoff: the second deleted though it cleared nothing more.
+        let store = try #require(await p.ana.engine.store)
+        let cutoffs = try await store.read { db in
+            try Int64.fetchAll(db, sql: "SELECT through FROM chat_delete WHERE delete_id != '' ORDER BY through")
+        }
+        #expect(cutoffs.count == 2 && Set(cutoffs).count == 1, "deletes and cutoffs: \(cutoffs)")
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
         await p.stop()

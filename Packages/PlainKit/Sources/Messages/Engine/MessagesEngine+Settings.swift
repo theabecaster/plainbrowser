@@ -914,6 +914,9 @@ extension MessagesEngine {
                 // The account deleted this chat, whether or not this phone holds it (a new phone).
                 guard let id = try db.conversationRowID(server) else {
                     try Self.noteChatDelete(server, clearedBy[c], through: through, in: db)
+                    // Before this phone held the chat: a help log it makes later is not this
+                    // delete's to erase (Codex, 2026-12-17).
+                    if let by = clearedBy[c] { _ = try Self.noteTeamHelpEraseSeen(by, in: db) }
                     continue
                 }
                 if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) { teamHelp = true }

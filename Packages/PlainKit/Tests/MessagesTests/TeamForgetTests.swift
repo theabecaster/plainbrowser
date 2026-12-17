@@ -298,7 +298,8 @@ import Testing
         try await eventually("the notice is on its way") { await p.server.waitingBundles(to: "team") == 1 }
         try await p.ana.engine.setBlocked(true, accountID: team)
         await p.server.releaseBundles(to: "team")
-        try await eventually("the server answered it") { await teamSend(p.ana, first) == 1 }
+        // Answered while Plain Team is blocked: settled as refused (the server dropped it).
+        try await eventually("the server answered it") { await teamSend(p.ana, first) == 2 }
         #expect(await p.server.deliveredClients(to: "team").isEmpty, "the block let it through")
         try await p.ana.engine.setBlocked(false, accountID: team)
         try await eventually("Plain Team got the notice", seconds: 15) { await !p.server.deliveredClients(to: "team").isEmpty }
@@ -371,8 +372,15 @@ import Testing
         let client = try await queueTeamBody(p)
         try await eventually("it is on its way") { await p.server.waitingBundles(to: "team") == 1 }
         try await p.ana.engine.setBlocked(true, accountID: team)
+        let taken = await p.server.acceptedBundles
         await p.server.releaseBundles(to: "team")
-        try await eventually("the server answered it") { await p.server.waitingBundles(to: "team") == 0 }
+        // The server took the held post (and dropped it): its answer reached the phone, whose
+        // late "taken" must not turn the withdrawn body into Sent.
+        try await eventually("the server took it") { await p.server.acceptedBundles > taken }
+        // A later body goes after it in the same outbox: once that one settled, so had the first.
+        let later = try await p.ana.engine.sendTeamBody(TeamBodies.deviceDeclined(inReplyTo: "r2"), conversationID: p.teamChat)
+        try await eventually("the later body settled") { await p.ana.engine.teamSendStates([later])[later] != .pending }
+        #expect(await p.ana.engine.teamSendStates([later])[later] == .refused, "a body answered while Plain Team is blocked showed Sent")
         try await eventually("it is settled") { await p.ana.engine.teamSendStates([client])[client] != .pending }
         #expect(await p.ana.engine.teamSendStates([client])[client] == .refused, "Sent for a body Plain Team never got")
         #expect(await p.server.deliveredClients(to: "team").isEmpty)

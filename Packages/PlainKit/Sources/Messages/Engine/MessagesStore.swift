@@ -762,6 +762,9 @@ final class MessagesStore: Sendable {
                   PRIMARY KEY (conversation, delete_id)
                 ) WITHOUT ROWID;
                 """)
+            // When the server took a body to Plain Team, by its clock: a block of Plain Team made
+            // on another phone drops what the server took from then on (`withdrawTeamBodies`).
+            try db.execute(sql: "ALTER TABLE team_send ADD COLUMN server_at INTEGER")
         }
         return m
     }

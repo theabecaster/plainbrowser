@@ -172,7 +172,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, \(waits) AS outgoing_request,
                       c.cleared_seq AS cleared,
-                      EXISTS (SELECT 1 FROM chat_delete x WHERE lower(x.conversation) = lower(c.server_id)) AS deleted_before,
+                      EXISTS (SELECT 1 FROM chat_delete x WHERE x.conversation = c.server_id) AS deleted_before,
                       c.pin_order, c.marked_unread, c.hides_media,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
@@ -380,6 +380,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT f.account_id, f.handle, k.handle AS known_handle, k.display_name FROM friend f
                     LEFT JOIN contact k ON k.account_id = f.account_id
+                    WHERE k.state IS NULL OR k.state != 3
                     """
             ) {
                 let account: String = f["account_id"]

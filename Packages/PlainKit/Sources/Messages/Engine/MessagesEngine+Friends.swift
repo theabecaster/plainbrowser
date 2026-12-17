@@ -57,17 +57,20 @@ extension MessagesEngine {
 // same point: Codex, 2026-12-16), and a chat the account deleted is known as one on a phone that
 // never held it (a new phone: the help chat started again there waits for no welcome).
 extension MessagesEngine {
-    /// Notes a delete of `conversation` through `through`; true when its id is new here. A delete
-    /// with no id (an older sender's) only marks the chat as one the account deleted, and is
-    /// never new.
+    /// Notes a delete of `conversation` through `through`; true when its id is new here and this
+    /// phone already knew of an earlier delete of the chat (so it knows which deletes it applied:
+    /// a phone from before this table learns the record's last delete as applied, and a chat it
+    /// started again since stays: Codex, 2026-12-17). A delete with no id (an older sender's) only
+    /// marks the chat as one the account deleted, and is never new.
     @discardableResult
     nonisolated static func noteChatDelete(_ conversation: ID16, _ deleteID: String?, through: UInt64, in db: Database) throws -> Bool {
         let id = deleteID.flatMap(ID16.init(uuidString:))?.uuidString ?? ""
+        let knewOne = try db.int("SELECT 1 FROM chat_delete WHERE conversation = ? LIMIT 1", [conversation.uuidString]) != nil
         try db.execute(
             sql: "INSERT OR IGNORE INTO chat_delete (conversation, delete_id, through) VALUES (?, ?, ?)",
             arguments: [conversation.uuidString, id, Int64(clamping: through)]
         )
-        let fresh = !id.isEmpty && db.changesCount > 0
+        let fresh = !id.isEmpty && db.changesCount > 0 && knewOne
         try db.execute(
             sql: "UPDATE chat_delete SET through = max(through, ?) WHERE conversation = ? AND delete_id = ?",
             arguments: [Int64(clamping: through), conversation.uuidString, id]
@@ -82,7 +85,7 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE conversation SET cleared_seq = max(cleared_seq, coalesce(
-                  (SELECT max(through) FROM chat_delete WHERE lower(conversation) = lower(?)), 0))
+                  (SELECT max(through) FROM chat_delete WHERE conversation = ?), 0))
                 WHERE server_id = ?
                 """,
             arguments: [conversation.uuidString, conversation.uuidString]

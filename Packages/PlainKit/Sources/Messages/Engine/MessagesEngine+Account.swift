@@ -1842,7 +1842,7 @@ extension MessagesEngine {
                 }
                 if let team, ID16(uuidString: account) == team {
                     try Self.teamForgetBlocked(nowMs: now, in: db)
-                    try Self.withdrawTeamBodies(team: team, since: nil, nowMs: now, in: db)
+                    try Self.withdrawTeamBodies(team: team, serverSince: nil, nowMs: now, in: db)
                 }
             }
             for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }

@@ -806,6 +806,8 @@ extension MessagesEngine {
         // A body to Plain Team (design §18): how it ended, for the help chat's "Sent".
         let toPlainTeam = item.kind == .control && item.content.audience == .account
             && config.plainTeam.map { item.content.toAccount == $0.uuidString } == true
+        // This phone is blocking Plain Team: what the server answers meanwhile may be dropped.
+        let teamBlocking = (scope?.teamBlocksInFlight ?? 0) > 0
         var changed = true
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
@@ -959,9 +961,17 @@ extension MessagesEngine {
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 // A body a block withdrew while it was on its way (`withdrawTeamBodies`) stays
                 // refused: the server drops it between blocked accounts, whatever it answered.
+                // So is one answered while Plain Team is blocked, or being blocked here: the server
+                // drops it and may still say it took it (Codex, 2026-12-17).
                 if toPlainTeam {
-                    let verb = db.changesCount > 0 ? "INSERT OR REPLACE" : "INSERT OR IGNORE"
-                    try db.execute(sql: "\(verb) INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                    let removed = db.changesCount > 0
+                    let blockedNow = try db.int("SELECT 1 FROM block WHERE account_id = ?", [item.content.toAccount ?? ""]) != nil
+                    let state: Int64 = teamBlocking || blockedNow ? 2 : 1
+                    let verb = removed ? "INSERT OR REPLACE" : "INSERT OR IGNORE"
+                    try db.execute(
+                        sql: "\(verb) INTO team_send (client_id, state, at, server_at) VALUES (?, ?, ?, ?)",
+                        arguments: [item.clientID.bytes, state, Int64(now), known ? Int64(serverAt) : nil]
+                    )
                 }
                 return removedLinkClient
             }) else { return false }

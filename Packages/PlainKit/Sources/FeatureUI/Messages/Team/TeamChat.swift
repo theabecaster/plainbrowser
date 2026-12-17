@@ -424,7 +424,9 @@ public final class TeamChat {
         firstRefresh = Task { await self.refresh(force: true) }
         // Questions the app ended before answering (mid-wait, or held by an older build's consent
         // card): answered from the phone now.
-        if let log {
+        if let log, log.entries.contains(where: { $0.owed == true && $0.role == .me }) {
+            // The trust first, so a trusted chat never settles them as "can't reach" (Codex r2).
+            await waitForFirstRefresh()
             for owed in log.entries where owed.owed == true && owed.role == .me {
                 guard !isClosed else { return }
                 let decision = await decide(owed.text)
@@ -500,21 +502,20 @@ public final class TeamChat {
         append(asked)
         Task {
             await loaded?.value
-            // No network: the phone answers at once, before any wait or card (lead, 2026-12-16).
-            // Otherwise, asked before the trust and the offer are known: it waits for them (with
-            // the typing dots), then goes the normal way, reading notice included.
-            // Blocked counts as offline: the phone answers at once, no card, no cloud.
+            // No network: the phone's line at once, before any wait (lead, 2026-12-16). Blocked
+            // counts as offline. Danger and "tell the team" are answered on the phone in every layer
+            // and never go to a provider (§4.5), with no wait either; everything else is the AI's
+            // (owner, 2026-12-17), and asked before the trust is known it waits for it (with the
+            // typing dots), then goes the normal way, reading notice included.
             let offline = transport.isOffline() || transport.isBlocked()
-            if !offline { await waitForFirstRefresh() }
-            markLoggable(asker)
             let decision = await decide(text)
             let lang = HelpText.language(of: text)
-            // Danger and "tell the team" are answered on the phone in every layer and never go to
-            // a provider (§4.5); everything else is the AI's (owner, 2026-12-17).
             let local: Bool = switch decision {
             case .safety, .passOn: true
             default: false
             }
+            if !local, !offline { await waitForFirstRefresh() }
+            markLoggable(asker)
             // Read again now: a block made while it waited counts (Codex, 2026-12-16).
             if !local, !offline, !transport.isBlocked(), isTrusted {
                 await askCloud(
@@ -533,7 +534,8 @@ public final class TeamChat {
     /// Waits until the trust and the offer are known, at most `teamCloudAnswerWait`, with the
     /// typing dots meanwhile. Known already (the usual case): returns at once.
     private func waitForFirstRefresh() async {
-        guard !(trustKnown && offerKnown), let firstRefresh else { return }
+        // Only the trust matters now: every question goes to the AI whatever the offer says.
+        guard !trustKnown, let firstRefresh else { return }
         refreshWaits += 1
         updateWriting()
         // Whichever comes first, the refresh or the wait's end; the other is let go.
@@ -613,9 +615,6 @@ public final class TeamChat {
         switch decision {
         case .passOn:
             return TeamEntry(role: .assistant, text: line(.passOn, lang), report: reportDraft(for: text, lang: lang))
-        case .smalltalk:
-            // Nothing to send for a hello or a thanks.
-            return TeamEntry(role: .assistant, text: line(.unavailable, lang))
         default:
             return TeamEntry(role: .assistant, text: line(.unavailable, lang), report: reportDraft(for: text, lang: lang))
         }
@@ -625,8 +624,9 @@ public final class TeamChat {
     private func answerLocally(_ text: String, decision: HelpDecision, lang: String, asker: UUID?, asked: String? = nil) {
         settle(asker)
         let answer = localEntry(for: text, decision: decision, lang: lang)
-        append(answer)
+        // Logged before it is appended: an append at the log's cap may trim the question.
         logShown(answer, for: asker, asked: asked)
+        append(answer)
     }
 
     /// The question of entry `asker` has its answer (it is appended next, and saved with it).
@@ -684,7 +684,7 @@ public final class TeamChat {
         )
         let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
             guard let self else { return false }
-            return !self.isClosed && self.consentGeneration == generation && self.waiting[id] != nil
+            return !self.isClosed && self.consentGeneration == generation && self.waiting[id] != nil && !self.transport.isBlocked()
         })
         // Not queued (withdrawn, closed, untrusted, offline store): the phone's answer now.
         if sent == nil { giveUp(id) }
@@ -739,7 +739,8 @@ public final class TeamChat {
         // Only an answer to a question this device asked and still waits for (§18), under the
         // consent it was asked with.
         guard let wait = waiting[answer.inReplyTo] else { return }
-        guard !isClosed else { return giveUp(answer.inReplyTo) }
+        // Blocked or untrusted since it was asked: the answer is dropped, the phone's line shows.
+        guard !isClosed, aiAnswersOn else { return giveUp(answer.inReplyTo) }
         // A device ask comes only for a question, never right after a choice (never two in a row).
         if answer.kind == TeamAnswer.deviceKind, wait.afterDevice || answer.reason == nil { return giveUp(answer.inReplyTo) }
         waiting[answer.inReplyTo] = nil
@@ -826,7 +827,7 @@ public final class TeamChat {
             let body = share ? TeamBodies.device(card.details, inReplyTo: qid) : TeamBodies.deviceDeclined(inReplyTo: qid)
             let sent = try? await transport.send(body, clientID: nil, stillWanted: { [weak self] in
                 guard let self else { return false }
-                return !self.isClosed && self.consentGeneration == generation && self.waiting[qid] != nil
+                return !self.isClosed && self.consentGeneration == generation && self.waiting[qid] != nil && !self.transport.isBlocked()
             })
             if sent == nil { giveUp(qid) }
         }

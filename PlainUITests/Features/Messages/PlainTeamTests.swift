@@ -158,11 +158,12 @@ final class PlainTeamTests: XCTestCase {
     func testAQuestionIsAnsweredByTheAIWithItsCard() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
+        let cards = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'"))
+        let before = cards.count
         ask("where do I keep my cards", in: app)
         let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
         XCTAssertTrue(answer.waitFor(timeout: 8), "the AI's answer")
-        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'"))
-        XCTAssertGreaterThanOrEqual(card.count, 1, "its card")
+        XCTAssertTrue(waitUntil(timeout: 3) { cards.count > before }, "its own card, under it")
         shot("team-answer")
     }
 

@@ -13,6 +13,8 @@ import Testing
         let clock = TestClock()
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
+            // Not a wait for anything: the engine's own wait passes on the test clock, with this
+            // short real step so its loops never spin (as `Pair.make`'s).
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })

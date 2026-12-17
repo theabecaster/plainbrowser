@@ -12,7 +12,9 @@ package main
 //
 // setup makes the two accounts and logs the owner's id (provisioning needs
 // it); run drives the CLI's every path against them; cleanup deletes both
-// accounts. The production server is refused (prodguard_test.go).
+// accounts and runs `plain-dev forget --env dev`, which deletes the dev
+// @plain.dev and its Keychain item. The production server is refused
+// (prodguard_test.go).
 
 import (
 	"bytes"
@@ -106,13 +108,18 @@ func TestAgentE2E(t *testing.T) {
 	}
 	json.Unmarshal(b, &ids)
 	owner, stranger := person(ids.Owner, ids.OwnerHandle), person(ids.Stranger, ids.StrHandle)
+	bin := os.Getenv("PLAIN_DEV_BIN")
 	if phase == "cleanup" {
 		greetLiveDelete(t, owner, "owner stand-in")
 		greetLiveDelete(t, stranger, "stranger")
+		out, err := exec.Command(bin, "forget", "--env", "dev").CombinedOutput()
+		t.Logf("plain-dev forget --env dev: %v %s", err, out)
+		if err != nil {
+			t.Error("the dev item or account is left")
+		}
 		return
 	}
 
-	bin := os.Getenv("PLAIN_DEV_BIN")
 	cli := func(env []string, stdin string, args ...string) (int, string, string) {
 		t.Helper()
 		cmd := exec.Command(bin, append(args[:1:1], append([]string{"--env", "dev"}, args[1:]...)...)...)
@@ -232,7 +239,10 @@ func TestAgentE2E(t *testing.T) {
 	code, _, _ = cli(nil, "", "inbox", "--for", "lead")
 	want(code, exitNoNews, "lead inbox again")
 	home, _ := os.UserHomeDir()
-	logb, _ := os.ReadFile(filepath.Join(home, "Library", "Application Support", "plain-dev", "log.dev.jsonl"))
+	logb, err := os.ReadFile(filepath.Join(home, "Library", "Application Support", "plain-dev", "log.dev.jsonl"))
+	if err != nil || !bytes.Contains(logb, []byte("Dry run: a note for every agent.")) {
+		t.Fatalf("the log: %v", err)
+	}
 	if bytes.Contains(logb, []byte("stranger")) {
 		t.Fatal("the stranger's message reached the log")
 	}
@@ -240,10 +250,14 @@ func TestAgentE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentState := ""
 	for _, m := range members {
-		if m.AccountID == agentID && m.State == "accepted" {
-			t.Fatal("@plain.dev accepted the stranger")
+		if m.AccountID == agentID {
+			agentState = m.State
 		}
+	}
+	if agentState != "request" {
+		t.Fatalf("@plain.dev's state in the stranger's DM is %q, not an unanswered request", agentState)
 	}
 	// The limits: lead has 1 message in 10 minutes; the 2nd goes, the 3rd waits.
 	code, _, _ = cli(nil, "", "send", "--from", "lead", "Dry run: the second from lead.")

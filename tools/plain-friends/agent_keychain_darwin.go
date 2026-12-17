@@ -11,7 +11,8 @@ package main
 // login password. Keychain prompts stay off for every call but Adopt, so
 // the CLI never leaves a dialog on the screen. Each read also checks the
 // access list, so an item someone planted with an open list is refused.
-// The SecKeychain calls are deprecated; they still hold on macOS 27.
+// Every call names the login keychain itself. The SecKeychain calls are
+// deprecated; they still hold on macOS 27.
 
 /*
 #cgo CFLAGS: -Wno-deprecated-declarations
@@ -57,6 +58,52 @@ static int pd_has(CFArrayRef a, CFStringRef v) {
 
 static void pd_lower(char *s) { for (; *s; s++) *s = tolower((unsigned char)*s); }
 
+// pd_check_partitions parses the partition entry's description, a property
+// list (hex-encoded, as the Keychain stores it, or plain), and requires
+// {"Partitions": [want]}: exactly one partition, this binary's cdhash.
+static OSStatus pd_check_partitions(CFStringRef desc, const char *want) {
+	if (!desc) return PD_PARTITION;
+	char d[8192] = {0};
+	if (!CFStringGetCString(desc, d, sizeof d, kCFStringEncodingUTF8)) return PD_PARTITION;
+	size_t n = strlen(d);
+	int hex = n > 0 && n % 2 == 0;
+	for (size_t k = 0; k < n && hex; k++) hex = isxdigit((unsigned char)d[k]);
+	UInt8 raw[4096];
+	CFIndex rn = 0;
+	if (hex) {
+		if (n / 2 > sizeof raw) return PD_PARTITION;
+		for (size_t k = 0; k + 1 < n; k += 2) {
+			unsigned int c;
+			if (sscanf(d + k, "%2x", &c) != 1) return PD_PARTITION;
+			raw[rn++] = (UInt8)c;
+		}
+	} else {
+		if (n > sizeof raw) return PD_PARTITION;
+		memcpy(raw, d, n);
+		rn = (CFIndex)n;
+	}
+	CFDataRef data = CFDataCreate(NULL, raw, rn);
+	if (!data) return PD_PARTITION;
+	CFPropertyListRef pl = CFPropertyListCreateWithData(NULL, data, kCFPropertyListImmutable, NULL, NULL);
+	CFRelease(data);
+	if (!pl) return PD_PARTITION;
+	OSStatus res = PD_PARTITION;
+	if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
+		CFTypeRef parts = CFDictionaryGetValue((CFDictionaryRef)pl, CFSTR("Partitions"));
+		if (parts && CFGetTypeID(parts) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)parts) == 1) {
+			CFTypeRef one = CFArrayGetValueAtIndex((CFArrayRef)parts, 0);
+			char got[128] = {0};
+			if (one && CFGetTypeID(one) == CFStringGetTypeID() &&
+				CFStringGetCString((CFStringRef)one, got, sizeof got, kCFStringEncodingUTF8)) {
+				pd_lower(got);
+				if (strcmp(got, want) == 0) res = 0;
+			}
+		}
+	}
+	CFRelease(pl);
+	return res;
+}
+
 // pd_check_acl: decrypt is allowed to one application, required by this
 // binary's cdhash; the partition list names that cdhash and nothing else.
 static OSStatus pd_check_acl(SecKeychainItemRef it, const char *self) {
@@ -101,26 +148,7 @@ static OSStatus pd_check_acl(SecKeychainItemRef it, const char *self) {
 		}
 		if (!res && pd_has(auths, kSecACLAuthorizationPartitionID)) {
 			sawPartition = 1;
-			char d[4096] = {0};
-			if (!desc || !CFStringGetCString(desc, d, sizeof d, kCFStringEncodingUTF8)) res = PD_PARTITION;
-			else {
-				// The description is a property list, sometimes hex-encoded.
-				size_t n = strlen(d), hex = n > 0 && n % 2 == 0;
-				for (size_t k = 0; k < n && hex; k++) hex = isxdigit((unsigned char)d[k]);
-				char p[4096] = {0};
-				if (hex) {
-					for (size_t k = 0; k + 1 < n && k / 2 < sizeof p - 1; k += 2) {
-						unsigned int c; sscanf(d + k, "%2x", &c); p[k / 2] = (char)c;
-					}
-				} else strncpy(p, d, sizeof p - 1);
-				pd_lower(p);
-				if (!strstr(p, want) || strstr(p, "apple-tool:") || strstr(p, "apple:") || strstr(p, "teamid:")) res = PD_PARTITION;
-				else {
-					// No second cdhash.
-					char *first = strstr(p, "cdhash:");
-					if (first && strstr(first + 7, "cdhash:")) res = PD_PARTITION;
-				}
-			}
+			res = pd_check_partitions(desc, want);
 		}
 		if (apps) CFRelease(apps);
 		if (desc) CFRelease(desc);
@@ -131,8 +159,23 @@ static OSStatus pd_check_acl(SecKeychainItemRef it, const char *self) {
 	return res;
 }
 
+// pd_kcpath is the login keychain's file, set by Go from the passwd
+// database (never $HOME, which a caller controls): every item lives there,
+// never in the search list's first keychain or the default one.
+static char pd_kcpath[1024];
+static void pd_set_kc(const char *p) { strncpy(pd_kcpath, p, sizeof pd_kcpath - 1); }
+static OSStatus pd_login(SecKeychainRef *kc) {
+	if (!pd_kcpath[0]) return errSecNoSuchKeychain;
+	return SecKeychainOpen(pd_kcpath, kc);
+}
+
 static OSStatus pd_find(const char *svc, const char *acct, SecKeychainItemRef *it, UInt32 *len, void **data) {
-	return SecKeychainFindGenericPassword(NULL, (UInt32)strlen(svc), svc, (UInt32)strlen(acct), acct, len, data, it);
+	SecKeychainRef kc = NULL;
+	OSStatus st = pd_login(&kc);
+	if (st) return st;
+	st = SecKeychainFindGenericPassword(kc, (UInt32)strlen(svc), svc, (UInt32)strlen(acct), acct, len, data, it);
+	CFRelease(kc);
+	return st;
 }
 
 static OSStatus pd_load(const char *svc, const char *acct, UInt32 *len, void **data) {
@@ -166,7 +209,12 @@ static OSStatus pd_create(const char *svc, const char *acct, const void *data, U
 		{ kSecAccountItemAttr, (UInt32)strlen(acct), (void *)acct },
 	};
 	SecKeychainAttributeList al = { 2, attrs };
-	st = SecKeychainItemCreateFromContent(kSecGenericPasswordItemClass, &al, len, data, NULL, access, NULL);
+	SecKeychainRef kc = NULL;
+	st = pd_login(&kc);
+	if (!st) {
+		st = SecKeychainItemCreateFromContent(kSecGenericPasswordItemClass, &al, len, data, kc, access, NULL);
+		CFRelease(kc);
+	}
 	CFRelease(access);
 	return st;
 }
@@ -209,17 +257,35 @@ static void pd_free(void *data) { SecKeychainItemFreeContent(NULL, data); }
 import "C"
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
 	"unsafe"
 )
 
 const agentKeychainAccount = "plain-dev"
 
 func keychainStore(env string) secretStore {
-	return &keychain{service: "com.plainbrowser.plain-dev." + env}
+	return &keychain{service: "com.plainbrowser.plain-dev." + env, account: agentKeychainAccount}
 }
 
-type keychain struct{ service string }
+// loginKeychain is the user's login keychain file, from the passwd
+// database: $HOME is the caller's to set, and would let it point the CLI
+// at a keychain whose password it knows.
+func init() {
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil || u.HomeDir == "" {
+		return // pd_login then fails: errSecNoSuchKeychain
+	}
+	p := C.CString(filepath.Join(u.HomeDir, "Library", "Keychains", "login.keychain-db"))
+	C.pd_set_kc(p)
+	C.free(unsafe.Pointer(p))
+}
+
+type keychain struct{ service, account string }
 
 func kcErr(st C.OSStatus) error {
 	switch st {
@@ -227,6 +293,8 @@ func kcErr(st C.OSStatus) error {
 		return nil
 	case C.errSecItemNotFound:
 		return errNoItem
+	case C.errSecNoSuchKeychain:
+		return fmt.Errorf("no login keychain for this user")
 	case C.PD_ACL_OPEN:
 		return fmt.Errorf("the item's access list lets any program read it: refused (planted?); forget it and provision again")
 	case C.PD_ACL_OTHER, C.PD_PARTITION:
@@ -240,7 +308,7 @@ func kcErr(st C.OSStatus) error {
 }
 
 func (k *keychain) cstr() (*C.char, *C.char) {
-	return C.CString(k.service), C.CString(agentKeychainAccount)
+	return C.CString(k.service), C.CString(k.account)
 }
 
 func (k *keychain) Load() ([]byte, error) {
@@ -281,11 +349,27 @@ func (k *keychain) Delete() error {
 	return kcErr(C.pd_delete(s, a))
 }
 
+// staging is the item that holds the bytes while adopt moves them, so no
+// step loses them: a half-done adopt finishes on the next run.
+func (k *keychain) staging() *keychain {
+	return &keychain{service: k.service, account: agentKeychainAccount + ".adopting"}
+}
+
 // Adopt reads the item with a prompt (the owner types his password and
-// chooses Allow), then deletes it and creates it again trusting this build
-// alone. The bytes are written back at once; a failure between the two
-// steps loses the item (the lead provisions again).
+// chooses Allow), copies it to a staging item this build owns, deletes the
+// old one, writes it again trusting this build alone, and drops the copy.
 func (k *keychain) Adopt() ([]byte, error) {
+	st := k.staging()
+	if b, err := st.Load(); err == nil {
+		// An earlier adopt stopped after the copy: finish it.
+		if err := k.Delete(); err != nil && !errors.Is(err, errNoItem) {
+			return nil, err
+		}
+		if err := k.Create(b); err != nil {
+			return nil, err
+		}
+		return b, st.Delete()
+	}
 	s, a := k.cstr()
 	defer C.free(unsafe.Pointer(s))
 	defer C.free(unsafe.Pointer(a))
@@ -296,11 +380,14 @@ func (k *keychain) Adopt() ([]byte, error) {
 	}
 	b := C.GoBytes(p, C.int(n))
 	C.pd_free(p)
+	if err := st.Create(b); err != nil {
+		return nil, fmt.Errorf("staging copy: %w", err)
+	}
 	if err := kcErr(C.pd_delete(s, a)); err != nil {
 		return nil, err
 	}
 	if err := k.Create(b); err != nil {
-		return nil, fmt.Errorf("the item was removed but not written again: %w", err)
+		return nil, fmt.Errorf("the staging copy holds the item; run adopt again: %w", err)
 	}
-	return b, nil
+	return b, st.Delete()
 }

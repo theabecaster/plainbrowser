@@ -10,7 +10,7 @@ package main
 //	plain-dev send --from <agent> "<text>"       (or the text on stdin)
 //	plain-dev inbox --for <agent> [--since <id>] [--wait <s>] [--json]
 //	plain-dev status [--for <agent>] [--json]
-//	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget
+//	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget [--keep-account]
 //
 // Every command takes --env prod|dev (default prod). The scope lock is
 // enforced here, not by flags: one recipient (the owner's account, fixed
@@ -77,7 +77,7 @@ const (
 	agentAllPerHour   = 12 // every agent's messages an hour
 	agentAllPerDay    = 40 // every agent's messages a day
 	agentMaxWait      = 3600
-	agentKeepSent     = 500 // sent records kept for reply routing
+	agentKeepSent     = 2000 // sent records kept for reply routing
 	agentDisplayName  = "Agents"
 	agentItemVersion  = 1
 	agentDefaultPollS = 20
@@ -175,6 +175,9 @@ func agentRun(args []string, sys *agentSys) error {
 		return fail(exitUsage, "usage: plain-dev send|inbox|status|provision|enroll|rotate-secret|rotate-device|adopt|repin|forget [flags]")
 	}
 	cmd := args[0]
+	if !laneName.MatchString(cmd) {
+		return fail(exitUsage, "unknown command")
+	}
 	fs := flag.NewFlagSet("plain-dev "+cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	env := fs.String("env", "prod", "prod or dev")
@@ -184,8 +187,10 @@ func agentRun(args []string, sys *agentSys) error {
 	wait := fs.Int("wait", 0, "seconds to wait for a message")
 	asJSON := fs.Bool("json", false, "JSON lines")
 	verbose := fs.Bool("verbose", false, "protocol log on stderr (never message text)")
+	keepAccount := fs.Bool("keep-account", false, "forget: delete only the Keychain item")
 	if err := fs.Parse(args[1:]); err != nil {
-		return fail(exitUsage, "%v", err)
+		// The parser's message may quote an argument, which may be text.
+		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account", cmd)
 	}
 	if _, ok := sys.Servers[*env]; !ok {
 		return fail(exitUsage, "--env is prod or dev")
@@ -209,11 +214,11 @@ func agentRun(args []string, sys *agentSys) error {
 	case "adopt":
 		return r.adopt()
 	case "forget":
-		return r.forget()
+		return r.forget(*keepAccount)
 	case "repin":
 		return r.repin()
 	}
-	return fail(exitUsage, "unknown command %q", cmd)
+	return fail(exitUsage, "unknown command %s", cmd)
 }
 
 type agentRunner struct {
@@ -448,10 +453,17 @@ func (r *agentRunner) friend() (*Friend, error) {
 		c:   &api.Client{Base: server, Token: st.Session, HTTP: r.sys.HTTP},
 		log: log.New(lw, "[plain-dev] ", log.LstdFlags), tm: defaultTiming, display: agentDisplayName}
 	f.signInFn = r.signIn
-	f.onRequest = func(ctx context.Context, conv proto.ID) {
-		if conv == r.dm() { // the owner opened the DM himself
-			f.accept(ctx, conv)
+	f.onRequest = func(ctx context.Context, conv proto.ID) error {
+		if conv != r.dm() {
+			return nil // a stranger's request: never accepted, never shown
 		}
+		// The owner opened the DM himself. A failed accept keeps the row,
+		// so the next command tries again.
+		if err := f.c.Accept(ctx, conv); err != nil {
+			return errRowLater{err}
+		}
+		f.conv(conv).Accepted = true
+		return nil
 	}
 	f.observe = r.observe
 	// A new account key or a forked list is never taken by itself: the row
@@ -470,61 +482,101 @@ func (r *agentRunner) friend() (*Friend, error) {
 
 func (r *agentRunner) dm() proto.ID { return proto.DMConversationID(r.item.Account, r.item.Owner) }
 
-// signIn is POST /v1/auth/agent with the device the state holds (a fresh
-// id before the first identity, to get an unbound session). A rotation
-// in progress tries the next secret after the current one.
+// signIn is POST /v1/auth/agent with the device the state holds, so the
+// server binds the session to it; a device it never took (a fresh state,
+// or a publish whose answer was lost and never reached the server) gets
+// an unbound session, to publish or enroll. Whether the session is bound
+// is read back from the server (GET /v1/queue: 403 device_required when
+// it is not), so a lost answer never makes a second device. A rotation in
+// progress tries the next secret after the current one.
 func (r *agentRunner) signIn(ctx context.Context) (*api.SignedIn, bool, error) {
-	device, bound := r.f.st.DeviceID, r.f.st.Bound
-	if device.IsZero() || !bound {
-		device, bound = proto.NewV4(), false
+	device := r.f.st.DeviceID
+	if device.IsZero() || len(r.f.st.DeviceKeySeed) != 32 {
+		device = proto.NewV4()
 	}
-	try := func(secret []byte) (*api.SignedIn, error) {
-		return r.f.c.AgentSignIn(ctx, r.item.Account, device, base64.RawURLEncoding.EncodeToString(secret))
-	}
-	out, err := try(r.item.Secret)
+	out, err := r.signInWith(ctx, device, r.item.Secret)
 	if err != nil && api.Code(err) == "agent_sign_in_refused" && len(r.item.NextSecret) == 32 {
-		if out, err = try(r.item.NextSecret); err == nil {
+		if out, err = r.signInWith(ctx, device, r.item.NextSecret); err == nil {
 			r.item.Secret, r.item.NextSecret = r.item.NextSecret, nil
 		}
 	}
 	if err != nil {
-		if api.Code(err) == "agent_sign_in_refused" || api.Code(err) == "not_found" {
-			return nil, false, fail(exitKeychain, "the server refused the sign-in (revoked, rotated, or not set up): %s", api.Code(err))
-		}
 		return nil, false, err
 	}
-	if out.Account.ID != r.item.Account {
-		return nil, false, fail(exitKeychain, "the sign-in reached another account")
+	bound, err := r.probeBound(ctx, out.SessionToken)
+	return out, bound, err
+}
+
+func (r *agentRunner) signInWith(ctx context.Context, device proto.ID, secret []byte) (*api.SignedIn, error) {
+	out, err := r.f.c.AgentSignIn(ctx, r.item.Account, device, base64.RawURLEncoding.EncodeToString(secret))
+	if err != nil {
+		if api.Code(err) == "agent_sign_in_refused" || api.Code(err) == "not_found" {
+			return nil, fail(exitKeychain, "the server refused the sign-in (revoked, rotated, a device it removed, or not set up): %s", api.Code(err))
+		}
+		return nil, err
 	}
-	return out, bound, nil
+	if out.Account.ID != r.item.Account {
+		return nil, fail(exitKeychain, "the sign-in reached another account")
+	}
+	return out, nil
+}
+
+// probeBound asks the server whether a session is bound to a device.
+func (r *agentRunner) probeBound(ctx context.Context, token string) (bool, error) {
+	c := &api.Client{Base: r.f.c.Base, Token: token, HTTP: r.f.c.HTTP}
+	_, err := c.Queue(ctx, r.f.st.LastQ)
+	switch {
+	case err == nil:
+		return true, nil
+	case api.Code(err) == "device_required":
+		return false, nil
+	}
+	return false, err
 }
 
 // ready signs in when needed, publishes or tops up keys, and reads the
 // queue to its head (the owner's messages go to the log on the way).
 func (r *agentRunner) ready(ctx context.Context) error {
+	err := r.readyOnce(ctx)
+	if err != nil && api.Code(err) == "session_invalid" {
+		// The session ended (90 days, a rotation, a revoke undone): sign
+		// in again as the same device, once.
+		r.f.st.Session = ""
+		err = r.readyOnce(ctx)
+	}
+	if err != nil {
+		return r.netErr(err)
+	}
+	return r.f.st.save()
+}
+
+func (r *agentRunner) readyOnce(ctx context.Context) error {
 	f := r.f
-	if err := f.ready(ctx); err != nil {
-		if api.Code(err) == "session_invalid" {
-			// The session ended (90 days, or a rotation): sign in again
-			// as the same device.
-			f.st.Session = ""
-			if err := f.ready(ctx); err != nil {
-				return r.netErr(err)
-			}
-		} else {
-			return r.netErr(err)
+	if f.st.Session != "" && !f.st.Bound && !f.st.DeviceID.IsZero() {
+		// A publish or enrollment whose answer was lost may have bound
+		// this session already: ask, so no second device is made.
+		bound, err := r.probeBound(ctx, f.st.Session)
+		if err != nil {
+			return err
 		}
+		if bound {
+			f.st.Bound = true
+			f.c.Token = f.st.Session
+		}
+	}
+	if err := f.ready(ctx); err != nil {
+		return err
 	}
 	for i := 0; i < 20; i++ {
 		page, err := f.page(ctx)
 		if err != nil {
-			return r.netErr(err)
+			return err
 		}
 		if len(page.Rows) == 0 {
-			break
+			return nil
 		}
 	}
-	return f.st.save()
+	return nil
 }
 
 func (r *agentRunner) netErr(err error) error {
@@ -578,13 +630,21 @@ func (r *agentRunner) appendLog(rec agentRecord) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	lf, err := os.OpenFile(r.logPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	lf, err := os.OpenFile(r.logPath(), os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return 0, err
 	}
 	defer lf.Close()
 	if err := lf.Chmod(0o600); err != nil {
 		return 0, err
+	}
+	// A crash mid-write leaves a torn last line: end it first, so this
+	// record stands on a line of its own (the torn one is never read).
+	if st, err := lf.Stat(); err == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err := lf.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
 	}
 	if _, err := lf.Write(append(b, '\n')); err != nil {
 		return 0, err
@@ -614,10 +674,14 @@ func (r *agentRunner) observe(in *Incoming) {
 		return
 	}
 	if h.Reply != nil && h.Reply.SenderAccount == r.item.Account {
+		found := false
 		for _, s := range r.item.Sent {
 			if s.Client == h.Reply.ClientID {
-				rec.Agent = s.Agent
+				rec.Agent, found = s.Agent, true
 			}
+		}
+		if !found {
+			rec.Note = strings.TrimSpace(rec.Note + " a reply to an older message; for every agent")
 		}
 	}
 	if _, err := r.appendLog(rec); err != nil {
@@ -697,9 +761,12 @@ func (r *agentRunner) send(agent string, args []string) error {
 	case len(args) == 1 && args[0] != "-":
 		text = args[0]
 	case len(args) == 0 || (len(args) == 1 && args[0] == "-"):
-		b, err := io.ReadAll(io.LimitReader(r.sys.Stdin, 64*1024))
+		b, err := io.ReadAll(io.LimitReader(r.sys.Stdin, 64*1024+1))
 		if err != nil {
-			return fail(exitUsage, "stdin: %v", err)
+			return fail(exitUsage, "stdin: cannot read it")
+		}
+		if len(b) > 64*1024 {
+			return fail(exitScope, "the text on stdin is over 64 KiB; the limit is %d characters (never cut: shorten it)", agentMaxText)
 		}
 		text = string(b)
 	default:
@@ -708,6 +775,11 @@ func (r *agentRunner) send(agent string, args []string) error {
 	t, err := checkText(text)
 	if err != nil {
 		return err
+	}
+	// The cap holds for the whole message, its name prefix included.
+	body := "[" + agent + "] " + t
+	if n := len([]rune(body)); n > agentMaxText {
+		return fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
 	}
 	if err := r.lockState(); err != nil {
 		return err
@@ -742,18 +814,34 @@ func (r *agentRunner) send(agent string, args []string) error {
 		}
 		first = true // this message is the request
 	}
-	body := "[" + agent + "] " + t
-	client, _, err := r.f.sayText(ctx, r.dm(), body, nil)
-	if err != nil {
-		r.f.st.save()
-		return r.netErr(err)
-	}
-	id, lerr := r.appendLog(agentRecord{At: now.UnixMilli(), Dir: "out", Agent: agent, Client: client, Text: body})
-	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli(), Log: id})
+	// The send is counted, and the request marked, in the Keychain before
+	// it leaves: a lost answer or a crash can never send uncounted. Only a
+	// refusal that proves nothing was taken gives the count back.
+	client := proto.NewV7(now)
+	wasRequested := r.item.Requested
+	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli()})
 	if len(r.item.Sent) > agentKeepSent {
 		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent:]
 	}
 	r.item.Requested = true
+	if err := r.f.st.save(); err != nil {
+		return err
+	}
+	r.f.profile(ctx, r.dm())
+	_, _, err = r.f.sendAs(ctx, Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
+		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}, client)
+	if err != nil {
+		var ae *api.Error
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Code != "id_reused" {
+			// Refused: nothing was taken.
+			r.item.Sent = r.item.Sent[:len(r.item.Sent)-1]
+			r.item.Requested = wasRequested
+		}
+		r.f.st.save()
+		return r.netErr(err)
+	}
+	id, lerr := r.appendLog(agentRecord{At: now.UnixMilli(), Dir: "out", Agent: agent, Client: client, Text: body})
+	r.item.Sent[len(r.item.Sent)-1].Log = id
 	if err := r.f.st.save(); err != nil {
 		return err
 	}
@@ -770,7 +858,8 @@ func (r *agentRunner) send(agent string, args []string) error {
 
 // inbox reads the queue and prints the owner's messages for agent after
 // since: replies to its own messages and messages that reply to nobody.
-// The default since is the agent's newest sent message.
+// Without --since it starts after what the agent was last shown, else
+// after its first sent message (defaultSince).
 func (r *agentRunner) inbox(agent string, since int64, wait int, asJSON bool) error {
 	if err := r.checkAgent(agent); err != nil {
 		return err
@@ -1061,18 +1150,23 @@ func (r *agentRunner) rotateSecret(args []string) error {
 		}
 		ctx, cancel := r.ctx()
 		defer cancel()
-		cur := r.item.Secret
-		r.item.Secret = make([]byte, 32) // never accepted: forces the next secret
-		out, bound, err := r.signIn(ctx)
-		if err != nil || len(r.item.NextSecret) != 0 {
-			r.item.Secret = cur
-			if err == nil {
-				err = fail(exitKeychain, "the next secret was not taken")
-			}
+		// Signed in with the next secret alone, as the device the state
+		// holds: one try, and the session it ends is replaced by its own.
+		device := r.f.st.DeviceID
+		if device.IsZero() {
+			return fail(exitUsage, "not enrolled yet: run enroll first")
+		}
+		out, err := r.signInWith(ctx, device, r.item.NextSecret)
+		if err != nil {
 			return err
 		}
-		// The sign-in ended the earlier session: keep the new one.
+		bound, err := r.probeBound(ctx, out.SessionToken)
+		if err != nil {
+			return r.netErr(err)
+		}
+		r.item.Secret, r.item.NextSecret = r.item.NextSecret, nil
 		r.f.st.Session, r.f.st.Bound = out.SessionToken, bound
+		r.f.c.Token = out.SessionToken
 		if err := r.f.st.save(); err != nil {
 			return err
 		}
@@ -1107,7 +1201,9 @@ func (r *agentRunner) rotateDevice() error {
 	if _, err := r.friend(); err != nil {
 		return err
 	}
-	r.f.st.Session, r.f.st.Bound = "", false
+	// A fresh device id gets an unbound session; enrollment then replaces
+	// the old device with a new one in the list.
+	r.f.st.Session, r.f.st.Bound, r.f.st.DeviceID = "", false, proto.ID{}
 	ctx, cancel := r.ctx()
 	defer cancel()
 	if err := r.ready(ctx); err != nil {
@@ -1158,14 +1254,43 @@ func (r *agentRunner) repin() error {
 	return nil
 }
 
-// forget deletes the item. The server's hash stays until the lead
-// unsets it; without the secret nobody can sign in.
-func (r *agentRunner) forget() error {
+// forget ends @plain.dev for good: it deletes the account on the server
+// while the item can still sign in (so `plain-server agent setup` can make
+// a new one, which a new item then serves), then deletes the item. With
+// --keep-account it deletes only the item, and the account it served can
+// never be used again (its keys went with the item).
+func (r *agentRunner) forget(keepAccount bool) error {
 	if err := r.lockState(); err != nil {
 		return err
 	}
 	defer r.unlock()
 	r.store = r.sys.Store(r.env)
+	if !keepAccount {
+		if err := r.load(); err != nil {
+			return fmt.Errorf("%w (to delete only the item, add --keep-account)", err)
+		}
+		if _, err := r.friend(); err != nil {
+			return err
+		}
+		ctx, cancel := r.ctx()
+		defer cancel()
+		if err := r.f.signIn(ctx); err != nil && r.f.st.Session == "" {
+			return r.netErr(fmt.Errorf("%w (to delete only the item, add --keep-account)", err))
+		}
+		r.f.c.Token = r.f.st.Session
+		err := r.f.c.DeleteAccount(ctx)
+		if err != nil && api.Code(err) == "session_invalid" {
+			r.f.st.Session = ""
+			if err = r.f.signIn(ctx); err == nil {
+				r.f.c.Token = r.f.st.Session
+				err = r.f.c.DeleteAccount(ctx)
+			}
+		}
+		if err != nil {
+			return r.netErr(fmt.Errorf("deleting the account: %w (to delete only the item, add --keep-account)", err))
+		}
+		fmt.Fprintf(r.sys.Stdout, "deleted @plain.dev's account on the %s server\n", r.env)
+	}
 	if err := r.store.Delete(); err != nil && !errors.Is(err, errNoItem) {
 		return fail(exitKeychain, "forget: %v", err)
 	}

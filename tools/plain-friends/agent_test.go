@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -432,10 +434,10 @@ func TestAgentObserveAndInbox(t *testing.T) {
 		t.Fatalf("lead after 3 %v", got)
 	}
 	// The default start: the cursor, else the agent's first sent message.
-	withOut := append([]agentRecord{{ID: 0, Dir: "out", Agent: "lead"}}, recs...)
-	withOut[0].ID = 2
+	withOut := append([]agentRecord{{ID: 2, Dir: "out", Agent: "lead"}}, recs...)
+	withOut = append(withOut, agentRecord{ID: 9, Dir: "out", Agent: "lead"})
 	if s := defaultSince(withOut, "lead", 0); s != 2 {
-		t.Fatalf("since %d", s)
+		t.Fatalf("since %d: the first sent message, not the newest", s)
 	}
 	if s := defaultSince(withOut, "lead", 4); s != 4 {
 		t.Fatalf("cursor %d", s)
@@ -495,5 +497,87 @@ func TestAgentKeyChangeHalts(t *testing.T) {
 	json.Unmarshal(it.State, &st)
 	if st.Pins[owner] != nil {
 		t.Fatal("repin kept the pin")
+	}
+}
+
+// Fixes from the review: a torn log line never swallows the next record;
+// the cap counts the prefix; stdin over the limit is refused, never cut;
+// a flag error never echoes an argument; a reply to a forgotten message is
+// marked; a failed accept of the owner's request keeps the row.
+func TestAgentReviewFixes(t *testing.T) {
+	sys, _, errOut, _ := testSys(t)
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.openDir(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.logPath(), []byte(`{"id":1,"dir":"in","text":"whole"}`+"\n"+`{"id":2,"dir":"in","te`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.appendLog(agentRecord{Dir: "in", Client: proto.NewV4(), Text: "after the tear"}); err != nil {
+		t.Fatal(err)
+	}
+	recs, _ := r.readLog()
+	if len(recs) != 2 || recs[1].Text != "after the tear" || recs[1].ID != 2 {
+		t.Fatalf("after a torn line: %+v", recs)
+	}
+
+	if code := run(sys, "account="+testAccount+"\nowner="+testOwner+"\n", "provision", "--env", "dev"); code != exitOK {
+		t.Fatal(code)
+	}
+	for name, tc := range map[string]struct {
+		in   string
+		args []string
+		want int
+	}{
+		"prefix over the cap":    {"", []string{"send", "--env", "dev", "--from", "lead", strings.Repeat("x", agentMaxText-5)}, exitScope},
+		"stdin over 64 KiB":      {strings.Repeat("y", 64*1024+10), []string{"send", "--env", "dev", "--from", "lead"}, exitScope},
+		"a flag that is text":    {"", []string{"send", "--env", "dev", "--from", "lead", "--the-launch-code-is-1234"}, exitUsage},
+		"a command that is text": {"", []string{"Tell Abe the code is 1234"}, exitUsage},
+	} {
+		errOut.Reset()
+		if code := run(sys, tc.in, tc.args...); code != tc.want {
+			t.Errorf("%s: %d, want %d", name, code, tc.want)
+		}
+		if strings.Contains(errOut.String(), "1234") {
+			t.Errorf("%s: stderr echoes the argument: %q", name, errOut.String())
+		}
+	}
+
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	self, owner := mustID(testAccount), mustID(testOwner)
+	dm := proto.DMConversationID(self, owner)
+	txt := "about that"
+	c := proto.NewV7(time.Now())
+	r.observe(&Incoming{Header: &proto.Header{SenderAccount: owner, ConversationID: dm, Class: proto.ClassMessage, ClientID: c,
+		SenderTS: proto.V7Millis(c), Reply: &proto.Reply{ClientID: proto.NewV7(time.Now()), SenderAccount: self}},
+		Body: &proto.Body{T: "text", Text: &txt}})
+	recs, _ = r.readLog()
+	last := recs[len(recs)-1]
+	if last.Text != txt || last.Agent != "" || !strings.Contains(last.Note, "older message") {
+		t.Fatalf("an unrouted reply: %+v", last)
+	}
+
+	// The owner's request: a failed accept is errRowLater (the row stays);
+	// a stranger's request is never accepted and never calls the server.
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	sys.Servers = map[string]string{"dev": srv.URL, "prod": srv.URL}
+	sys.HTTP = srv.Client()
+	f, err := r.friend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.onRequest(context.Background(), proto.NewV4()); err != nil || calls != 0 {
+		t.Fatalf("a stranger's request: %v, %d calls", err, calls)
+	}
+	var later errRowLater
+	if err := f.onRequest(context.Background(), dm); !errors.As(err, &later) || calls == 0 {
+		t.Fatalf("the owner's request, accept failing: %v", err)
 	}
 }

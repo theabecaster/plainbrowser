@@ -172,7 +172,7 @@ it as `PLAIN_AGENT_ACCOUNT`; with that or `PLAIN_AGENT_SECRET_HASH` unset the ro
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/auth/agent` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn as `POST /v1/auth/team` answers. 401 `agent_sign_in_refused` for every refusal, the body included. 429 `rate_limited` (5 tries an hour per address and 5 in all, auth §11). 404 when unset. The server keeps only the hash |
+| `POST /v1/auth/agent` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn as `POST /v1/auth/team` answers, only for the account with the handle `plain.dev`. 401 `agent_sign_in_refused` for every refusal, a malformed body included. 429 `rate_limited` (5 tries an hour per address and 5 in all, auth §11). 404 when either variable is unset, and then its sessions answer 401 `session_invalid`. The server keeps only the hash |
 
 ## 4. Accounts, devices and prekeys
 

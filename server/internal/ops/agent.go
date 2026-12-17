@@ -9,9 +9,10 @@ package ops
 // setup makes the account once: active, with the reserved handle
 // plain.dev, and nothing else (no email, no Apple or passkey sign-in, no
 // keys, no friends). It prints only the account id, which goes into
-// PLAIN_AGENT_ACCOUNT. It takes no other handle, and it refuses when the
-// handle exists in any state (held, or another account's): run twice it
-// changes nothing. The CLI publishes the keys after its first sign-in
+// PLAIN_AGENT_ACCOUNT. It takes no other handle, and it refuses while the
+// handle is live (active, or held by an account that still exists): run
+// twice it changes nothing. A handle held after `plain-dev forget` deleted
+// the account is taken back, for a new account. The CLI publishes the keys after its first sign-in
 // (POST /v1/auth/agent), and the owner accepts its request in the app.
 
 import (
@@ -48,12 +49,15 @@ func (e *Env) agentSetup(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
 			return err
 		}
-		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM handles WHERE handle = $1)`, AgentHandle).Scan(&exists); err != nil {
+		// Live (active, or held by an account that still exists): refused.
+		// Held after its account was deleted (plain-dev forget): taken back.
+		var live bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM handles h WHERE h.handle = $1
+			AND (h.active OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = h.account_id)))`, AgentHandle).Scan(&live); err != nil {
 			return err
 		}
-		if exists {
-			return fmt.Errorf("@%s exists already: agent setup runs once", AgentHandle)
+		if live {
+			return fmt.Errorf("@%s exists already: agent setup runs once (plain-dev forget deletes it first)", AgentHandle)
 		}
 		user := make([]byte, 16)
 		if _, err := rand.Read(user); err != nil {
@@ -63,8 +67,13 @@ func (e *Env) agentSetup(ctx context.Context) error {
 			id, now, user); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO handles (handle, account_id, active) VALUES ($1, $2, true)`, AgentHandle, id); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO handles (handle, account_id, active) VALUES ($1, $2, true)
+			ON CONFLICT (handle) DO UPDATE SET account_id = $2, active = true, held_until = NULL WHERE NOT handles.active`, AgentHandle, id)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("@%s is held by another account", AgentHandle)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET handle = $2, state = 'active' WHERE id = $1`, id, AgentHandle); err != nil {
 			return err

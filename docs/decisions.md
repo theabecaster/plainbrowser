@@ -18615,4 +18615,14 @@ Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfo
   credentials. **Why not Plain Team's sign-in:** it serves one account and holds its secret on
   the server. **Why not a data-protection Keychain access group:** it needs an app bundle and a
   provisioning profile; the file keychain's access list holds without them.
+- **Hardening after review (Codex, one round each, 2026-12-17):** the server takes one variable
+  alone as the revoke (the route off and its sessions dead) instead of refusing to start; agent
+  sessions never hold a re-authentication grant, so they can never link a method; only the
+  handle `plain.dev` signs in; Plain Team never befriends or greets it. The CLI reads the login
+  keychain and the home folder from the passwd database, never `$HOME`; parses the partition list
+  as a property list; counts a send in the Keychain before it leaves; never acknowledges a row the
+  log does not hold (a torn line is ended first); halts on a changed owner key until `repin`;
+  learns from the server whether its session is bound, so a lost answer never makes a second
+  device; and `adopt` moves the item through a staging copy, so no step loses it. `forget`
+  deletes the account on the server first, and `agent setup` takes back a handle held after that.
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.

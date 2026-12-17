@@ -101,7 +101,7 @@ type Friend struct {
 	keyChange func(account proto.ID, err error) error
 	// onRequest, when set, decides a request in place of accepting every
 	// one (the plain-dev CLI accepts only the owner's DM).
-	onRequest func(context.Context, proto.ID)
+	onRequest func(context.Context, proto.ID) error
 	// display, when set, is the profile name in place of the persona's
 	// (the phone smoke's sender: "Phone Smoke").
 	display string

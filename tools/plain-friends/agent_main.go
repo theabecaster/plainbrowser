@@ -10,16 +10,20 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
 func main() {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	// The home folder from the passwd database: $HOME is the caller's.
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil || u.HomeDir == "" {
 		fmt.Fprintln(os.Stderr, "plain-dev: no home folder")
 		os.Exit(exitUsage)
 	}
+	home := u.HomeDir
 	saveFailed = func(f *Friend, err error) {
 		fmt.Fprintln(os.Stderr, "plain-dev: cannot save to the Keychain:", err)
 		os.Exit(exitKeychain)

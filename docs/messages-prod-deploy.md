@@ -427,12 +427,19 @@ above. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST $api/v1/auth/age
    `~/.claude/skills/plain-dev/SKILL.md`.
 
 **Revoke** (a leak, a misuse): `railway variable delete PLAIN_AGENT_SECRET_HASH -s plain-server -e
-production` and redeploy; the route answers 404 at once. The owner can also block `@plain.dev` in
-Plain. **Rotate the secret:** `plain-dev rotate-secret` prints the next hash; set it as above;
-`plain-dev rotate-secret confirm`. **A new device:** `plain-dev rotate-device`. **A new build of
-the CLI:** the owner, at the Mac, runs `plain-dev adopt` once and enters his login password when
-macOS asks; or the lead runs `plain-dev forget` and steps 3 to 5 again (a new account key: the
-owner sees "identity changed").
+production` and redeploy. The route answers 404 and every session it gave stops working; the
+server starts with the account variable alone (check-config then exits 2, so delete both before
+the next ordinary deploy, or set a new hash). The owner can also block `@plain.dev` in Plain.
+**Rotate the secret:** `plain-dev rotate-secret` prints the next hash; set it as in step 3;
+`plain-dev rotate-secret confirm`. **A new device:** `plain-dev rotate-device`. **The owner's key
+changed** (a new phone, Start Fresh): every command exits 5 and says so; the lead asks the owner,
+then runs `plain-dev repin` and compares `plain-dev status`'s safety number with his. **A new
+build of the CLI:** the owner, at the Mac, runs `plain-dev adopt` once and enters his login
+password when macOS asks (only right after the lead installed that build: a prompt at any other
+time is refused). **Start over:** `plain-dev forget` deletes the account on the server and the
+item; then steps 2 to 6 again (the owner accepts the new account's request). If the item was lost
+without `forget`, the old account cannot sign in or be deleted by the CLI; there is no operator
+command for it yet.
 
 ## 10. The private word list (`PLAIN_BLOCKED_WORDS`)
 

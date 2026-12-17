@@ -181,4 +181,17 @@ func TestAgentAccount(t *testing.T) {
 	})
 	e.want(try("10.98.0.3", id, ad.id, secret), 404, "not_found")
 	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 401, "session_invalid")
+
+	// plain-dev forget: the account deletes itself (no sign-in method, so
+	// no grant needed); setup then makes a new one under the same handle.
+	e.restart(agentCfg(id))
+	e.want(e.call("POST", "/v1/account/delete", ad.token, map[string]any{}), 200, "")
+	out = e.mustOps("agent", "setup", "plain.dev")
+	m = regexp.MustCompile(`account ([0-9a-f-]{36})`).FindStringSubmatch(out)
+	if m == nil || m[1] == id.String() {
+		t.Fatalf("setup after a delete printed %q", out)
+	}
+	if _, err := e.ops("agent", "setup", "plain.dev"); err == nil || !strings.Contains(err.Error(), "runs once") {
+		t.Fatalf("setup over the new account: %v", err)
+	}
 }

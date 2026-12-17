@@ -12,5 +12,7 @@ changed: {}
 In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.
 
 The start screen may also offer Set as Default Browser, which goes to the same place.
+
+The × on the start screen's card closes it for good.
 <!-- es -->
 En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.

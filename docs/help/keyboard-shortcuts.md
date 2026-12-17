@@ -20,5 +20,7 @@ The ones you will use most:
 - Shift-Command-R: Reader
 - Command-Plus and Command-Minus: Zoom In and Zoom Out
 - Command-1 to Command-9: jump to a tab
+
+In a chat, Return sends; Shift-Return starts a new line.
 <!-- es -->
 Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page.

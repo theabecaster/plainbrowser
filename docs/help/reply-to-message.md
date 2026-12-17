@@ -12,5 +12,7 @@ changed: {}
 In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.
 
 You can't reply to a message that didn't send. Swiping the other way shows the time of each message.
+
+Tap a reply's quote to jump to the message it answers. Scrolled up? The arrow above the field goes back to the latest message. Touch and hold a message for Copy, too.
 <!-- es -->
 En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita.

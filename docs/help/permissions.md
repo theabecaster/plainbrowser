@@ -12,5 +12,7 @@ changed: {}
 Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.
 
 Off in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.
+
+The first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain (or Location Services are off) has Settings, to turn it on. A link to another app asks Open this link in another app? first.
 <!-- es -->
 Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo.

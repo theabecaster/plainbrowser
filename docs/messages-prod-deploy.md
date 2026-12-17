@@ -420,7 +420,9 @@ above. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST $api/v1/auth/age
    --skip-deploys -s plain-server -e production`, then redeploy `plain-server`. Check:
    `railway ssh --service plain-server -- ./plain-server check-config` prints `agent sign-in on`.
 5. **Keys:** `plain-dev enroll`. Check: `enrolled: device list v1`.
-6. **The request:** `plain-dev send --from lead "<the lead's first line, approved by the owner>"`.
+6. **The request:** `plain-dev send --from lead "Hi, Night Shift here: your agents' line. We'll
+   text when we need you; reply whenever."` (the owner's words, 2026-12-17; the CLI adds the
+   `[lead] ` prefix; the account's display name is "Night Shift").
    Check: `sent 1 (a request: …)`. The owner taps Accept in Plain; until then every later send
    exits 8. Check: `plain-dev status` shows `owner accepted`.
 7. **The skill:** install `build/plain-dev-cli-proof/SKILL.md` as

@@ -18629,4 +18629,6 @@ Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfo
   under, so a new secret ends older sessions for good; holds with no end are never taken; only
   the owner's key change stops the queue (anyone else's is refused); a reply to a forgotten
   message goes to the lead.
+- **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
+  is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.

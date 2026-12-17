@@ -77,8 +77,8 @@ const (
 	agentAllPerHour   = 12 // every agent's messages an hour
 	agentAllPerDay    = 40 // every agent's messages a day
 	agentMaxWait      = 3600
-	agentKeepSent     = 2000 // sent records kept for reply routing
-	agentDisplayName  = "Agents"
+	agentKeepSent     = 2000          // sent records kept for reply routing
+	agentDisplayName  = "Night Shift" // the owner's name for the line (2026-12-17)
 	agentItemVersion  = 1
 	agentDefaultPollS = 20
 )

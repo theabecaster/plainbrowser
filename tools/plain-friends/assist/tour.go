@@ -103,7 +103,7 @@ func mentionsNew(words []string) bool {
 	return false
 }
 
-// withTour puts the tour article first for a broad question, keeping k.
+// withTour gives a broad question the tour article alone.
 func (h *Help) withTour(arts []HelpArticle, question, previousQuestion string) []HelpArticle {
 	if !BroadQuestion(question, previousQuestion) {
 		return arts
@@ -118,13 +118,10 @@ func (h *Help) withTour(arts []HelpArticle, question, previousQuestion string) [
 	if tour == nil {
 		return arts
 	}
-	out := []HelpArticle{*tour}
-	for _, a := range arts {
-		if a.ID != TourArticle && len(out) < TopArticles {
-			out = append(out, a)
-		}
-	}
-	return out
+	// The tour alone: the other matches of a broad question are noise (the
+	// More menu's article and its many map rows made "¿Qué puedes hacer?" the
+	// one question the model never finished in time, pre-check 2026-12-17).
+	return []HelpArticle{*tour}
 }
 
 // askedBackAlready reports a question back that would loop: the turn before

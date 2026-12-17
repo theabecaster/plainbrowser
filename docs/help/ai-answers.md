@@ -9,8 +9,8 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice.
+Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice. Older versions of Plain asked first with an Answers with AI card; there's none now.
 
 You can mute, delete or block this chat like any other.
 <!-- es -->
-Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas van marcadas como IA. No hay interruptor ni tarjeta: escribir aquí es la elección.
+Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas van marcadas como IA. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no.

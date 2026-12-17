@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -443,5 +445,55 @@ func TestAgentObserveAndInbox(t *testing.T) {
 	}
 	if err := r.setCursor("lead", 2); err != nil || r.cursor("lead") != 4 {
 		t.Fatal("the cursor went back")
+	}
+}
+
+// A new account key for the owner is never taken by itself: the row stays
+// unacknowledged (errRowLater) and the command exits 5 until repin.
+func TestAgentKeyChangeHalts(t *testing.T) {
+	sys, _, _, stores := testSys(t)
+	if code := run(sys, "account="+testAccount+"\nowner="+testOwner+"\n", "provision", "--env", "dev"); code != exitOK {
+		t.Fatal(code)
+	}
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := r.friend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := mustID(testOwner)
+	list := func(seed byte, version uint64) proto.SignedList {
+		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32))
+		dk := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed + 1}, 32))
+		l := &proto.DeviceList{AccountID: owner, AccountKey: k.Public().(ed25519.PublicKey), Version: version,
+			IssuedAt: uint64(time.Now().UnixMilli()),
+			Devices:  []proto.ListDevice{{ID: proto.NewV4(), Key: dk.Public().(ed25519.PublicKey), AddedIn: version}}}
+		return proto.SignList(l, k)
+	}
+	first := list(1, 1)
+	if _, err := f.pinList(context.Background(), owner, first); err != nil {
+		t.Fatalf("first contact: %v", err)
+	}
+	_, err = f.pinList(context.Background(), owner, list(7, 1))
+	var later errRowLater
+	var ae *agentErr
+	if !errors.As(err, &later) || !errors.As(err, &ae) || ae.code != exitKeychain || !strings.Contains(err.Error(), "the owner's identity") {
+		t.Fatalf("key change: %v", err)
+	}
+	if l, _ := first.Open(); !bytes.Equal(f.st.Pins[owner].AccountKey, l.AccountKey) {
+		t.Fatal("the pin moved")
+	}
+	// repin drops it; the next contact pins the new key.
+	if code := run(sys, "", "repin", "--env", "dev"); code != exitOK {
+		t.Fatalf("repin: %d", code)
+	}
+	var it agentItem
+	json.Unmarshal(stores["dev"].data, &it)
+	var st State
+	json.Unmarshal(it.State, &st)
+	if st.Pins[owner] != nil {
+		t.Fatal("repin kept the pin")
 	}
 }

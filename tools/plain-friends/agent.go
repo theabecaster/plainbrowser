@@ -10,7 +10,7 @@ package main
 //	plain-dev send --from <agent> "<text>"       (or the text on stdin)
 //	plain-dev inbox --for <agent> [--since <id>] [--wait <s>] [--json]
 //	plain-dev status [--for <agent>] [--json]
-//	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | forget
+//	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget
 //
 // Every command takes --env prod|dev (default prod). The scope lock is
 // enforced here, not by flags: one recipient (the owner's account, fixed
@@ -172,7 +172,7 @@ func agentRun(args []string, sys *agentSys) error {
 		return fail(exitRemote, "%v", err)
 	}
 	if len(args) == 0 {
-		return fail(exitUsage, "usage: plain-dev send|inbox|status|provision|enroll|rotate-secret|rotate-device|adopt|forget [flags]")
+		return fail(exitUsage, "usage: plain-dev send|inbox|status|provision|enroll|rotate-secret|rotate-device|adopt|repin|forget [flags]")
 	}
 	cmd := args[0]
 	fs := flag.NewFlagSet("plain-dev "+cmd, flag.ContinueOnError)
@@ -210,6 +210,8 @@ func agentRun(args []string, sys *agentSys) error {
 		return r.adopt()
 	case "forget":
 		return r.forget()
+	case "repin":
+		return r.repin()
 	}
 	return fail(exitUsage, "unknown command %q", cmd)
 }
@@ -452,6 +454,16 @@ func (r *agentRunner) friend() (*Friend, error) {
 		}
 	}
 	f.observe = r.observe
+	// A new account key or a forked list is never taken by itself: the row
+	// stays unacknowledged and every command stops until the lead has
+	// checked with the owner and runs `plain-dev repin`.
+	f.keyChange = func(account proto.ID, err error) error {
+		who := "a contact's"
+		if account == r.item.Owner {
+			who = "the owner's"
+		}
+		return errRowLater{fail(exitKeychain, "%s identity key or device list changed (%v): stopped; the lead checks with the owner, then runs `plain-dev repin`", who, err)}
+	}
 	r.f = f
 	return f, nil
 }
@@ -1119,6 +1131,30 @@ func (r *agentRunner) adopt() error {
 		return fail(exitKeychain, "adopt: %v", err)
 	}
 	fmt.Fprintf(r.sys.Stdout, "adopted: %d bytes, now readable by this build only\n", len(b))
+	return nil
+}
+
+// repin drops the owner's pinned key: the next command takes his current
+// one as a first contact. The lead runs it only after the owner confirmed
+// the change (a new phone, Start Fresh); status then shows the new safety
+// number to compare with his Passport.
+func (r *agentRunner) repin() error {
+	if err := r.lockState(); err != nil {
+		return err
+	}
+	defer r.unlock()
+	if err := r.load(); err != nil {
+		return err
+	}
+	if _, err := r.friend(); err != nil {
+		return err
+	}
+	delete(r.f.st.Pins, r.item.Owner)
+	r.f.st.touchPin(r.item.Owner)
+	if err := r.f.st.save(); err != nil {
+		return err
+	}
+	fmt.Fprintln(r.sys.Stdout, "the owner's key will be taken again on the next command; compare `plain-dev status`'s safety number with his")
 	return nil
 }
 

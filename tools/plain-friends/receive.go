@@ -125,7 +125,8 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	}
 	key, err := f.deviceKey(ctx, h.SenderAccount, h.SenderDevice)
 	if err != nil {
-		if api.Transient(err) {
+		var later errRowLater
+		if api.Transient(err) || errors.As(err, &later) {
 			return nil, err
 		}
 		return nil, skip("unverified")

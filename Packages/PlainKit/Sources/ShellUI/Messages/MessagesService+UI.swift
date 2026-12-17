@@ -1098,14 +1098,23 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+    /// How long a DM just made may take to reach the list before the start says it did not go
+    /// through (tests shorten it).
+    @ObservationIgnored var newChatListWait: Duration = .seconds(5)
+
     /// A DM just made is opened only once the list has it (the screen opens what the list knows):
-    /// the engine answers with its id before the list's next publish. Waits for that publish, a
-    /// few seconds at most (live run, 2026-12-16: Plain Team's chat made again did not open).
+    /// the engine answers with its id before the list's next publish. Waits for that publish; if
+    /// it never comes, the sheet says it did not go through (the usual failure line), never a
+    /// silent nothing (live run, 2026-12-16: Plain Team's chat made again did not open).
     private func listed(_ id: UUID?) async -> UUID? {
         guard let id else { return nil }
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + newChatListWait
         while summary(id) == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard summary(id) != nil else {
+            failure = .other
+            return nil
         }
         return id
     }

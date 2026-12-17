@@ -60,6 +60,53 @@ struct MessagesAdapterTests {
         }
     }
 
+    /// A first chat with a friend opens: the start answers only once the list has the new DM
+    /// (live run, 2026-12-16: the engine's id came before the list's publish, and the screen,
+    /// which opens what the list knows, opened nothing). The preview holds that publish until
+    /// the test lets it go, so the race is forced, not hoped for.
+    @Test func aFirstChatOpensOnceTheListHasIt() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let account = try #require(await service.debugPreviewFriendWithoutChat())
+        let friend = try #require(UUID(uuidString: account))
+        await until { model.friends.contains { $0.id == friend } }
+        await service.debugPreviewHoldNewDMList(true)
+        var answered = false
+        // What the screen sees the moment the start answers: whether the list has that chat.
+        let start = Task { () -> (UUID?, Bool) in
+            let id = await model.startConversation(with: [friend], name: nil)
+            answered = true
+            return (id, id.map { model.summary($0) != nil } ?? false)
+        }
+        // The DM is made and its list held. A start that answers before the list has the chat
+        // does so now; one that waits for the list cannot, until the hold is let go.
+        while !(await service.debugPreviewHoldsNewDM()) { await Task.yield() }
+        for _ in 0..<2000 where !answered { await Task.yield() }
+        await service.debugPreviewHoldNewDMList(false)
+        let (id, listedThen) = await start.value
+        #expect(id != nil, "the start answered with the chat")
+        #expect(listedThen, "the list had the chat when the start answered, so the screen opens it")
+        #expect(model.failure == nil)
+    }
+
+    /// The list never gets the new DM in time: the sheet says it did not go through (the usual
+    /// failure line), never a silent nothing.
+    @Test func aFirstChatTheListNeverGetsSaysSo() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        model.newChatListWait = .milliseconds(300)
+        await until { !model.conversations.isEmpty }
+        let account = try #require(await service.debugPreviewFriendWithoutChat())
+        let friend = try #require(UUID(uuidString: account))
+        await until { model.friends.contains { $0.id == friend } }
+        await service.debugPreviewHoldNewDMList(true)
+        let id = await model.startConversation(with: [friend], name: nil)
+        #expect(id == nil, "no chat to open")
+        #expect(model.failure == .other, "the failure line")
+        await service.debugPreviewHoldNewDMList(false)
+    }
+
     /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
     /// because its thread was let go and read again before it loaded.
     @Test func sendsToFiveChatsAreAllSeenLeaving() async throws {

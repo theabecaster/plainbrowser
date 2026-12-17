@@ -17,7 +17,8 @@ extension MessagesServiceModel {
             return nil
         }
         if let held = teamChats[conversation] {
-            if held.account == account { return held.chat }
+            // A chat that ended by itself (its open was refused after a delete) is made again.
+            if held.account == account, !held.chat.isClosed { return held.chat }
             closeTeamChats()
         }
         let id = Self.string(conversation)

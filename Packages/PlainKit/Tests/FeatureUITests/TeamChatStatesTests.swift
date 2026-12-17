@@ -98,7 +98,7 @@ struct TeamChatStatesTests {
 
     // MARK: A question in the first moment
 
-    @Test func aQuestionAskedBeforeTheTrustIsKnownWaitsThenShowsTheConsentCard() async {
+    @Test func aQuestionAskedBeforeTheTrustIsKnownWaitsThenGoesToTheAI() async {
         let transport = Stored()
         transport.known = false
         transport.holds = true
@@ -108,8 +108,8 @@ struct TeamChatStatesTests {
         await until("the dots while it waits") { chat.isWriting }
         #expect(!chat.entries.contains { $0.role == .assistant })
         transport.release()
-        await until("the consent card, as the normal way goes") { chat.entries.contains { $0.consent != nil } }
-        #expect(!chat.entries.contains { $0.role == .assistant && $0.consent == nil }, "never the phone's answer instead")
+        await until("the question to the AI, as the normal way goes") { transport.kinds().contains("team_q") }
+        #expect(!chat.entries.contains { $0.role == .assistant }, "never the phone's line instead")
     }
 
     // MARK: No network, a failing cloud
@@ -120,6 +120,7 @@ struct TeamChatStatesTests {
         let chat = chat(transport, consent: yes())
         chat.ask("can I save my card")
         await until("the phone's answer") { chat.entries.last?.role == .assistant }
+        #expect(chat.entries.last?.text == HelpLine.unavailable.fallback && chat.entries.last?.report != nil)
         #expect(!transport.kinds().contains("team_q"), "no question queued for later")
         #expect(!chat.isWriting, "no dots")
     }
@@ -148,9 +149,8 @@ struct TeamChatStatesTests {
         await until("the dots while it waits") { chat.isWriting }
         let released = ContinuousClock.now
         transport.release()
-        await until("the consent card") { chat.entries.contains { $0.consent != nil } }
+        await until("the question sent") { transport.kinds().contains("team_q") }
         #expect(ContinuousClock.now - released < .seconds(5), "the wait ends with the refresh, not 9 s later")
-        #expect(!chat.isWriting, "no dots after it")
     }
 
     @Test func aFailingCloudGetsOneQuietTryAndItsAnswerHealsIt() async {
@@ -188,17 +188,12 @@ struct TeamChatStatesTests {
         #expect(passOn.text == HelpLine.cantReach.fallback)
         let problem = chat.localEntry(for: "the page is broken", decision: .problem, lang: "en")
         #expect(problem.report == nil)
-        #expect(problem.text == HelpLine.sorry.fallback)
+        #expect(problem.text == HelpLine.cantReach.fallback)
     }
 
     @Test func trustedSendToAbeIsOffered() {
         let chat = chat(Stored())
         #expect(chat.localEntry(for: "tell abe the share sheet is slow", decision: .passOn, lang: "en").report != nil)
-    }
-
-    @Test func theConsentCardsWordsAreEnglishInBothLanguagesUntilTheOwnerSaysYes() {
-        #expect(TeamWording.consentWords(lang: "es") == TeamWording.consentWords(lang: "en"))
-        #expect(TeamWording.consentWords(lang: "en").body == TeamWording.consentBody)
     }
 
     // MARK: An empty chat

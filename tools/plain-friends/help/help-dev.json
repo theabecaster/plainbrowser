@@ -14226,14 +14226,55 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612171006,
+   "order": 2612171006,
    "version": "0.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "intro-music",
      "text": "The intro's music vibration plays only while the music is heard; at zero volume the sound button shows Off and opens the volume."
+    }
+   ]
+  },
+  {
+   "build": 2612171125,
+   "order": 2612171126,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "After Plain comes back from the background, the page scrolls again; it could stay frozen under its saved picture."
+    }
+   ]
+  },
+  {
+   "build": 2612171325,
+   "order": 2612171325,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "On the Duo, the address bar and the side buttons always line up after you come back to Plain."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team answers every question with Plain's AI right away, marked AI; it no longer asks first."
+    },
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team's chat no longer names a person; Send to the Team shares a report with the team."
     }
    ]
   }

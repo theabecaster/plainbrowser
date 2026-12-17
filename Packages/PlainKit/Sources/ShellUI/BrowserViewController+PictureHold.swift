@@ -34,6 +34,10 @@ final class PictureHold {
     /// The navigation whose document has painted (`WebViewPool.firstPaint`).
     private var paintedNavigation: Int?
     private var probing: Int?
+    /// When the tab's load ended with no paint seen (`LaunchHoldRules.State.loadEndedFor`).
+    private var loadEndedAt: ContinuousClock.Instant?
+    /// A finger on the picture ends the hold (`LaunchHoldRules.Reason.touched`).
+    private var touchWatch: PictureTouch?
     private var backing: UIView?
     private(set) var isEased = false
     private var ended = false
@@ -55,6 +59,21 @@ final class PictureHold {
         cover.accessibilityLabel = String(localized: "Loading")
         cover.accessibilityTraits = [.updatesFrequently]
         cover.accessibilityViewIsModal = true
+        // The picture takes every touch while it holds; a touch ends the hold once the load has
+        // begun, so the page is the person's, never frozen under a picture that waits on.
+        let touch = PictureTouch { [weak self] in self?.touched() }
+        cover.addGestureRecognizer(touch.recognizer)
+        touchWatch = touch
+    }
+
+    /// A finger came down on the picture: the next beat lets it go once the tab's load has begun
+    /// (until then the hold's own start and give-up still run: a page that never starts must not
+    /// be left blank with no Reload).
+    private var wasTouched = false
+
+    private func touched() {
+        guard !ended else { return }
+        wasTouched = true
     }
 
     /// The tab under the picture, once it is known (a launch learns it when the session is back).
@@ -97,15 +116,26 @@ final class PictureHold {
         if tab.showsPostFrame {
             let phase = tab.postFrame?.phase
             ease(LaunchHoldRules.isEased(LaunchHoldRules.State(held: held, restoredFor: 0, hasBegun: true, isLoading: true, hasPainted: false)))
+            if wasTouched { return .touched }
             return phase != nil && phase != .idle && phase != .loading ? .painted : nil
         }
         let isLive = tab.tier == .live && pool.hasWebView(for: tab)
         probe(tab, isLive: isLive)
         let began = tab.isLoading || tab.navigationCount != navigationsAtArrival || paintedNavigation == tab.navigationCount
+        if wasTouched, began {
+            Signposts.signposter.emitEvent(Signposts.launchPictureHandoff, "touched")
+            return .touched
+        }
+        if began, !tab.isLoading {
+            if loadEndedAt == nil { loadEndedAt = now }
+        } else {
+            loadEndedAt = nil
+        }
         let state = LaunchHoldRules.State(
             held: held, restoredFor: arrivedAt.map { Self.seconds(now - $0) }, hasBegun: began, isLoading: tab.isLoading,
             hasPainted: paintedNavigation == tab.navigationCount, failed: tab.loadError != nil || tab.isAwaitingResubmit,
-            stopped: tab.stopCount != stopsAtStart && !tab.isLoading, askedFor: askedAt.map { Self.seconds(now - $0) }
+            stopped: tab.stopCount != stopsAtStart && !tab.isLoading, askedFor: askedAt.map { Self.seconds(now - $0) },
+            loadEndedFor: loadEndedAt.map { Self.seconds(now - $0) }
         )
         ease(LaunchHoldRules.isEased(state))
         switch LaunchHoldRules.step(state) {
@@ -217,6 +247,8 @@ final class PictureHold {
 
     /// The picture no longer holds the page: touches and VoiceOver reach the page again.
     private func release() {
+        if let touchWatch { cover.removeGestureRecognizer(touchWatch.recognizer) }
+        touchWatch = nil
         cover.isUserInteractionEnabled = false
         cover.isAccessibilityElement = false
         cover.accessibilityViewIsModal = false
@@ -224,6 +256,27 @@ final class PictureHold {
 
     private static func seconds(_ d: Duration) -> TimeInterval {
         Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
+}
+
+/// A finger coming down on a held picture: a press with no wait, so the hold ends at the touch.
+@MainActor
+private final class PictureTouch: NSObject {
+    let recognizer: UILongPressGestureRecognizer
+    private let onTouch: () -> Void
+
+    init(onTouch: @escaping () -> Void) {
+        self.onTouch = onTouch
+        recognizer = UILongPressGestureRecognizer()
+        super.init()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.addTarget(self, action: #selector(pressed(_:)))
+    }
+
+    @objc private func pressed(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        onTouch()
     }
 }
 #endif

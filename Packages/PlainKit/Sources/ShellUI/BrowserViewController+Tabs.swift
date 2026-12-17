@@ -473,6 +473,7 @@ extension BrowserViewController {
     /// The window became active (back from the background, Control Center or another window):
     /// a notice held while it was not is offered now.
     public func sceneDidBecomeActive() {
+        relayOutOnReturn()
         noteActiveForAppLinks()
         offerArchiveNotice()
     }

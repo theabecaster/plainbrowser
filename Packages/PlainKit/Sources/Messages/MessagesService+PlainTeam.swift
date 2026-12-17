@@ -86,9 +86,10 @@ extension MessagesService {
     }
 
     /// The engine's event for a delete of the chat, here or on another phone. The log's owner ends
-    /// every lease from before the delete and the service closes those chats, and the chats still
-    /// opening; a chat opened since the delete stays open, also when the event comes late (Codex
-    /// r30). While the engine cannot say, every chat closes (reviews r24, r25). A chat from before
+    /// every lease from before the delete and the service closes those chats; a chat made before
+    /// the delete and still opening is refused by the gate and ends by itself
+    /// (`TeamLogGate.chatDeleted`), and a chat made since stays open, also when the event comes
+    /// late (Codex r30). While the engine cannot say, every chat closes (reviews r24, r25). A chat from before
     /// the delete saves nothing meanwhile: a write lands only while no erase is owed. Then the log
     /// is erased.
     func teamChatDeleted() {
@@ -103,7 +104,7 @@ extension MessagesService {
             switch await backend.teamHelpEraseState() {
             case .owed(let token):
                 let ended = await log.deleted(url, through: token)
-                await close(ended.union([0]))
+                await close(ended)
             case .none:
                 // Erased already (a launch or sign-in ran it): its steps ended every older lease.
                 break

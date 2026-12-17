@@ -25,7 +25,7 @@ public enum TeamEraseToken {
 /// signed in. Shared by the engine, which closes it at once before it removes a signed-out
 /// account's files and opens it when an account is ready, and the log's owner, which makes the
 /// log's folder only under its lock. So an open under way never makes a removed account's folder
-/// again, and a chat made before a sign-out never opens after it.
+/// again, and a chat made before a sign-out or a delete of the help chat never opens after it.
 public final class TeamLogGate: Sendable {
     private struct State {
         var turn = 0
@@ -39,7 +39,8 @@ public final class TeamLogGate: Sendable {
         state = Mutex(State(open: open))
     }
 
-    /// The account's turn: a chat takes it when it is made and opens with it.
+    /// The account's turn: a chat takes it when it is made and opens with it. A sign-out and a
+    /// delete of the help chat move it.
     public var turn: Int { state.withLock { $0.turn } }
 
     /// The account is leaving (a sign-out, another account): every chat made before now opens
@@ -49,6 +50,14 @@ public final class TeamLogGate: Sendable {
             $0.turn += 1
             if close { $0.open = false }
         }
+    }
+
+    /// The help chat was deleted (the engine, in the delete's transaction, before the erase it owes
+    /// can be read): every chat made before now held the deleted chat, so it opens nothing and
+    /// ends, however late its open comes. Its open would otherwise wait on this delete's erase
+    /// like a chat made after it, and save what it was asked before the delete (seed 2124687589).
+    public func chatDeleted() {
+        state.withLock { $0.turn += 1 }
     }
 
     /// An account is ready: chats made from now on may open.
@@ -184,8 +193,8 @@ public actor TeamLogStore {
 
     /// The log's bytes and the lease its writes carry. No bytes while an erase is owed: a deleted
     /// log never comes back. While the engine cannot say, it waits; a cancelled open, or one made
-    /// before a sign-out (`account`, taken when the chat was made), gets lease 0, which never
-    /// writes and makes no folder.
+    /// before a sign-out or a delete (`account`, taken when the chat was made), gets lease 0,
+    /// which never writes and makes no folder.
     public func open(_ url: URL, account taken: Int? = nil) async -> (data: Data?, lease: Int) {
         let account = taken ?? self.account
         guard account == self.account else { return (nil, 0) }

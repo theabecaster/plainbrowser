@@ -1,7 +1,7 @@
 import XCTest
 
 /// Captures of Plain Team's chat (docs/research/team-friend-design.md §2): the chat with every
-/// answer state, the report editor, the consent card, Info's AI Answers, the device card and its
+/// answer state, the report editor, an AI answer, Info, the device card and its
 /// capsule, and the frame strips of an answer and its card arriving and of the device card's
 /// arrival and Share (normal motion and Reduce Motion). Debug builds; skips itself unless `PLAIN_CAPTURE=1`. Run it with
 /// `scripts/matrix.sh --rows se,17,max,duo-outer,duo-inner,ipad-mini,17-dark,17-ax3
@@ -134,8 +134,9 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The consent card, then the cloud's answer and Info with AI Answers.
-    func testCapture2Consent() throws {
+    /// A question straight to the AI (no consent card, owner 2026-12-17), its answer, and Info with
+    /// no AI Answers switch.
+    func testCapture2AIAnswer() throws {
         let app = launch("team-ai")
         openPlainTeam(app)
         let field = app.textViews["chat.composer.field"].firstMatch
@@ -143,16 +144,11 @@ final class PlainTeamCaptureTests: XCTestCase {
         field.tap()
         field.typeText("where do I keep my cards")
         app.buttons["chat.composer.send"].firstMatch.tap()
-        // The card's Privacy Policy link is on it before the shot (the matrix reads it).
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.waitFor(timeout: 5), "the link")
-        pause(1.5)
-        shot("team-consent")
-        let yes = app.buttons["team.consent.yes"].firstMatch
-        if yes.waitFor(timeout: 5) {
-            yes.tap()
-            pause(3)
-            shot("team-cloud-answer")
-        }
+        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 1), "no consent card")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+            .waitFor(timeout: 8), "the AI's answer")
+        pause(1)
+        shot("team-cloud-answer")
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
         if title.waitFor(timeout: 5) {
             title.tap()
@@ -161,6 +157,7 @@ final class PlainTeamCaptureTests: XCTestCase {
             // heading, no empty line (design lead, 2026-12-15).
             XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
             XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
+            XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI Answers switch")
             shot("team-info")
         }
         app.terminate()

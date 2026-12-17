@@ -44,7 +44,21 @@ import UIKit
         #expect(frames.title.height > ceil(TeamCardMetrics.titleFont(fonts).lineHeight) * 1.5)
     }
 
-    /// The card as drawn: every label and button of a place, a report and a consent card, at
+    /// The report card promises nothing about replies (owner, 2026-12-17): ready, it has no footer
+    /// line and its buttons follow the device line; only a failed send says so in the footer.
+    @Test func theReportFooterShowsOnlyAFailedSend() {
+        let fonts = ChatFonts(category: .large)
+        let draft = TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank.")
+        let ready = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts)
+        let failed = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts, failed: true)
+        #expect(ready.footer.height == 0)
+        #expect(failed.footer.height > 0)
+        #expect(ready.buttons.minY < failed.buttons.minY)
+        #expect(ready.buttons.minY - ready.device.maxY == failed.buttons.minY - failed.footer.maxY)
+        #expect(TeamWording.reportTitle == "Send to the Team" && TeamWording.sendToTeam == "Send to the Team")
+    }
+
+    /// The card as drawn: every label and button of a place, a report and a device card, at
     /// the largest sizes and narrowest widths, is as tall as its words need at its width.
     @Test func everyDrawnControlFitsItsWords() {
         for category in sizes {
@@ -58,14 +72,6 @@ import UIKit
                         report: TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank."),
                         reportState: state, reportLine: "Plain 1.0 (7) · iOS 27.2 · iPhone", isLocal: true
                     ), width: width, fonts: fonts, places: nil)
-                    cards.append(card)
-                }
-                for answer in [nil, TeamConsentCard.Answer.yes, .no] {
-                    let card = TeamCardView()
-                    card.configure(
-                        ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "openai", question: "q", answer: answer), isLocal: true),
-                        width: width, fonts: fonts, places: nil
-                    )
                     cards.append(card)
                 }
                 let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPad Pro 12.9-inch (6th generation)",
@@ -92,33 +98,6 @@ import UIKit
         }
     }
 
-    /// The consent card's small Privacy Policy link sits under the card's words, on its own words,
-    /// at every size and width; VoiceOver reaches it right after the words; a tap asks for the policy.
-    @Test func theConsentCardLinksThePrivacyPolicy() throws {
-        for category in sizes {
-            let fonts = ChatFonts(category: category)
-            for width in widths {
-                let where_ = "\(category.rawValue), \(width)"
-                let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
-                                      width: width, fonts: fonts)
-                let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
-                let body = try #require(card.controls.first as? UILabel)
-                #expect(card.controls.firstIndex { $0 === link } == 1, "after the words, before the buttons: \(where_)")
-                #expect(link.accessibilityTraits.contains(.link) && link.accessibilityLabel == TeamWording.consentLink)
-                let words = body.convert(body.bounds, to: card)
-                let frame = link.convert(link.bounds, to: card)
-                #expect(frame.width > 0 && frame.minY >= words.maxY, "under the words: \(frame) after \(words) at \(where_)")
-                #expect(card.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame), "inside the card: \(frame) at \(where_)")
-                let yes = try #require(card.controls.last)
-                #expect(frame.maxY <= yes.convert(yes.bounds, to: card).minY, "above the buttons: \(where_)")
-                var asked: TeamCardAction?
-                card.onAction = { asked = $0 }
-                link.sendActions(for: .touchUpInside)
-                #expect(asked == .privacy)
-            }
-        }
-    }
-
     /// A card view as a message cell places it: as wide as the text, as tall as
     /// `TeamCardMetrics.height` says (ChatMeasurer's `teamCard` frame). A bare `TeamCardView()` is
     /// zero by zero: `configure` places the parts and never sizes the view, so nothing is "inside"
@@ -130,30 +109,6 @@ import UIKit
             #expect(part.frame.maxY <= card.bounds.maxY + 0.5, "a card ends below the measured height: \(part.frame) in \(card.bounds)")
         }
         return card
-    }
-
-    /// A made-up company as long as the server allows (64 characters): the line wraps, never cuts.
-
-    /// The consent card names no one (owner, 2026-12-10: "No name, link to privacy"): its words,
-    /// the Privacy Policy link, then the buttons, with no line between; Sure and No Thanks both
-    /// work, and VoiceOver reads the words, the link, then the buttons.
-    @Test func theConsentCardIsItsWordsTheLinkAndTheButtons() throws {
-        for category in sizes {
-            let fonts = ChatFonts(category: category)
-            for width in widths {
-                let where_ = "\(category.rawValue), \(width)"
-                let card = Self.sized(ChatTeamMark(byline: .automatic, consent: TeamConsentCard(provider: "p", question: "q"), isLocal: true),
-                                      width: width, fonts: fonts)
-                #expect(!card.controls.compactMap { $0 as? UILabel }.contains { ($0.text ?? "").contains("Processed by") }, "no processor line: \(where_)")
-                let link = try #require(card.controls.compactMap { $0 as? TeamTextLink }.first, "\(where_)")
-                #expect(card.controls.firstIndex { $0 === link } == 1, "the link right after the words: \(where_)")
-                let sure = try #require(card.controls.first { $0.accessibilityIdentifier == "team.consent.yes" } as? UIControl)
-                let noThanks = try #require(card.controls.first { $0.accessibilityIdentifier == "team.consent.no" } as? UIControl)
-                #expect(sure.isEnabled && noThanks.isEnabled, "\(where_)")
-                let linkFrame = link.convert(link.bounds, to: card)
-                #expect(linkFrame.maxY <= sure.convert(sure.bounds, to: card).minY, "the link above the buttons: \(where_)")
-            }
-        }
     }
 
     /// The device card shows every row it would send in full, then Not Now and Share; after a

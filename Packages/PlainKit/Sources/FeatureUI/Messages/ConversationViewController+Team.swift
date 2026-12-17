@@ -93,13 +93,6 @@ extension ConversationViewController {
         case .edit:
             guard let draft = message.team?.report else { return }
             presentReportEditor(draft, entry: message.id, line: message.team?.reportLine ?? "")
-        case .consent(let yes):
-            team.answerConsent(yes, entry: message.id)
-        case .privacy:
-            // The policy names the provider and what it keeps (owner, 2026-12-10). It opens in a
-            // tab, like a link in any chat.
-            Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
-            host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
         case .device(let share):
             // The card folds where it is, and what is below closes up with it (`teamFolds`).
             team.update(facts: deviceFacts())
@@ -118,41 +111,6 @@ extension ConversationViewController {
             (taken ? Haptic.success : Haptic.failed).play(in: self.view)
         }
         if !sent { Haptic.nothingThere.play(in: view) }
-    }
-
-    /// AI Answers was turned on in this chat's Info (closed by then): the consent card comes into
-    /// view, its buttons included, and VoiceOver goes to its first button, so the next step is the
-    /// thing on screen. Anything the person does meanwhile (leaving, another screen over the chat)
-    /// cancels it.
-    func showConsentCard(_ id: UUID, tries: Int = 10) {
-        let action = teamActions
-        // The card's row arrives with the next update of the chat: looked for a few times.
-        guard let index = indexByMessage[id] else {
-            guard tries > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self, self.teamActions == action else { return }
-                self.showConsentCard(id, tries: tries - 1)
-            }
-            return
-        }
-        guard isConsentCardWanted else { return }
-        collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredVertically, animated: !Motion.prefersCrossfade)
-        // Once the scroll has come to rest: the card found again by its id (the chat may have
-        // changed), its button brought in (a tall card at a large text size), and focused. The
-        // Privacy Policy link in its words is not a button: VoiceOver reaches it in reading order.
-        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.helpPlaceSettle) { [weak self] in
-            guard let self, self.teamActions == action, self.isConsentCardWanted, let index = self.indexByMessage[id],
-                  let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
-                  let button = cell.teamControls.first(where: { !($0 is TeamTextLink) && ($0 as? UIControl)?.isEnabled == true }) else { return }
-            self.collectionView.scrollRectToVisible(button.convert(button.bounds, to: self.collectionView).insetBy(dx: 0, dy: -Spacing.l), animated: false)
-            UIAccessibility.post(notification: .screenChanged, argument: button)
-        }
-    }
-
-    /// The chat is on screen with nothing over it.
-    private var isConsentCardWanted: Bool {
-        isViewLoaded && view.window != nil && isSurfaceShown && presentedViewController == nil
-            && !isBeingDismissed && !isMovingFromParent
     }
 
     /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).
@@ -237,7 +195,7 @@ struct TeamReportEditor: View {
                         }
                         .accessibilityIdentifier("team.report.words")
                 } footer: {
-                    Text("\(line)\n\(TeamWording.reportFooter)").foregroundStyle(.secondary)
+                    Text(line).foregroundStyle(.secondary)
                 }
                 .paperRows()
             }

@@ -4,9 +4,9 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// The fixed lines that depend on whether AI answers run (lead's ruling, 2026-12-10): with them
-/// off the phone says it is Plain Team's auto-helper, never the AI; with them on, the AI's lines.
-/// And the privacy question's one line (owner, 2026-12-10).
+/// Who answers the identity and privacy questions (owner, 2026-12-17: "just have it be AI"): the
+/// AI, never a line of the phone's own; with no AI to reach, the unavailable line, never the
+/// auto-helper's words.
 @MainActor
 @Suite(.serialized) struct TeamChatLinesTests {
     typealias Recorder = TeamChatTests.Recorder
@@ -47,70 +47,38 @@ import Testing
     }
 
     static let identity = ["who are you", "are you a bot?", "are you a real person?"]
-    static let auto = [HelpLine.whoAuto.fallback, HelpLine.botAuto.fallback, HelpLine.personAuto.fallback]
-    static let ai = [HelpLine.who.fallback, HelpLine.bot.fallback, HelpLine.person.fallback]
 
-    static func yes(_ provider: String = "openai") -> TeamConsent {
-        TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5)
-    }
-
-    @Test func noCloudAnswersOfferedSaysAutoHelper() async {
-        let chat = await make(Recorder())
-        #expect(await answers(chat, Self.identity) == Self.auto)
-        #expect(await answers(chat, ["¿quién eres?"]) == [HelpLine.whoAuto.fallback])
-    }
-
-    @Test func offeredButNotAnsweredSaysAutoHelperAndSendsNothing() async {
+    /// Identity, small talk and the privacy question go to the AI, as any question does.
+    @Test func identityAndPrivacyQuestionsGoToTheAI() async {
         let recorder = Recorder()
         recorder.provider = "openai"
         let chat = await make(recorder)
-        #expect(await answers(chat, Self.identity) == Self.auto)
-        #expect(recorder.sent.isEmpty)
-        #expect(!chat.entries.contains { $0.consent != nil })
+        for (n, q) in (Self.identity + ["which company gets my questions"]).enumerated() {
+            chat.ask(q)
+            await tests.until("question \(n) sent") { recorder.kinds().count == n + 1 }
+        }
+        #expect(Set(recorder.kinds()) == ["team_q"])
     }
 
-    @Test func noThanksSaysAutoHelper() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder, consent: TeamConsent(provider: "openai", yes: false, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 5))
-        #expect(await answers(chat, Self.identity) == Self.auto)
+    /// No AI to reach: the unavailable line, never the auto-helper's identity lines.
+    @Test func withNoAITheIdentityQuestionsGetTheUnavailableLine() async {
+        let chat = await make(Recorder())
+        let lines = await answers(chat, Self.identity + ["¿quién eres?"])
+        #expect(lines.allSatisfy { $0 == HelpLine.unavailable.fallback }, "\(lines)")
+        #expect(!lines.contains { $0.contains("auto-helper") })
     }
 
-    @Test func aYesSaysTheAIThenOffInInfoSaysAutoHelper() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder, consent: Self.yes())
-        await tests.until("cloud answers on") { chat.answersWithAI }
-        #expect(await answers(chat, Self.identity) == Self.ai)
-        chat.setAIAnswers(false)
-        #expect(await answers(chat, Self.identity) == Self.auto)
-        // Small talk never leaves the phone, AI answers on or off.
-        #expect(!recorder.kinds().contains("team_q"))
-    }
-
-    /// A yes to a provider the server no longer runs, or a Plain Team whose key is not the
-    /// shipped one: no AI answers, so the auto-helper speaks.
-    @Test func aYesThatCannotRunSaysAutoHelper() async {
-        let other = Recorder()
-        other.provider = "another"
-        #expect(await answers(await make(other, consent: Self.yes()), Self.identity) == Self.auto)
+    /// Not trusted: no AI and nothing offered; the line says it cannot be reached safely.
+    @Test func anUntrustedPlainTeamSaysItCannotBeReached() async {
         let untrusted = Recorder()
         untrusted.provider = "openai"
         untrusted.trusted = false
-        #expect(await answers(await make(untrusted, consent: Self.yes()), Self.identity) == Self.auto)
+        #expect(await answers(await make(untrusted), Self.identity) == Array(repeating: HelpLine.cantReach.fallback, count: 3))
+        #expect(untrusted.sent.isEmpty)
     }
 
-    /// "Which company gets my questions?" gets the policy line in both states, nothing else; the
-    /// other lines never name the policy.
-    @Test func thePrivacyQuestionGetsThePolicyLine() async {
-        let off = await make(Recorder())
-        #expect(await answers(off, ["Which company gets my questions?"]) == ["That's in the Privacy Policy: Settings › About."])
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let on = await make(recorder, consent: Self.yes())
-        #expect(await answers(on, ["which company gets my questions"]) == [HelpLine.privacy.fallback])
-        #expect(on.entries.last?.places == [] && on.entries.last?.report == nil)
-        #expect(!recorder.kinds().contains("team_q"))
+    /// No line of the chat's own names the policy but the privacy one.
+    @Test func onlyThePrivacyLineNamesThePolicy() {
         for line in HelpLine.allCases where line != .privacy { #expect(!line.fallback.contains("Privacy Policy"), "\(line)") }
     }
 }

@@ -216,6 +216,31 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "more"))
     }
 
+    /// Seed 2124687589 of the class test: a chat made before a delete, whose open reaches the log's
+    /// owner only after it, gets no lease. It held the deleted chat: what it was asked before the
+    /// delete is never saved after it. A chat made after the delete opens and saves.
+    @Test func aChatMadeBeforeADeleteNeverOpensAfterIt() async throws {
+        let folder = try folder()
+        defer { clean(folder) }
+        let file = folder.appending(path: "a.json")
+        let engine = FakeEngine()
+        let store = store(engine)
+        let made = store.account
+        // The delete, as the engine records it: the gate moves, then the erase is owed.
+        store.gate.chatDeleted()
+        await engine.owe("1.d1")
+        let (data, lease) = await store.open(file, account: made)
+        #expect(data == nil)
+        #expect(lease == 0, "a chat made before the delete opened after it")
+        await store.write(Log(text: "asked before the delete"), to: file, lease: lease, revision: 1)
+        await eraseNow(store, file)
+        #expect(read(file) == nil, "what was asked before the delete was saved after it")
+        let (_, fresh) = await store.open(file)
+        #expect(fresh > 0)
+        await store.write(Log(text: "new"), to: file, lease: fresh, revision: 1)
+        #expect(read(file) == Log(text: "new"))
+    }
+
     /// Review r23: an open whose read of the engine was under way across owe, removal, the
     /// engine's acknowledgement and settle never leaves the chat unable to save.
     @Test func anOpenSuspendedAcrossTheEraseStillSaves() async throws {
@@ -293,7 +318,7 @@ struct TeamHelpLogRemovalTests {
         var events = 0
         /// The service on a delete's event (MessagesService.teamChatDeleted): it reads the erase the
         /// engine owes; the log's owner ends the leases from before that delete, and the service
-        /// closes those chats and the chats still opening; then the erase.
+        /// closes those chats (one made before it and still opening ends by itself); then the erase.
         func deliver() {
             let now = store, id = storeID, close = closer(storeID)
             world.queue { process in
@@ -303,7 +328,7 @@ struct TeamHelpLogRemovalTests {
                 switch state {
                 case .owed(let token):
                     let ended = await now.deleted(file, through: token)
-                    await world.closeByEvent(ended.union([0]), serial: TeamEraseToken.serial(token), store: id, file: file)
+                    await world.closeByEvent(ended, serial: TeamEraseToken.serial(token), store: id, file: file)
                 case .none:
                     break
                 case .unknown:
@@ -333,8 +358,14 @@ struct TeamHelpLogRemovalTests {
                 // service now, later (chats may open and write before it, Codex r30), or never
                 // (the erase then runs from the account's ready).
                 deletes += 1
-                await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
+                // The engine moves the gate in the delete's transaction, before the erase it owes
+                // can be read: a chat made before now never opens after it (seed 2124687589: one
+                // did, waited on this erase like a chat made after it, and its entries came back).
+                // The chats so far held the deleted chat, marked with the gate's move, before any
+                // open can land on it.
                 world.deleteAll()
+                store.gate.chatDeleted()
+                await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
                 switch rng.next() % 4 {
                 case 0:
                     let now = store, close = closer(storeID)
@@ -651,6 +682,13 @@ private final class Removal: @unchecked Sendable {
     private func opened(_ id: Int, data: Data?, lease: Int, gone: Set<Int>) {
         guard var chat = chats[id] else { return }
         chat.lease = lease
+        // An open refused (the account left, or a delete came after the chat was made): the chat
+        // ends by itself, as TeamChat does. A chat made after the last delete, sign-out and
+        // relaunch is never refused.
+        if lease == 0 {
+            if chat.fresh, !chat.closed { failure = "chat \(id), made after the last delete, was refused" }
+            chat.closed = true
+        }
         chats[id] = chat
         guard let data else { return }
         guard let text = try? JSONDecoder().decode(TeamHelpLogRemovalTests.Entry.self, from: data).text,
@@ -679,11 +717,11 @@ private final class Removal: @unchecked Sendable {
     /// Deletes made so far.
     private var commits = 0
 
-    /// A delete's event closes the chats holding these leases (0: still opening). A chat that
-    /// opened after that delete, with a lease, is never closed by it (Codex r30).
+    /// A delete's event closes the chats holding these leases. A chat made after that delete is
+    /// never closed by it (Codex r30), also while it is still opening.
     func closeByEvent(_ leases: Set<Int>, serial: UInt64, store: Int, file: URL) {
         for chat in chats.values where chat.store == store && !chat.closed && leases.contains(chat.lease) {
-            if chat.lease > 0, UInt64(chat.seen) >= serial {
+            if UInt64(chat.seen) >= serial {
                 failure = "chat \(chat.id), opened after delete \(serial), was closed by its event"
             }
             chats[chat.id]?.closed = true

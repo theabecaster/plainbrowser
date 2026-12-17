@@ -81,7 +81,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case header, name, members, mute, hideMedia, aiAnswers, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
+        case header, name, members, mute, hideMedia, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -260,10 +260,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         var exists: Bool
         var isGroup: Bool
         var canEdit: Bool
-        /// The chat with Plain Team (design §2.1): no Hide Media (nothing in it to hide); AI Answers
-        /// instead, once the person was asked and while the server offers cloud answers.
+        /// The chat with Plain Team (design §2.1): no Hide Media (nothing in it to hide).
         var isHelpChat = false
-        var showsAIAnswers = false
 
         /// The gallery's tabs. The help chat shows Links alone (lead, 2026-12-15): the app gives
         /// no way to send a photo, video or file there (no + button, no share target) and Plain
@@ -448,7 +446,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         let team = model.team(in: conversation)
         structure = Structure(
             exists: summary != nil, isGroup: summary?.isGroup ?? false, canEdit: state.canEdit,
-            isHelpChat: team != nil, showsAIAnswers: team?.showsAIAnswers ?? false
+            isHelpChat: team != nil
         )
         if structure != nil {
             let shown = shownTabs
@@ -2264,7 +2262,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         snapshot.appendSections([.settings, .tabs])
         snapshot.appendItems(
-            structure.isHelpChat ? (structure.showsAIAnswers ? [.mute, .aiAnswers] : [.mute]) : [.mute, .hideMedia], toSection: .settings
+            structure.isHelpChat ? [.mute] : [.mute, .hideMedia], toSection: .settings
         )
         var byID = [String: ChatGalleryItem]()
         let tab = inputs.tab
@@ -4144,7 +4142,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .members: ChatInfoMembersRow(state: state)
         case .mute: ChatInfoMuteRow(state: state)
         case .hideMedia: ChatInfoHideMediaRow(state: state)
-        case .aiAnswers: ChatInfoAIAnswersRow(state: state)
         default: EmptyView()
         }
     }
@@ -4256,7 +4253,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell,
                   let item = dataSource.itemIdentifier(for: indexPath) else { continue }
             switch item {
-            case .header, .name, .members, .mute, .hideMedia, .aiAnswers:
+            case .header, .name, .members, .mute, .hideMedia:
                 configureRowBackground(cell, item: item)
             default:
                 break
@@ -4302,7 +4299,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
             @MainActor func dequeueCell() -> UICollectionViewCell {
                 switch item {
-                case .header, .name, .members, .mute, .hideMedia, .aiAnswers:
+                case .header, .name, .members, .mute, .hideMedia:
                     return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
                 case .tabs:
                     return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
@@ -4700,7 +4697,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // and one removed since the applied list clears its picture.
         if let cell = cell as? UICollectionViewListCell, let item = dataSource.itemIdentifier(for: indexPath) {
             switch item {
-            case .header, .name, .members, .mute, .hideMedia, .aiAnswers:
+            case .header, .name, .members, .mute, .hideMedia:
                 configureRowBackground(cell, item: item)
             case .gallery(let intID):
                 if let id = galleryIDs.string(for: intID), let galleryItem = byID[id] {

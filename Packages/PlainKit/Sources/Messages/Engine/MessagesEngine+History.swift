@@ -1017,6 +1017,7 @@ extension MessagesEngine {
                 let parkedWaits = waitsSQL()
                 let parkedTeam = config.plainTeam
                 let parkedTeamKey = config.plainTeamKey
+                let parkedGate = teamLogGate
                 #if DEBUG
                 let beforeCommitHook = historyBatchBeforeCommitForTest
                 #endif
@@ -1045,7 +1046,7 @@ extension MessagesEngine {
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
                                     visible: parkedActive && parkedVisibleConv == conv, waits: parkedWaits, keys: keys,
                                     countdownAccountTag: batchCountdownAccountTag,
-                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conv, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, conv))
@@ -1061,7 +1062,7 @@ extension MessagesEngine {
                                     own: own, ownShownName: parkedShownName, now: now,
                                     visible: parkedActive && parkedVisibleConv == snap.conversation, waits: parkedWaits, keys: snapKeys,
                                     countdownAccountTag: batchCountdownAccountTag,
-                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: snap.conversation, context: ctx, in: db) {
                                     out.append(.envelope(parkedPrepared, parkedResult, snap.conversation))

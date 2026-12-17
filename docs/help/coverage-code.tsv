@@ -321,3 +321,14 @@ Messages	Countdown on a message	Countdown	Chat › hold Send, or + › Countdown
 Messages	Countdown answers	In | Late | Can't	Chat › a countdown bubble	chat-timer-plan	countdown	covered	
 Messages	Countdown actions	+5 Min | Nudge | Cancel Countdown	Chat › touch and hold a countdown	chat-timer-plan	countdown	covered	
 Messages	Countdown Live Activity	(Lock Screen and Dynamic Island)	Lock Screen and Dynamic Island	chat-timer-plan	countdown	covered	
+Messages	Chat gallery tabs	Media | Links | Files	Chat › name › Media, Links or Files	dev	chat-gallery	covered	the info's lists of what was sent
+Messages	Gallery: Pin	Pin | Unpin | Pinned	Chat › name › gallery › touch and hold an item	dev	chat-gallery	covered	
+Messages	Gallery: Show in Chat	Show in Chat	Chat › name › gallery › touch and hold an item	dev	chat-gallery	covered	
+Passport	Your Name in Comments	Your Name in Comments	Passport › Your Name in Comments	dev	your-name-in-comments	covered	
+Add Friends	Group invite	Join | Joined	Add Friends › Friend Requests › a group invite	dev	group-invites	covered	
+Tabs	Reorder and drag tabs out	(touch and hold a card, then drag) | (drag a tab out of the strip or sidebar)	Switcher, strip or sidebar	dev	move-tabs	covered	
+Tabs	Shake or Command-Z to undo a close	Undo Close Tab | Undo	Shake, or Command-Z	dev	reopen-tab	covered	
+Search	Rows under the field and while typing	(recent pages, Reading List, search suggestions, inline completion)	Bar › tap or type in the address bar	dev	address-suggestions	covered	
+Outside the app	Handoff	(Handoff)	Other device's Dock or app switcher	dev	handoff	covered	
+Outside the app	Favorites in Spotlight	(Spotlight result)	iPhone search	dev	spotlight	covered	
+Settings	Import: another file, cancel, result	Choose Another File… | Import Another File…	Settings › Import from Another Browser	dev	import-steps	covered	

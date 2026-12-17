@@ -13,8 +13,10 @@ In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layo
 
 Settings shows Tab Layout only where a tab list fits. On a narrow screen your tabs are one swipe up on the address bar, or a tap on Tabs where the bar has it.
 
-Above: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.
+Above: touch and hold a tab for Open in Other Pane (only where two pages fit), Close Tab or Close Other Tabs. A tab in the sidebar has the same menu.
 
 Left or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.
+
+A hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.
 <!-- es -->
 En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.

@@ -207,12 +207,69 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link.",
+    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.",
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
    },
    "body": {
-    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link.\n\nAfter Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On (Turn Off stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests. Tap Accept, or the more button for Delete, Report… or Block.",
+    "en": "In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.\n\nAfter Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.\n\nWhen a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.\n\nNearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.\n\nRequests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.",
     "es": "En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link."
+   },
+   "changed": []
+  },
+  {
+   "id": "address-suggestions",
+   "title": "What shows when you tap the address bar",
+   "titles": {
+    "en": "What shows when you tap the address bar",
+    "es": "Lo que aparece al tocar la barra de direcciones"
+   },
+   "keys": {
+    "en": [
+     "address bar suggestions",
+     "search suggestions",
+     "recent pages",
+     "autocomplete",
+     "address completes by itself",
+     "suggestions while typing",
+     "inline completion"
+    ],
+    "es": [
+     "sugerencias de búsqueda",
+     "sugerencias de la barra",
+     "páginas recientes",
+     "autocompletar",
+     "se completa sola la dirección"
+    ]
+   },
+   "context": {
+    "en": "The rows under the address bar: recent pages, Reading List, suggestions and completion.",
+    "es": "Las filas bajo la barra: páginas recientes, Reading List, sugerencias y autocompletado."
+   },
+   "asks": {
+    "en": [
+     "what are the rows under the address bar",
+     "the address fills in by itself",
+     "turn off search suggestions",
+     "does plain send what i type",
+     "where do these suggestions come from"
+    ],
+    "es": [
+     "que son las filas bajo la barra",
+     "la direccion se completa sola",
+     "plain envia lo que escribo",
+     "de donde salen las sugerencias"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Tap the address bar: under your favorites are pages you opened lately, unread pages from your Reading List and a tab you just closed. Tap one to open it.",
+    "es": "Toca la barra de direcciones: bajo tus favoritos están las páginas que abriste hace poco, lo no leído de tu Reading List y una pestaña que acabas de cerrar."
+   },
+   "body": {
+    "en": "Tap the address bar: under your favorites are pages you opened lately, unread pages from your Reading List and a tab you just closed. Tap one to open it.\n\nAs you type, rows show matching pages from your history (a clock), favorites (a star) and Reading List (glasses), and searches your search engine suggests (a magnifying glass).\n\nFor those searches, Plain sends what you type to your search engine; private tabs never do. Typing the start of a site you visited fills in the rest of its address, selected: tap Go to open it, or delete to take it away. With a keyboard, Tab or the right arrow keeps it.",
+    "es": "Toca la barra de direcciones: bajo tus favoritos están las páginas que abriste hace poco, lo no leído de tu Reading List y una pestaña que acabas de cerrar.\n\nAl escribir, aparecen páginas de tu historial, favoritos y Reading List, y búsquedas que sugiere tu buscador. Para esas búsquedas, Plain manda lo que escribes a tu buscador; las pestañas privadas nunca. Si escribes el comienzo de un sitio que visitaste, Plain completa la dirección."
    },
    "changed": []
   },
@@ -443,12 +500,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end.",
-    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha."
+    "en": "For a comment, open Passport › Notices: its entry names the rule, and Appeal by with the last day you can. Tap Appeal, write in What did Plain get wrong? and tap the arrow at the field's end, or Cancel. The entry then says Appeal sent with the date.",
+    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada (Appeal by dice hasta cuándo puedes). Escribe en What did Plain get wrong? y toca la flecha. Luego la entrada dice Appeal sent."
    },
    "body": {
-    "en": "For a comment, open Passport › Notices: its entry names the rule. Tap Appeal, write what Plain got wrong and tap the arrow at the field's end.\n\nIf Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
-    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada. Escribe qué hizo mal Plain y toca la flecha.\n\nSi Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio."
+    "en": "For a comment, open Passport › Notices: its entry names the rule, and Appeal by with the last day you can. Tap Appeal, write in What did Plain get wrong? and tap the arrow at the field's end, or Cancel. The entry then says Appeal sent with the date.\n\nIf Plain ended your account, your Passport itself says Your account was closed, with the Reason: the rule it broke. Right there, under it, tap Think it's a mistake? Ask for a Review, say why and send it. It isn't in Passport › Notices. A person reads every appeal, and the answer shows in the same place, one appeal for each decision.\n\nI can't change a ban, and I don't see reports or who made them. Only a person ends an account, never a machine.",
+    "es": "Para un comentario, abre Passport › Notices y toca Appeal en su entrada (Appeal by dice hasta cuándo puedes). Escribe en What did Plain get wrong? y toca la flecha. Luego la entrada dice Appeal sent.\n\nSi Plain cerró tu cuenta, tu Passport dice Your account was closed y, justo debajo, toca Think it's a mistake? Ask for a Review; no está en Passport › Notices. Una persona lee cada apelación y la respuesta aparece en el mismo sitio."
    },
    "changed": []
   },
@@ -660,7 +717,7 @@
     "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete.",
+    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
     "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, Search Archive busca; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "changed": []
@@ -729,11 +786,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save.",
-    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
+    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar."
    },
    "body": {
-    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save.\n\nOn a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.\n\nTo remove one, open it in Settings › AutoFill and tap Delete Address. Addresses sync through your iCloud Keychain.",
-    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address."
+    "en": "Open Settings › AutoFill and tap Add Address. Fill in the fields and save.\n\nOn a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.\n\nTo remove one, swipe it left in Settings › AutoFill and tap Delete, or open it and tap Delete Address. Addresses sync through your iCloud Keychain.",
+    "es": "Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar.\n\nPara quitarla, deslízala a la izquierda en Settings › AutoFill y toca Delete."
    },
    "changed": []
   },
@@ -805,7 +862,7 @@
     "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
    },
    "body": {
-    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nTo remove a card, open it and tap Delete Card. Addresses work the same way and sync through your iCloud Keychain.\n\nOn a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.",
+    "en": "Yes, in Settings › AutoFill. A card stays on this iPhone only and asks for Face ID, Touch ID or your passcode each time it fills.\n\nAdd one with Add Card (or Scan Card), or tap Save when Plain offers after you fill a form by hand. The security code is never saved: you type it each time. Cards fill only on secure pages and need a passcode on your iPhone.\n\nScan Card is at the top of Add Card: hold the card’s number in view. Opening a saved card asks for Face ID, Touch ID or your passcode first; change it and tap Save. To remove one, swipe it left and tap Delete, or open it and tap Delete Card. Addresses work the same way and sync through your iCloud Keychain.\n\nOn a card field, a bar above the keyboard shows your card to tap. With none saved it offers Scan Card or Add Card. For addresses, see Save an address for AutoFill.",
     "es": "Sí, en Settings › AutoFill. Una tarjeta se queda solo en este iPhone y pide Face ID, Touch ID o tu código cada vez. El código de seguridad nunca se guarda. En un campo de tarjeta, una barra sobre el teclado muestra tu tarjeta; sin tarjetas ofrece Scan Card o Add Card."
    },
    "changed": []
@@ -957,12 +1014,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.",
-    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
+    "en": "In the chat, tap their name at the top, then the ••• button, then Block. In Messages, touch and hold the chat for Block too. They can't message you or add you to groups, and they aren't told.",
+    "es": "En el chat, toca su nombre arriba, luego el botón ••• y Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
    },
    "body": {
-    "en": "In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.\n\nTo report a message, touch and hold it, then tap Report…. To report the person, it's in the same place as Block. Pick why: Child safety, Threats or self-harm, Harassment or unwanted sexual content, Spam or scam, or Something else. You can add a note, then tap Send. A switch there blocks them too.\n\nThe sheet shows what Plain gets. Show Nearby Messages adds the messages around it, so Plain sees what led up to it. Plain reads every report within 24 hours.\n\nReporting a Site Comment works the same. People you blocked are in your Passport, under Blocked.",
-    "es": "En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
+    "en": "In the chat, tap their name at the top, then the ••• button, then Block. In Messages, touch and hold the chat for Block too. They can't message you or add you to groups, and they aren't told.\n\nTo report a message, touch and hold it, then tap Report…. To report the person, it's in the same place as Block. Pick why: Child safety, Threats or self-harm, Harassment or unwanted sexual content, Spam or scam, or Something else. You can add a note, then tap Send. A switch there blocks them too.\n\nThe sheet shows what Plain gets. Show Nearby Messages shows the messages around it: tap one to add it too, so Plain sees what led up to it. Hide Nearby Messages puts them away. Plain reads every report within 24 hours.\n\nReporting a Site Comment works the same. People you blocked are in your Passport, under Blocked.",
+    "es": "En el chat, toca su nombre arriba, luego el botón ••• y Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas."
    },
    "changed": []
   },
@@ -1080,8 +1137,72 @@
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
    },
    "body": {
-    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.",
-    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
+    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nSi no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
+   },
+   "changed": []
+  },
+  {
+   "id": "chat-gallery",
+   "title": "Photos, links and files in a chat",
+   "titles": {
+    "en": "Photos, links and files in a chat",
+    "es": "Fotos, enlaces y archivos de un chat"
+   },
+   "keys": {
+    "en": [
+     "chat gallery",
+     "chat media",
+     "shared photos",
+     "shared links",
+     "shared files",
+     "pin a photo",
+     "pinned",
+     "show in chat",
+     "find a photo in a chat",
+     "media links files"
+    ],
+    "es": [
+     "galería del chat",
+     "fotos del chat",
+     "todas las fotos de un chat",
+     "ir al mensaje de una foto",
+     "enlaces del chat",
+     "archivos del chat",
+     "fijar",
+     "fijados",
+     "mostrar en el chat"
+    ]
+   },
+   "context": {
+    "en": "A chat's info lists its photos, videos, links and files; pin, find and save them.",
+    "es": "La información de un chat lista sus fotos, videos, enlaces y archivos."
+   },
+   "asks": {
+    "en": [
+     "where are all the photos from this chat",
+     "find a link someone sent me",
+     "see every file in a group",
+     "pin a photo in a chat",
+     "jump to the message with this photo"
+    ],
+    "es": [
+     "donde estan las fotos de este chat",
+     "encontrar un enlace que me mandaron",
+     "ver todos los archivos de un grupo",
+     "fijar una foto"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612142214,
+   "answer": {
+    "en": "Tap the chat's name at the top for its info. Below it, Media, Links and Files list what was sent in the chat. Tap one to open it.",
+    "es": "Toca el nombre del chat arriba para ver su información. Abajo, Media, Links y Files muestran lo que se mandó en el chat. Toca uno para abrirlo."
+   },
+   "body": {
+    "en": "Tap the chat's name at the top for its info. Below it, Media, Links and Files list what was sent in the chat. Tap one to open it.\n\nTouch and hold an item for Pin (Unpin once pinned) and Show in Chat, which goes to its message. A photo or video also has Save and Share, a link Copy Link and Share, a file Share. Your own message has Undo Send for 2 minutes, and every item has Delete for Me.\n\nPinned items stay at the top of their list, under Pinned. Pins are yours alone, on all your devices.\n\nHidden messages and Hide Media keep their items covered here too; tap Show All to see them until you leave.",
+    "es": "Toca el nombre del chat arriba para ver su información. Abajo, Media, Links y Files muestran lo que se mandó en el chat. Toca uno para abrirlo.\n\nMantén pulsado un elemento para Pin (Unpin si ya está fijado) y Show in Chat, que lleva a su mensaje. Una foto o video también tiene Save y Share, un enlace Copy Link y Share. Lo fijado queda arriba, bajo Pinned, solo para ti."
    },
    "changed": []
   },
@@ -1094,6 +1215,8 @@
    },
    "keys": {
     "en": [
+     "chat menu",
+     "swiping a chat",
      "pin chat",
      "mute",
      "silence chat",
@@ -1169,11 +1292,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) están Mute y Delete Conversation."
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba."
    },
    "body": {
-    "en": "Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.\n\nTouch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and in a one-to-one chat Delete Conversation too. A group has Leave Group instead.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) están Mute y Delete Conversation."
+    "en": "Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.\n\nTouch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and ••• at the top has Delete Conversation in a one-to-one chat. A group has Leave Group instead.",
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba."
    },
    "changed": []
   },
@@ -1302,11 +1425,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.",
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back. In the tab switcher, Reopen Tab shows for a few seconds after a close.",
     "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "body": {
-    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back.\n\nThe tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.\n\nTo close only the tab you're on, hold it the same way, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).",
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then Close All (it names the count, like Close All 5 Tabs). Plain asks first. Then a notice says Tabs closed, and Reopen brings them back. In the tab switcher, Reopen Tab shows for a few seconds after a close.\n\nThe tab switcher's More has Close All Tabs too (Close All Private Tabs in the private list). To keep the tab you're on, pick Close Other Tabs (it says how many) in the same menu.\n\nTo close only the tab you're on, hold it the same way, then Close Tab. In the tab switcher, touch and hold a card for Open in Other Pane, Copy Link, Share, Close Tab and Close Other Tabs (it says how many).",
     "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Close All (dice cuántas, como Close All 5 Tabs). Plain pregunta antes y Reopen las recupera. Para cerrar solo la pestaña actual, mantenlo pulsado igual y toca Close Tab. En el selector, mantén pulsada una tarjeta para ver su menú."
    },
    "changed": []
@@ -1551,7 +1674,7 @@
     "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown."
    },
    "body": {
-    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Under a friend's countdown, tap 👍 I'm in, ⏳ Late or 👎 Can't: your answer goes on the message as a reaction and the buttons go away. Reacting with one of those three does the same. To change it, touch and hold the message and pick another; pick the same one again to take it back.\n\nRunning late? I can't send it for you: write to your friend in your chat, or tap Late on their countdown. A countdown you start tells nobody you're late.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.",
+    "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Under a friend's countdown, tap 👍 I'm in, ⏳ Late or 👎 Can't: your answer goes on the message as a reaction and the buttons go away. Reacting with one of those three does the same. To change it, touch and hold the message and pick another; pick the same one again to take it back.\n\nRunning late? I can't send it for you: write to your friend in your chat, or tap Late on their countdown. A countdown you start tells nobody you're late.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.\n\nA friend's countdown notification has I'm in, Late and Can't: touch and hold it to answer.",
     "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown.\n\nEn la cuenta atrás de un amigo, toca I'm in, Late o Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Para cambiarla, mantén pulsado el mensaje y elige otra.\n\n¿Llegas tarde? Yo no puedo avisarle por ti: escríbele en vuestro chat o toca Late en su cuenta atrás. Una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde.\n\nMantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge."
    },
    "changed": []
@@ -1610,7 +1733,7 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nThe start screen may also offer Set as Default Browser, which goes to the same place.",
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nThe start screen may also offer Set as Default Browser, which goes to the same place.\n\nThe × on the start screen's card closes it for good.",
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "changed": []
@@ -1998,11 +2121,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.",
+    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. The Show in Files row at the top of the list opens that folder. While a download is listed, More shows Downloads.",
     "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads. Para empezar una, mantén pulsado un enlace y toca Download File. Mantén pulsada una fila para Open, Show in Files, Share o Delete File."
    },
    "body": {
-    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.\n\nClear empties the list and keeps the files. Swipe a row for Delete File.\n\nTo start one, touch and hold a link and tap Download File. Tap a finished row to open it; touch and hold it for Open, Show in Files, Share or Delete File.\n\nWhile a file downloads, tap the × at the end of its row, or touch and hold the row and tap Cancel Download. A failed one has a retry arrow, or Retry in the same menu.",
+    "en": "Downloaded files go to the Files app: On My iPhone › Plain › Downloads. The Show in Files row at the top of the list opens that folder. While a download is listed, More shows Downloads.\n\nClear empties the list and keeps the files. When a file finishes, a note offers Show. Swipe a row for Delete File.\n\nTo start one, touch and hold a link and tap Download File. Tap a finished row to open it; touch and hold it for Open, Show in Files, Share or Delete File.\n\nWhile a file downloads, tap the × at the end of its row, or touch and hold the row and tap Cancel Download. A failed one has a retry arrow, or Retry in the same menu.",
     "es": "Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads. Para empezar una, mantén pulsado un enlace y toca Download File. Mantén pulsada una fila para Open, Show in Files, Share o Delete File."
    },
    "changed": []
@@ -2079,11 +2202,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it: the text goes back in the field under Editing, change it and send, or tap × to stop; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.",
     "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
    },
    "body": {
-    "en": "Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.\n\nAn edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.\n\nDelete for Me, in a message's menu (in the chat or its gallery), removes it from your devices only; the others still have it.",
+    "en": "Touch and hold your message. Edit works for 15 minutes after you send it: the text goes back in the field under Editing, change it and send, or tap × to stop; Undo Send works for 2 minutes and leaves \"You unsent a message.\" in its place.\n\nAn edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.\n\nDelete for Me, in a message's menu (in the chat or its gallery), removes it from your devices only; the others still have it.",
     "es": "Mantén pulsado tu mensaje. Edit funciona 15 minutos después de enviarlo; Undo Send, 2 minutos. Un mensaje editado dice Edited debajo. Tócalo para ver las versiones anteriores."
    },
    "changed": []
@@ -2114,9 +2237,12 @@
      "move a favorite",
      "favorites in address bar",
      "favourites",
-     "favourite"
+     "favourite",
+     "deleted my favorites",
+     "lost my favorites"
     ],
     "es": [
+     "borré mis favoritos",
      "favoritos",
      "marcadores",
      "marcadores importados",
@@ -2152,7 +2278,9 @@
      "favorites list is empty",
      "how do i delete a bookmark",
      "move a favorite to the top",
-     "open my saved sites from the address bar"
+     "open my saved sites from the address bar",
+     "deleted my favorites",
+     "lost my favorites"
     ],
     "es": [
      "donde estan mis marcadores",
@@ -2160,7 +2288,8 @@
      "cambiar el nombre de una pagina guardada",
      "mi lista de favoritos esta vacia",
      "como borro un marcador",
-     "abrir mis sitios guardados desde la barra"
+     "abrir mis sitios guardados desde la barra",
+     "borré mis favoritos"
     ]
    },
    "place": "favorites",
@@ -2303,8 +2432,60 @@
     "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez."
    },
    "body": {
-    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez."
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.\n\nEl último botón es Let’s Go. El interruptor Block Ads and Trackers solo muestra la diferencia: el bloqueo siempre está activado."
+   },
+   "changed": []
+  },
+  {
+   "id": "group-invites",
+   "title": "A group invite",
+   "titles": {
+    "en": "A group invite",
+    "es": "Alguien te agregó a un grupo"
+   },
+   "keys": {
+    "en": [
+     "group invite",
+     "invited to a group",
+     "join group",
+     "invite from a stranger",
+     "someone i don't know added me"
+    ],
+    "es": [
+     "invitación a grupo",
+     "me agregaron a un grupo",
+     "unirme al grupo",
+     "solicitud de grupo"
+    ]
+   },
+   "context": {
+    "en": "A group from someone you haven't accepted waits under Friend Requests: Join, Open.",
+    "es": "Un grupo de alguien que no aceptaste espera en Friend Requests: Join, Open."
+   },
+   "asks": {
+    "en": [
+     "someone added me to a group i don't know",
+     "how do i join a group",
+     "where is the group i was invited to",
+     "leave a group invite"
+    ],
+    "es": [
+     "me agregaron a un grupo",
+     "como entro a un grupo",
+     "donde esta el grupo al que me invitaron"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "When someone you haven't accepted puts you in a group, the invite waits under Friend Requests: it says who invited you, and to which group. Tap Join, then Open to go there.",
+    "es": "Si alguien que no aceptaste te agrega a un grupo, la invitación espera en Friend Requests, dentro de Add Friends. Toca Join para entrar y luego Open para ir al grupo. El ••• de al lado tiene Delete, que sale del grupo, Report… y Block."
+   },
+   "body": {
+    "en": "When someone you haven't accepted puts you in a group, the invite waits under Friend Requests: it says who invited you, and to which group. Tap Join, then Open to go there.\n\nThe ••• beside it has Delete, which leaves it, and Report… and Block. One from someone you accepted opens in Messages without asking.",
+    "es": "Si alguien que no aceptaste te agrega a un grupo, la invitación espera en Friend Requests, dentro de Add Friends. Toca Join para entrar y luego Open para ir al grupo. El ••• de al lado tiene Delete, que sale del grupo, Report… y Block."
    },
    "changed": []
   },
@@ -2365,12 +2546,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap Leave Group there.",
-    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group te saca a ti."
+    "en": "Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap the ••• button at the top, then Leave Group; it asks first.",
+    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group, en el botón ••• de arriba, te saca a ti."
    },
    "body": {
-    "en": "Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap Leave Group there.\n\nWhen you leave, the group's messages stay on this device until you delete the conversation.",
-    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group te saca a ti."
+    "en": "Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap the ••• button at the top, then Leave Group; it asks first.\n\nWhen you leave, the group's messages stay on this device until you delete the conversation.",
+    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group, en el botón ••• de arriba, te saca a ti."
    },
    "changed": []
   },
@@ -2511,6 +2692,56 @@
    "body": {
     "en": "In Messages, tap New Message, then New Group. Pick 2 or more people, add a name in Group name (optional) if you like, and tap Create.\n\nA group holds up to 32 people. Tap the group's name for its info. Anyone can change the Group Name and photo. Members lists everyone, with Admin marked; its admin can Add People or Remove them. Leave Group is there too.\n\nTo set the group's photo, tap its name, then Add Photo (or Change Photo) and choose Choose Photo or Take Photo. Remove Photo takes it off again.",
     "es": "En Messages, toca New Message y luego New Group. Elige 2 o más personas y toca Create. Para la foto del grupo, toca su nombre y luego Add Photo o Change Photo."
+   },
+   "changed": []
+  },
+  {
+   "id": "handoff",
+   "title": "Continue a page on another device",
+   "titles": {
+    "en": "Continue a page on another device",
+    "es": "Seguir una página en tu Mac o iPad"
+   },
+   "keys": {
+    "en": [
+     "handoff",
+     "continuity",
+     "continue on another device",
+     "pick up where i left off",
+     "same page on ipad"
+    ],
+    "es": [
+     "handoff",
+     "seguir en otro dispositivo",
+     "seguir en el ipad",
+     "continuidad"
+    ]
+   },
+   "context": {
+    "en": "Handoff: the page open in Plain shows on your Mac or iPad, ready to open.",
+    "es": "Handoff: la página abierta en Plain aparece en tu Mac o iPad."
+   },
+   "asks": {
+    "en": [
+     "continue reading on my ipad",
+     "handoff doesn't show plain's page",
+     "open this page on my computer"
+    ],
+    "es": [
+     "seguir leyendo en el ipad",
+     "handoff no muestra la pagina"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "With Handoff on, the page open in Plain shows on your other Apple devices signed in to the same Apple Account. On a Mac, click its icon in the Dock; on an iPad, find it in the app switcher.",
+    "es": "Con Handoff activado, la página abierta en Plain aparece en tus otros dispositivos Apple con la misma cuenta. En el iPad, búscala en el selector de apps; en la computadora, en el Dock. Las pestañas privadas nunca se ofrecen."
+   },
+   "body": {
+    "en": "With Handoff on, the page open in Plain shows on your other Apple devices signed in to the same Apple Account. On a Mac, click its icon in the Dock; on an iPad, find it in the app switcher.\n\nPrivate tabs are never offered. Handoff is switched on in your iPhone's Settings app, under General.",
+    "es": "Con Handoff activado, la página abierta en Plain aparece en tus otros dispositivos Apple con la misma cuenta. En el iPad, búscala en el selector de apps; en la computadora, en el Dock. Las pestañas privadas nunca se ofrecen."
    },
    "changed": []
   },
@@ -2905,8 +3136,8 @@
     "es": "Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import."
    },
    "body": {
-    "en": "Open Settings › Import from Another Browser. If you see Choose Browser or File…, tap it and pick your browser or the file.\n\nIf you see Export from Safari instead, tap it, export there, and save the file in Files. Then tap Choose File… and pick it.\n\nPlain shows what it found. If the file has history from more than one profile, pick one under History From. Then tap Import. It can take a moment.",
-    "es": "Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import."
+    "en": "Open Settings › Import from Another Browser. If you see Choose Browser or File…, tap it and pick your browser or the file.\n\nIf you see Export from Safari instead, tap it, export there, and save the file in Files. Then tap Choose File… and pick it.\n\nPlain shows what it found. If the file has history from more than one profile, pick one under History From. Then tap Import. It can take a moment.\n\nTo pick a different file first, tap Choose Another File…. While it imports, Cancel stops it. When it's done, Plain says what it Added, and Import Another File… starts again.",
+    "es": "Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import.\n\nPara elegir otro archivo antes, toca Choose Another File…. Mientras importa, Cancel lo detiene. Al terminar, Import Another File… empieza otra vez."
    },
    "changed": []
   },
@@ -3042,7 +3273,7 @@
     "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
    },
    "body": {
-    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.",
+    "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.\n\nWhere the music can't play, the same button turns the screens' vibrations on and off.",
     "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
    },
    "changed": []
@@ -3106,7 +3337,7 @@
     "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
    },
    "body": {
-    "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.\n\nOtherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code compares codes in person.",
+    "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.\n\nOtherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code scans their code in person. If it says This code doesn't match, the code doesn't fit the key Plain has for them: tap Scan Again.",
     "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
    },
    "changed": []
@@ -3170,7 +3401,7 @@
     "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page."
    },
    "body": {
-    "en": "With a keyboard connected, hold the Command key to see every shortcut Plain has.\n\nThe ones you will use most: - Command-T: New Tab - Command-W: Close Tab - Shift-Command-T: Reopen Closed Tab - Command-L: Open Location - Command-F: Find on Page - Shift-Command-R: Reader - Command-Plus and Command-Minus: Zoom In and Zoom Out - Command-1 to Command-9: jump to a tab",
+    "en": "With a keyboard connected, hold the Command key to see every shortcut Plain has.\n\nThe ones you will use most: - Command-T: New Tab - Command-W: Close Tab - Shift-Command-T: Reopen Closed Tab - Command-L: Open Location - Command-F: Find on Page - Shift-Command-R: Reader - Command-Plus and Command-Minus: Zoom In and Zoom Out - Command-1 to Command-9: jump to a tab\n\nIn a chat, Return sends; Shift-Return starts a new line.",
     "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page."
    },
    "changed": []
@@ -3309,8 +3540,8 @@
     "es": "Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane."
    },
    "body": {
-    "en": "Touch and hold a link on a page. You get a preview and a menu: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share and Download File.\n\nOpen in Background opens the page in a new tab and you stay where you are. Open in Private Tab shows only in regular tabs.\n\nWith two panes showing, you also get Open in Other Pane. Where Plain can open another window, there's Open in New Window. Links that open an app, like email, have no preview or Open items.",
-    "es": "Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane."
+    "en": "Touch and hold a link on a page. You get a preview and a menu: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share and Download File.\n\nOpen in Background opens the page in a new tab and you stay where you are. Open in Private Tab shows only in regular tabs.\n\nWith two panes showing, you also get Open in Other Pane. Where Plain can open another window, there's Open in New Window. Links that open an app, like email, have no preview or Open items.\n\nWhen a link opens a new tab, Back, or a swipe in from the left edge, returns you to where you were.",
+    "es": "Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane.\n\nSi un enlace abre una pestaña nueva, Back o deslizar desde el borde izquierdo te devuelve a donde estabas."
    },
    "changed": []
   },
@@ -3453,8 +3684,8 @@
     "es": "En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado."
    },
    "body": {
-    "en": "On an article, open More and tap Listen to Page. Plain reads it aloud, and keeps going if you leave Plain or lock your iPhone.\n\nWhile it reads, the headphones in the address bar have Pause, Previous Paragraph, Next Paragraph, Speed and Stop Listening. The lock screen has Play, Pause and the Previous and Next Paragraph buttons.",
-    "es": "En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado."
+    "en": "On an article, open More and tap Listen to Page. Plain reads it aloud, and keeps going if you leave Plain or lock your iPhone.\n\nWhile it reads, the headphones in the address bar have Pause, Previous Paragraph, Next Paragraph, Speed and Stop Listening. The lock screen has Play, Pause and the Previous and Next Paragraph buttons.\n\nSpeed has 0.75×, 1×, 1.25×, 1.5× and 2×; Plain remembers your pick.",
+    "es": "En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado.\n\nSpeed tiene 0.75×, 1×, 1.25×, 1.5× y 2×; Plain recuerda tu elección."
    },
    "changed": []
   },
@@ -3703,7 +3934,7 @@
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo."
    },
    "body": {
-    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional and needn't be your real one, as long as it doesn't pretend to be someone else: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account. Not Now on the intro's Messages step skips it, and you can set it up later from Messages in the bar.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.\n\nMessages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.",
+    "en": "Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a username: 3 to 20 letters, numbers, periods or underscores.\n\nYour name is optional and needn't be your real one, as long as it doesn't pretend to be someone else: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account. Not Now on the intro's Messages step skips it, and you can set it up later from Messages in the bar.\n\nWith Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field once its countdown ends. Typed the wrong address? Tap Change, or tap Did you mean under the field when it offers a fixed one. If Messages says Update Plain to use Messages., tap Update Plain.\n\nMessages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.",
     "es": "Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo.\n\nMessages está en la barra en cada página, también en una pestaña nueva; un punto en él indica mensajes sin leer. Tu nombre es opcional y no tiene que ser el real."
    },
    "changed": []
@@ -3777,6 +4008,60 @@
    "body": {
     "en": "Tap More (the three dots in the bar), or touch and hold the address bar. It has what you can do with the page, then your places. On iPhone, touch and hold More for the tabs menu.\n\nAt the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page, Site Settings and, on a PDF, Save PDF to Files. Below: Leave Private on a private tab, Downloads while one is listed, and New Tab and All Tabs on iPhone. Last come History, Reading List, Favorites and Settings. Each shows only where it works.",
     "es": "Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. En el iPhone, mantén pulsado More para el menú de pestañas. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings."
+   },
+   "changed": []
+  },
+  {
+   "id": "move-tabs",
+   "title": "Move tabs around",
+   "titles": {
+    "en": "Move tabs around",
+    "es": "Mover pestañas"
+   },
+   "keys": {
+    "en": [
+     "reorder tabs",
+     "move a tab",
+     "drag a tab",
+     "rearrange tabs",
+     "change tab order",
+     "drag tab to new window",
+     "drag tab to other app"
+    ],
+    "es": [
+     "ordenar pestañas",
+     "mover una pestaña",
+     "arrastrar pestaña",
+     "cambiar el orden de las pestañas"
+    ]
+   },
+   "context": {
+    "en": "Drag tabs to reorder them, or out to another window, app or pane.",
+    "es": "Arrastra pestañas para ordenarlas, o a otra ventana, app o panel."
+   },
+   "asks": {
+    "en": [
+     "how do i change the order of my tabs",
+     "move a tab to the front",
+     "drag a tab into a new window",
+     "put a tab in the other pane"
+    ],
+    "es": [
+     "como cambio el orden de las pestañas",
+     "mover una pestaña al principio",
+     "arrastrar una pestaña a otra ventana"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "In the tab switcher, touch and hold a card, then drag it to a new place. In the tab strip or the sidebar, drag a tab along the list.",
+    "es": "En el selector de pestañas, mantén pulsada una tarjeta y arrástrala a otro lugar. En la tira de pestañas o la barra lateral, arrastra una pestaña por la lista."
+   },
+   "body": {
+    "en": "In the tab switcher, touch and hold a card, then drag it to a new place. In the tab strip or the sidebar, drag a tab along the list.\n\nOn an iPad or the unfolded Duo, drag a tab out of the strip or the sidebar. Drop it on the page to open it in the other pane, at the screen's edge for a new window, in another Plain window, or in another app to give it the link. A private tab only moves within its list.\n\nDrop a link on the strip or the sidebar to open it as a new tab.",
+    "es": "En el selector de pestañas, mantén pulsada una tarjeta y arrástrala a otro lugar. En la tira de pestañas o la barra lateral, arrastra una pestaña por la lista.\n\nEn iPad o el Duo abierto, arrástrala fuera de la lista: sobre la página se abre en el otro panel, en el borde de la pantalla en una ventana nueva."
    },
    "changed": []
   },
@@ -3966,11 +4251,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.",
-    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More."
    },
    "body": {
-    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it. In the tab switcher, tap +.",
-    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More. En iPad y en el Duo abierto la barra tiene un botón +. En el selector de pestañas, toca +."
+    "en": "Touch and hold More (Tabs on iPad and the unfolded Duo), then New Tab. You can also swipe the address bar left past your last tab. On iPhone, New Tab is also in More; where the bar has a +, tap it.\n\nTyping an address over a page opens it in the same tab.\n\nOn iPad and the unfolded Duo the bar has a + button for it; touch and hold it for New Private Tab (New Tab on a private page). In the tab switcher, tap +.",
+    "es": "Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Tab, o desliza la barra de direcciones hacia la izquierda pasada tu última pestaña. En el iPhone también está en More.\n\nEn iPad y en el Duo abierto la barra tiene un botón +; mantenlo pulsado para New Private Tab. En el selector de pestañas, toca +."
    },
    "changed": []
   },
@@ -4427,11 +4712,11 @@
    "since": 2612091530,
    "answer": {
     "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.",
-    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Si puedes apelar, verás Appeal."
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal."
    },
    "body": {
-    "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.\n\nEach entry is titled Account Closed, Comment Hidden, Comment Removed, Report Reviewed or Decision Reversed. It names the rule and says who decided. A person at Plain makes every final decision.\n\nPlain may also show a short message when you open it, like \"Plain removed your comment\". Tap Show to read the entry.\n\nIf you can appeal, the entry has an Appeal button. See \"If your account was closed or a comment removed\".",
-    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Si puedes apelar, verás Appeal."
+    "en": "When Plain acts on your account or a comment of yours, it tells you in Passport › Notices. In Messages, tap your picture at the top. The Notices row shows only when you have one.\n\nEach entry is titled Account Closed, Comment Hidden, Comment Removed, Report Reviewed or Decision Reversed. It names the rule and says who decided. A person at Plain makes every final decision.\n\nPlain may also show a short message when you open it, like \"Plain removed your comment\". Tap Show to read the entry.\n\nA long entry shows Show All; Show Less folds it again. Rules opens Plain's rules, and Questions at the end says where to write.\n\nIf you can appeal, the entry has an Appeal button. See \"If your account was closed or a comment removed\".",
+    "es": "Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal."
    },
    "changed": []
   },
@@ -4699,7 +4984,7 @@
     "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
    },
    "body": {
-    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks.",
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks. After you pick light for a few dark sites, the card offers Use Light instead.",
     "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
    },
    "changed": []
@@ -5048,7 +5333,7 @@
     "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "body": {
-    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card. Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.",
+    "en": "Your Passport is your Messages account. In Messages, tap your picture at the top.\n\nThe card shows your username, when you joined (Member since) and your number. Tap the card to flip it to your code, which friends scan to add you.\n\nTo change your name or photo, tap Name and Photo under the card (it shows your name once you've set one). Type a name. Tap the picture, then Choose Photo or Take Photo, or Remove Photo. Under Move and Scale, drag and pinch, then tap Choose. Tap Save at the top right. Friends see your name and photo.\n\nIt also has Add Friends, Blocked, Read Receipts, Notifications, Sign Out and, at the bottom, Delete Account.\n\nIn Settings, the first row opens it too. It says Messages until you sign in, then it shows your name and username.",
     "es": "Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte."
    },
    "changed": []
@@ -5188,7 +5473,7 @@
     "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
    },
    "body": {
-    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.",
+    "en": "Open More › Site Settings. It lists what this site asked for (Camera, Microphone, Location, Motion); tap one to switch between Allowed and Not Allowed Here.\n\nOff in Settings means your iPhone has it off for Plain: tap it to open Settings. Taking one back reloads the page.\n\nThe first time a site asks, Plain asks you: Allow or Don't Allow. A note saying Camera is off for Plain (or Location Services are off) has Settings, to turn it on. A link to another app asks Open this link in another app? first.",
     "es": "Abre More › Site Settings. Ahí está lo que el sitio pidió (Camera, Microphone, Location, Motion); toca uno para cambiarlo."
    },
    "changed": []
@@ -5327,8 +5612,8 @@
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "body": {
-    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nEn el visor, desliza a los lados para ver otras fotos, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar."
    },
    "changed": []
   },
@@ -5511,8 +5796,8 @@
     "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
    },
    "body": {
-    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.",
-    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
+    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
+    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
    },
    "changed": []
   },
@@ -5915,7 +6200,7 @@
     "es": "Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones."
    },
    "body": {
-    "en": "Yes: open your tabs, then More › New Profile…. Type a Name and tap Create. A profile has its own tabs, history, favorites and website logins.\n\nWith two or more, the name above the cards switches between them; its menu has Rename Profile… and Delete Profile…. Personal is always there.",
+    "en": "Yes: open your tabs, then More › New Profile…. Type a Name and tap Create. A profile has its own tabs, history, favorites and website logins.\n\nWith two or more, the name above the cards switches between them; its menu has Rename Profile… and Delete Profile…. That one asks first and lists what goes with the profile. Personal is always there.",
     "es": "Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones."
    },
    "changed": []
@@ -6269,11 +6554,11 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read, Copy Link or Delete.",
+    "en": "Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read (Mark as Unread once read), Copy Link or Delete.",
     "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página."
    },
    "body": {
-    "en": "Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read, Copy Link or Delete.\n\nAdd a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.\n\nType in Search Reading List at the top to find a page by its name.",
+    "en": "Open More and tap Reading List. Swipe right for Mark Read (Mark Unread once it's read), left for Delete. Touch and hold a row for Open, Mark as Read (Mark as Unread once read), Copy Link or Delete.\n\nAdd a page with More › Read Later. Plain keeps a copy of articles on this iPhone so they open offline.\n\nType in Search Reading List at the top to find a page by its name.",
     "es": "Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página."
    },
    "changed": []
@@ -6354,6 +6639,9 @@
    },
    "keys": {
     "en": [
+     "shake to undo",
+     "shaking the phone",
+     "undo close tab",
      "reopen",
      "closed tab",
      "closed by mistake",
@@ -6370,6 +6658,8 @@
      "accidentally closed"
     ],
     "es": [
+     "deshacer cerrar pestaña",
+     "agitar para deshacer",
      "reabrir pestaña",
      "cerré una pestaña",
      "recuperar pestaña",
@@ -6408,8 +6698,8 @@
     "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
    },
    "body": {
-    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold More (Tabs on iPad and the unfolded Duo), then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.\n\nOn a new tab's start screen, tap Reopen Tab. Or tap the address bar: a closed tab shows as a row with a back arrow and its name. Tap it to bring it back.",
-    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones."
+    "en": "Right after you close a tab, a notice says Tab closed. Tap Reopen in it. Later, touch and hold More (Tabs on iPad and the unfolded Duo), then Reopen Closed Tab.\n\nPrivate tabs don't come back once closed.\n\nOn a new tab's start screen, tap Reopen Tab. Or tap the address bar, then the closed tab's row.\n\nClosed the wrong tab? Shake your iPhone (Command-Z on a keyboard) and tap Undo. Shaking doesn't undo in a private tab.",
+    "es": "Justo después de cerrarla, toca Reopen en el aviso. Más tarde, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Reopen Closed Tab. También: Reopen Tab en la pantalla de inicio, o la fila de la pestaña cerrada al tocar la barra de direcciones.\n\n¿Cerraste la pestaña equivocada? Agita el iPhone (Command-Z con teclado) y toca Undo. En una pestaña privada, agitar no deshace."
    },
    "changed": []
   },
@@ -6474,7 +6764,7 @@
     "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
    },
    "body": {
-    "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.\n\nYou can't reply to a message that didn't send. Swiping the other way shows the time of each message.",
+    "en": "In a chat, swipe a message to the right, or touch and hold it and tap Reply. Your reply shows above the field; type and send, and your message carries the quote.\n\nYou can't reply to a message that didn't send. Swiping the other way shows the time of each message.\n\nTap a reply's quote to jump to the message it answers. Scrolled up? The arrow above the field goes back to the latest message. Touch and hold a message for Copy, too.",
     "es": "En un chat, desliza un mensaje hacia la derecha, o mantenlo pulsado y toca Reply. Escribe y envía: tu mensaje lleva la cita."
    },
    "changed": []
@@ -6536,7 +6826,7 @@
     "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
    },
    "body": {
-    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.",
+    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.\n\nTo change the words first, tap Edit on the card.",
     "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
    },
    "changed": []
@@ -6996,7 +7286,7 @@
     "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
    },
    "body": {
-    "en": "In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.\n\nIf a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.",
+    "en": "In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.\n\nIf a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.\n\nType in Search to find someone in the list.",
     "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
    },
    "changed": []
@@ -7276,8 +7566,8 @@
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
    },
    "body": {
-    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, touch and hold the divider between the page and the pane. Choose Narrow, Half or Two Thirds, or Full Width. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.",
-    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel."
    },
    "changed": []
   },
@@ -7391,11 +7681,11 @@
    "since": 2612091530,
    "answer": {
     "en": "The message under the comment field says why. Change the comment and tap the arrow button again.",
-    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos."
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha."
    },
    "body": {
-    "en": "The message under the comment field says why. Change the comment and tap the arrow button again.\n\n- New accounts can post links after a while. Remove the link to post now. - A comment can't have many links. Remove some. - This link can't be posted. Remove it. - You already posted this. Write something different. - You can post again in a little while. Wait, then try again. - You're offline. Connect, then try again.\n\nSign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.\n\nIf you see Commenting is paused right now, the thread is closed for writing. The owner of the website may have turned it off, or Plain did for a while.",
-    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha. Si dice Commenting is paused right now, no se puede escribir: el dueño de la web pudo desactivarlos."
+    "en": "The message under the comment field says why. Change the comment and tap the arrow button again.\n\n- This comment can't be posted. Change it and try again. - New accounts can post links after a week. Remove the link to post now. - A comment can have 2 links. Remove the others. - This link can't be posted. Remove it. - You already posted this. Write something different. - You can post again in … , with a countdown. Wait for it, then try again. - You're offline. Connect, then try again.\n\nNear the length limit, a number beside the field shows the characters left. Past it, it turns red and the arrow dims until you shorten the comment.\n\nSign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.\n\nIf the field's place says Commenting is paused right now, or that commenting is off, nobody can write there for now. The website's owner may have turned it off, or Plain did.",
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.\n\nLas cuentas nuevas pueden publicar enlaces después de una semana, y un comentario puede tener 2 enlaces. Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan; en rojo, acórtalo.\n\nSi en lugar del campo dice Commenting is paused right now, o que están desactivados, nadie puede escribir ahí por ahora."
    },
    "changed": []
   },
@@ -7431,8 +7721,8 @@
     "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username."
    },
    "body": {
-    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.\n\nTo write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel; More Replies loads others, and Hide Replies folds them.\n\nTouch and hold a comment for Reply, Like (then Unlike), Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.\n\nTo mention a friend, type @ and tap their name in the strip above the field. Everyone sees the name, and your friend gets a notification and a card in your chat that opens the comment. The page address shows above the field; tap its × to leave it out.\n\nIf a comment names you, touch and hold it and tap Remove My Name.",
-    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username.\n\nPara escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block. Para mencionar a un amigo, escribe @ y toca su nombre. Si un comentario te nombra, mantenlo pulsado y toca Remove My Name."
+    "en": "Every website has one public comment thread in Plain. Tap the comment bubble in the address bar, or More › Comments.\n\nComments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.\n\nTo write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel. A button like 2 Replies opens a comment's replies; More Replies loads others, Hide Replies folds them.\n\nThe heart is Like (tap again to Unlike). Touch and hold a comment, or tap …, for Reply, Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.\n\nTo mention a friend, type @ and tap their name in the strip above the field. Everyone sees the name, and your friend gets a notification and a card in your chat that opens the comment. The page address shows above the field; tap its × to leave it out.\n\nIf a comment names you, touch and hold it and tap Remove My Name.",
+    "es": "Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username.\n\nPara escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario, o toca su botón …, para Reply, Like, Report o Block. Para mencionar a un amigo, escribe @ y toca su nombre. Si un comentario te nombra, mantenlo pulsado y toca Remove My Name."
    },
    "changed": []
   },
@@ -7565,8 +7855,58 @@
     "es": "Para ver dos pestañas lado a lado, arrastra una y mantenla sobre otra en la barra de pestañas o en la barra lateral. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto. Mantén pulsada la división para Separate Tabs, Swap Sides o Close Split."
    },
    "body": {
-    "en": "To see two tabs side by side, drag a tab and hold it over another tab in the tab strip or the sidebar. They join as one split. This works on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nTouch and hold the split for Separate Tabs, Swap Sides or Close Split. The same menu closes either page on its own.",
+    "en": "To see two tabs side by side, drag a tab and hold it over another tab in the tab strip or the sidebar. They join as one split. This works on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nTouch and hold the split for Separate Tabs, Swap Sides or Close Split. The same menu closes either page on its own.\n\nIn the sidebar, spread two fingers on a split's row to separate its tabs.",
     "es": "Para ver dos pestañas lado a lado, arrastra una y mantenla sobre otra en la barra de pestañas o en la barra lateral. Solo en pantallas anchas, como un iPad o el iPhone Duo abierto. Mantén pulsada la división para Separate Tabs, Swap Sides o Close Split."
+   },
+   "changed": []
+  },
+  {
+   "id": "spotlight",
+   "title": "Find your favorites in iPhone search",
+   "titles": {
+    "en": "Find your favorites in iPhone search",
+    "es": "Encontrar tus favoritos en la búsqueda del iPhone"
+   },
+   "keys": {
+    "en": [
+     "spotlight",
+     "search my iphone for a favorite",
+     "favorites in spotlight",
+     "home screen search",
+     "open a favorite from search"
+    ],
+    "es": [
+     "spotlight",
+     "buscar en el iphone",
+     "favoritos en spotlight",
+     "búsqueda del iphone"
+    ]
+   },
+   "context": {
+    "en": "Spotlight lists Plain's favorites; tap one to open it in Plain.",
+    "es": "Spotlight muestra tus favoritos de Plain; toca uno para abrirlo."
+   },
+   "asks": {
+    "en": [
+     "can i find my favorites from the home screen",
+     "plain favorites show up in spotlight",
+     "remove plain from spotlight"
+    ],
+    "es": [
+     "puedo buscar mis favoritos desde la pantalla de inicio",
+     "mis favoritos salen en spotlight"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
+    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
+   },
+   "body": {
+    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
+    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
    },
    "changed": []
   },
@@ -7704,7 +8044,7 @@
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.",
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "changed": []
@@ -7768,7 +8108,7 @@
     "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
    },
    "body": {
-    "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.\n\nSwitching deletes the Messages on this device from your other account.\n\nIf your sign-in matches no account, you can tap Use a New Account to start one. That clears them too.",
+    "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.\n\nSwitching deletes the Messages on this device from your other account.\n\nIf your sign-in matches no account, you can tap Use a New Account to start one. That clears them too.\n\nIf Messages says Sign in again to use Messages., tap it and sign in.",
     "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
    },
    "changed": []
@@ -7838,7 +8178,7 @@
     "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window."
    },
    "body": {
-    "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.\n\nIf the page is in another of your windows, the row says Switch to Window.\n\nTo search every open tab by title or address, open Tabs, then More › Search Tabs.",
+    "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.\n\nIf the page is in another of your windows, the row says Switch to Window.\n\nTo search every open tab by title or address, open Tabs, then More › Search Tabs.\n\nIt lists Open Tabs, then Archived ones; touch and hold one for Copy Link.",
     "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window."
    },
    "changed": []
@@ -7905,7 +8245,7 @@
     "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "body": {
-    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nSettings shows Tab Layout only where a tab list fits. On a narrow screen your tabs are one swipe up on the address bar, or a tap on Tabs where the bar has it.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit) or Close Tab.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.",
+    "en": "In a wide window, like an iPad or the iPhone Duo unfolded, Settings › Tab Layout shows your tabs Above the page, or in a list on the Left or Right.\n\nSettings shows Tab Layout only where a tab list fits. On a narrow screen your tabs are one swipe up on the address bar, or a tap on Tabs where the bar has it.\n\nAbove: touch and hold a tab for Open in Other Pane (only where two pages fit), Close Tab or Close Other Tabs. A tab in the sidebar has the same menu.\n\nLeft or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, New Tab reads New Private Tab. Show Titles or Hide Titles switches the names. Tap Hide Sidebar in the bar to put it away, and Show Sidebar to bring it back.\n\nA hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.",
     "es": "En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan."
    },
    "changed": []
@@ -8267,7 +8607,7 @@
     "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte."
    },
    "body": {
-    "en": "In your Passport, tap Blocked, then Unblock next to them. They can message you again; they were never told about the block.",
+    "en": "In your Passport, tap Blocked, then Unblock next to them. They can message you again; they were never told about the block.\n\nOr swipe their row left and tap Unblock.",
     "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte."
    },
    "changed": []
@@ -8328,7 +8668,7 @@
     "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat."
    },
    "body": {
-    "en": "Under New in Plain, Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.\n\nAlso new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.",
+    "en": "Under New in Plain, Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.\n\nAlso new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.\n\nAfter an update, a New in Plain screen may show once, with what's new. Skip or Not Now closes it; Done ends it.",
     "es": "Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat."
    },
    "changed": []
@@ -8393,6 +8733,59 @@
    "body": {
     "en": "On an iPad, touch and hold Tabs, then tap New Window. You get a second Plain window with its own tabs.\n\nTo go back to another window, tap More › Windows, or touch and hold Tabs. Each window shows its page, or Start Page if it has none, and how many tabs it has.\n\nOn a keyboard, press Command-N.\n\nA new window can't open on a phone, or in a small iPad window.",
     "es": "En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone."
+   },
+   "changed": []
+  },
+  {
+   "id": "your-name-in-comments",
+   "title": "Where people mention you",
+   "titles": {
+    "en": "Where people mention you",
+    "es": "Comentarios que te nombran"
+   },
+   "keys": {
+    "en": [
+     "your name in comments",
+     "mentions of me",
+     "where was i mentioned",
+     "remove my name",
+     "someone tagged me",
+     "take my name off"
+    ],
+    "es": [
+     "tu nombre en comentarios",
+     "comentarios que me mencionan",
+     "quitar mi nombre",
+     "me mencionaron"
+    ]
+   },
+   "context": {
+    "en": "Passport › Your Name in Comments: every Site Comment that names you, and Remove My Name.",
+    "es": "Passport › Your Name in Comments: los comentarios que te nombran, y Remove My Name."
+   },
+   "asks": {
+    "en": [
+     "someone mentioned me in a comment",
+     "see all comments with my name",
+     "remove my name from a comment",
+     "who tagged me on a site"
+    ],
+    "es": [
+     "alguien me menciono en un comentario",
+     "ver los comentarios con mi nombre",
+     "quitar mi nombre de un comentario"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612130139,
+   "answer": {
+    "en": "In Messages, tap your picture at the top for your Passport, then Your Name in Comments. It lists every public post that names you, newest first, with where it is and who wrote it. The row shows how many, or None.",
+    "es": "En Messages, toca tu foto arriba para abrir tu Passport y luego Your Name in Comments. Ahí están los comentarios de Site Comments que te nombran, del más nuevo al más viejo."
+   },
+   "body": {
+    "en": "In Messages, tap your picture at the top for your Passport, then Your Name in Comments. It lists every public post that names you, newest first, with where it is and who wrote it. The row shows how many, or None.\n\nTap one to open it on its page. Swipe it left, or touch and hold it, then tap Remove My Name: the words stay, and your name becomes plain text, for good.\n\nRemove My Name is also in that post's own menu, and on the card about it in your chat.",
+    "es": "En Messages, toca tu foto arriba para abrir tu Passport y luego Your Name in Comments. Ahí están los comentarios de Site Comments que te nombran, del más nuevo al más viejo.\n\nToca uno para abrirlo en su página. Deslízalo a la izquierda, o mantenlo pulsado, y toca Remove My Name: el comentario queda, y tu nombre pasa a ser texto normal, para siempre."
    },
    "changed": []
   },

@@ -11,9 +11,9 @@ Every website has one public comment thread in Plain. Tap the comment bubble in 
 
 Comments are public and show your username; they're from people who use Plain, not run by the site. There are none in private tabs.
 
-To write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel; More Replies loads others, and Hide Replies folds them.
+To write, type in Add a comment and tap the arrow button beside it. Signed out, it says Sign In to Comment; while Messages is still setting up, Finish Setting Up to Comment. Replying shows Replying to with a × to cancel. A button like 2 Replies opens a comment's replies; More Replies loads others, Hide Replies folds them.
 
-Touch and hold a comment for Reply, Like (then Unlike), Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.
+The heart is Like (tap again to Unlike). Touch and hold a comment, or tap …, for Reply, Copy Text, Send in Messages, Report and Block, or Delete on your own. Send in Messages puts it in a chat as a card; tap the card to open the site at that comment.
 
 To mention a friend, type @ and tap their name in the strip above the field. Everyone sees the name, and your friend gets a notification and a card in your chat that opens the comment. The page address shows above the field; tap its × to leave it out.
 
@@ -21,4 +21,4 @@ If a comment names you, touch and hold it and tap Remove My Name.
 <!-- es -->
 Cada sitio tiene un hilo público de comentarios en Plain. Toca la burbuja en la barra de direcciones, o More › Comments. Son públicos y muestran tu username.
 
-Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario para Reply, Like, Report o Block. Para mencionar a un amigo, escribe @ y toca su nombre. Si un comentario te nombra, mantenlo pulsado y toca Remove My Name.
+Para escribir, usa Add a comment y toca la flecha. Mantén pulsado un comentario, o toca su botón …, para Reply, Like, Report o Block. Para mencionar a un amigo, escribe @ y toca su nombre. Si un comentario te nombra, mantenlo pulsado y toca Remove My Name.

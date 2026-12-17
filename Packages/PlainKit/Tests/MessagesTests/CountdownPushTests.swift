@@ -317,6 +317,15 @@ private func isValidServerTag(_ tag: String) -> Bool {
         let server = FakeServer()
         let device = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
         try await device.signUp(name: "ana", handle: "ana")
+        // The handle makes the engine active, so it connects, and the connect registers the push
+        // token too when it differs from the last one sent. One registration runs at a time and a
+        // call made meanwhile returns at once, its values sent next. A first connect landing
+        // between the steps below took a step's turn (regs4.count 3 under load): its work is
+        // waited for first (`connectWorks` covers `didConnect`).
+        try await eventually("connected, the connect's work done") {
+            let connection = await device.probe.connection, works = await device.engine.connectWorks
+            return connection == .connected && works == 0
+        }
 
         let anaAccountStr = await device.accountID
         let anaID = try #require(ID16(uuidString: anaAccountStr))

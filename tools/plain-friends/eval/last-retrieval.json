@@ -1,8 +1,8 @@
 {
   "modes": {
     "bm25": {
-      "rate": 0.9705263157894737,
-      "hit": 922,
+      "rate": 0.9715789473684211,
+      "hit": 923,
       "rows": 950,
       "by_lang": {
         "en": {
@@ -10,15 +10,15 @@
           "rows": 626
         },
         "es": {
-          "hit": 314,
+          "hit": 315,
           "rows": 324
         }
       },
       "k": 3,
-      "help_hash": "13ffb26d48f3f7827a7020621160b635bbfa322471617d17540fed09fa7f234a",
-      "answer_hash": "7c51820746dab50c656d261911e01580c6cebda855410d7e26f7c3e86fa816e8",
-      "bot_hash": "78b1a6ff130973f4ac8b8810d16086b19a2ed777a3f00671f3b558a692995a42",
-      "run": "retrieval-20261217-194548",
+      "help_hash": "f60fd3e77d860fbcb018a5524109fd68095ce61add7bf8060b4999765138823e",
+      "answer_hash": "f5fe8960c11af19b11e27be7ca6e779374a9c3ad3383d00ede83a64d5e0abe09",
+      "bot_hash": "191030136126c836f8907b2946d90459c99fb9c4ba7542bca179f9ea0588c6bc",
+      "run": "retrieval-20261217-213721",
       "date": "2026-12-17"
     }
   }

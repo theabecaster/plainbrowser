@@ -18576,9 +18576,8 @@ plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
 
 - **Why a fallback, not a move to Core Animation springs:** the motion stays the bridge's to the
   frame. Several of these moves hand a finger's velocity on (the sidebar, the opener swipe, the
-  gallery's zoom) or chain a second step on the completion (the pulses, the media stack), and
-  `UIView.animate(springDuration:)` calls back at the spring's full settle, later than the bridge,
-  which would have held each chained step back. `MotionEnsuredTests` measures that the bridge calls
+  gallery's zoom) or chain a second step on the completion (the pulses, the media stack), whose
+  start would move with a different API's callback time. `MotionEnsuredTests` measures that the bridge calls
   back for every curve used before the deadline, so a working bridge always decides.
 - **50 call sites** across ShellUI, FeatureUI, TabGalleryUI and DesignSystem take it. Each token used
   has a `Spring` twin the deadline reads (`urlFocusSpring`, `backToOpenerSpring`,

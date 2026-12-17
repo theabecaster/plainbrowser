@@ -159,6 +159,37 @@ import Testing
         #expect(chat.label == "Answers with AI")
     }
 
+    /// The unavailable and blocked lines are status lines, not answers: no caption under them
+    /// (owner, 2026-12-17). The bot's own unavailable line too; an AI answer keeps "AI".
+    @Test func statusLinesHaveNoCaptionAndAIAnswersKeepTheirs() async {
+        let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("can I save my credit card")
+        await until("the unavailable line") { chat.entries.last?.text == HelpLine.unavailable.fallback }
+        let unavailable = chat.entries.last!.id
+        #expect(chat.merged([], me: me, plainTeam: nil).first { $0.id == unavailable }?.team?.byline == nil)
+        recorder.blocked = true
+        chat.ask("why is the page blank")
+        await until("the blocked line") { chat.entries.last?.text == HelpLine.blocked.fallback }
+        let blocked = chat.entries.last!.id
+        #expect(chat.merged([], me: me, plainTeam: nil).first { $0.id == blocked }?.team?.byline == nil)
+
+        let ai = Recorder()
+        ai.provider = "openai"
+        let online = await make(ai)
+        online.ask("can I save my credit card")
+        await until("the first question sent") { ai.sent.count == 1 }
+        ai.onAnswer?(TeamAnswer(inReplyTo: ai.sent[0]["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
+        online.ask("why is the page blank")
+        await until("the second question sent") { ai.sent.count == 2 }
+        ai.onAnswer?(TeamAnswer(inReplyTo: ai.sent[1]["id"] as! String, kind: "fixed", text: HelpLine.unavailable.fallback, offer: "report"))
+        let shown = online.merged([], me: me, plainTeam: nil)
+        #expect(shown.first { $0.text == "That's AutoFill." }?.team?.byline == .ai)
+        #expect(shown.first { $0.text == HelpLine.unavailable.fallback }?.team?.byline == nil, "the bot's unavailable line")
+        #expect(shown.first { $0.text == HelpLine.unavailable.fallback }?.team?.report != nil, "with Send to the Team")
+    }
+
     @Test func safetyAndTellTheTeamAreFixedLines() async {
         let recorder = Recorder()
         recorder.provider = "openai"

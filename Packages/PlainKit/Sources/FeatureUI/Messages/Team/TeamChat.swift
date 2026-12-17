@@ -56,6 +56,9 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     /// The device card (docs/research/team-assistant-next.md §2): the details that would go, and
     /// the person's choice once made.
     public var device: TeamDeviceCard?
+    /// A status line, not an answer (the unavailable and blocked lines): no caption under it
+    /// (owner, 2026-12-17: no automatic answers, so nothing reads "Automatic").
+    public var status: Bool?
 
     public init(id: UUID = UUID(), date: Date = Date(), role: Role, text: String, places: [String] = [], report: TeamReportDraft? = nil,
                 consent: TeamConsentCard? = nil, layer: Int = 1, ai: Bool = false, device: TeamDeviceCard? = nil) {
@@ -589,6 +592,13 @@ public final class TeamChat {
         decider?.bundle.line(key, lang: lang) ?? key.fallback
     }
 
+    /// The unavailable line in any language the help has, or its built-in words.
+    private func isUnavailableLine(_ text: String) -> Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if words == HelpLine.unavailable.fallback { return true }
+        return decider?.bundle.lines.values.contains { $0[HelpLine.unavailable.rawValue] == words } ?? false
+    }
+
     private func article(_ index: Int) -> HelpArticle? {
         guard let decider, decider.bundle.articles.indices.contains(index) else { return nil }
         return decider.bundle.articles[index]
@@ -610,13 +620,17 @@ public final class TeamChat {
         // the chat's changed-key notice says why (lead, 2026-12-16). Blocked: the line says how
         // to send it (owner's words, 2026-12-16).
         if !isTrusted || transport.isBlocked() {
-            return TeamEntry(role: .assistant, text: line(transport.isBlocked() ? .blocked : .cantReach, lang))
+            var entry = TeamEntry(role: .assistant, text: line(transport.isBlocked() ? .blocked : .cantReach, lang))
+            if transport.isBlocked() { entry.status = true }
+            return entry
         }
         switch decision {
         case .passOn:
             return TeamEntry(role: .assistant, text: line(.passOn, lang), report: reportDraft(for: text, lang: lang))
         default:
-            return TeamEntry(role: .assistant, text: line(.unavailable, lang), report: reportDraft(for: text, lang: lang))
+            var entry = TeamEntry(role: .assistant, text: line(.unavailable, lang), report: reportDraft(for: text, lang: lang))
+            entry.status = true
+            return entry
         }
     }
 
@@ -763,7 +777,9 @@ public final class TeamChat {
         let report = answer.offer == "report" || answer.kind == "report"
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
-        let shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
+        var shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
+        // The bot's own unavailable line is a status line too: no caption under it.
+        if !answer.ai, isUnavailableLine(answer.text) { shown.status = true }
         // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer
         // shown"), read before the append, which may trim the question at the log's cap.
         logShown(shown, for: wait.asker, asked: answer.inReplyTo)
@@ -1078,7 +1094,9 @@ public final class TeamChat {
             // phone's own places are the app's (§6.2). The label shows whatever the trust.
             let fromCloud = entry.layer == 2
             message.team = ChatTeamMark(
-                byline: entry.role != .assistant ? nil : entry.ai == true ? .ai : .automatic,
+                // No caption under a status line (the unavailable and blocked lines, or an offer
+                // shown as the blocked line): only answers carry one.
+                byline: entry.role != .assistant || entry.status == true || blockedOffer ? nil : entry.ai == true ? .ai : .automatic,
                 places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)),
                 // Not trusted: a report not sent yet is not offered; it stays in the log as it was
                 // written, and shows again once Plain Team can be reached safely. One sent shows.

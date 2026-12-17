@@ -95,6 +95,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.exists, "no answer of the phone's own")
         ask("tell Abe the share sheet is slow", in: app)
         XCTAssertFalse(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "no Send to the Team while blocked")
+        let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
+        XCTAssertFalse(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.exists, "no caption under the blocked line")
         shot("team-blocked")
     }
 
@@ -175,6 +177,8 @@ final class PlainTeamTests: XCTestCase {
         let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Can't answer right now, sorry.")).firstMatch
         XCTAssertTrue(line.waitFor(timeout: 3), "the unavailable line")
         XCTAssertTrue(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "Send to the Team under it")
+        let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
+        XCTAssertFalse(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.exists, "no caption under the unavailable line")
         shot("team-unavailable")
     }
 

@@ -917,7 +917,18 @@ extension BrowserViewController {
         let drops = "drops:trace=" + self.panes.dropTarget.trace.joined(separator: ">")
         // The window's safe area sides, as UIKit has them: what a page on a phone on its side
         // keeps clear of (`RotationTests`).
+        let wanted = DuoLayout(layoutInput()).chromeLane
         let safe = "safe:left=\(Int(view.safeAreaInsets.left.rounded())),right=\(Int(view.safeAreaInsets.right.rounded()))"
+            // The bar's mode and its lane, as laid out and as the layout has them now
+            // (`DuoReturnLayoutTests`: one layout, never the vertical bar and the bottom pill's
+            // lane from another moment).
+            + ",width=\(Int(view.bounds.width.rounded()))"
+            + ",edge=\(traitCollection.verticalBarEdge == .unspecified ? "none" : String(describing: traitCollection.verticalBarEdge))"
+            + ",vbar=\(usesVerticalBar),glassBar=\(buttonBar.superview != nil)"
+            + ",lane=\(Int(duo.laneLeading.constant.rounded()))+\(Int(duo.laneWidth.constant.rounded()))"
+            + ",wants=\(Int(wanted.lowerBound.rounded()))+\(Int((wanted.upperBound - wanted.lowerBound).rounded()))"
+            + ",pill=\(Int(pill.frame.minX.rounded()))...\(Int(pill.frame.maxX.rounded()))"
+            + ",resizing=\(duo.isResizing),slide=\(sidePaneUI.slideLane != nil)"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),

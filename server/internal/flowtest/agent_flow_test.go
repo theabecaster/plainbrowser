@@ -102,8 +102,8 @@ func TestAgentAccount(t *testing.T) {
 		"malformed account id": map[string]any{"account_id": "plain.dev", "device_id": ad.id, "secret": secret},
 		"no body":              nil,
 	} {
-		if r := call("", body); r.Status != 401 || r.Body["code"] != "agent_sign_in_refused" {
-			t.Errorf("%s: %d %v", name, r.Status, r.Body["code"])
+		if r := call("", body); r.Status != 401 || r.code() != "agent_sign_in_refused" {
+			t.Errorf("%s: %d %q", name, r.Status, r.code())
 		}
 	}
 

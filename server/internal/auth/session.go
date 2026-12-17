@@ -99,6 +99,12 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 	if err != nil {
 		return nil, err
 	}
+	// An agents' session lives only while the server holds the hash it was
+	// made under, for its account (agent.go); checked before anything, its
+	// expiry included, moves.
+	if strings.HasPrefix(sess.AuthMethod, agentMethodPrefix) && !s.agentSessionLive(sess.AuthMethod, sess.Account) {
+		return nil, errSessionInvalid
+	}
 	if now.Sub(lastSeen) > slideAfter {
 		// A bound session slides to 90 days; an unbound one keeps its 24
 		// hours from creation and only records the use.
@@ -113,11 +119,6 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 				sess.ExpiresAt = exp
 			}
 		}
-	}
-	// An agents' session lives only while the agents' sign-in is set for
-	// its account (agent.go): unsetting it ends every such session at once.
-	if sess.AuthMethod == "agent" && (s.Cfg.AgentAccount == ids.Nil || len(s.Cfg.AgentSecretHash) != 32 || sess.Account != s.Cfg.AgentAccount) {
-		return nil, errSessionInvalid
 	}
 	if sess.Banned && !need.Banned {
 		return nil, errAccountBanned
@@ -173,7 +174,7 @@ func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, met
 	// The agents' sessions get none (agent.go): nothing they do needs one,
 	// and without one they can never link a sign-in method.
 	grant := &now
-	if method == "agent" {
+	if strings.HasPrefix(method, agentMethodPrefix) {
 		grant = nil
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO sessions (id, token_hash, account_id, auth_method, created_at, last_seen_at, expires_at,

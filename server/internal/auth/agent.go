@@ -14,8 +14,9 @@ package auth
 //     secret or device, a malformed body, a banned account, an account
 //     without the handle plain.dev (429 past the limits is the exception);
 //   - its sessions get no re-authentication grant, so they can never link
-//     a sign-in method, and they stop working the moment the sign-in is
-//     unset (authenticateHash): unsetting it is the whole revoke.
+//     a sign-in method; each is bound to the hash it was made under, so
+//     they stop working the moment the sign-in is unset, and for good when
+//     the secret changes (authenticateHash, agentMethod).
 //
 // With PLAIN_AGENT_ACCOUNT or PLAIN_AGENT_SECRET_HASH unset the route
 // answers 404: unsetting either is the revoke. The account is made by
@@ -26,6 +27,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -121,5 +123,22 @@ func (s *Service) agentSignIn(ctx context.Context, req *agentSignInRequest) (*si
 	if req.DeviceID == ids.Nil {
 		return nil, "malformed", errAgentRefused
 	}
-	return s.botSession(ctx, s.Cfg.AgentAccount, AgentHandle, req.DeviceID, "agent", errAgentRefused)
+	return s.botSession(ctx, s.Cfg.AgentAccount, AgentHandle, req.DeviceID, s.agentMethod(), errAgentRefused)
+}
+
+// agentMethod is the auth_method of an agents' session: "agent:" and the
+// first 8 bytes of the hash it was made under, in hex (the hash is not a
+// secret). A session works only while the server holds that same hash for
+// its account (authenticateHash), so a new secret ends every older session
+// for good, and an unset one ends them while it is unset.
+func (s *Service) agentMethod() string {
+	return agentMethodPrefix + hex.EncodeToString(s.Cfg.AgentSecretHash[:8])
+}
+
+const agentMethodPrefix = "agent:"
+
+// agentSessionLive reports whether an agents' session may still be used.
+func (s *Service) agentSessionLive(method string, account ids.ID) bool {
+	return s.Cfg.AgentAccount != ids.Nil && len(s.Cfg.AgentSecretHash) == 32 &&
+		account == s.Cfg.AgentAccount && method == s.agentMethod()
 }

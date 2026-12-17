@@ -83,6 +83,9 @@ func TestAgentAccount(t *testing.T) {
 	if r.Body["created"] != false || r.str("account", "id") != id.String() {
 		t.Fatalf("%v", r.Body)
 	}
+	if n := e.count(`SELECT count(*) FROM sessions WHERE account_id = $1 AND (reauth_at IS NOT NULL OR reauth_version IS NOT NULL)`, id); n != 0 {
+		t.Fatal("the unbound agent session holds a re-authentication grant")
+	}
 	_, key, _ := ed25519.GenerateKey(rand.Reader)
 	agent := &person{e: e, account: id, accountKey: key}
 	ad := agent.first(tok)
@@ -92,7 +95,7 @@ func TestAgentAccount(t *testing.T) {
 	e.want(e.call("GET", "/v1/queue?after=0", bound, nil), 200, "")
 	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 401, "session_invalid")
 	ad.token = bound
-	if n := e.count(`SELECT count(*) FROM sessions WHERE account_id = $1 AND auth_method = 'agent'`, id); n != 1 {
+	if n := e.count(`SELECT count(*) FROM sessions WHERE account_id = $1 AND auth_method LIKE 'agent:%'`, id); n != 1 {
 		t.Fatalf("%d agent sessions", n)
 	}
 	// No grant, ever: it can never link a sign-in method.
@@ -173,7 +176,8 @@ func TestAgentAccount(t *testing.T) {
 	}
 
 	// Either variable unset is the revoke: the route is gone and the
-	// session it gave ends at once.
+	// session it gave stops working; set again with a new secret, that
+	// session never comes back (it is bound to the old hash).
 	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 200, "")
 	e.restart(func(c *config.Config) {
 		c.Team = teamConfig(team)
@@ -181,10 +185,20 @@ func TestAgentAccount(t *testing.T) {
 	})
 	e.want(try("10.98.0.3", id, ad.id, secret), 404, "not_found")
 	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 401, "session_invalid")
+	newSecret := bytes.Repeat([]byte{0x4d}, 32)
+	e.restart(func(c *config.Config) {
+		c.Team = teamConfig(team)
+		c.Agent = config.Agent{Account: id, SecretHash: auth.AgentSecretHash(newSecret)}
+	})
+	e.exec(`DELETE FROM rate_limits`)
+	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 401, "session_invalid")
+	e.want(try("10.98.0.4", id, ad.id, secret), 401, "agent_sign_in_refused") // the old secret
+	r = e.want(try("10.98.0.4", id, ad.id, e.secret(b(newSecret))), 200, "")
+	ad.token = e.secret(r.str("session_token"))
+	e.want(e.call("GET", "/v1/queue?after=0", ad.token, nil), 200, "")
 
 	// plain-dev forget: the account deletes itself (no sign-in method, so
 	// no grant needed); setup then makes a new one under the same handle.
-	e.restart(agentCfg(id))
 	e.want(e.call("POST", "/v1/account/delete", ad.token, map[string]any{}), 200, "")
 	out = e.mustOps("agent", "setup", "plain.dev")
 	m = regexp.MustCompile(`account ([0-9a-f-]{36})`).FindStringSubmatch(out)
@@ -193,5 +207,13 @@ func TestAgentAccount(t *testing.T) {
 	}
 	if _, err := e.ops("agent", "setup", "plain.dev"); err == nil || !strings.Contains(err.Error(), "runs once") {
 		t.Fatalf("setup over the new account: %v", err)
+	}
+	// A hold for good (a banned account's deletion leaves no end) is
+	// never taken.
+	e.exec(`UPDATE handles SET account_id = NULL, active = false, held_until = NULL WHERE handle = 'plain.dev';
+		INSERT INTO handles (handle, account_id, active) SELECT 'agentmoved', id, true FROM accounts WHERE handle = 'plain.dev';
+		UPDATE accounts SET handle = 'agentmoved' WHERE handle = 'plain.dev'`)
+	if _, err := e.ops("agent", "setup", "plain.dev"); err == nil || !strings.Contains(err.Error(), "runs once") {
+		t.Fatalf("setup over a hold for good: %v", err)
 	}
 }

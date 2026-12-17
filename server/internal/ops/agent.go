@@ -49,11 +49,12 @@ func (e *Env) agentSetup(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
 			return err
 		}
-		// Live (active, or held by an account that still exists): refused.
-		// Held after its account was deleted (plain-dev forget): taken back.
+		// Live (active, or held by an account that still exists) or held
+		// for good (a moderation hold: no end): refused. Held for a while
+		// after its account was deleted (plain-dev forget): taken back.
 		var live bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM handles h WHERE h.handle = $1
-			AND (h.active OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = h.account_id)))`, AgentHandle).Scan(&live); err != nil {
+			AND (h.active OR h.held_until IS NULL OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = h.account_id)))`, AgentHandle).Scan(&live); err != nil {
 			return err
 		}
 		if live {
@@ -68,7 +69,8 @@ func (e *Env) agentSetup(ctx context.Context) error {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO handles (handle, account_id, active) VALUES ($1, $2, true)
-			ON CONFLICT (handle) DO UPDATE SET account_id = $2, active = true, held_until = NULL WHERE NOT handles.active`, AgentHandle, id)
+			ON CONFLICT (handle) DO UPDATE SET account_id = $2, active = true, held_until = NULL
+			WHERE NOT handles.active AND handles.held_until IS NOT NULL`, AgentHandle, id)
 		if err != nil {
 			return err
 		}

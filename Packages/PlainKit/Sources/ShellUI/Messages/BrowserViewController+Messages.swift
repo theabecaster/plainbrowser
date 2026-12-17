@@ -1385,7 +1385,7 @@ extension BrowserViewController {
             self?.launchUI.postHolds.removeAll { $0 === hold }
             hold?.removeBacking(animated: true)
             guard let cover else { return }
-            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
         }
     }
 

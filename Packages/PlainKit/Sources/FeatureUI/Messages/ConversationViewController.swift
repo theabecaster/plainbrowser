@@ -2106,11 +2106,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 restoreAnchor()
                 if isGroup, let glide = startSeenGlide(from: facesBefore, shift: 0, rebase: true) {
                     seenMovesRunning += 1
-                    Motion.animate(Motion.content) { glide.land() } completion: {
+                    Motion.animate(Motion.content, changes: { glide.land() }, completion: Motion.ensured(Motion.contentSpring) {
                         self.seenMovesRunning -= 1
                         glide.finish()
                         if self.activeSeenGlide === glide { self.activeSeenGlide = nil }
-                    }
+                    })
                 }
                 updateJump()
                 if handoff {
@@ -5450,12 +5450,12 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
 
     func viewerSetChrome(visible: Bool) {
         let alpha: CGFloat = visible ? 1 : 0
-        UIView.animate(visible ? Motion.galleryChromeArrive : Motion.galleryChromeLeave) {
+        UIView.animate(visible ? Motion.galleryChromeArrive : Motion.galleryChromeLeave, changes: {
             for view in [self.header, self.composer] { view.alpha = alpha }
             if !visible { self.jumpButton.alpha = 0 }
-        } completion: {
+        }, completion: Motion.ensured(Motion.galleryChromeArriveSpring, delay: Motion.galleryChromeArriveDelay) {
             if visible { self.updateJump() }
-        }
+        })
     }
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { quickLookFile == nil ? 0 : 1 }
@@ -5580,6 +5580,7 @@ final class ConversationTitleButton: UIControl {
         let line = helpLine ?? (summary.isGroup ? MessagesWording.memberCount(summary.memberCount) : summary.isWaitingForAccept ? MessagesWording.hasNotAccepted : nil)
         if animated, (line == nil) != detail.isHidden, window != nil {
             if line != nil { detail.text = line }
+            // cosmetic completion: clears the words of a line already hidden; nothing shows or reads them.
             Motion.animate(Motion.content, crossfading: self) {
                 self.detail.isHidden = line == nil
                 self.detail.alpha = line == nil ? 0 : 1

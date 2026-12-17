@@ -137,11 +137,132 @@ import Testing
         for reason in [SoundtrackAudibility.Reason.otherAudio, .pageAudio] {
             companion.audibility = .silent(reason)
             #expect(!companion.isAvailable)
-            // A pulled route, a failed audio engine: the feel carries it.
+            // A pulled route, a failed audio engine: the glyph stays (the feel waits for the sound).
             for other in [SoundtrackAudibility.playing, .silent(.routeLost), .silent(.failed), .silent(.inactive)] {
                 companion.audibility = other
                 #expect(companion.isAvailable)
             }
+        }
+    }
+
+    // MARK: Heard, or not felt (owner, 2026-12-17)
+
+    private func companion(volume: SystemVolume) -> HapticCompanion {
+        HapticCompanion(mode: .fake, soundtrack: nil, backend: .recording(recording), volume: volume)
+    }
+
+    /// The device's volume at zero: the music is not heard, so nothing of the haptic music is
+    /// handed to the engine, whatever the run does.
+    @Test func atZeroVolumeNothingIsScheduled() async {
+        let volume = SystemVolume(fake: 0)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        companion.receive(.scene(generation: 1, scene: "icon", atBeat: 4))
+        await companion.settle()
+        #expect(plays.isEmpty, "\(recording.entries)")
+        // The glyph still shows: turning the volume up brings it all back.
+        #expect(companion.isAvailable)
+    }
+
+    /// Any volume above zero: the haptic music plays.
+    @Test func aboveZeroVolumeItPlays() async {
+        let volume = SystemVolume(fake: 0.0625)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.count == 1 && plays[0].scene == "inside")
+    }
+
+    /// The volume goes to zero mid-intro: what was handed over stops at once (the sound already
+    /// stopped, so there is no fade to follow), the engine idles; up again, it comes back.
+    @Test func aDropToZeroMidIntroStopsItAndRaisingBringsItBack() async {
+        let volume = SystemVolume(fake: 0.5)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.count == 1)
+        recording.clear()
+
+        volume.set(0)
+        await companion.settle()
+        #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
+        companion.receive(.scene(generation: 1, scene: "icon", atBeat: 8))
+        await companion.settle()
+        #expect(plays.isEmpty)
+        #expect(!recording.entries.contains(.stopEngine))
+
+        volume.set(0.25)
+        await companion.settle()
+        #expect(plays.count == 1 && plays[0].scene == "icon")
+    }
+
+    /// The volume drops while the glyph's fade-out is under way: it stops at once, not at the
+    /// fade's end.
+    @Test func aDropDuringTheGlyphsFadeStopsAtOnce() async {
+        let volume = SystemVolume(fake: 0.5)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        companion.followMusic(.off)
+        await companion.settle()
+        recording.clear()
+        volume.set(0)
+        await companion.settle()
+        #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
+    }
+
+    /// Until the first reading of the volume, nothing is felt: it might be zero.
+    @Test func anUnknownVolumeWaits() async {
+        let volume = SystemVolume(fake: nil)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.isEmpty)
+        volume.set(0.5)
+        await companion.settle()
+        #expect(plays.count == 1)
+    }
+
+    /// A transport with no sound (the clock alone) is never felt, even before its reason arrives.
+    @Test func aClockWithNoSoundIsNotFelt() async {
+        let companion = companion()
+        companion.begin()
+        var clockOnly = timeline()
+        clockOnly.hasAudio = false
+        companion.receive(.started(clockOnly))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.isEmpty, "\(recording.entries)")
+        #expect(!recording.entries.contains(.startEngine(1)), "an engine for nothing heard")
+    }
+
+    /// Headphones pulled or the audio engine failed: the clock runs on with no sound, so the
+    /// haptic music stops with it.
+    @Test func noSoundNoFeel() async {
+        let companion = companion()
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.count == 1)
+        for reason in [SoundtrackAudibility.Reason.routeLost, .failed] {
+            recording.clear()
+            companion.audibility = .silent(reason)
+            await companion.settle()
+            #expect(recording.entries == [.stopPlayer], "\(reason): \(recording.entries)")
+            companion.audibility = .playing
+            await companion.settle()
+            #expect(plays.count == 1, "\(reason)")
         }
     }
 

@@ -1816,10 +1816,10 @@ final class AddressPill: UIView {
             return
         }
         if moves {
-            Motion.animate(Motion.content, crossfading: glass.contentView, changes: changes, completion: finish)
+            Motion.animate(Motion.content, crossfading: glass.contentView, changes: changes, completion: Motion.ensured(Motion.contentSpring, finish))
         } else {
             // A fade in place (one glyph taking another's spot): under Reduce Motion a crossfade too.
-            Motion.animate(Motion.quick, crossfading: glass.contentView, changes: changes, completion: finish)
+            Motion.animate(Motion.quick, crossfading: glass.contentView, changes: changes, completion: Motion.ensured(Motion.quickSpring, finish))
         }
     }
 

@@ -15,7 +15,7 @@ It shows only where Apple Intelligence is on and can write in the page's languag
 
 If Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.
 
-The sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.
+The sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. A page summary has no list of sources. To flag a bad summary, see Report a wrong summary.
 
 If a summary can't be written, tap Try Again.
 <!-- es -->

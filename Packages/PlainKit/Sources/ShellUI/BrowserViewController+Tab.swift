@@ -194,7 +194,7 @@ extension BrowserViewController {
         Motion.animate(Motion.backToOpener, changes: {
             cover.transform = CGAffineTransform(translationX: direction * (width + 24), y: 0)
             page.transform = .identity
-        }, completion: {
+        }, completion: Motion.ensured(Motion.backToOpenerSpring) {
             cover.removeFromSuperview()
         })
     }
@@ -1236,10 +1236,10 @@ extension BrowserViewController {
         if !hidden { chromeGlass.isHidden = isShowingGallery }
         // The top band holds nothing while the find bar stands in for the bar.
         duo.top.isHiddenForFind = hidden
-        Motion.animate(Motion.quick, changes: { content.alpha = alpha; self.updateTopBandAlpha() }) { [weak self] in
+        Motion.animate(Motion.quick, changes: { content.alpha = alpha; self.updateTopBandAlpha() }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, content.alpha == 0, engineUI.findWatch != nil else { return }
             chromeGlass.isHidden = true
-        }
+        })
     }
 
     // MARK: Page menu items

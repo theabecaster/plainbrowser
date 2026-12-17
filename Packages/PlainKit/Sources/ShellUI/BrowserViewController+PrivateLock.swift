@@ -240,10 +240,10 @@ extension BrowserViewController {
         }
         // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
-        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) {
+        Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }, completion: Motion.ensured(within: Motion.privateUncoverDuration) {
             window.isHidden = true
             clearCover()
-        }
+        })
     }
 
     /// The locked screen's Unlock: Face ID, Touch ID or Optic ID, else the passcode.

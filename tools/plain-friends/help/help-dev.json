@@ -1189,7 +1189,7 @@
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
    },
    "body": {
-    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from. Under the answer, Sources lists those pages: touch and hold one for Open in New Tab, Open in Background, Copy Link or Share.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nSi no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
    },
    "changed": []
@@ -5033,11 +5033,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "body": {
-    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks. After you pick light for a few dark sites, the card offers Use Light instead.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nWhen a page doesn't match Plain's own look, a card may offer it for every website: Use Dark (or Use Light), or No Thanks. It goes away after your first pick of a look, and No Thanks ends it for good.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "changed": []
   },
@@ -6100,11 +6100,11 @@
    "since": 2612091530,
    "answer": {
     "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app."
    },
    "body": {
-    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nTouch and hold a post sent in a chat and tap Open in with the app's name; it shows whether or not you have the platform's app. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
    },
    "changed": []
   },
@@ -8227,7 +8227,7 @@
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. A page summary has no list of sources. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "changed": []
@@ -10428,6 +10428,3463 @@
    "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí."
   }
  },
+ "map": [
+  {
+   "row": "Bar › Back button",
+   "name": "Back",
+   "where": "Bar, Back",
+   "does": "goes back to the previous page; in Reader, closes Reader",
+   "shows": "on a page, dimmed with nothing to go back to; hidden on iPhone's start screen; on a small iPhone, Forward takes its place when only Forward works; always on wide screens",
+   "article": ""
+  },
+  {
+   "row": "Bar › Forward button",
+   "name": "Forward",
+   "where": "Bar, Forward (wider screens)",
+   "does": "goes forward again after going back",
+   "shows": "on iPhone only while there is a page ahead (on a small iPhone only when Back can't act); always on wide screens, dimmed when there is none",
+   "article": ""
+  },
+  {
+   "row": "Bar › Back/Forward long press: this tab's page history",
+   "name": "",
+   "where": "Bar, touch and hold Back (or Forward)",
+   "does": "lists the pages this tab went through, to jump straight to one",
+   "shows": "whenever Back or Forward can act; on a small iPhone, Back's list also shows the pages ahead",
+   "article": "back-forward-history"
+  },
+  {
+   "row": "Bar › Tabs button",
+   "name": "Tabs",
+   "where": "Bar, Tabs (two squares)",
+   "does": "opens the tab switcher; with the sidebar layout, shows or hides the sidebar",
+   "shows": "on iPad and the Duo whenever there is a tab to show, one tab too; hidden when nothing is open; other iPhones have no Tabs button (by design): swipe up on the bar",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Bar › Tabs button long press menu",
+   "name": "",
+   "where": "Bar, touch and hold Tabs",
+   "does": "opens the tabs menu: new, switch, reopen and close tabs",
+   "shows": "always, by touching and holding Tabs; on iPhone without a Tabs button, touch and hold More instead; each item shows only where it works",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Bar › Tabs menu: New Tab",
+   "name": "New Tab",
+   "where": "Bar, touch and hold Tabs, New Tab",
+   "does": "opens a new empty tab with the keyboard up",
+   "shows": "always in the tabs menu",
+   "article": "new-tab"
+  },
+  {
+   "row": "Bar › Tabs menu: New Private Tab",
+   "name": "New Private Tab",
+   "where": "Bar, touch and hold Tabs, New Private Tab",
+   "does": "opens a new private tab",
+   "shows": "always in the tabs menu",
+   "article": "private-tabs"
+  },
+  {
+   "row": "Bar › Tabs menu: Previous Tab",
+   "name": "Previous Tab",
+   "where": "Bar, touch and hold Tabs, Previous Tab",
+   "does": "goes to the tab before this one, like swiping the bar right",
+   "shows": "with two or more tabs in this list; dimmed on the first tab",
+   "article": "tabs-menu"
+  },
+  {
+   "row": "Bar › Tabs menu: Next Tab",
+   "name": "Next Tab",
+   "where": "Bar, touch and hold Tabs, Next Tab",
+   "does": "goes to the next tab, like swiping the bar left",
+   "shows": "with two or more tabs in this list; dimmed on the last tab",
+   "article": "tabs-menu"
+  },
+  {
+   "row": "Bar › Tabs menu: Show All Tabs",
+   "name": "Show All Tabs",
+   "where": "Bar, touch and hold Tabs, Show All Tabs",
+   "does": "opens the tab switcher, like swiping up on the bar",
+   "shows": "whenever the switcher has a tab to show, one tab too; with the sidebar, only when another tab is open; not when nothing is open",
+   "article": "tabs-menu"
+  },
+  {
+   "row": "Bar › Tabs menu: Reopen Closed Tab",
+   "name": "Reopen Closed Tab",
+   "where": "Bar, touch and hold Tabs, Reopen Closed Tab",
+   "does": "brings back the last tab you closed",
+   "shows": "after you close a regular tab in this profile; never in a private tab (by design: private tabs don't come back)",
+   "article": "reopen-tab"
+  },
+  {
+   "row": "Bar › Tabs menu: Archived Tabs",
+   "name": "Archived Tabs",
+   "where": "Bar, touch and hold Tabs, Archived Tabs",
+   "does": "opens the tabs Plain put away after you stopped using them",
+   "shows": "while the archive holds at least one tab",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Bar › Tabs menu: On Other Devices (iCloud tabs)",
+   "name": "On Other Devices",
+   "where": "Bar, touch and hold Tabs, On Other Devices",
+   "does": "lists open tabs from your other devices, to open one here",
+   "shows": "with iCloud on for Plain and another device that sent tabs in the last 14 days; never in a private tab (by design)",
+   "article": "icloud-sync"
+  },
+  {
+   "row": "Bar › Tabs menu: Close Tab",
+   "name": "Close Tab",
+   "where": "Bar, touch and hold Tabs, Close Tab",
+   "does": "closes the tab you're on",
+   "shows": "on any tab, an empty new tab too; not on the empty start screen left after the last tab closed",
+   "article": "close-tabs"
+  },
+  {
+   "row": "Bar › Tabs menu: Close Other Tabs",
+   "name": "",
+   "where": "Bar, touch and hold Tabs, Close N Other Tabs",
+   "does": "closes every other tab in this list, asking first when it closes more than one",
+   "shows": "while this list has another tab to close (a split partner and pinned tabs stay); in a private tab it names private tabs",
+   "article": "close-tabs",
+   "match": [
+    "Close N Other Tabs"
+   ]
+  },
+  {
+   "row": "Bar › Tabs menu: Close All",
+   "name": "",
+   "where": "Bar, touch and hold Tabs, Close All N Tabs",
+   "does": "closes all regular tabs of this profile after asking; Reopen brings them back",
+   "shows": "on a regular tab with two or more tabs it would close; with one, Close Tab does it",
+   "article": "close-tabs",
+   "match": [
+    "Close All N Tabs"
+   ]
+  },
+  {
+   "row": "Bar › Tabs menu: Close All",
+   "name": "",
+   "where": "Bar, touch and hold Tabs, Close All N Tabs",
+   "does": "closes every private tab and ends private browsing, after asking",
+   "shows": "on a private tab with two or more private tabs open; nothing comes back (by design)",
+   "article": "close-tabs",
+   "match": [
+    "Close All N Private Tabs"
+   ]
+  },
+  {
+   "row": "Bar › New Tab button (+) on wide bars",
+   "name": "New Tab",
+   "where": "Bar, + (iPad, Duo unfolded)",
+   "does": "opens a new empty tab; touch and hold it for a tab of the other kind",
+   "shows": "on iPad and the Duo, on every page and new tab; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
+   "article": "new-tab"
+  },
+  {
+   "row": "Bar › More button",
+   "name": "More",
+   "where": "Bar, More (three dots)",
+   "does": "opens the page menu: page actions, then History, Favorites and Settings",
+   "shows": "always in the bar; with the sidebar layout it moves to the sidebar's footer",
+   "article": "more-menu"
+  },
+  {
+   "row": "Bar › Messages button",
+   "name": "Messages",
+   "where": "Bar, Messages",
+   "does": "opens Messages; tap again to go back to the page",
+   "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing over a page, Find on Page); beside the field when typing on a new tab",
+   "article": "messages"
+  },
+  {
+   "row": "Bar › Messages unread dot",
+   "name": "",
+   "where": "Bar, Messages",
+   "does": "says you have unread messages",
+   "shows": "while any chat has unread messages; muted chats don't count; gone while Messages is open",
+   "article": "messages"
+  },
+  {
+   "row": "Bar › Swipe the bar sideways: next or previous tab",
+   "name": "",
+   "where": "Swipe the address bar left or right",
+   "does": "goes to the next or previous tab in this list",
+   "shows": "on any tab while the bar shows; bounces back when there is no tab that way",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Bar › Swipe up on the bar: all tabs",
+   "name": "",
+   "where": "Swipe up on the address bar",
+   "does": "opens the tab switcher",
+   "shows": "on iPhone whenever there is a tab to show, one tab too; not where the bar is at the top (iPad, the Duo's inner screen) or beside the sidebar (by design); bounces when nothing is open",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Bar › Swipe left past the last tab: new tab",
+   "name": "",
+   "where": "Swipe the address bar left on the last tab",
+   "does": "opens a new tab",
+   "shows": "when you're on the last tab of the list; not on the empty start screen left after the last tab closed",
+   "article": "new-tab"
+  },
+  {
+   "row": "Bar › Address bar long press opens More",
+   "name": "",
+   "where": "Touch and hold the address bar",
+   "does": "opens the page menu, the same one as More",
+   "shows": "always, on pages and new tabs (a new tab shows only the app items)",
+   "article": "more-menu"
+  },
+  {
+   "row": "Bar › Reload in the address bar",
+   "name": "Reload",
+   "where": "Address bar, Reload",
+   "does": "reloads the page",
+   "shows": "on a loaded page; hidden on new tabs, in Reader, on error pages, while typing, as the bar shrinks, or when the site name needs the room (More keeps Reload)",
+   "article": ""
+  },
+  {
+   "row": "Bar › Stop loading",
+   "name": "Stop",
+   "where": "Address bar, Stop (while loading)",
+   "does": "stops the page loading",
+   "shows": "in Reload's place while a page loads; hides when Reload would",
+   "article": ""
+  },
+  {
+   "row": "Bar › Reload Without Cache",
+   "name": "Reload Without Cache",
+   "where": "Address bar, touch and hold Reload, Reload Without Cache",
+   "does": "reloads the page fresh from the site instead of a saved copy",
+   "shows": "touch and hold Reload, wherever Reload shows; not while the page loads",
+   "article": "reload-without-cache"
+  },
+  {
+   "row": "Bar › Page Appearance control (moon/sun)",
+   "name": "Page Appearance / Dark / Light / Off",
+   "where": "Address bar, moon or sun at the start",
+   "does": "changes how this site looks: Dark, Light, or Off as the site made it",
+   "shows": "a moon or sun while Plain shows the page dark or light; Off while you turned it off for this site; otherwise hidden; also hidden while typing, in Reader, on error pages, as the bar shrinks",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Bar › Site Comments glyph",
+   "name": "Site Comments",
+   "where": "Address bar, comment bubble",
+   "does": "opens this site's public comments",
+   "shows": "on a web page whose site can have a thread, and in Reader; never in a private tab (by design); not on new tabs, local or IP addresses, failed pages, or while typing",
+   "article": "site-comments"
+  },
+  {
+   "row": "Bar › Listen glyph",
+   "name": "Listen to Page",
+   "where": "Address bar, headphones (while reading aloud)",
+   "does": "controls reading aloud: pause, previous or next paragraph, speed, stop",
+   "shows": "while Listen to Page reads or is paused, on any page in the window; hidden on new tabs and while typing",
+   "article": "listen"
+  },
+  {
+   "row": "Bar › Not Secure label",
+   "name": "Not Secure",
+   "where": "Address bar (http page or bypassed certificate)",
+   "does": "warns that the connection to this page isn't protected",
+   "shows": "on http pages, pages mixing in unprotected parts, or after Visit Anyway on a certificate warning; becomes a warning triangle when space is short",
+   "article": "not-secure"
+  },
+  {
+   "row": "Bar › Private / Reader / Post View / Translated labels",
+   "name": "Private",
+   "where": "Address bar lead label",
+   "does": "says this is a private tab",
+   "shows": "on a page in a private tab; the word gives way when the site name needs the room, the private mark stays",
+   "article": ""
+  },
+  {
+   "row": "Bar › Private / Reader / Post View / Translated labels",
+   "name": "Reader",
+   "where": "Address bar lead label",
+   "does": "says Reader is open",
+   "shows": "while Reader is open; a page icon when space is short",
+   "article": ""
+  },
+  {
+   "row": "Bar › Private / Reader / Post View / Translated labels",
+   "name": "Post View",
+   "where": "Address bar lead label",
+   "does": "says the post shows in Post View, not its website",
+   "shows": "while a tab shows a post in Post View; in a private tab the label says Private instead; a small glyph where the bar is narrow",
+   "article": ""
+  },
+  {
+   "row": "Bar › Private / Reader / Post View / Translated labels",
+   "name": "Translated",
+   "where": "Address bar lead label",
+   "does": "says the page is translated",
+   "shows": "on a translated page; a translate icon when space is short",
+   "article": ""
+  },
+  {
+   "row": "Bar › Dictation in the address field",
+   "name": "",
+   "where": "Tap the address bar, microphone",
+   "does": "types what you say into the address field",
+   "shows": "in an empty address field, where your iPhone can dictate on the device; filled while listening",
+   "article": "dictate"
+  },
+  {
+   "row": "Bar › Browse for Me in the address field",
+   "name": "",
+   "where": "Tap the address bar, binoculars",
+   "does": "sets Return to make Plain read a few sites and answer your question",
+   "shows": "in an empty address field where Apple Intelligence is on, private tabs too",
+   "article": "browse-for-me"
+  },
+  {
+   "row": "Bar › Browse for Me in the address field",
+   "name": "Browse for Me",
+   "where": "Tap the address bar, binoculars",
+   "does": "reads the top results for what you typed and sums them up",
+   "shows": "as the first row while what you type would search, where Apple Intelligence is on",
+   "article": "browse-for-me"
+  },
+  {
+   "row": "Bar › Copy the address from the field",
+   "name": "",
+   "where": "Tap the address bar, copy button beside the address",
+   "does": "copies the page's address",
+   "shows": "in the address field while it still shows this page's address untouched; gone once you type",
+   "article": "share"
+  },
+  {
+   "row": "Bar › Edit the page address",
+   "name": "Edit to change this page's address",
+   "where": "Tap the address bar (address selected)",
+   "does": "lets you change this page's address, or type a search that loads in the same tab",
+   "shows": "tap the address bar on a page: the full address opens, selected; on a new tab the field opens empty",
+   "article": "new-tab"
+  },
+  {
+   "row": "Search › Favorites strip and suggestions when the field opens",
+   "name": "",
+   "where": "Tap the address bar",
+   "does": "shows your favorites and recent pages as soon as you tap the address bar",
+   "shows": "when the address bar opens empty or with the page's address untouched; favorites once you have one; private tabs show no recent pages (by design)",
+   "article": "favorites"
+  },
+  {
+   "row": "Search › Favorites strip menu: Edit Favorites",
+   "name": "Edit Favorites",
+   "where": "Tap the address bar, touch and hold a favorite, Edit Favorites",
+   "does": "opens your favorites list ready to reorder, rename or delete",
+   "shows": "when you touch and hold a favorite above the keyboard, so only once you have a favorite",
+   "article": "favorites"
+  },
+  {
+   "row": "Search › Open Copied Link",
+   "name": "Open Copied Link",
+   "where": "Tap the address bar (a link is copied), Open Copied Link",
+   "does": "opens the web address you just copied",
+   "shows": "first row when you tap the address bar while a web address is copied, within 10 minutes, once per link; not for the page already on screen",
+   "article": "open-copied-link"
+  },
+  {
+   "row": "Search › Closed Tab suggestion",
+   "name": "",
+   "where": "Tap the address bar, type, Closed Tab row",
+   "does": "reopens a tab you closed lately, with its history",
+   "shows": "before you type, up to 2 recently closed tabs; never in a private tab (by design)",
+   "article": "reopen-tab"
+  },
+  {
+   "row": "Search › Switch to an open tab",
+   "name": "Switch to Tab",
+   "where": "Tap the address bar, type a page already open, Switch to Tab",
+   "does": "goes to the tab that already has this page instead of opening it again",
+   "shows": "while typing, when an open tab's name or address matches, up to 2; not the tab on screen or an empty tab; a private tab finds only private tabs",
+   "article": "switch-to-tab"
+  },
+  {
+   "row": "Search › Switch to an open tab",
+   "name": "Switch to Window",
+   "where": "Tap the address bar, type a page already open, Switch to Tab",
+   "does": "brings forward the other window that has this page open",
+   "shows": "while typing, when the matching tab is in another of your windows (iPad, the Duo's inner screen); never a tab of another profile",
+   "article": "switch-to-tab"
+  },
+  {
+   "row": "Search › Close the search sheet",
+   "name": "Close Search",
+   "where": "Swipe down on the sheet",
+   "does": "closes the address bar and goes back to what was on screen",
+   "shows": "always while the address bar is open: swipe down, tap the handle or the dimmed page; on wide screens Cancel sits beside the field",
+   "article": ""
+  },
+  {
+   "row": "Search › Search engine choice applies",
+   "name": "",
+   "where": "Type words in the address bar",
+   "does": "sends the words you type to the search engine picked in Settings",
+   "shows": "whenever what you type isn't a web address; private tabs too",
+   "article": "search-engine"
+  },
+  {
+   "row": "Search › Did you mean / went to",
+   "name": "Did you mean / Try Again",
+   "where": "Type a mistyped address, the line under the bar",
+   "does": "offers the sites you probably meant, a search, or another try",
+   "shows": "when a typed address can't be found and a few sites could fit; one sure match opens by itself, none searches instead; not for local or IP addresses",
+   "article": "did-you-mean"
+  },
+  {
+   "row": "Start screen › Private Tab shortcut",
+   "name": "Private Tab",
+   "where": "New tab start screen, Private Tab",
+   "does": "opens a new private tab",
+   "shows": "on a regular new tab's start screen while the keyboard is down",
+   "article": "private-tabs"
+  },
+  {
+   "row": "Start screen › Leave Private shortcut",
+   "name": "Leave Private",
+   "where": "Private start screen, Leave Private",
+   "does": "leaves private browsing for a regular new tab",
+   "shows": "on a private new tab's start screen while the keyboard is down",
+   "article": "leave-private"
+  },
+  {
+   "row": "Start screen › Reopen Tab shortcut",
+   "name": "Reopen Tab",
+   "where": "Start screen, Reopen Tab",
+   "does": "brings back the last tab you closed",
+   "shows": "on a regular start screen after you closed a tab, keyboard down; never in private (by design)",
+   "article": "reopen-tab"
+  },
+  {
+   "row": "Start screen › Archive shortcut",
+   "name": "Archive",
+   "where": "Start screen, Archive",
+   "does": "opens Archived Tabs",
+   "shows": "on a start screen while the archive holds a tab, keyboard down",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Start screen › Import shortcut",
+   "name": "Import",
+   "where": "Start screen, Import (until something is imported)",
+   "does": "brings in bookmarks, history and reading list from another browser",
+   "shows": "on a regular start screen until you keep anything (a favorite, a visited page) or import; then gone for good",
+   "article": "import"
+  },
+  {
+   "row": "Start screen › Default-browser card",
+   "name": "Set as Default Browser",
+   "where": "Start screen, Set as Default Browser",
+   "does": "opens iPhone Settings to make Plain your default browser",
+   "shows": "on a regular start screen until you close it or Plain is the default; never in private, with two or more profiles, or right after the intro",
+   "article": "default-browser"
+  },
+  {
+   "row": "Start screen › Start screen line",
+   "name": "Start with a search or an address.",
+   "where": "Empty tab",
+   "does": "invites you to search or type an address",
+   "shows": "on every new tab's start screen; names the profile when you have two or more; the default-browser card can take its place",
+   "article": ""
+  },
+  {
+   "row": "Start screen › Tip: Pinch to Summarize",
+   "name": "Pinch to Summarize",
+   "where": "Shown once on an article",
+   "does": "teaches that pinching in on a page summarizes it",
+   "shows": "once, in the Summary sheet, after Summarize from More was used twice before; not if the first-launch intro taught the pinch",
+   "article": "summarize"
+  },
+  {
+   "row": "More menu › The More sheet as a whole",
+   "name": "More",
+   "where": "Bar, More, or touch and hold the address bar",
+   "does": "shows what you can do with this page, then your places",
+   "shows": "always: tap More or touch and hold the address bar; with Tab Layout Left or Right, the sidebar's More; each item shows only where it works",
+   "article": "more-menu"
+  },
+  {
+   "row": "More menu › Address row: Back / Forward",
+   "name": "Back",
+   "where": "More, top row",
+   "does": "goes back a page",
+   "shows": "on a page, dim when there is nothing to go back to; on a narrow iPhone (SE, mini) it gives its place to Forward when only Forward works; not on the start screen",
+   "article": ""
+  },
+  {
+   "row": "More menu › Address row: Back / Forward",
+   "name": "Forward",
+   "where": "More, top row",
+   "does": "goes forward a page",
+   "shows": "on iPhone only when there is a page ahead; on the Duo and wide screens always, dim when there is none; not on the start screen",
+   "article": ""
+  },
+  {
+   "row": "More menu › Address row: Copy Link",
+   "name": "Copy Link",
+   "where": "More, top row, Copy Link",
+   "does": "copies the page's address",
+   "shows": "on any page, a failed one too; not on the start screen",
+   "article": "share"
+  },
+  {
+   "row": "More menu › Address row: Reload / Stop",
+   "name": "Reload",
+   "where": "More, top row",
+   "does": "loads the page again",
+   "shows": "on a page that isn't loading, a failed one too; not on the start screen or in Reader",
+   "article": ""
+  },
+  {
+   "row": "More menu › Address row: Reload / Stop",
+   "name": "Stop",
+   "where": "More, top row",
+   "does": "stops the page loading",
+   "shows": "in Reload's place while the page loads",
+   "article": ""
+  },
+  {
+   "row": "More menu › Tile: Find",
+   "name": "Find",
+   "where": "More › Find",
+   "does": "finds words on this page",
+   "shows": "on a page that loaded or is loading, and in Reader; not on an error page or the start screen; on wide screens it opens Find in the side pane",
+   "article": "find-on-page"
+  },
+  {
+   "row": "More menu › Tile: Reader",
+   "name": "Reader",
+   "where": "More › Reader (articles)",
+   "does": "shows just the article's text; tap again to see the page",
+   "shows": "on a loaded page Plain can read as an article, and while Reader is open",
+   "article": "reader"
+  },
+  {
+   "row": "More menu › Tile: Summarize",
+   "name": "Summarize",
+   "where": "More › Summarize",
+   "does": "writes a short summary of the article on your iPhone",
+   "shows": "on an article in a language you read, where Apple Intelligence is on and ready; on a page in another language Translate takes its place",
+   "article": "summarize"
+  },
+  {
+   "row": "More menu › Tile: Translate / Translated",
+   "name": "Translate",
+   "where": "More › Translate",
+   "does": "translates the page into your language",
+   "shows": "on a loaded page in a language you don't read, where your iPhone can translate it; in Reader too",
+   "article": "translate"
+  },
+  {
+   "row": "More menu › Tile: Translate / Translated",
+   "name": "Translated",
+   "where": "More › Translate",
+   "does": "shows the page in its own language again",
+   "shows": "in Translate's place while the page is translated; the tab keeps translating new pages until then",
+   "article": "translate"
+  },
+  {
+   "row": "More menu › Tile: Share",
+   "name": "Share",
+   "where": "More › Share",
+   "does": "opens the share sheet for this page",
+   "shows": "on any page, a failed one too, and in Reader; not on the start screen",
+   "article": "share"
+  },
+  {
+   "row": "More menu › Chip: Favorite",
+   "name": "Favorite",
+   "where": "More › Favorite",
+   "does": "adds the page to your favorites, or takes it out",
+   "shows": "on a page that loaded, and in Reader; not on a page that failed or the start screen",
+   "article": "add-favorite"
+  },
+  {
+   "row": "More menu › Chip: Read Later / Saved",
+   "name": "Read Later",
+   "where": "More › Read Later",
+   "does": "saves the page to your Reading List, with a copy of articles to read offline",
+   "shows": "on a page that loaded, and in Reader; not on a page that failed or the start screen",
+   "article": "read-later"
+  },
+  {
+   "row": "More menu › Chip: Read Later / Saved",
+   "name": "Saved",
+   "where": "More › Read Later",
+   "does": "takes the page out of your Reading List",
+   "shows": "in Read Later's place once the page is in your Reading List",
+   "article": "read-later"
+  },
+  {
+   "row": "More menu › Chip: Send",
+   "name": "Send",
+   "where": "More › Send",
+   "does": "sends this page to friends in a Plain chat",
+   "shows": "on any page once you're signed in to Messages and have a chat; never in a private tab (by design); not on the start screen",
+   "article": "send-page"
+  },
+  {
+   "row": "More menu › Chip: Comments",
+   "name": "Comments / Site Comments",
+   "where": "More › Comments",
+   "does": "opens this site's public comments",
+   "shows": "on a loaded page or in Reader, when the site can have a thread; never in a private tab (by design); not while loading, on a failed page, local or IP addresses",
+   "article": "site-comments"
+  },
+  {
+   "row": "More menu › Row: Listen to Page",
+   "name": "Listen to Page",
+   "where": "More › Listen to Page",
+   "does": "reads the article aloud; while it reads, this row holds its controls",
+   "shows": "on a loaded article Plain can read, and in Reader, private tabs too; not while loading, on a PDF, an error page or the start screen",
+   "article": "listen"
+  },
+  {
+   "row": "More menu › Row: Site Settings",
+   "name": "Site Settings",
+   "where": "More › Site Settings",
+   "does": "opens what Plain remembers for this site: zoom, blocking, appearance and more",
+   "shows": "on a web page, a failed one too; not in Reader or on the start screen",
+   "article": "site-settings"
+  },
+  {
+   "row": "More menu › Row: Save PDF to Files",
+   "name": "Save PDF to Files",
+   "where": "More, Save PDF to Files (PDF pages)",
+   "does": "saves this PDF to the Files app",
+   "shows": "on a PDF that finished loading; not in Reader",
+   "article": "share"
+  },
+  {
+   "row": "More menu › Row: Leave Private",
+   "name": "Leave Private",
+   "where": "More › Leave Private (private tabs)",
+   "does": "goes back to your regular tabs; private tabs stay in the tab switcher",
+   "shows": "on every private tab, its start screen too; never on a regular tab (by design)",
+   "article": "leave-private"
+  },
+  {
+   "row": "More menu › Row: Downloads",
+   "name": "Downloads",
+   "where": "More › Downloads (while a download is listed)",
+   "does": "opens the list of files you downloaded",
+   "shows": "while the list has a download running, or a finished one whose file is still in Files",
+   "article": "downloads"
+  },
+  {
+   "row": "More menu › Places: New Tab (phone bar)",
+   "name": "New Tab",
+   "where": "More, New Tab (iPhone bar only)",
+   "does": "opens a new tab",
+   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design); not when no tab is open at all",
+   "article": "new-tab"
+  },
+  {
+   "row": "More menu › Places: History",
+   "name": "History",
+   "where": "More › History",
+   "does": "opens the pages you visited",
+   "shows": "always; dim for a moment right after launch; on wide screens it opens in the side pane",
+   "article": "history"
+  },
+  {
+   "row": "More menu › Places: Reading List",
+   "name": "Reading List",
+   "where": "More › Reading List",
+   "does": "opens the pages you saved to read later",
+   "shows": "always; dim for a moment right after launch",
+   "article": "reading-list"
+  },
+  {
+   "row": "More menu › Places: Favorites",
+   "name": "Favorites",
+   "where": "More › Favorites",
+   "does": "opens your favorites to open, rename, reorder or delete",
+   "shows": "always; dim for a moment right after launch",
+   "article": "favorites"
+  },
+  {
+   "row": "More menu › Places: Settings",
+   "name": "Settings",
+   "where": "More › Settings",
+   "does": "opens Plain's settings",
+   "shows": "always; dim for a moment right after launch",
+   "article": "more-menu"
+  },
+  {
+   "row": "Site Settings › Zoom",
+   "name": "Zoom Out / Zoom In",
+   "where": "More › Site Settings › Zoom In, Zoom Out, or the percent",
+   "does": "makes this site's page bigger or smaller, remembered for the site",
+   "shows": "in Site Settings on a page that is loading or loaded; Zoom Out and Zoom In dim at the ends; not under Reader, on Start, a failed page or Post View (by design)",
+   "article": "zoom"
+  },
+  {
+   "row": "Site Settings › Hide Distracting Items",
+   "name": "Hide Distracting Items",
+   "where": "More › Site Settings › Hide Distracting Items",
+   "does": "lets you tap parts of the page to hide them on this site",
+   "shows": "in Site Settings on a web page that finished loading, until the site has hidden items (then Hidden Items takes its place); not on a PDF, a failed page or under Reader",
+   "article": "hide-distracting"
+  },
+  {
+   "row": "Site Settings › Hide picker bar",
+   "name": "Tap Items to Hide / Done / Cancel",
+   "where": "After Hide Distracting Items: tap items, then Done",
+   "does": "the bar while you pick: tap items to hide, Done keeps them, Cancel undoes",
+   "shows": "at the bottom in place of the address bar while you pick items to hide; then it counts the hidden items; leaving the page or Plain ends it as Done",
+   "article": "hide-distracting"
+  },
+  {
+   "row": "Site Settings › Hidden Items: Hide More Items",
+   "name": "Hide More Items",
+   "where": "More › Site Settings › Hidden Items › Hide More Items",
+   "does": "picks more items to hide on this site",
+   "shows": "in Site Settings under Hidden Items once this site has hidden items, on a web page that finished loading; not under Reader or on a failed page",
+   "article": "hide-distracting"
+  },
+  {
+   "row": "Site Settings › Hidden Items: Show Hidden Items",
+   "name": "Show Hidden Items",
+   "where": "More › Site Settings › Hidden Items › Show Hidden Items",
+   "does": "brings back everything you hid on this site",
+   "shows": "in Site Settings under Hidden Items once this site has hidden items, with how many; not under Reader or on a failed page",
+   "article": "hide-distracting"
+  },
+  {
+   "row": "Site Settings › Desktop Site",
+   "name": "Desktop Site",
+   "where": "More › Site Settings › Desktop Site",
+   "does": "loads the site's desktop version, remembered for the site",
+   "shows": "in Site Settings on a web page that is loading, loaded or failed (it can be why a page fails); checked while on; not under Reader (by design)",
+   "article": "desktop-site"
+  },
+  {
+   "row": "Site Settings › Content Blocking for this site",
+   "name": "Content Blocking",
+   "where": "More › Site Settings › Content Blocking",
+   "does": "turns ad and tracker blocking off or on for this site, then reloads",
+   "shows": "in Site Settings on a web page that is loading, loaded or failed; checked while on; not under Reader; in a private tab the choice lasts only that private session",
+   "article": "content-blocking"
+  },
+  {
+   "row": "Site Settings › Open Blocked Pages",
+   "name": "Open Blocked Pages",
+   "where": "More › Site Settings › Open Blocked Pages",
+   "does": "forgets your Open Anyway for this site, so its blocked pages stop again",
+   "shows": "in Site Settings only on a site where you tapped Open Anyway, while blocking is on for it; nowhere else, as there is nothing to undo (by design)",
+   "article": "blocked-page"
+  },
+  {
+   "row": "Site Settings › This site's Privacy Report",
+   "name": "Privacy Report",
+   "where": "More › Site Settings › Privacy Report",
+   "does": "shows the trackers Plain blocked on this page",
+   "shows": "in Site Settings when Plain blocked at least one tracker on this page; hidden at zero or when blocking is off for the site (by design); not under Reader",
+   "article": "privacy-report"
+  },
+  {
+   "row": "Site Settings › Cookie Banner Blocking",
+   "name": "Cookie Banner Blocking",
+   "where": "More › Site Settings › Cookie Banner Blocking",
+   "does": "stops or restarts Plain answering this site's cookie banners, then reloads",
+   "shows": "in Site Settings on a web page that is loading or loaded; checked while on; not on a failed page or under Reader",
+   "article": "cookie-banners"
+  },
+  {
+   "row": "Site Settings › Appearance for this site",
+   "name": "Appearance",
+   "where": "More › Site Settings › Appearance",
+   "does": "picks Dark, Light or Off for how this site looks",
+   "shows": "in Site Settings on a web page that is loading or loaded; not on a failed page or under Reader (by design)",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Site Settings › Appearance for this site",
+   "name": "This Site",
+   "where": "More › Site Settings › Appearance",
+   "does": "says the checked look is this site's own choice",
+   "shows": "under Appearance when this site has its own Dark, Light or Off choice",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Site Settings › Appearance for this site",
+   "name": "All Sites",
+   "where": "More › Site Settings › Appearance",
+   "does": "says the checked look comes from the choice for every site",
+   "shows": "under Appearance when this site has no choice of its own and a look for all sites is set; nothing shows when neither is set",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Site Settings › Use for All Sites",
+   "name": "Use for All Sites",
+   "where": "Page Appearance menu, Use for All Sites",
+   "does": "makes this site's look the default for every site",
+   "shows": "in the Appearance menu once this site has its own choice; never in a private tab (by design)",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Site Settings › Pop-ups for this site",
+   "name": "Pop-ups",
+   "where": "More › Site Settings › Pop-ups",
+   "does": "allows or blocks windows this site opens by itself",
+   "shows": "in Site Settings once this page held a pop-up back or the site is allowed; a site that never tried has no row (by design); not under Reader",
+   "article": "popups"
+  },
+  {
+   "row": "Site Settings › Pop-ups for this site",
+   "name": "Allowed",
+   "where": "More › Site Settings › Pop-ups",
+   "does": "says this site's pop-ups open",
+   "shows": "under Pop-ups while the site is allowed",
+   "article": "popups"
+  },
+  {
+   "row": "Site Settings › Pop-ups for this site",
+   "name": "Blocked",
+   "where": "More › Site Settings › Pop-ups",
+   "does": "says this site's pop-ups are stopped",
+   "shows": "under Pop-ups while the site is not allowed and this page tried to open one",
+   "article": "popups"
+  },
+  {
+   "row": "Site Settings › Permissions",
+   "name": "Camera / Microphone / Location / Motion",
+   "where": "More › Site Settings › Camera …",
+   "does": "switches what this site may use, each with its current answer",
+   "shows": "in Site Settings, only the ones this site asked for; a site that never asked has no row (by design); not under Reader",
+   "article": "permissions"
+  },
+  {
+   "row": "Site Settings › Permissions",
+   "name": "Allowed",
+   "where": "More › Site Settings › Camera …",
+   "does": "the site may use it; a tap takes it back and reloads the page",
+   "shows": "under a permission you allowed for this site",
+   "article": "permissions"
+  },
+  {
+   "row": "Site Settings › Permissions",
+   "name": "Not Allowed Here",
+   "where": "More › Site Settings › Camera …",
+   "does": "the site may not use it; a tap allows it",
+   "shows": "under a permission you said no to for this site",
+   "article": "permissions"
+  },
+  {
+   "row": "Site Settings › Permissions",
+   "name": "Off in Settings",
+   "where": "More › Site Settings › Camera …",
+   "does": "your iPhone has it off for Plain; a tap opens Settings",
+   "shows": "under a permission the site asked for while iOS has it off for Plain",
+   "article": "permissions"
+  },
+  {
+   "row": "Page features › Reader saved copy offline",
+   "name": "Showing your saved copy.",
+   "where": "Open a Reading List page offline",
+   "does": "opens your saved copy of a Reading List page when the site can't load",
+   "shows": "when a saved page with a copy fails for want of internet or the site not answering; not on a certificate warning (by design); Try Again asks the site again",
+   "article": "read-later"
+  },
+  {
+   "row": "Page features › Find bar",
+   "name": "Type to find on this page.",
+   "where": "More › Find",
+   "does": "asks you to type what to find",
+   "shows": "in Find in the side pane on wide screens, before you type",
+   "article": "find-on-page"
+  },
+  {
+   "row": "Page features › Find bar",
+   "name": "No matches",
+   "where": "More › Find",
+   "does": "says nothing on the page matches",
+   "shows": "in Find in the side pane on wide screens, when nothing matches what you typed",
+   "article": "find-on-page"
+  },
+  {
+   "row": "Page features › Find bar",
+   "name": "",
+   "where": "More › Find",
+   "does": "says how many times the words appear",
+   "shows": "in Find in the side pane on wide screens, once something matches",
+   "article": "find-on-page",
+   "match": [
+    "N matches"
+   ]
+  },
+  {
+   "row": "Page features › Find bar",
+   "name": "",
+   "where": "More › Find",
+   "does": "go to the next or previous match",
+   "shows": "in the find bar on iPhone, and in Reader on every screen",
+   "article": "find-on-page"
+  },
+  {
+   "row": "Page features › Translate offer toast",
+   "name": "Translate",
+   "where": "Toast on a page in another language",
+   "does": "offers to translate a page in another language",
+   "shows": "once ever, the first time a page in a language you don't read shows; after that only More has Translate (by design)",
+   "article": "translate"
+  },
+  {
+   "row": "Page features › Summary sheet",
+   "name": "Summary",
+   "where": "More › Summarize",
+   "does": "shows the article's summary as it's written",
+   "shows": "after Summarize or the pinch; a Browse for Me answer has its own title, Browse for Me",
+   "article": "summarize"
+  },
+  {
+   "row": "Page features › Summary sheet",
+   "name": "Sources",
+   "where": "More › Summarize",
+   "does": "lists the pages a Browse for Me answer came from",
+   "shows": "under a finished Browse for Me answer that cites pages; a page summary has none",
+   "article": "summarize"
+  },
+  {
+   "row": "Page features › Summary source menu",
+   "name": "Open in New Tab / Open in Background / Copy Link / Share",
+   "where": "Summary, touch and hold a source under a Browse for Me answer",
+   "does": "opens, copies or shares a page the answer came from",
+   "shows": "when you touch and hold a source under a finished Browse for Me answer",
+   "article": "browse-for-me"
+  },
+  {
+   "row": "Page features › Report Summary",
+   "name": "Report",
+   "where": "Summary › Report Summary",
+   "does": "lets you flag a wrong or harmful summary",
+   "shows": "at the end of a finished summary with at least one point; not while it's written or after a failure",
+   "article": "report-summary"
+  },
+  {
+   "row": "Page features › Report Summary",
+   "name": "Reported",
+   "where": "Summary › Report Summary",
+   "does": "shows your report was sent",
+   "shows": "in Report's place after sending, for the rest of that summary",
+   "article": "report-summary"
+  },
+  {
+   "row": "Page features › Report Summary",
+   "name": "Send",
+   "where": "Summary › Report Summary",
+   "does": "sends the report",
+   "shows": "in the report sheet; dim until you pick a reason",
+   "article": "report-summary"
+  },
+  {
+   "row": "Page features › Summary failures",
+   "name": "Try Again",
+   "where": "Summary sheet error",
+   "does": "tries the summary again",
+   "shows": "when a summary or answer fails and a second try can help",
+   "article": ""
+  },
+  {
+   "row": "Page features › Summary failures",
+   "name": "Search Instead",
+   "where": "Summary sheet error",
+   "does": "runs a normal search for your question",
+   "shows": "when a Browse for Me answer fails and trying again won't help",
+   "article": ""
+  },
+  {
+   "row": "Page features › Browse for Me answer",
+   "name": "Browse for Me",
+   "where": "Tap the address bar, binoculars, type a question",
+   "does": "reads a few sites and writes an answer with its sources",
+   "shows": "binoculars in the empty address bar, and a row while you type a search, only where Apple Intelligence is on; private tabs too",
+   "article": "browse-for-me"
+  },
+  {
+   "row": "Page features › Listen: Pause / Play",
+   "name": "Pause",
+   "where": "Address bar, headphones, Pause",
+   "does": "pauses the reading",
+   "shows": "in the headphones' menu while Plain reads aloud",
+   "article": "stop-listening"
+  },
+  {
+   "row": "Page features › Listen: Pause / Play",
+   "name": "Play",
+   "where": "Address bar, headphones, Pause",
+   "does": "goes on reading",
+   "shows": "in Pause's place while the reading is paused",
+   "article": "stop-listening"
+  },
+  {
+   "row": "Page features › Listen: Previous Paragraph",
+   "name": "Previous Paragraph",
+   "where": "Address bar, headphones, Previous Paragraph",
+   "does": "jumps back a paragraph",
+   "shows": "headphones in the address bar on every page while Plain reads aloud, paused too; hidden while the address bar is open or on the start screen",
+   "article": "listen"
+  },
+  {
+   "row": "Page features › Listen: Next Paragraph",
+   "name": "Next Paragraph",
+   "where": "Address bar, headphones, Next Paragraph",
+   "does": "skips to the next paragraph",
+   "shows": "headphones in the address bar on every page while Plain reads aloud, paused too; hidden while the address bar is open or on the start screen",
+   "article": "listen"
+  },
+  {
+   "row": "Page features › Listen: Speed",
+   "name": "Speed",
+   "where": "Address bar, headphones, Speed",
+   "does": "changes the reading speed: 0.75×, 1×, 1.25×, 1.5× or 2×",
+   "shows": "headphones in the address bar on every page while Plain reads aloud, paused too; hidden while the address bar is open or on the start screen",
+   "article": "listen"
+  },
+  {
+   "row": "Page features › Listen: Stop Listening",
+   "name": "Stop Listening",
+   "where": "Address bar, headphones, Stop Listening",
+   "does": "stops reading aloud",
+   "shows": "headphones in the address bar on every page while Plain reads aloud, paused too; hidden while the address bar is open or on the start screen",
+   "article": "stop-listening"
+  },
+  {
+   "row": "Page features › Pinch to summarize",
+   "name": "",
+   "where": "Pinch in on a page zoomed all the way out",
+   "does": "summarizes the article, as Summarize does",
+   "shows": "pinch in on a page already zoomed all the way out, on every screen, wherever Summarize shows",
+   "article": "summarize"
+  },
+  {
+   "row": "Page features › Share sheet: Print, Save as PDF",
+   "name": "Print",
+   "where": "More, Share, Print or Save as PDF",
+   "does": "prints the page, the PDF or the Reader article",
+   "shows": "in Share on a page that finished loading, a PDF or Reader; not while loading, on an error page or the start screen",
+   "article": "share"
+  },
+  {
+   "row": "Page features › Share sheet: Print, Save as PDF",
+   "name": "Save as PDF",
+   "where": "More, Share, Print or Save as PDF",
+   "does": "saves the page or the Reader article as a PDF",
+   "shows": "as Print, but not on a PDF, which has Save PDF to Files in More",
+   "article": "share"
+  },
+  {
+   "row": "Page features › Private tab lock",
+   "name": "Unlock with Face ID",
+   "where": "Return to Plain with private tabs open",
+   "does": "unlocks your private tabs with Face ID, Touch ID or Optic ID",
+   "shows": "on private tabs after you leave Plain or switch away, when one has a page and the iPhone has a passcode; no setting (by design); just Unlock with only a passcode",
+   "article": "private-tabs",
+   "match": [
+    "Touch ID",
+    "Optic ID"
+   ]
+  },
+  {
+   "row": "Page states › Load error pages",
+   "name": "Try Again",
+   "where": "A page that fails to load",
+   "does": "loads the page again",
+   "shows": "when a page can't load: offline, site not found, not answering or too slow",
+   "article": "page-errors"
+  },
+  {
+   "row": "Page states › Load error pages",
+   "name": "Open Settings",
+   "where": "A page that fails to load",
+   "does": "opens iPhone Settings to turn on Wi-Fi or cellular data for Plain",
+   "shows": "when the page failed because Wi-Fi or cellular data is off for Plain; Try Again stays beside it",
+   "article": "page-errors"
+  },
+  {
+   "row": "Page states › Blocked page",
+   "name": "Plain's ad and tracker blocking stopped this page.",
+   "where": "A page Plain blocked",
+   "does": "says Plain stopped a page that only serves ads or tracking; Open Anyway opens it",
+   "shows": "when Plain's blocking stops a whole page; then the site is remembered until you undo it in Site Settings",
+   "article": "blocked-page",
+   "match": [
+    "Open Anyway"
+   ]
+  },
+  {
+   "row": "Page states › Certificate warning",
+   "name": "Go Back / Visit Anyway",
+   "where": "A site with a bad certificate",
+   "does": "warns the site can't prove who it is; Go Back is the safe choice",
+   "shows": "when a site's certificate can't be trusted; Visit Anyway opens it and the address bar shows Not Secure",
+   "article": "connection-not-private"
+  },
+  {
+   "row": "Page states › Site sign-in prompt",
+   "name": "Sign In / Cancel",
+   "where": "A site that asks for a name and password",
+   "does": "asks for the name and password a site wants",
+   "shows": "when a site asks for its own sign-in; says so if the password would be sent unencrypted",
+   "article": ""
+  },
+  {
+   "row": "Page states › Form resubmission alert",
+   "name": "",
+   "where": "Reload a page after a form",
+   "does": "asks before sending a form again",
+   "shows": "when you reload or go back to a page that came from a form",
+   "article": "",
+   "match": [
+    "This page came from a form"
+   ]
+  },
+  {
+   "row": "Page states › Crashed page",
+   "name": "This page stopped working.",
+   "where": "A page whose process ended",
+   "does": "says the page stopped working; Reload tries it again",
+   "shows": "when the page keeps crashing",
+   "article": ""
+  },
+  {
+   "row": "Page states › Pop-up blocked toast",
+   "name": "Pop-up blocked / Open",
+   "where": "Toast when a page opens a window",
+   "does": "says a pop-up was stopped; Open opens it",
+   "shows": "when the page on screen opens a window without a tap, once per page load; not for a site you allowed or a tab out of sight",
+   "article": "popups"
+  },
+  {
+   "row": "Page states › Pop-up blocked toast",
+   "name": "Allow Pop-ups",
+   "where": "Toast when a page opens a window",
+   "does": "always allows pop-ups on this site and opens this one",
+   "shows": "when you touch and hold Open, only for a pop-up from the page's own site",
+   "article": "popups"
+  },
+  {
+   "row": "Page states › Page Appearance suggestion card",
+   "name": "Use Dark / No Thanks",
+   "where": "Card after a few dark choices",
+   "does": "offers to show every website dark, or every one light",
+   "shows": "on a page made only in light while Plain is dark (or the reverse), before any page appearance pick; regular tabs only; No Thanks ends it for good",
+   "article": "page-appearance-all"
+  },
+  {
+   "row": "Page states › First Page Appearance pick toast",
+   "name": "This Site Only",
+   "where": "Toast after the first pick",
+   "does": "keeps your first Dark or Light pick for this site only",
+   "shows": "right after your first ever Dark or Light pick, which becomes the default for every site; never in a private tab (by design)",
+   "article": "page-appearance"
+  },
+  {
+   "row": "Page states › Tab closed toast",
+   "name": "Tab closed / Reopen",
+   "where": "Toast after closing a tab",
+   "does": "brings back the tab you just closed",
+   "shows": "after you close a regular tab by hand; never for private tabs (by design); not when Back or the page itself closes it",
+   "article": "reopen-tab"
+  },
+  {
+   "row": "Page states › Tabs closed toast",
+   "name": "Tabs closed / Reopen",
+   "where": "Toast after Close All",
+   "does": "brings back the tabs you just closed",
+   "shows": "after Close All or Close Other Tabs on regular tabs in this window, while that batch can still come back; never for private tabs (by design)",
+   "article": "close-tabs"
+  },
+  {
+   "row": "Page states › Wallet pass from a page",
+   "name": "",
+   "where": "Tap a site's Add to Apple Wallet",
+   "does": "adds a boarding pass or ticket to Apple Wallet",
+   "shows": "when you tap a site's Add to Apple Wallet; nothing is added until you tap Add",
+   "article": "passes-and-files",
+   "match": [
+    "Apple Wallet sheet"
+   ]
+  },
+  {
+   "row": "Page states › Calendar, contact and 3D files",
+   "name": "",
+   "where": "Tap an .ics, .vcf or .usdz link",
+   "does": "opens an event, contact or 3D model in your iPhone's own sheet",
+   "shows": "when you tap a calendar, contact or 3D model file link; nothing is added until you confirm; these files skip Downloads",
+   "article": "passes-and-files",
+   "match": [
+    "Calendar, Contacts or Quick Look sheet"
+   ]
+  },
+  {
+   "row": "Links and downloads › Link menu: Open in New Tab",
+   "name": "Open in New Tab",
+   "where": "Touch and hold a link, Open in New Tab",
+   "does": "opens the link in a new tab and goes there",
+   "shows": "when you touch and hold a web link; not on mail, phone or app links",
+   "article": "link-menu"
+  },
+  {
+   "row": "Links and downloads › Link menu: Open in Private Tab",
+   "name": "Open in Private Tab",
+   "where": "Touch and hold a link, Open in Private Tab",
+   "does": "opens the link in a new private tab",
+   "shows": "on a web link in a regular tab; not in private tabs, where a new tab is private already (by design)",
+   "article": "private-tabs"
+  },
+  {
+   "row": "Links and downloads › Link menu: Open in Background",
+   "name": "Open in Background",
+   "where": "Touch and hold a link, Open in Background",
+   "does": "opens the link in a new tab and keeps you here",
+   "shows": "when you touch and hold a web link",
+   "article": "link-menu"
+  },
+  {
+   "row": "Links and downloads › Link menu: Open in Other Pane / New Window",
+   "name": "Open in Other Pane",
+   "where": "Touch and hold a link (iPad, Duo)",
+   "does": "opens the link in the other pane",
+   "shows": "on a web link while two panes show side by side (the Duo's inner screen, iPad)",
+   "article": "link-menu"
+  },
+  {
+   "row": "Links and downloads › Link menu: Open in Other Pane / New Window",
+   "name": "Open in New Window",
+   "where": "Touch and hold a link (iPad, Duo)",
+   "does": "opens the link in a new window",
+   "shows": "on a web link where Plain can open another window (the Duo's inner screen, iPad)",
+   "article": "link-menu"
+  },
+  {
+   "row": "Links and downloads › Link menu: Copy Link, Share",
+   "name": "Copy Link / Share",
+   "where": "Touch and hold a link",
+   "does": "copies or shares the link",
+   "shows": "on every link you touch and hold",
+   "article": ""
+  },
+  {
+   "row": "Links and downloads › Link menu: Download File",
+   "name": "Download File",
+   "where": "Touch and hold a link, Download File",
+   "does": "downloads the linked file to Files",
+   "shows": "when you touch and hold a web link",
+   "article": "downloads"
+  },
+  {
+   "row": "Links and downloads › Image menu: Save Image, Copy Image",
+   "name": "Save Image / Copy Image",
+   "where": "Touch and hold an image",
+   "does": "saves the image to Photos, or copies it",
+   "shows": "when you touch and hold an image; a linked image also has the link's items",
+   "article": "save-image"
+  },
+  {
+   "row": "Links and downloads › Downloads list",
+   "name": "Downloads",
+   "where": "More › Downloads",
+   "does": "lists your downloads, with a row that opens their folder in Files",
+   "shows": "while a download runs or a finished file still exists; private tabs' downloads only until the last private tab closes",
+   "article": "downloads"
+  },
+  {
+   "row": "Links and downloads › Download row actions",
+   "name": "Open / Show in Files / Share / Delete File",
+   "where": "More, Downloads, touch and hold a row",
+   "does": "opens, shows, shares or deletes a downloaded file",
+   "shows": "on a finished download's row; swipe left deletes too; not on running or failed rows",
+   "article": "downloads"
+  },
+  {
+   "row": "Links and downloads › Cancel or retry a download",
+   "name": "Cancel Download",
+   "where": "More, Downloads, row",
+   "does": "stops a download in progress",
+   "shows": "on a row while it downloads",
+   "article": "downloads"
+  },
+  {
+   "row": "Links and downloads › Cancel or retry a download",
+   "name": "Retry",
+   "where": "More, Downloads, row",
+   "does": "downloads the file again",
+   "shows": "on a failed or cancelled row, while the tab it came from is still open",
+   "article": "downloads"
+  },
+  {
+   "row": "Links and downloads › Clear the downloads list",
+   "name": "Clear",
+   "where": "More › Downloads › Clear",
+   "does": "clears ended downloads from the list; the files stay",
+   "shows": "while a row has finished, failed or been cancelled; running downloads stay",
+   "article": "downloads"
+  },
+  {
+   "row": "Settings › Messages account row",
+   "name": "Messages",
+   "where": "Settings › Messages",
+   "does": "opens your Passport, or sign-in for Messages",
+   "shows": "first in Settings where Messages is available; says Messages until you sign in, then your name and username",
+   "article": "passport"
+  },
+  {
+   "row": "Settings › Search Engine",
+   "name": "Search Engine",
+   "where": "Settings › Search Engine",
+   "does": "picks the search engine the address bar uses",
+   "shows": "always, in Settings",
+   "article": "search-engine"
+  },
+  {
+   "row": "Settings › Custom search engine",
+   "name": "Custom / Use Custom Engine",
+   "where": "Settings › Search Engine › Custom",
+   "does": "sets your own search engine from its search address",
+   "shows": "always, in Search Engine; Use Custom Engine dims until you type an address; a custom engine you set shows Custom under its name",
+   "article": "search-engine"
+  },
+  {
+   "row": "Settings › Archive Tabs",
+   "name": "Archive Tabs / After 12 Hours / After 1 Day / After 1 Week / Never",
+   "where": "Settings › Archive Tabs",
+   "does": "picks when tabs you haven't opened move to the archive",
+   "shows": "always, in Settings",
+   "article": "archive-tabs"
+  },
+  {
+   "row": "Settings › Tab Layout",
+   "name": "Tab Layout / Above / Left / Right",
+   "where": "Settings › Tab Layout",
+   "does": "puts tabs above the page, or in a sidebar on the left or right",
+   "shows": "in Settings only on wide screens where a tab list fits, like an iPad or the Duo's inner screen; hidden on narrow screens (by design)",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Settings › Appearance",
+   "name": "Appearance / System / Light / Dark",
+   "where": "Settings › Appearance",
+   "does": "picks Plain's own colors: follow the iPhone, light or dark",
+   "shows": "always, in Settings",
+   "article": "appearance"
+  },
+  {
+   "row": "Settings › Page Appearance (all sites)",
+   "name": "Page Appearance / Dark / Light / Original",
+   "where": "Settings › Page Appearance",
+   "does": "picks how every website looks: dark, light or as it was made",
+   "shows": "always, in Settings",
+   "article": "page-appearance-all"
+  },
+  {
+   "row": "Settings › App Icon",
+   "name": "App Icon / Dawn / Night / Coral / Paper",
+   "where": "Settings › App Icon",
+   "does": "changes Plain's Home Screen icon",
+   "shows": "always, in Settings, where iOS lets apps change their icon",
+   "article": "app-icon"
+  },
+  {
+   "row": "Settings › AutoFill",
+   "name": "AutoFill",
+   "where": "Settings › AutoFill",
+   "does": "keeps addresses and cards for filling forms on pages",
+   "shows": "always, in Settings; its value says what is saved",
+   "article": "autofill"
+  },
+  {
+   "row": "Settings › AutoFill: cards",
+   "name": "Add Card",
+   "where": "Settings › AutoFill › Add Card",
+   "does": "saves a new card for AutoFill",
+   "shows": "always, in AutoFill; dimmed without a passcode on the iPhone or at 10 cards",
+   "article": "autofill"
+  },
+  {
+   "row": "Settings › AutoFill: cards",
+   "name": "Scan Card",
+   "where": "Settings › AutoFill › Add Card",
+   "does": "reads a card's number with the camera",
+   "shows": "at the top of Add Card, on a device whose camera can read text",
+   "article": "autofill"
+  },
+  {
+   "row": "Settings › AutoFill: cards",
+   "name": "Delete Card",
+   "where": "Settings › AutoFill › Add Card",
+   "does": "removes a saved card",
+   "shows": "in a saved card you opened, after Face ID, Touch ID or the passcode",
+   "article": "autofill"
+  },
+  {
+   "row": "Settings › AutoFill: addresses",
+   "name": "Add Address",
+   "where": "Settings › AutoFill › Add Address",
+   "does": "saves a new address for AutoFill",
+   "shows": "always, in AutoFill; dimmed at 10 addresses",
+   "article": "autofill-addresses"
+  },
+  {
+   "row": "Settings › AutoFill: addresses",
+   "name": "Delete Address",
+   "where": "Settings › AutoFill › Add Address",
+   "does": "removes a saved address",
+   "shows": "in a saved address you opened",
+   "article": "autofill-addresses"
+  },
+  {
+   "row": "Settings › Privacy Report",
+   "name": "Privacy Report / Last 30 Days / Trackers Blocked",
+   "where": "Settings › Privacy Report",
+   "does": "shows the trackers Plain blocked over the last 30 days",
+   "shows": "always, in Settings; it never counts private tabs",
+   "article": "privacy-report"
+  },
+  {
+   "row": "Settings › Import from Another Browser",
+   "name": "Import from Another Browser",
+   "where": "Settings › Import from Another Browser",
+   "does": "brings in bookmarks, history and reading list from another browser",
+   "shows": "always, in Settings; dims only while Plain's data opens at launch",
+   "article": "import"
+  },
+  {
+   "row": "Settings › Import steps",
+   "name": "",
+   "where": "Settings › Import from Another Browser",
+   "does": "picks the browser or exported file to import from",
+   "shows": "on the import screen in Plain from the App Store or test builds, where iOS can hand over another browser's data; not in Plain Dev",
+   "article": "import-steps",
+   "match": [
+    "Choose Browser or File…"
+   ]
+  },
+  {
+   "row": "Settings › Import steps",
+   "name": "Export from Safari",
+   "where": "Settings › Import from Another Browser",
+   "does": "opens Safari's export, then picks the saved file",
+   "shows": "on the import screen where iOS can't hand over another browser's data, like Plain Dev",
+   "article": "import-steps",
+   "match": [
+    "Choose File…"
+   ]
+  },
+  {
+   "row": "Settings › Import steps",
+   "name": "History From",
+   "where": "Settings › Import from Another Browser",
+   "does": "picks which profile's history comes in",
+   "shows": "after a file is read, only when its history comes from more than one profile",
+   "article": "import-steps"
+  },
+  {
+   "row": "Settings › Clear History and Data",
+   "name": "Clear History and Data",
+   "where": "Settings › Clear History and Data",
+   "does": "clears history, Downloads list, cookies, site data and each site's choices",
+   "shows": "always, last in Settings; asks first",
+   "article": "clear-history-data"
+  },
+  {
+   "row": "Settings › About",
+   "name": "About",
+   "where": "Settings › About",
+   "does": "shows Plain's version and its links",
+   "shows": "always, in Settings",
+   "article": "about-plain"
+  },
+  {
+   "row": "Settings › About: Share Plain",
+   "name": "Share Plain",
+   "where": "Settings › About › Share Plain",
+   "does": "shares a link to get Plain",
+   "shows": "always, in About",
+   "article": "about-plain"
+  },
+  {
+   "row": "Settings › About: links",
+   "name": "Privacy Policy / Terms of Use",
+   "where": "Settings › About",
+   "does": "open Plain's source code, privacy policy, terms and support pages",
+   "shows": "always, in About",
+   "article": "about-plain",
+   "match": [
+    "Source Code",
+    "Support"
+   ]
+  },
+  {
+   "row": "Settings › About: Intro Music credits",
+   "name": "Intro Music",
+   "where": "Settings › About › Intro Music",
+   "does": "lists the credits for the music in Plain's welcome",
+   "shows": "always, in About",
+   "article": "about-plain"
+  },
+  {
+   "row": "Settings › About: Show Update Intro",
+   "name": "Show Update Intro",
+   "where": "Settings, About (Plain Dev only)",
+   "does": "replays this version's what's-new screen",
+   "shows": "in About only in Plain Dev, when this version has a what's-new screen; never in the app people install (by design)",
+   "article": ""
+  },
+  {
+   "row": "AutoFill › Card bar over the keyboard",
+   "name": "Fill",
+   "where": "Tap a card field on a secure page",
+   "does": "fills your saved card after Face ID, Touch ID or your passcode",
+   "shows": "on a card field of a secure page when a card is saved and the iPhone has a passcode; never on plain http pages or the security code field",
+   "article": "autofill"
+  },
+  {
+   "row": "AutoFill › Card bar over the keyboard",
+   "name": "Scan Card / Add Card",
+   "where": "Tap a card field on a secure page",
+   "does": "adds your first card so it can fill next time",
+   "shows": "on a card field with no card saved, in a regular tab; Add Card where the camera can't read cards; never in a private tab (by design) or with no passcode",
+   "article": "autofill"
+  },
+  {
+   "row": "AutoFill › Save prompt",
+   "name": "Save / Save this address?",
+   "where": "After filling a form by hand",
+   "does": "offers to keep an address or card you typed by hand, for next time",
+   "shows": "once, after you send a form you filled by hand with new details, in a regular tab; never in private tabs (by design), for what Plain filled, or after three ignored offers",
+   "article": "autofill"
+  },
+  {
+   "row": "AutoFill › Passcode required",
+   "name": "Set a passcode to save cards.",
+   "where": "Saving a card with no passcode",
+   "does": "says cards need a passcode on your iPhone before Plain can keep them",
+   "shows": "in Settings, AutoFill, under Add Card, only while the iPhone has no passcode; Add Card stays dimmed then (by design)",
+   "article": "autofill"
+  },
+  {
+   "row": "AutoFill › Passwords",
+   "name": "",
+   "where": "Tap a password field",
+   "does": "your iPhone's Passwords app or password manager fills logins; Plain stores none",
+   "shows": "over the keyboard on a password field, run by iOS; Plain has no password list of its own (by design)",
+   "article": "passwords"
+  },
+  {
+   "row": "Library › History search",
+   "name": "Search History",
+   "where": "More, History, search field",
+   "does": "finds pages in your history",
+   "shows": "at the top of History once there is any history",
+   "article": "history"
+  },
+  {
+   "row": "Library › History row actions",
+   "name": "Open / Copy Link / Delete",
+   "where": "More, History, row",
+   "does": "open, copy or delete one page in your history",
+   "shows": "on every History row: swipe left for Delete, or touch and hold for Open, Copy Link and Delete",
+   "article": "history"
+  },
+  {
+   "row": "Library › History Clear…",
+   "name": "Clear… / Last Hour / Today / All History",
+   "where": "More › History › Clear…",
+   "does": "removes the last hour, today, or all of your history",
+   "shows": "at the top of History once there is any history; asks first",
+   "article": "history"
+  },
+  {
+   "row": "Library › Reading List swipes",
+   "name": "Mark Read",
+   "where": "More, Reading List, swipe a row",
+   "does": "marks a saved page as read",
+   "shows": "swipe right on an unread row",
+   "article": "reading-list"
+  },
+  {
+   "row": "Library › Reading List swipes",
+   "name": "Mark Unread",
+   "where": "More, Reading List, swipe a row",
+   "does": "marks a read page as unread again",
+   "shows": "swipe right on a read row",
+   "article": "reading-list"
+  },
+  {
+   "row": "Library › Reading List swipes",
+   "name": "Delete",
+   "where": "More, Reading List, swipe a row",
+   "does": "removes a page from the Reading List",
+   "shows": "swipe left on any row",
+   "article": "reading-list"
+  },
+  {
+   "row": "Library › Reading List search",
+   "name": "Search Reading List",
+   "where": "More, Reading List, search",
+   "does": "finds a saved page by its name",
+   "shows": "always, at the top of the Reading List",
+   "article": "reading-list"
+  },
+  {
+   "row": "Library › Reading List row menu",
+   "name": "Open / Copy Link / Delete",
+   "where": "More, Reading List, touch and hold a row",
+   "does": "opens, copies or removes a saved page",
+   "shows": "touch and hold any row",
+   "article": "reading-list"
+  },
+  {
+   "row": "Library › Reading List row menu",
+   "name": "",
+   "where": "More, Reading List, touch and hold a row",
+   "does": "marks a saved page as read",
+   "shows": "touch and hold an unread row; a read row shows Mark as Unread instead",
+   "article": "reading-list",
+   "match": [
+    "Mark as Read"
+   ]
+  },
+  {
+   "row": "Library › Favorites: Edit (reorder, delete)",
+   "name": "Edit / Done",
+   "where": "More › Favorites › Edit",
+   "does": "lets you reorder or delete favorites; Done ends it",
+   "shows": "Edit at the top of Favorites when the list has any; Done while editing",
+   "article": "favorites"
+  },
+  {
+   "row": "Library › Favorites: Rename",
+   "name": "Rename / Rename Favorite",
+   "where": "More, Favorites, swipe right, Rename",
+   "does": "renames a favorite",
+   "shows": "swipe right on a favorite, or in its touch-and-hold menu; a box asks for the new name",
+   "article": "favorites"
+  },
+  {
+   "row": "Library › Favorites row menu",
+   "name": "Open / Rename / Copy Link / Delete",
+   "where": "More, Favorites, touch and hold",
+   "does": "open, rename, copy or delete a favorite",
+   "shows": "touch and hold any favorite",
+   "article": "favorites"
+  },
+  {
+   "row": "Library › Favorites empty: Import",
+   "name": "Import from Another Browser",
+   "where": "More › Favorites (empty)",
+   "does": "brings in bookmarks from another browser",
+   "shows": "only while Favorites is empty",
+   "article": "import"
+  },
+  {
+   "row": "Library › Archived Tabs screen",
+   "name": "Archived Tabs",
+   "where": "Touch and hold Tabs › Archived Tabs",
+   "does": "lists tabs Plain put away after a while, to open again",
+   "shows": "in the tabs menu (touch and hold Tabs) and the tab switcher's More, only when there are archived tabs; never for private tabs (by design)",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Library › Archive search and row actions",
+   "name": "Search Archive / Open / Delete",
+   "where": "Archived Tabs, search or touch and hold a row",
+   "does": "finds, opens or deletes an archived tab",
+   "shows": "always in Archived Tabs: search at the top; touch and hold a row for Open and Delete, or swipe it left to Delete",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Library › Archive search and row actions",
+   "name": "Copy Link",
+   "where": "Archived Tabs, search or touch and hold a row",
+   "does": "copies an archived tab's address",
+   "shows": "in a row's touch-and-hold menu when that tab has an address",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Library › Tab search sheet",
+   "name": "Search Tabs",
+   "where": "Tab switcher, More, Search Tabs",
+   "does": "searches open and archived tabs by title or address",
+   "shows": "in the tab switcher's More when the list has 2 or more tabs, or there are archived tabs; archived ones never show in private",
+   "article": "switch-to-tab"
+  },
+  {
+   "row": "Tabs › Tab switcher",
+   "name": "",
+   "where": "Bar, Tabs, or swipe up on the bar",
+   "does": "shows your open tabs as cards to pick or close",
+   "shows": "from Tabs, a swipe up or All Tabs, whenever there is a tab to show, one tab too; not when nothing is open",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Tabs › Private / Tabs sides",
+   "name": "Private / Tabs",
+   "where": "Tab switcher, bottom bar",
+   "does": "switches between private and regular tabs",
+   "shows": "always, in the tab switcher's bar at the bottom; each side shows its count, none at zero, and the counts drop when the bar is tight",
+   "article": "private-tabs"
+  },
+  {
+   "row": "Tabs › Done",
+   "name": "Done",
+   "where": "Tab switcher, Done",
+   "does": "closes the switcher and goes back to your tab",
+   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same",
+   "article": ""
+  },
+  {
+   "row": "Tabs › New Tab in the switcher",
+   "name": "",
+   "where": "Tab switcher, +",
+   "does": "opens a new tab of the list shown",
+   "shows": "when the list shown has tabs; an empty list has its own New Tab button instead",
+   "article": "new-tab"
+  },
+  {
+   "row": "Tabs › Close a card",
+   "name": "Close",
+   "where": "Tab switcher, × or swipe up",
+   "does": "closes that tab; Reopen brings a regular tab back",
+   "shows": "on every card at least half uncovered; hidden on a card the next one mostly covers",
+   "article": "tab-switcher",
+   "match": [
+    "×"
+   ]
+  },
+  {
+   "row": "Tabs › Close a card",
+   "name": "",
+   "where": "Tab switcher, × or swipe up",
+   "does": "closes that tab; Reopen brings a regular tab back",
+   "shows": "on every card, always",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Tabs › Card menu",
+   "name": "Open in Other Pane",
+   "where": "Tab switcher, touch and hold a card",
+   "does": "shows that tab beside the one you're on",
+   "shows": "on iPad and the Duo's inner screen where two pages fit, for tabs of the window's own mode and profile",
+   "article": "close-tabs"
+  },
+  {
+   "row": "Tabs › Card menu",
+   "name": "Copy Link / Share",
+   "where": "Tab switcher, touch and hold a card",
+   "does": "copies or shares the tab's address",
+   "shows": "on cards with a page; not on new-tab cards",
+   "article": "close-tabs"
+  },
+  {
+   "row": "Tabs › Card menu",
+   "name": "Close Tab",
+   "where": "Tab switcher, touch and hold a card",
+   "does": "closes that tab",
+   "shows": "always, in every card's menu",
+   "article": "close-tabs"
+  },
+  {
+   "row": "Tabs › Switcher More: Search Tabs",
+   "name": "Search Tabs",
+   "where": "Tab switcher, More, Search Tabs",
+   "does": "finds an open or archived tab by its title or address",
+   "shows": "with two or more cards in the list, or any archived tab in the regular list",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Tabs › Switcher More: Reopen Closed Tab",
+   "name": "Reopen Closed Tab",
+   "where": "Tab switcher, More, Reopen Closed Tab",
+   "does": "brings back the last tab you closed",
+   "shows": "in the regular list after a close; never in the private list (by design)",
+   "article": "tab-switcher"
+  },
+  {
+   "row": "Tabs › Switcher More: Archived Tabs",
+   "name": "Archived Tabs",
+   "where": "Tab switcher, More, Archived Tabs",
+   "does": "opens the tabs Plain put away after you stopped using them",
+   "shows": "in the regular list while the archive holds a tab; never in the private list",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Tabs › Switcher More: On Other Devices",
+   "name": "On Other Devices",
+   "where": "Tab switcher, More",
+   "does": "lists open tabs from your other devices, to open one here",
+   "shows": "in your window's own regular list, with iCloud on and another device's tabs from the last 14 days; never for private (by design)",
+   "article": "icloud-sync"
+  },
+  {
+   "row": "Tabs › Switcher More: New Profile…",
+   "name": "New Profile…",
+   "where": "Tab switcher, More, New Profile…",
+   "does": "makes a new profile with its own tabs, history and logins",
+   "shows": "while Personal is your only profile, in the regular list; after that it's in the profile name's menu",
+   "article": "profiles"
+  },
+  {
+   "row": "Tabs › Switcher More: Close All Tabs",
+   "name": "",
+   "where": "Tab switcher, More, Close All Tabs",
+   "does": "closes every regular tab of this profile, after asking",
+   "shows": "in the regular list with two or more tabs that aren't pinned",
+   "article": "close-tabs",
+   "match": [
+    "Close All Tabs"
+   ]
+  },
+  {
+   "row": "Tabs › Switcher More: Close All Tabs",
+   "name": "",
+   "where": "Tab switcher, More, Close All Tabs",
+   "does": "closes every private tab, after asking",
+   "shows": "in the private list with any card; nothing comes back (by design)",
+   "article": "close-tabs",
+   "match": [
+    "Close All Private Tabs"
+   ]
+  },
+  {
+   "row": "Tabs › Archive notice",
+   "name": "Show",
+   "where": "Tab switcher, after tabs were archived",
+   "does": "opens the tabs Plain just archived",
+   "shows": "once after tabs were archived, the next time the switcher opens on that profile's regular list; gone after 8 seconds or any action; never in the private list",
+   "article": "archived-tabs"
+  },
+  {
+   "row": "Tabs › Profile switch",
+   "name": "",
+   "where": "Tab switcher, name above the cards",
+   "does": "switches the tab list to another profile",
+   "shows": "with two or more profiles, over the regular list; not over private tabs (by design)",
+   "article": "profiles",
+   "match": [
+    "Profile: <name>"
+   ]
+  },
+  {
+   "row": "Tabs › Rename / Delete Profile",
+   "name": "Rename Profile…",
+   "where": "Tab switcher, profile name, Rename Profile…",
+   "does": "renames the profile shown",
+   "shows": "in the profile name's menu, with two or more profiles",
+   "article": "profiles"
+  },
+  {
+   "row": "Tabs › Rename / Delete Profile",
+   "name": "Delete Profile…",
+   "where": "Tab switcher, profile name, Rename Profile…",
+   "does": "deletes the profile and everything in it, after asking",
+   "shows": "in the profile name's menu, for every profile but Personal (by design)",
+   "article": "profiles"
+  },
+  {
+   "row": "Tabs › New Profile alert",
+   "name": "New Profile / Name / Create",
+   "where": "Tab switcher, More, New Profile…",
+   "does": "asks for the new profile's name",
+   "shows": "after New Profile… in the switcher's More or the profile name's menu, up to six profiles",
+   "article": "profiles"
+  },
+  {
+   "row": "Tabs › Default profile",
+   "name": "Personal",
+   "where": "Profiles",
+   "does": "the first profile, holding what Plain kept before profiles",
+   "shows": "always; it can't be deleted (by design); its name shows only with two or more profiles",
+   "article": "profiles"
+  },
+  {
+   "row": "Wide screens › Tab strip (Tab Layout Above)",
+   "name": "Close Tab",
+   "where": "iPad or Duo unfolded, Tab Layout Above",
+   "does": "closes that tab",
+   "shows": "in a strip tab's menu, always; the strip shows on iPad and the Duo's inner screen with Tab Layout Above, one tab too",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Tab strip (Tab Layout Above)",
+   "name": "Open in Other Pane",
+   "where": "iPad or Duo unfolded, Tab Layout Above",
+   "does": "shows that tab beside the one you're on",
+   "shows": "in a strip tab's menu where two pages fit and the tab isn't already alone on screen",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Sidebar tabs (Left/Right)",
+   "name": "Show Titles / Hide Titles",
+   "where": "Tab Layout Left or Right, sidebar",
+   "does": "widens the sidebar to show tab names, or narrows it to icons",
+   "shows": "last row, when the sidebar can widen; not in a split, with the side pane open, or the Duo half folded",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Sidebar tabs (Left/Right)",
+   "name": "All Tabs / More",
+   "where": "Tab Layout Left or Right, sidebar",
+   "does": "opens the tab switcher, or the page menu",
+   "shows": "always, in the sidebar's footer; touch and hold All Tabs for the tabs menu",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Sidebar tabs (Left/Right)",
+   "name": "New Tab",
+   "where": "Tab Layout Left or Right, sidebar",
+   "does": "opens a new empty tab",
+   "shows": "first row of the sidebar, in regular browsing",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Sidebar tabs (Left/Right)",
+   "name": "New Private Tab",
+   "where": "Tab Layout Left or Right, sidebar",
+   "does": "opens a new private tab",
+   "shows": "first row of the sidebar while private, in place of New Tab",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Show / Hide Sidebar",
+   "name": "Hide Sidebar",
+   "where": "Bar, sidebar button",
+   "does": "puts the sidebar away",
+   "shows": "in the bar while Tab Layout Left or Right shows the sidebar",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Show / Hide Sidebar",
+   "name": "Show Sidebar",
+   "where": "Bar, sidebar button",
+   "does": "brings the hidden sidebar back",
+   "shows": "in the bar while the sidebar is hidden; a swipe in from its edge also works when the page has no history that way",
+   "article": "tab-layout"
+  },
+  {
+   "row": "Wide screens › Split two tabs",
+   "name": "",
+   "where": "Touch and hold a tab in the sidebar, Split with…",
+   "does": "shows two tabs side by side as one split",
+   "shows": "on iPad and the Duo's inner screen where two pages fit: drag a tab onto another in the strip or sidebar; screen-reader users get Split with… instead",
+   "article": "split-tabs"
+  },
+  {
+   "row": "Wide screens › Drag a tab onto another to split",
+   "name": "",
+   "where": "Drag a tab over another tab",
+   "does": "joins the two tabs as one split, side by side",
+   "shows": "hold the tab over another's middle until it lights up, then let go; where two pages fit; not onto or with a split",
+   "article": "split-tabs"
+  },
+  {
+   "row": "Wide screens › Split menu",
+   "name": "Separate Tabs / Swap Sides / Close Split",
+   "where": "Touch and hold a split",
+   "does": "separates, swaps or closes the two tabs of a split",
+   "shows": "while a split exists: on its sidebar row, its strip entry or its switcher card",
+   "article": "split-tabs"
+  },
+  {
+   "row": "Wide screens › Panes",
+   "name": "Swap / Close Pane",
+   "where": "More › Other Pane / Swap (wide screens)",
+   "does": "trades the two panes' places, or closes the one you're in",
+   "shows": "in More while two panes show; hidden while the side pane is open (by design: it takes the second pane's place)",
+   "article": "panes"
+  },
+  {
+   "row": "Wide screens › Side pane",
+   "name": "Side Pane",
+   "where": "More, Side Pane (Duo inner screen)",
+   "does": "opens or closes Reader, Find, History and Messages beside the page",
+   "shows": "in More on iPad and the Duo's inner screen; not on other iPhones or the Duo's outer screen (no room beside the page)",
+   "article": "side-pane"
+  },
+  {
+   "row": "Wide screens › Side pane sections",
+   "name": "Reader / Find / History",
+   "where": "Side pane, picker",
+   "does": "picks what the side pane shows",
+   "shows": "always at the pane's top; Reader dims when the page has no article to read",
+   "article": "side-pane"
+  },
+  {
+   "row": "Wide screens › Side pane width",
+   "name": "Beside the Page",
+   "where": "Touch and hold the divider",
+   "does": "puts the pane back at its width beside the page",
+   "shows": "in the divider's menu when only one width fits (narrow screens, a split); otherwise the menu lists the widths",
+   "article": "side-pane"
+  },
+  {
+   "row": "Wide screens › Side pane width",
+   "name": "Full Width",
+   "where": "Touch and hold the divider",
+   "does": "gives the side pane the whole width",
+   "shows": "always in the divider's menu while the pane is open",
+   "article": "side-pane"
+  },
+  {
+   "row": "Wide screens › Windows",
+   "name": "New Window",
+   "where": "Touch and hold Tabs, New Window (iPad)",
+   "does": "opens a second Plain window with its own tabs",
+   "shows": "in the tabs menu on iPad and the Duo's inner screen; never on other iPhones or a small iPad window (by design)",
+   "article": "windows"
+  },
+  {
+   "row": "Wide screens › Windows",
+   "name": "Windows",
+   "where": "Touch and hold Tabs, New Window (iPad)",
+   "does": "brings another Plain window forward",
+   "shows": "while another Plain window is open, in More and the tabs menu",
+   "article": "windows"
+  },
+  {
+   "row": "Wide screens › Hardware keyboard shortcuts",
+   "name": "Open Location / Find on Page",
+   "where": "Hold ⌘ on a keyboard",
+   "does": "jumps to the address field, or finds text on the page",
+   "shows": "with a hardware keyboard; hold Command to see every shortcut",
+   "article": "keyboard-shortcuts"
+  },
+  {
+   "row": "Messages › Sign in",
+   "name": "Continue with Email",
+   "where": "Bar, Messages (signed out)",
+   "does": "signs you in, or makes your Messages account, with Apple or by email",
+   "shows": "when you tap Messages while signed out or after a session ended; Continue with Email opens into the email field once tapped; both go once you're in",
+   "article": "messages",
+   "match": [
+    "Continue with Apple"
+   ]
+  },
+  {
+   "row": "Messages › Email code",
+   "name": "Continue with Email / Change",
+   "where": "Continue with Email, code",
+   "does": "checks the 6-digit code Plain emailed you; Change fixes a mistyped address",
+   "shows": "after Continue with Email sends a code, under your address; Change shows while the code is out; a new code is offered 30 seconds after a send",
+   "article": "messages"
+  },
+  {
+   "row": "Messages › Pick a username and name",
+   "name": "Continue",
+   "where": "Sign-up, username",
+   "does": "sets your username and an optional display name",
+   "shows": "only while signing up a new account; Continue works once the username is free",
+   "article": "messages"
+  },
+  {
+   "row": "Messages › Account switch on this device",
+   "name": "Use This Account",
+   "where": "Sign in with a different account",
+   "does": "switches this device to the account you just signed in with",
+   "shows": "when signing in again reaches a different account than this device's; switching deletes this device's messages from the other account",
+   "article": "switch-account"
+  },
+  {
+   "row": "Messages › Account switch on this device",
+   "name": "Use a New Account",
+   "where": "Sign in with a different account",
+   "does": "starts a new account when your sign-in matches none",
+   "shows": "when signing in again with an email or Apple Account that has no account; asks first, then clears this device's old messages",
+   "article": "switch-account"
+  },
+  {
+   "row": "Messages › Setting up / looking for messages",
+   "name": "Setting up Messages",
+   "where": "First open on a new device",
+   "does": "says this device is still getting Messages ready",
+   "shows": "on a new device while Messages sets up, over the chat list or in its place when empty; goes once setup ends",
+   "article": "new-phone"
+  },
+  {
+   "row": "Messages › Setting up / looking for messages",
+   "name": "Looking for your messages",
+   "where": "First open on a new device",
+   "does": "says this device waits for your messages to arrive from your other devices",
+   "shows": "when this device lacks your account's key; Use Another Device shows when another device can help, with Start Fresh under it",
+   "article": "new-phone"
+  },
+  {
+   "row": "Messages › Start Fresh",
+   "name": "Start Fresh",
+   "where": "Looking for your messages, Start Fresh",
+   "does": "sets up Messages on this device without your earlier messages",
+   "shows": "when this device can't get your account's key, under Use Another Device or alone when no device can help; also at the device limit; asks first",
+   "article": "new-phone"
+  },
+  {
+   "row": "Messages › Too many devices",
+   "name": "Messages is on too many devices",
+   "where": "Setup on one device too many",
+   "does": "says Messages is on too many devices; sign out of one, then Try Again",
+   "shows": "when setting up a device past the account's device limit; in the chat list, Open Passport leads to Try Again and Start Fresh",
+   "article": "new-phone"
+  },
+  {
+   "row": "Messages › Chat list header",
+   "name": "Add Friends / New Message",
+   "where": "Messages, top",
+   "does": "Add Friends finds people to chat with; New Message starts a chat",
+   "shows": "always at the top of the Messages list; Add Friends only while the Passport can open from the list",
+   "article": "new-message"
+  },
+  {
+   "row": "Messages › Chat list header",
+   "name": "Done",
+   "where": "Messages, top",
+   "does": "closes Messages and goes back to the page",
+   "shows": "only when Messages fills the screen; beside the page on wide screens the side panel has its own close (by design)",
+   "article": "new-message"
+  },
+  {
+   "row": "Messages › Chat list search",
+   "name": "Search",
+   "where": "Messages, search field",
+   "does": "narrows the chat list by name, username or a word from each chat's last message",
+   "shows": "at the top of Messages once you have a chat or a friend request; it doesn't search older messages (by design)",
+   "article": "search-chats"
+  },
+  {
+   "row": "Messages › Swipe right: Mark Unread / Pin",
+   "name": "Mark Unread / Mark Read / Pin / Unpin",
+   "where": "Messages, swipe a chat right",
+   "does": "pins a chat to the top, or marks it unread or read",
+   "shows": "on any chat swiped right; Mark Read shows on an unread chat, Unpin on a pinned one",
+   "article": "chat-list"
+  },
+  {
+   "row": "Messages › Swipe left: Mute / Delete",
+   "name": "Mute / For 1 Hour / For 8 Hours / For 1 Week / Always / Unmute / Delete",
+   "where": "Messages, swipe a chat left",
+   "does": "mutes a chat for a while or for good, or deletes it from your devices",
+   "shows": "always, on any chat swiped left; Mute asks how long and turns to Unmute once muted; Delete asks first",
+   "article": "chat-list"
+  },
+  {
+   "row": "Messages › Chat row long press",
+   "name": "",
+   "where": "Messages, touch and hold a chat",
+   "does": "opens a menu with the chat's swipe actions, plus Report… and Block",
+   "shows": "touch and hold any chat in the list; Block only for a one-to-one chat",
+   "article": "chat-list"
+  },
+  {
+   "row": "Messages › Friend Requests in the list",
+   "name": "Friend Requests",
+   "where": "Messages › Friend Requests",
+   "does": "opens the people waiting for you to accept them as friends",
+   "shows": "in the Messages list while a request waits; hidden while you search",
+   "article": "add-friends"
+  },
+  {
+   "row": "Messages › Row marks",
+   "name": "Typing…",
+   "where": "Messages, a chat row",
+   "does": "shows someone is writing in that chat right now",
+   "shows": "in place of the last message while they type; never for a request, a blocked person, with Read Receipts off, or offline",
+   "article": ""
+  },
+  {
+   "row": "Messages › Row marks",
+   "name": "Draft",
+   "where": "Messages, a chat row",
+   "does": "shows text you started and didn't send",
+   "shows": "before your unsent words in place of the last message, while the chat has nothing unread",
+   "article": ""
+  },
+  {
+   "row": "Messages › Row marks",
+   "name": "Not sent / Waiting to send",
+   "where": "Messages, a chat row",
+   "does": "says one of your messages failed, or waits to go",
+   "shows": "Not sent in red with a mark when a message failed; Waiting to send with a clock while it waits, offline or held",
+   "article": ""
+  },
+  {
+   "row": "Messages › Row marks",
+   "name": "Muted",
+   "where": "Messages, a chat row",
+   "does": "marks a chat you muted, with a crossed-out bell",
+   "shows": "while the chat is muted, unless a failed, waiting or key change mark takes its place; VoiceOver says Muted",
+   "article": ""
+  },
+  {
+   "row": "Messages › Row marks",
+   "name": "Unread",
+   "where": "Messages, a chat row",
+   "does": "marks unread messages; @ means one mentions or replies to you",
+   "shows": "a dot while the chat has unread messages; @ only in a group with an unread mention of you or reply to you",
+   "article": ""
+  },
+  {
+   "row": "Messages › Composer +",
+   "name": "Photos / Files",
+   "where": "Chat, +",
+   "does": "adds photos, videos or files to your message",
+   "shows": "in any chat you can write in, not while editing; never in Plain Team's chat (by design)",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Composer +",
+   "name": "Camera",
+   "where": "Chat, +",
+   "does": "takes a photo or video to send",
+   "shows": "under +, only on a device with a camera",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Link preview in the composer",
+   "name": "Remove Preview",
+   "where": "Chat, paste a link, preview card",
+   "does": "sends a pasted link as a card; Remove Preview sends it as plain text",
+   "shows": "above the field once a pasted link has sat a moment; never in Plain Team's chat (by design)",
+   "article": "link-preview"
+  },
+  {
+   "row": "Messages › Notifications line in a chat",
+   "name": "",
+   "where": "Chat, line above the field",
+   "does": "turns on alerts so you know when they reply",
+   "shows": "once per device, above the field after your message leaves, while your iPhone never asked about notifications; × means not now and it doesn't return",
+   "article": "notifications"
+  },
+  {
+   "row": "Messages › Group mentions",
+   "name": "",
+   "where": "Group chat, type @",
+   "does": "names a group member in your message so they get notified",
+   "shows": "in a group chat when you type @ at a word's start and a member matches; never in one-to-one chats (by design) or chats you can't write in",
+   "article": "group-mentions"
+  },
+  {
+   "row": "Messages › Message menu: Reply",
+   "name": "Reply",
+   "where": "Chat, touch and hold a message, Reply",
+   "does": "answers one message, quoting it above yours",
+   "shows": "touch and hold any message that was sent; not on a failed message, and never in Plain Team's chat (by design)",
+   "article": "reply-to-message"
+  },
+  {
+   "row": "Messages › Swipe a bubble to reply",
+   "name": "",
+   "where": "Chat, swipe a message sideways",
+   "does": "starts a reply to that message",
+   "shows": "swipe any sent message sideways; on a pile of photos the swipe moves the pile, so use the menu's Reply; never in Plain Team's chat (by design)",
+   "article": "reply-to-message"
+  },
+  {
+   "row": "Messages › Reactions",
+   "name": "",
+   "where": "Chat, double-tap or touch and hold a message",
+   "does": "puts an emoji on a message; tap the reactions to see who reacted",
+   "shows": "double-tap a message's text or touch and hold the message; not on a failed message, and never in Plain Team's chat (by design)",
+   "article": "reactions"
+  },
+  {
+   "row": "Messages › Message menu: Copy, Copy Link, Open, Open in <app>",
+   "name": "Copy",
+   "where": "Chat, touch and hold a message",
+   "does": "copies the message's text",
+   "shows": "in the menu of any message with text, Plain Team's chat included",
+   "article": "post-view"
+  },
+  {
+   "row": "Messages › Message menu: Copy, Copy Link, Open, Open in <app>",
+   "name": "Copy Link / Open / Open in",
+   "where": "Chat, touch and hold a message",
+   "does": "opens a shared post or link card, opens it in its app, or copies its link",
+   "shows": "in the menu of a message with a link card; Open in only for a post from a known platform like Instagram; not in Plain Team's chat",
+   "article": "post-view"
+  },
+  {
+   "row": "Messages › Message menu: Edit",
+   "name": "Edit",
+   "where": "Chat, touch and hold your message, Edit",
+   "does": "changes the words of a message you sent",
+   "shows": "touch and hold your own text or caption within 15 minutes of sending and under 5 edits; never on others' messages (by design)",
+   "article": "edit-unsend",
+   "match": [
+    "15 minutes"
+   ]
+  },
+  {
+   "row": "Messages › Message menu: Undo Send",
+   "name": "Undo Send",
+   "where": "Chat, touch and hold your message, Undo Send",
+   "does": "takes your message back from everyone, leaving \"You unsent a message.\"",
+   "shows": "touch and hold your own message within 2 minutes of sending; gone from menus opened after that",
+   "article": "edit-unsend",
+   "match": [
+    "2 minutes"
+   ]
+  },
+  {
+   "row": "Messages › Edit history",
+   "name": "",
+   "where": "Chat, an edited message",
+   "does": "shows a message's earlier versions above it",
+   "shows": "tap Edited under a message that was edited; Hide Edits puts them away",
+   "article": "edit-unsend"
+  },
+  {
+   "row": "Messages › Message menu: Delete (failed message)",
+   "name": "Delete",
+   "where": "Chat, touch and hold a message that didn't send",
+   "does": "removes a message of yours that didn't send",
+   "shows": "in the menu, or on a tap, of your message that didn't send; also on one waiting for a friend to accept",
+   "article": "message-not-sent"
+  },
+  {
+   "row": "Messages › Message menu: Save (photo/video)",
+   "name": "Save",
+   "where": "Chat, touch and hold a photo, Save",
+   "does": "saves the photo or video to your Photos",
+   "shows": "touch and hold a single photo or video that's on this device; a pile saves from the viewer instead",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Message menu: Hide / Unhide",
+   "name": "Hide",
+   "where": "Chat, touch and hold a message, Hide",
+   "does": "covers a message until you tap it",
+   "shows": "touch and hold any message not already hidden; not on photos, videos, files or links in a chat with Hide Media on, already covered; never in Plain Team's chat",
+   "article": "hide-messages"
+  },
+  {
+   "row": "Messages › Message menu: Hide / Unhide",
+   "name": "Unhide / On all your devices",
+   "where": "Chat, touch and hold a message, Hide",
+   "does": "takes a message's cover off on all your devices",
+   "shows": "touch and hold a message you hid; asks for Face ID or your passcode first; not for ones covered only by Hide Media",
+   "article": "hide-messages"
+  },
+  {
+   "row": "Messages › Message menu: Report…",
+   "name": "Report…",
+   "where": "Chat, touch and hold a message, Report…",
+   "does": "sends someone else's message to Plain for review",
+   "shows": "touch and hold someone else's message with text or a link, under 30 days old; never on your own (by design) or on hidden messages",
+   "article": "block-report"
+  },
+  {
+   "row": "Messages › Delivery states",
+   "name": "Sending… / Sent / Delivered",
+   "where": "Chat, under your message",
+   "does": "says how far your message got: on its way, left, or on their phone",
+   "shows": "under your latest message as it sends, leaves and arrives",
+   "article": "read-receipts"
+  },
+  {
+   "row": "Messages › Delivery states",
+   "name": "Read",
+   "where": "Chat, under your message",
+   "does": "says they've seen your message",
+   "shows": "in one-to-one chats with Read Receipts on; a group shows small faces instead (by design)",
+   "article": "read-receipts"
+  },
+  {
+   "row": "Messages › Group read: Seen by",
+   "name": "Seen by",
+   "where": "Group chat, under a message",
+   "does": "shows who in a group has read a message",
+   "shows": "small faces under a group message with Read Receipts on; tap them for names; never in one-to-one chats, for your own face, or with Read Receipts off",
+   "article": "read-receipts"
+  },
+  {
+   "row": "Messages › Not sent › Retry",
+   "name": "Not sent / Retry",
+   "where": "Chat, tap a failed message",
+   "does": "sends a message that failed again",
+   "shows": "under your message that didn't send; tap it or touch and hold it for Retry; Plain Team's chat offers Delete only (by design)",
+   "article": "message-not-sent"
+  },
+  {
+   "row": "Messages › Not sent › Retry",
+   "name": "Try Again",
+   "where": "Chat, tap a failed message",
+   "does": "sends it once more after a Retry failed too",
+   "shows": "in Retry's place once a Retry has failed",
+   "article": "message-not-sent"
+  },
+  {
+   "row": "Messages › Sends when they accept",
+   "name": "Hasn't accepted yet",
+   "where": "Chat with a pending friend",
+   "does": "says your message goes once they accept your friend request",
+   "shows": "under your messages to someone who hasn't accepted yet, with Hasn't accepted yet under their name; goes at the accept",
+   "article": "message-not-sent",
+   "match": [
+    "Sends when <name> accepts"
+   ]
+  },
+  {
+   "row": "Messages › Not delivered › Review",
+   "name": "Review",
+   "where": "Chat, a held message",
+   "does": "takes you to the key change you need to accept",
+   "shows": "under your messages held for a friend whose key changed, until you tap Accept",
+   "article": "key-changed",
+   "match": [
+    "Not delivered to <name>"
+   ]
+  },
+  {
+   "row": "Messages › Key change cell",
+   "name": "Accept / Check Code",
+   "where": "Chat, key change line",
+   "does": "Accept lets waiting messages through; Check Code scans their code in person",
+   "shows": "in the chat when a friend whose code you checked changes key; for others the change is a quiet line instead",
+   "article": "key-changed"
+  },
+  {
+   "row": "Messages › Media viewer",
+   "name": "Save / Share / Close",
+   "where": "Chat, tap a photo or video",
+   "does": "saves, shares or closes the photo or video open full screen",
+   "shows": "always on the viewer; a tap on the photo hides and shows them",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Media viewer",
+   "name": "Play Video",
+   "where": "Chat, tap a photo or video",
+   "does": "plays the video",
+   "shows": "on a video in the viewer",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Photo pile",
+   "name": "",
+   "where": "Chat, a message with several photos",
+   "does": "spreads a pile of photos into a grid, and closes it again",
+   "shows": "on a message with 2 to 10 photos or videos",
+   "article": "photo-pile"
+  },
+  {
+   "row": "Messages › Big files",
+   "name": "Tap to load",
+   "where": "Chat, a large video or file",
+   "does": "downloads a large video or a file so you can open it",
+   "shows": "on a video over 25 MB or a file that's still only on the server",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Big files",
+   "name": "No longer available",
+   "where": "Chat, a large video or file",
+   "does": "says the photo, video or file can't be fetched anymore",
+   "shows": "when the item expired on the server or failed for good",
+   "article": "photos-files"
+  },
+  {
+   "row": "Messages › Connection lines",
+   "name": "",
+   "where": "Messages, top line",
+   "does": "says why messages can't go right now, and how many wait",
+   "shows": "at the top of Messages while offline, cellular data is off for Plain, or Messages can't be reached",
+   "article": "message-not-sent"
+  },
+  {
+   "row": "Messages › Hidden: Show All / Hide Again (header)",
+   "name": "Show All / Until you leave",
+   "where": "Chat with hidden messages, top right",
+   "does": "shows every hidden message in this chat until you leave it",
+   "shows": "top right while the chat has a covered message and nothing hidden shows; asks for Face ID or your passcode first",
+   "article": "hide-messages"
+  },
+  {
+   "row": "Messages › Hidden: Show All / Hide Again (header)",
+   "name": "Hide Again",
+   "where": "Chat with hidden messages, top right",
+   "does": "covers every hidden message again at once",
+   "shows": "top right, in Show All's place, while anything hidden shows",
+   "article": "hide-messages"
+  },
+  {
+   "row": "Messages › Chat info",
+   "name": "",
+   "where": "Chat, name at the top",
+   "does": "opens the chat's info: members, Mute, Hide Media and what was sent",
+   "shows": "tap the name or picture at the top of any chat",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: Group Name",
+   "name": "Group Name",
+   "where": "Group chat, name, Group Name",
+   "does": "renames the group",
+   "shows": "in a group's info, for any current member; never in one-to-one chats or groups you left (by design)",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: group photo",
+   "name": "Add Photo",
+   "where": "Group chat, name, photo",
+   "does": "sets a photo for the group",
+   "shows": "under the group's picture in its info, for any current member, while it has no photo; not in groups you left",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: group photo",
+   "name": "Change Photo / Remove Photo",
+   "where": "Group chat, name, photo",
+   "does": "replaces or removes the group's photo",
+   "shows": "Change Photo while the group has a photo, with Remove Photo in its menu; one change at a time",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: group photo",
+   "name": "Choose Photo",
+   "where": "Group chat, name, photo",
+   "does": "picks the group's photo from your library",
+   "shows": "always in the group photo menu",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: group photo",
+   "name": "Take Photo",
+   "where": "Group chat, name, photo",
+   "does": "takes a new photo for the group",
+   "shows": "in the group photo menu, only on a device with a camera",
+   "article": "groups"
+  },
+  {
+   "row": "Messages › Chat info: Mute",
+   "name": "Mute",
+   "where": "Chat, name, Mute",
+   "does": "quiets the chat for a while or for good",
+   "shows": "always in a chat's info; a muted group still notifies you of mentions and replies to you",
+   "article": "notifications"
+  },
+  {
+   "row": "Messages › Chat info: Hide Media",
+   "name": "Hide Media",
+   "where": "Chat, name, Hide Media",
+   "does": "covers every photo, video, file and link in the chat",
+   "shows": "always in a chat's info; never in Plain Team's chat, which has nothing to hide (by design)",
+   "article": "hide-messages"
+  },
+  {
+   "row": "Messages › Chat info: Members, Remove, Add People",
+   "name": "Members / Admin",
+   "where": "Group chat, name, Members",
+   "does": "lists everyone in the group, with the admin marked",
+   "shows": "in a group's info, for everyone in it",
+   "article": "group-members"
+  },
+  {
+   "row": "Messages › Chat info: Members, Remove, Add People",
+   "name": "Remove / Add People",
+   "where": "Group chat, name, Members",
+   "does": "removes members or adds people to the group",
+   "shows": "under Members, only for the group's admin (by design); Add People hides once the group has 32 people",
+   "article": "group-members"
+  },
+  {
+   "row": "Messages › Chat info: Report…, Block",
+   "name": "Report…",
+   "where": "Chat, name, Block",
+   "does": "reports the chat to Plain",
+   "shows": "in the ••• at the top of any chat's info, and in the chat's touch and hold menu in the list",
+   "article": "block-report"
+  },
+  {
+   "row": "Messages › Chat info: Report…, Block",
+   "name": "",
+   "where": "Chat, name, Block",
+   "does": "blocks the person so they can't message you or add you to groups",
+   "shows": "in the ••• of a one-to-one chat's info and its menu in the list; Unblock once blocked",
+   "article": "block-report",
+   "match": [
+    "Block @name"
+   ]
+  },
+  {
+   "row": "Messages › Chat info: Leave Group",
+   "name": "Leave Group",
+   "where": "Group chat, name, Leave Group",
+   "does": "leaves the group; its messages stay here until you delete the chat",
+   "shows": "in the ••• at the top of a group's info, red and last; asks first",
+   "article": "group-members"
+  },
+  {
+   "row": "Messages › Chat info: Delete Conversation",
+   "name": "Delete Conversation",
+   "where": "Chat, name, Delete Conversation",
+   "does": "deletes the chat from your devices; others keep their copies",
+   "shows": "in the ••• at the top of a one-to-one chat's info, red and last; asks first; a group has Leave Group instead",
+   "article": "chat-list"
+  },
+  {
+   "row": "Messages › New Message",
+   "name": "New Message",
+   "where": "Messages › New Message",
+   "does": "starts a chat with a friend",
+   "shows": "always at the top of the Messages list; lists friends only",
+   "article": "new-message"
+  },
+  {
+   "row": "Messages › New Group",
+   "name": "New Group / Create / Pick 2 or more people.",
+   "where": "Messages › New Message › New Group",
+   "does": "makes a group chat of 2 or more friends, with an optional name",
+   "shows": "first row of New Message before you type, once you have 2 or more friends; Create works once 2 are picked",
+   "article": "groups",
+   "match": [
+    "Group name"
+   ]
+  },
+  {
+   "row": "Messages › Send page sheet",
+   "name": "Send To / Add a message / Send",
+   "where": "More › Send",
+   "does": "sends the page you're on to friends in Messages",
+   "shows": "Send in More, on a page you can share, once signed in with at least one chat; never in private tabs (by design)",
+   "article": "send-page"
+  },
+  {
+   "row": "Messages › Post View",
+   "name": "Show Website",
+   "where": "Chat, tap a post card, Show Website",
+   "does": "opens the post's own page instead of Plain's clean view",
+   "shows": "always while Post View shows; the card that says it can't show the post has its own Show Website",
+   "article": "post-view"
+  },
+  {
+   "row": "Messages › Post View: Open as Tab, Share…, Copy Link",
+   "name": "Open as Tab",
+   "where": "Post View, top bar",
+   "does": "keeps the post open as a tab",
+   "shows": "at the top of an open post, once it has opened; not while it opens or closes",
+   "article": "post-view"
+  },
+  {
+   "row": "Messages › Post View: Open as Tab, Share…, Copy Link",
+   "name": "Share… / Copy Link",
+   "where": "Post View, top bar",
+   "does": "shares or copies the post's address",
+   "shows": "always, in the open post's small menu",
+   "article": "post-view"
+  },
+  {
+   "row": "Messages › Reply from a notification",
+   "name": "",
+   "where": "Messages notification, touch and hold, Reply",
+   "does": "answers a message without opening Plain",
+   "shows": "on every message notification, by touch and hold; notifications must be on",
+   "article": "notification-reply"
+  },
+  {
+   "row": "Messages › Typing indicator",
+   "name": "Typing…",
+   "where": "Chat",
+   "does": "shows dots while someone is writing to you",
+   "shows": "under the last message while they type, a group with up to 3 faces; never for requests, blocked people, with Read Receipts off, or offline",
+   "article": ""
+  },
+  {
+   "row": "Passport › Open the Passport",
+   "name": "Passport",
+   "where": "Messages, your picture at the top",
+   "does": "opens your Passport, your Messages account",
+   "shows": "your picture at the top of Messages while signed in; signed out, that spot opens sign-in; Settings' first row opens it too",
+   "article": "passport"
+  },
+  {
+   "row": "Passport › Name and photo",
+   "name": "Choose Photo / Choose / Save",
+   "where": "Passport, your name row",
+   "does": "changes the name and photo friends see",
+   "shows": "on your Passport under the card; Save dims until you change something",
+   "article": "passport",
+   "match": [
+    "Name and Photo"
+   ]
+  },
+  {
+   "row": "Passport › Name and photo",
+   "name": "Take Photo",
+   "where": "Passport, your name row",
+   "does": "takes a new photo with the camera",
+   "shows": "in the picture's menu on a device with a camera",
+   "article": "passport"
+  },
+  {
+   "row": "Passport › Name and photo",
+   "name": "Remove Photo",
+   "where": "Passport, your name row",
+   "does": "removes your photo",
+   "shows": "in the picture's menu once you have a photo",
+   "article": "passport"
+  },
+  {
+   "row": "Passport › Passport card fields",
+   "name": "",
+   "where": "Passport, card",
+   "does": "shows your username, when you joined and your number; a tap flips it to your code",
+   "shows": "always on your Passport's card while you have an account",
+   "article": "passport",
+   "match": [
+    "Member since"
+   ]
+  },
+  {
+   "row": "Passport › Add Friends row",
+   "name": "Add Friends",
+   "where": "Passport › Add Friends",
+   "does": "opens every way to add friends; shows how many requests wait",
+   "shows": "on your Passport once this phone is set up for Messages; left out while it sets up",
+   "article": "add-friends"
+  },
+  {
+   "row": "Passport › Blocked",
+   "name": "Blocked / Unblock",
+   "where": "Passport › Blocked",
+   "does": "lists people you blocked, each with Unblock",
+   "shows": "always on your Passport while signed in; shows how many, or None",
+   "article": "unblock"
+  },
+  {
+   "row": "Passport › Read Receipts",
+   "name": "Read Receipts",
+   "where": "Passport › Read Receipts",
+   "does": "turns read receipts on or off",
+   "shows": "always on your Passport while signed in; shows On or Off",
+   "article": "read-receipts"
+  },
+  {
+   "row": "Passport › Notifications",
+   "name": "Notifications / On / Off / Delivered Quietly / Not set up",
+   "where": "Passport › Notifications",
+   "does": "shows whether Messages can notify you",
+   "shows": "always on your Passport while signed in; its value is On, Off, Delivered Quietly or Not set up",
+   "article": "notifications"
+  },
+  {
+   "row": "Passport › Notifications",
+   "name": "Turn On Notifications",
+   "where": "Passport › Notifications",
+   "does": "asks your iPhone to allow notifications",
+   "shows": "in Notifications while your iPhone has never asked",
+   "article": "notifications"
+  },
+  {
+   "row": "Passport › Notifications",
+   "name": "Open Settings",
+   "where": "Passport › Notifications",
+   "does": "opens Plain's notification settings on your iPhone",
+   "shows": "in Notifications once your iPhone has asked, whatever the answer",
+   "article": "notifications"
+  },
+  {
+   "row": "Passport › Sign Out",
+   "name": "Sign Out",
+   "where": "Passport › Sign Out",
+   "does": "signs out of Messages and deletes its messages from this iPhone",
+   "shows": "always on your Passport, a closed account's too; asks first",
+   "article": "sign-out"
+  },
+  {
+   "row": "Passport › Delete Account",
+   "name": "Delete Account",
+   "where": "Passport › Delete Account",
+   "does": "deletes your Messages account after checking it's you",
+   "shows": "always, at the bottom of your Passport, a closed account's too; asks first",
+   "article": "delete-account"
+  },
+  {
+   "row": "Passport › Closed account",
+   "name": "Your account was closed / Reason:",
+   "where": "Passport after a ban",
+   "does": "says your account was closed and which rule it broke",
+   "shows": "in place of your Passport after a ban",
+   "article": "appeal"
+  },
+  {
+   "row": "Passport › Closed account",
+   "name": "Think it's a mistake? Ask for a Review",
+   "where": "Passport after a ban",
+   "does": "opens a field to ask a person to review the ban",
+   "shows": "under the reason while the ban can be appealed; on an older server it opens the support page; after you send, Appeal sent and later the answer",
+   "article": "appeal"
+  },
+  {
+   "row": "Passport › Scanned-your-code row",
+   "name": "Accept",
+   "where": "Passport after a friend scans your code",
+   "does": "accepts the request of someone who just scanned your code",
+   "shows": "on your Passport or your code screen right after someone scans your code; the × closes it",
+   "article": "add-friends"
+  },
+  {
+   "row": "Passport › Scanned-your-code row",
+   "name": "Message",
+   "where": "Passport after a friend scans your code",
+   "does": "opens a chat with the friend who scanned your code",
+   "shows": "in that row when you are already friends",
+   "article": "add-friends"
+  },
+  {
+   "row": "Passport › Notifications ask card",
+   "name": "Turn On / Not Now",
+   "where": "Passport, card after sign-up",
+   "does": "asks whether Messages may notify you",
+   "shows": "once, right after you sign up or sign in, while your iPhone has never asked and the card was never answered here",
+   "article": "notifications"
+  },
+  {
+   "row": "Add Friends › Add by username",
+   "name": "Username / Add",
+   "where": "Messages › Add Friends › Username",
+   "does": "looks up a username so you can send a friend request",
+   "shows": "always in Add Friends; the result shows after a short pause once 3 or more characters are typed, or on Return",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Found person actions",
+   "name": "Add",
+   "where": "Add Friends, a found person",
+   "does": "sends a friend request",
+   "shows": "on a found person you have no link with yet",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Found person actions",
+   "name": "Requested / Message",
+   "where": "Add Friends, a found person",
+   "does": "shows you are waiting for their answer; Message opens your chat",
+   "shows": "after you asked and they have not answered; a friend shows Message alone",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Found person actions",
+   "name": "Accept",
+   "where": "Add Friends, a found person",
+   "does": "accepts the request they sent you",
+   "shows": "when that person already asked you",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Found person actions",
+   "name": "Unblock",
+   "where": "Add Friends, a found person",
+   "does": "lets someone you blocked reach you again",
+   "shows": "when you blocked that person",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Codes",
+   "name": "Show My Code / Share My Link",
+   "where": "Add Friends",
+   "does": "lets a friend add you by your code or a link you send",
+   "shows": "always in Add Friends",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Codes",
+   "name": "Scan Code",
+   "where": "Add Friends",
+   "does": "scans a friend's code with the camera to add them",
+   "shows": "only on a device with a back camera",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Nearby",
+   "name": "Nearby / Turn On",
+   "where": "Add Friends › Nearby",
+   "does": "starts finding people near you who have Add Friends open",
+   "shows": "Turn On shows until you turn Nearby on, or after you turn it off",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Nearby",
+   "name": "Turn Off",
+   "where": "Add Friends › Nearby",
+   "does": "stops showing you to people nearby",
+   "shows": "in the ••• beside Nearby, only while Nearby is on",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Nearby blocked by Local Network",
+   "name": "Open Settings",
+   "where": "Add Friends › Nearby",
+   "does": "opens Settings so you can allow Local Network for Plain",
+   "shows": "under Nearby when Local Network is off for Plain, or beside people found on the same Wi-Fi while it is off",
+   "article": "add-friends"
+  },
+  {
+   "row": "Add Friends › Friend request actions",
+   "name": "Accept / Delete / Report… / Block",
+   "where": "Messages, Friend Requests, a request",
+   "does": "Accept makes you friends; the ••• deletes, reports or blocks the request",
+   "shows": "under Friend Requests while someone has asked you; the section hides with no requests",
+   "article": "add-friends"
+  },
+  {
+   "row": "Safety › Report sheet",
+   "name": "Report… / Send / Something else",
+   "where": "Report…, sheet",
+   "does": "picks a reason and an optional note, then sends the report to Plain",
+   "shows": "after Report… on a message, a chat or a person; Send works once a reason is picked; a switch can block them too",
+   "article": "block-report"
+  },
+  {
+   "row": "Safety › Report nearby messages",
+   "name": "Show Nearby Messages",
+   "where": "Report sheet",
+   "does": "lists the messages around the reported one, so you can add them",
+   "shows": "in the report sheet, under what Plain gets; hidden messages are never included (by design)",
+   "article": "block-report"
+  },
+  {
+   "row": "Safety › Block confirm",
+   "name": "Block",
+   "where": "Block, alert",
+   "does": "asks before you block someone; they aren't told",
+   "shows": "after Block in any menu; Unblock acts at once without asking",
+   "article": "block-report",
+   "match": [
+    "Block @name?"
+   ]
+  },
+  {
+   "row": "Safety › Rules",
+   "name": "Child safety / Threats and violence / Harassment / Private images and information",
+   "where": "Terms of Use",
+   "does": "the Terms of Use rules; an ended account's notice names the one it broke",
+   "shows": "always in Terms of Use; the rule's name also shows when an account is ended",
+   "article": "terms"
+  },
+  {
+   "row": "Safety › Limits",
+   "name": "You can send more reports tomorrow.",
+   "where": "After many reports or requests",
+   "does": "says you reached today's report limit; you can still block",
+   "shows": "in the report sheet after many reports in a day; Send turns off and the switch becomes Block",
+   "article": ""
+  },
+  {
+   "row": "Safety › Limits",
+   "name": "You can message more new people …",
+   "where": "After many reports or requests",
+   "does": "says you reached the limit on new people and when it lifts",
+   "shows": "after many friend requests or first messages to new people in a short time",
+   "article": ""
+  },
+  {
+   "row": "Site Comments › Open comments",
+   "name": "Site Comments",
+   "where": "Address bar, comment bubble, or More, Comments",
+   "does": "opens this site's public comments",
+   "shows": "on a web page whose site can have a thread; never in private tabs (by design), on Start, local or IP addresses, or failed pages; the bubble hides while typing an address",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Write a comment",
+   "name": "Add a comment",
+   "where": "Site Comments, field",
+   "does": "lets you type a public comment and post it with the arrow",
+   "shows": "at the foot of Site Comments when you are signed in and the site takes comments",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Write a comment",
+   "name": "Sign In to Comment",
+   "where": "Site Comments, field",
+   "does": "takes you to sign in so you can comment",
+   "shows": "in the field's place while you are signed out",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Signed out",
+   "name": "Sign In to Comment",
+   "where": "Site Comments, field",
+   "does": "takes you to sign in so you can comment",
+   "shows": "in the field's place while you are signed out",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Signed out",
+   "name": "Finish Setting Up to Comment",
+   "where": "Site Comments, field",
+   "does": "finishes setting up Messages on this phone so you can comment",
+   "shows": "in the field's place when you are signed in but this phone is still setting up",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Replies",
+   "name": "Reply",
+   "where": "Site Comments, a comment, Reply",
+   "does": "answers a comment",
+   "shows": "on a comment when signed out (it asks you to sign in) or signed in while the site takes comments; not while paused or for a closed account",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Replies",
+   "name": "More Replies / Hide Replies",
+   "where": "Site Comments, a comment, Reply",
+   "does": "loads more answers, or folds them away",
+   "shows": "More Replies when more answers exist than are shown; Hide Replies once a comment's answers are open",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Like",
+   "name": "Like",
+   "where": "Site Comments › Like",
+   "does": "likes a comment",
+   "shows": "on a comment when signed out (it asks you to sign in) or signed in while the site takes comments",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Like",
+   "name": "Unlike",
+   "where": "Site Comments › Like",
+   "does": "takes back your like",
+   "shows": "on a comment you liked, even while commenting is paused",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment menu",
+   "name": "Copy Text",
+   "where": "Site Comments, touch and hold, or a comment's More",
+   "does": "copies the comment's words",
+   "shows": "on every comment you can see, signed in or not",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment menu",
+   "name": "Reply / Like",
+   "where": "Site Comments, touch and hold, or a comment's More",
+   "does": "answers or likes the comment",
+   "shows": "signed out (asks you to sign in) or signed in while the site takes comments; Unlike on one you liked",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment menu",
+   "name": "Send in Messages",
+   "where": "Site Comments, touch and hold, or a comment's More",
+   "does": "sends the comment to a chat as a card",
+   "shows": "when signed in and you have at least one chat",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment menu",
+   "name": "Report / Block",
+   "where": "Site Comments, touch and hold, or a comment's More",
+   "does": "reports the comment, or blocks its writer",
+   "shows": "on other people's comments; Report signed out too (asks you to sign in), Block only signed in; never on your own",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment menu",
+   "name": "Delete",
+   "where": "Site Comments, touch and hold, or a comment's More",
+   "does": "deletes your own comment",
+   "shows": "only on your own comments while signed in",
+   "article": "site-comments"
+  },
+  {
+   "row": "Site Comments › Comment report reasons",
+   "name": "",
+   "where": "Comment menu, Report",
+   "does": "tells Plain why a comment breaks the rules: pick a reason, add a note, send",
+   "shows": "after Report on someone else's comment, with the same reasons as reporting a message",
+   "article": "block-report"
+  },
+  {
+   "row": "Site Comments › Posting limits",
+   "name": "",
+   "where": "Post fails",
+   "does": "says why a comment was not posted and what to change",
+   "shows": "under the comment field after a post is refused: links, repeats, a wait, offline; a number counts down near the length limit",
+   "article": "site-comments-wont-post"
+  },
+  {
+   "row": "Site Comments › Comments off",
+   "name": "",
+   "where": "Site Comments",
+   "does": "says nobody can write on this site's comments for now",
+   "shows": "in the field's place while commenting is paused; when comments are off for the site, the thread shows only that line",
+   "article": "site-comments-wont-post",
+   "match": [
+    "Commenting is paused right now"
+   ]
+  },
+  {
+   "row": "Site Comments › Shared comment card in a chat",
+   "name": "Send in Messages",
+   "where": "Comment menu, Send in Messages",
+   "does": "puts the comment in a chat as a card that opens it on its page",
+   "shows": "Send in Messages shows when signed in with at least one chat",
+   "article": "site-comments"
+  },
+  {
+   "row": "Onboarding › Intro steps",
+   "name": "Skip",
+   "where": "First launch",
+   "does": "moves to the next intro screen, or ends the intro",
+   "shows": "on every intro screen at first launch, once; Skip at the top, Next on most screens",
+   "article": "first-launch-intro",
+   "match": [
+    "Next"
+   ]
+  },
+  {
+   "row": "Onboarding › Intro steps",
+   "name": "Not Now",
+   "where": "First launch",
+   "does": "moves on without turning that thing on",
+   "shows": "only on the Apple Intelligence, Messages and default browser screens",
+   "article": "first-launch-intro"
+  },
+  {
+   "row": "Onboarding › Turn On Apple Intelligence",
+   "name": "",
+   "where": "Intro step",
+   "does": "opens iOS Settings to turn on Apple Intelligence",
+   "shows": "on its intro screen when Apple Intelligence is off on a device that can run it; the screen is skipped where it can't run",
+   "article": "summarize",
+   "match": [
+    "Turn On Apple Intelligence"
+   ]
+  },
+  {
+   "row": "Onboarding › App icon in the intro",
+   "name": "Dawn / Night / Coral / Paper",
+   "where": "Intro step",
+   "does": "picks Plain's Home Screen icon",
+   "shows": "on its intro screen where the device can change app icons; later in Settings, App Icon",
+   "article": "app-icon"
+  },
+  {
+   "row": "Onboarding › Music toggle",
+   "name": "",
+   "where": "Intro, Music",
+   "does": "turns the intro music and its vibrations off or on",
+   "shows": "on intro screens beside Skip; hidden only when neither music nor vibrations can play, such as an iPad while other sound plays",
+   "article": "intro-music"
+  },
+  {
+   "row": "Onboarding › Messages step",
+   "name": "Messages / Not Now",
+   "where": "Intro step",
+   "does": "sets up Messages, or skips it for now",
+   "shows": "as an intro screen with the sign-in buttons and Not Now; not shown to someone already signed in",
+   "article": "messages"
+  },
+  {
+   "row": "Onboarding › Update intro",
+   "name": "New in Plain",
+   "where": "Shown once after an update",
+   "does": "shows what's new once after an update",
+   "shows": "once on the first launch after an update, to people who saw the intro before; not if that launch opened a link or they started something",
+   "article": "whats-new"
+  },
+  {
+   "row": "Outside the app › Share extension: send to friends",
+   "name": "Plain",
+   "where": "Any app, Share, Plain",
+   "does": "sends a link or text from another app to friends in Plain",
+   "shows": "in any app's share sheet; faces of people you have a chat with show when signed in and Plain has loaded them",
+   "article": "share-from-apps"
+  },
+  {
+   "row": "Outside the app › Share extension: send to friends",
+   "name": "Add a message… / Send",
+   "where": "Any app, Share, Plain",
+   "does": "adds a note and sends to the people you picked",
+   "shows": "once you pick at least one person; Read Later and Add to Favorites take their place when nobody is picked",
+   "article": "share-from-apps"
+  },
+  {
+   "row": "Outside the app › Share extension: Read Later / Add to Favorites",
+   "name": "Read Later / Add to Favorites",
+   "where": "Any app, Share, Plain",
+   "does": "saves the shared page to your reading list or favorites",
+   "shows": "for a shared web link while nobody is picked, signed in or not; never for shared text",
+   "article": "share-from-apps"
+  },
+  {
+   "row": "Outside the app › Share extension: signed out / offline",
+   "name": "",
+   "where": "Any app, Share, Plain",
+   "does": "says why nobody is listed, or saves a failed send to go out later",
+   "shows": "signed out: a line asks you to sign in in Plain; after a failed send: Try Again or Send Later from Plain, then a saved note",
+   "article": "share-from-apps"
+  },
+  {
+   "row": "Outside the app › Search widget",
+   "name": "",
+   "where": "Home Screen, add widget, Plain",
+   "does": "opens Plain to search the web or a favorite",
+   "shows": "once you add it to the Home Screen or Lock Screen",
+   "article": "search-widget"
+  },
+  {
+   "row": "Outside the app › Search widget",
+   "name": "Search Plain",
+   "where": "Home Screen, add widget, Plain",
+   "does": "opens Plain ready to search",
+   "shows": "only on the one-line Lock Screen widget",
+   "article": "search-widget"
+  },
+  {
+   "row": "Outside the app › Control Center / Lock Screen controls",
+   "name": "Search in Plain / New Private Tab",
+   "where": "Control Center, add control, Plain",
+   "does": "opens Plain ready to search, or opens a private tab",
+   "shows": "once you add them to Control Center, the Lock Screen or the Action button",
+   "article": "plain-controls"
+  },
+  {
+   "row": "Outside the app › Shortcuts and Siri actions",
+   "name": "Search in Plain / New Private Tab",
+   "where": "Shortcuts app, Plain",
+   "does": "lets Siri and Shortcuts search, open pages, tabs and favorites in Plain",
+   "shows": "always, in the Shortcuts app under Plain and through Siri",
+   "article": "shortcuts-siri",
+   "match": [
+    "Open URL",
+    "Show Tabs",
+    "Open Favorite"
+   ]
+  },
+  {
+   "row": "Outside the app › Default browser",
+   "name": "Set as Default Browser",
+   "where": "iOS Settings",
+   "does": "opens iOS Settings to make Plain your default browser",
+   "shows": "on the start screen's card until closed or Plain is the default; on the intro's last screen; never on a private start screen (by design)",
+   "article": "default-browser"
+  },
+  {
+   "row": "Outside the app › Default browser",
+   "name": "Apps / Default Apps / Browser App",
+   "where": "iOS Settings",
+   "does": "where you pick Plain to open links from other apps",
+   "shows": "always, in your iPhone's Settings app",
+   "article": "default-browser"
+  },
+  {
+   "row": "Sync › iCloud sync",
+   "name": "",
+   "where": "iOS Settings, your name, iCloud, Plain",
+   "does": "syncs tabs, favorites, reading list and history through iCloud",
+   "shows": "no switch in Plain (by design); turned off only in iOS Settings, iCloud, Plain; private tabs never sync",
+   "article": "icloud-sync"
+  },
+  {
+   "row": "Sync › iCloud full",
+   "name": "",
+   "where": "Tabs menu, On Other Devices",
+   "does": "tells you iCloud is full, so Plain can't sync",
+   "shows": "a short note, once per launch, only when iCloud refuses a save for lack of space",
+   "article": "icloud-full"
+  },
+  {
+   "row": "Plain Team › AI Answers switch",
+   "name": "",
+   "where": "Plain Team chat, Plain Team at the top, AI Answers",
+   "does": "turns AI answers on or off for Plain Team",
+   "shows": "in Plain Team's chat info once you answered the AI card, while AI answers are offered; turning it on shows the card again",
+   "article": "ai-answers",
+   "match": [
+    "AI Answers"
+   ]
+  },
+  {
+   "row": "Plain Team › Consent card",
+   "name": "No Thanks",
+   "where": "Plain Team chat, first AI question",
+   "does": "asks before a question goes to the AI: No Thanks or Sure",
+   "shows": "the first question that would go to the AI, with AI Answers on; never when Plain offers no AI answers",
+   "article": "ai-answers",
+   "match": [
+    "Answers with AI",
+    "Sure"
+   ]
+  },
+  {
+   "row": "Plain Team › Privacy Policy link",
+   "name": "Privacy Policy",
+   "where": "Plain Team chat, under the consent card's words",
+   "does": "opens Plain's Privacy Policy, which names who handles AI questions",
+   "shows": "always under the AI card's words while the card shows",
+   "article": "ai-answers"
+  },
+  {
+   "row": "Plain Team › Send to the Team card",
+   "name": "",
+   "where": "Plain Team chat, describe a problem",
+   "does": "sends your problem, in your words, to the team with your app and device details",
+   "shows": "in Plain Team's chat after you describe a problem or ask to tell the team; nothing goes until you tap Send to the Team",
+   "article": "report-problem",
+   "match": [
+    "Send to the Team"
+   ]
+  },
+  {
+   "row": "Messages › Chat gallery tabs",
+   "name": "Links",
+   "where": "Chat, name, Media, Links or Files",
+   "does": "lists the links sent in the chat",
+   "shows": "always in a chat's info, under Mute",
+   "article": "chat-gallery"
+  },
+  {
+   "row": "Messages › Chat gallery tabs",
+   "name": "Media / Files",
+   "where": "Chat, name, Media, Links or Files",
+   "does": "lists the photos, videos and files sent in the chat",
+   "shows": "always in a chat's info; in Plain Team's chat only when it holds some (by design)",
+   "article": "chat-gallery"
+  },
+  {
+   "row": "Messages › Gallery: Pin",
+   "name": "Pin / Unpin / Pinned",
+   "where": "Chat, name, gallery, touch and hold an item",
+   "does": "pins an item to the top of its list, under Pinned, on all your devices",
+   "shows": "touch and hold an item in a chat's Media, Links or Files; Unpin once pinned; an item no longer available can be unpinned, never pinned",
+   "article": "chat-gallery"
+  },
+  {
+   "row": "Messages › Gallery: Show in Chat",
+   "name": "Show in Chat",
+   "where": "Chat, name, gallery, touch and hold an item",
+   "does": "goes to the item's message in the chat",
+   "shows": "touch and hold any item in a chat's Media, Links or Files",
+   "article": "chat-gallery"
+  },
+  {
+   "row": "Passport › Your Name in Comments",
+   "name": "Your Name in Comments",
+   "where": "Passport › Your Name in Comments",
+   "does": "lists public comments that name you, so you can remove your name",
+   "shows": "on your Passport while signed in and the server has the list, a closed account's too; shows how many, or None",
+   "article": "your-name-in-comments"
+  },
+  {
+   "row": "Add Friends › Group invite",
+   "name": "Join",
+   "where": "Add Friends, Friend Requests, a group invite",
+   "does": "joins the group you were invited to",
+   "shows": "under Friend Requests when someone you haven't accepted adds you to a group",
+   "article": "group-invites"
+  },
+  {
+   "row": "Add Friends › Group invite",
+   "name": "Joined",
+   "where": "Add Friends, Friend Requests, a group invite",
+   "does": "shows you joined; Open goes to the group",
+   "shows": "after you tap Join",
+   "article": "group-invites"
+  },
+  {
+   "row": "Tabs › Reorder and drag tabs out",
+   "name": "",
+   "where": "Switcher, strip or sidebar",
+   "does": "moves a tab to a new place in the list",
+   "shows": "in the switcher, on any card; a split's card doesn't drag (Separate Tabs first)",
+   "article": "move-tabs"
+  },
+  {
+   "row": "Tabs › Reorder and drag tabs out",
+   "name": "",
+   "where": "Switcher, strip or sidebar",
+   "does": "opens the tab in the other pane, a new window or another app",
+   "shows": "on iPad and the Duo's inner screen; a private tab only moves within its list (by design)",
+   "article": "move-tabs"
+  },
+  {
+   "row": "Tabs › Shake or Command-Z to undo a close",
+   "name": "Undo Close Tab / Undo",
+   "where": "Shake, or Command-Z",
+   "does": "brings back the tab you just closed",
+   "shows": "after you close a regular tab; never in a private window (by design)",
+   "article": "reopen-tab"
+  },
+  {
+   "row": "Search › Rows under the field and while typing",
+   "name": "",
+   "where": "Bar, tap or type in the address bar",
+   "does": "shows recent pages, Reading List and suggestions, and fills in sites you visited",
+   "shows": "before typing: recent and closed pages, unread Reading List; while typing: matches and search suggestions; private tabs show no history, send nothing (by design)",
+   "article": "address-suggestions"
+  },
+  {
+   "row": "Outside the app › Handoff",
+   "name": "",
+   "where": "Other device's Dock or app switcher",
+   "does": "continues the page you have open on your other Apple devices",
+   "shows": "for a web page in a regular tab with Handoff on; never for private tabs (by design)",
+   "article": "handoff",
+   "match": [
+    "Handoff"
+   ]
+  },
+  {
+   "row": "Outside the app › Favorites in Spotlight",
+   "name": "",
+   "where": "iPhone search",
+   "does": "opens a favorite in Plain from iPhone search",
+   "shows": "when you search for a favorite's name in Spotlight",
+   "article": "spotlight",
+   "match": [
+    "Spotlight result"
+   ]
+  },
+  {
+   "row": "Settings › Import: another file, cancel, result",
+   "name": "",
+   "where": "Settings › Import from Another Browser",
+   "does": "picks a different file before importing",
+   "shows": "after a file is read, before you tap Import",
+   "article": "import-steps",
+   "match": [
+    "Choose Another File…"
+   ]
+  },
+  {
+   "row": "Settings › Import: another file, cancel, result",
+   "name": "",
+   "where": "Settings › Import from Another Browser",
+   "does": "starts a new import",
+   "shows": "after an import finishes, under what it added",
+   "article": "import-steps",
+   "match": [
+    "Import Another File…"
+   ]
+  },
+  {
+   "row": "Plain Team › Tour",
+   "name": "",
+   "where": "Plain Team chat, a broad question (what can you do, what is Plain)",
+   "does": "a short tour of what people do in Plain and what this chat can do",
+   "shows": "in Plain Team's chat, when you ask what Plain or the chat can do, how to use it or what features it has",
+   "article": "plain-tour"
+  },
+  {
+   "row": "Outside the app › Plain links",
+   "name": "",
+   "where": "Any app or shortcut",
+   "does": "opens Plain's search or a page from any app or shortcut",
+   "shows": "when another app or a shortcut opens a plainbrowser link; each does only what a tap in Plain does",
+   "article": "plain-links"
+  }
+ ],
  "releases": [
   {
    "build": 2612151950,
@@ -10784,6 +14241,18 @@
      "kind": "Fixed",
      "article": "appeal",
      "text": "The article starts with what to do when your account was closed."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "intro-music",
+     "text": "The intro's music vibration plays only while the music is heard; at zero volume the sound button shows Off and opens the volume."
     }
    ]
   }

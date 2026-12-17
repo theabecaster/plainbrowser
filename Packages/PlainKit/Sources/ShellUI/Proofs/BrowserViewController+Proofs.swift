@@ -192,10 +192,12 @@ extension BrowserViewController {
 
     func hideProofConversation() {
         guard let conversation = proofs?.conversation, proofs?.zoom == nil else { return }
-        Motion.animate(Motion.quick, changes: { conversation.view.alpha = 0 }) {
+        Motion.animate(Motion.quick, changes: { conversation.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) {
+            // Shown again meanwhile (its alpha set back to 1): it stays.
+            guard conversation.view.alpha == 0 else { return }
             conversation.view.isHidden = true
             conversation.view.alpha = 1
-        }
+        })
     }
 
     // MARK: Card to tab
@@ -279,7 +281,7 @@ extension BrowserViewController {
             self?.launchUI.postHolds.removeAll { $0 === hold }
             hold?.removeBacking(animated: true)
             guard let cover else { return }
-            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
         }
     }
 

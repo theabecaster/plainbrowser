@@ -1189,7 +1189,7 @@
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
    },
    "body": {
-    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from. Under the answer, Sources lists those pages: touch and hold one for Open in New Tab, Open in Background, Copy Link or Share.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nSi no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
    },
    "changed": []
@@ -5033,11 +5033,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "body": {
-    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks. After you pick light for a few dark sites, the card offers Use Light instead.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nWhen a page doesn't match Plain's own look, a card may offer it for every website: Use Dark (or Use Light), or No Thanks. It goes away after your first pick of a look, and No Thanks ends it for good.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "changed": []
   },
@@ -6100,11 +6100,11 @@
    "since": 2612091530,
    "answer": {
     "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app."
    },
    "body": {
-    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nTouch and hold a post sent in a chat and tap Open in with the app's name; it shows whether or not you have the platform's app. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
    },
    "changed": []
   },
@@ -8227,7 +8227,7 @@
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. A page summary has no list of sources. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "changed": []

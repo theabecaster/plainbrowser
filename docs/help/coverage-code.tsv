@@ -92,7 +92,7 @@ Page features	Reader saved copy offline	(Showing your saved copy.)	Open a Readin
 Page features	Find bar	(Type to find on this page.) | No matches | (N matches) | (arrows)	More › Find	dev	find-on-page	covered	
 Page features	Translate offer toast	Translate	Toast on a page in another language	dev	translate	covered	article gives More › Translate only
 Page features	Summary sheet	Summary | Sources	More › Summarize	dev	summarize	covered	
-Page features	Summary source menu	Open in New Tab | Open in Background | Copy Link | Share	Summary › touch and hold a source	dev	summarize	covered	sources not explained
+Page features	Summary source menu	Open in New Tab | Open in Background | Copy Link | Share	Summary › touch and hold a source under a Browse for Me answer	dev	browse-for-me	covered	a page summary has no sources
 Page features	Report Summary	Report | Reported | Send	Summary › Report Summary	dev	report-summary	covered	privacy mentions reporting a summary but no article gives the steps
 Page features	Summary failures	Try Again | Search Instead	Summary sheet error	dev		none	the error state names its own fix
 Page features	Browse for Me answer	Browse for Me	Tap the address bar › binoculars › type a question	dev	browse-for-me	covered	
@@ -166,7 +166,7 @@ Library	Archived Tabs screen	Archived Tabs	Touch and hold Tabs › Archived Tabs
 Library	Archive search and row actions	Search Archive | Open | Copy Link | Delete	Archived Tabs › search or touch and hold a row	dev	archived-tabs	covered	search and delete not mentioned
 Library	Tab search sheet	Search Tabs	Tab switcher › More › Search Tabs	dev	switch-to-tab	covered	named only
 Tabs	Tab switcher	(cards)	Bar › Tabs, or swipe up on the bar	dev	tab-switcher	covered	
-Tabs	Private / Tabs sides	Private | Tabs	Tab switcher › top	dev	private-tabs	covered	
+Tabs	Private / Tabs sides	Private | Tabs	Tab switcher › bottom bar	dev	private-tabs	covered	
 Tabs	Done	Done	Tab switcher › Done	dev		none	closes the switcher
 Tabs	New Tab in the switcher	(the + in the tab switcher)	Tab switcher › +	dev	new-tab	covered	switcher's + not mentioned
 Tabs	Close a card	Close | × | (swipe the card up)	Tab switcher › × or swipe up	dev	tab-switcher	covered	

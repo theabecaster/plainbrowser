@@ -216,7 +216,7 @@ extension BrowserViewController {
             let towardLeading = goneFrame.minX < from.minX
             let closed = CGRect(x: towardLeading ? goneFrame.minX : goneFrame.maxX, y: goneFrame.minY, width: 0, height: goneFrame.height)
             if Motion.prefersCrossfade {
-                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }) { picture.removeFromSuperview() }
+                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { picture.removeFromSuperview() })
                 return
             }
             UIView.performWithoutAnimation { slot.frame = host.convert(from, to: container) }
@@ -224,7 +224,7 @@ extension BrowserViewController {
                 slot.frame = rest
                 picture.frame = closed
                 picture.alpha = 0
-            }) { picture.removeFromSuperview() }
+            }, completion: Motion.ensured(Motion.reflowSpring) { picture.removeFromSuperview() })
         }
     }
 

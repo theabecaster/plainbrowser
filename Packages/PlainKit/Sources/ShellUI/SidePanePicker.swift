@@ -113,6 +113,7 @@ final class SidePanePicker: UIControl {
             Motion.crossfade(self, changes: changes) { signposter.endInterval(Signposts.sidePanePicker, interval) }
             return
         }
+        // cosmetic completion: ends a signpost interval only; nothing the user sees or waits on depends on it.
         UIView.animate(Motion.selection, changes: changes, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
         })
@@ -228,6 +229,7 @@ final class SidePanePicker: UIControl {
         UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.applyLabels(layout, arriving: false)
         }
+        // cosmetic completion: ends a signpost interval and a Debug meter's report only.
         UIView.animate(Motion.selection, changes: {
             self.apply(layout, labels: false)
         }, completion: {

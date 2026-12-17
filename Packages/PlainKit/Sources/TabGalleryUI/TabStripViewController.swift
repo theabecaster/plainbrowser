@@ -655,7 +655,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             updateItemWidth()
             collectionView.layoutIfNeeded()
             updateSnapInset()
-        }, completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             self?.updateFade(force: false)
             self?.updateOverflowCue()
             completion?()

@@ -72,7 +72,12 @@ struct SearchSheetPaneTapTests {
 
     /// A touch on a control waits for its lift to close the search (the control then acts on
     /// the same lift, where the finger left it); a touch on anything else closes it at once.
-    @Test func aControlTouchClosesTheSearchAtTheLift() {
+    /// After every block already on the main queue (the lift's close among them).
+    private static func nextMainTurn() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
+    }
+
+    @Test func aControlTouchClosesTheSearchAtTheLift() async {
         let watcher = SidePaneTouchWatcher(target: nil, action: nil)
         var nonText = 0, lifts = 0
         watcher.shouldTrack = { true }
@@ -94,10 +99,10 @@ struct SearchSheetPaneTapTests {
         // The lift closes the search on the next turn of the main loop, after the control acts.
         watcher.debugLiftControl()
         #expect(lifts == 0, "nothing closes before the control's own action")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await Self.nextMainTurn()
         #expect(lifts == 1, "the search closes right after the lift")
         watcher.debugLiftControl()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await Self.nextMainTurn()
         #expect(lifts == 1, "one lift, one close")
 
         let plain = SidePaneTouchWatcher(target: nil, action: nil)

@@ -787,6 +787,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     passed alone. Not yet triaged.
   - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
     hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+    Likely the same, recheck (2026-12-16): the iPad stall named by `-PlainIdleProbe` was
+    `ButtonBar.setVisibility` fading Back and Forward with a UIView spring whose animation state
+    never closed; fixed on dev by ui-buttonbar-idle (a plain layer fade, none on a hidden button).
   - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
     a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
     UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
@@ -1578,7 +1581,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
     template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
     run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
-    were over before the test looked. That run could not be made to happen again.
+    were over before the test looked. That run could not be made to happen again. Likely the
+    same as the ButtonBar fade stall fixed on dev by ui-buttonbar-idle (2026-12-16), recheck.
   - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
     faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
     brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground

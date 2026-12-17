@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
+  on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
+  and launch opens the address field's search with its keyboard beside it. That search has no
+  Cancel there; a tap on any control in the pane (the Messages list's Start Fresh, a chat row)
+  only ends the search, and the person must tap again. Steps: iPad mini simulator, open Messages
+  in the side pane, quit Plain, open it again, tap Start Fresh (or a chat) in the pane: nothing
+  but the keyboard going. Seen on dev 8fa075898 and ship-gaps-2 (`NewPhoneStartFreshTests` on
+  ipad-mini: "the Passport did not open on its ask"); the tests now put the search away first
+  (`XCUIApplication.endLaunchSearch`). Decide: a tap in the pane both ends the search and acts.
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar
   (63.05 against 62.0) while Plain's obscured top and the web view's own both read 62.0: WebKit

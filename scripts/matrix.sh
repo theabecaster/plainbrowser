@@ -80,6 +80,7 @@ ROWS=(
   "duo-inner-motion|iPhone-Duo|Open|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
+  "se-ax5|iPhone-SE-3rd-generation|portrait|accessibility-extra-extra-extra-large|light|normal|"
   "17-ax5|iPhone-17|portrait|accessibility-extra-extra-extra-large|light|normal|"
   "17-dark-ax3|iPhone-17|portrait|accessibility-extra-large|dark|normal|"
   "17-dark-contrast-ax3|iPhone-17|portrait|accessibility-extra-large|dark|contrast|"

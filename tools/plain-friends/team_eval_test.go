@@ -180,7 +180,7 @@ func TestTeamEvalTraceAndGrade(t *testing.T) {
 	}
 
 	// Local answers and the off-topic line carry no ai key.
-	ask(t, fx, p, "thanks!", `{"run":"r1"}`)
+	ask(t, fx, p, "are you a bot?", `{"run":"r1"}`) // a fixed line (thanks goes to the AI since 2026-12-17)
 	ans.reply = assist.Reply{Kind: "offTopic", Text: "A poem."}
 	ask(t, fx, p, "write a poem about cats", "")
 	for _, r := range outboxRows(t, fx) {

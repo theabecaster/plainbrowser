@@ -179,6 +179,11 @@ func (a assistAdapter) ChatGen(ctx context.Context, q assist.Querier, account st
 	return assist.ChatGen(ctx, q, account)
 }
 
+// ImplyConsent is assist.Service.ImplyConsent (AssistImplied).
+func (a assistAdapter) ImplyConsent(ctx context.Context, account string) (string, int64, error) {
+	return a.s.ImplyConsent(ctx, account)
+}
+
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
 	return a.s.SetConsent(ctx, account, assist.Consent{Provider: c.Provider, State: c.State, CardV: c.CardV, Epoch: c.Epoch})
 }

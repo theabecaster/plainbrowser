@@ -26,7 +26,11 @@
 #                                      next.md starts; help-dev.json is compiled again
 #   scripts/help-build.sh --uncut <n>  undo --cut <n> when build n did not ship
 #   scripts/help-build.sh --diff       print the help changed since the last TestFlight build
-#   scripts/help-build.sh --approve    record that the lead read that diff (this help, exactly)
+#   scripts/help-build.sh --approve    record that the lead read that diff (this help and the bot's
+#                                      app map, docs/help/map.tsv, exactly)
+#   scripts/help-build.sh --restamp '<area> › <control>' | --restamp all
+#                                      after checking a map line against a changed docs/state-rules.md
+#                                      row (help-lint rule 9): stamp it with that row as it is now
 #   scripts/help-build.sh --gate [--cloud]
 #                                      exit 0 when the help may ship: the bundle is fresh, and the
 #                                      help is unchanged since the last TestFlight build or approved
@@ -50,7 +54,7 @@ approvals=${approvals:A}
 # The help's sources: the articles, the phrase lists and lines, and the place catalog. The release
 # notes change at every cut and never reach the app, so the lead's approval does not cover them
 # (the lint does).
-sources=(docs/help ':(exclude)docs/help/releases' Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift)
+sources=(docs/help ':(exclude)docs/help/releases' Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift)  # map.tsv included
 
 bundle=Packages/PlainKit/Sources/FeatureUI/Resources/help.json
 bot_copy() { $py bot $1; }
@@ -136,6 +140,9 @@ case ${1:-} in
         exit 3
       fi
     fi ;;
-  -h|--help) sed -n '2,39p' $0 ;;
+  --restamp)
+    [[ -n ${2:-} ]] || die "--restamp needs a map row ('<area> › <control>') or all"
+    $py restamp "$2" ;;
+  -h|--help) sed -n '2,43p' $0 ;;
   *) die "unknown argument $1 (see --help)" ;;
 esac

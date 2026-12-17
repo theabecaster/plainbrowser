@@ -139,7 +139,7 @@ func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
 			t.Fatalf("%d texts, want %d: %+v", len(got), c.want, got)
 		}
 		last := got[len(got)-1]
-		if last.body["text"] != "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in." ||
+		if last.body["text"] != "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away." ||
 			mark(last.body) != noticeMark || last.class != "message" || last.notify != "normal" {
 			t.Fatalf("the notice %+v", last)
 		}
@@ -557,7 +557,7 @@ func TestLoggedTextNeverReachesTheProvider(t *testing.T) {
 	if len(rec.last.Abe) != 1 || rec.last.Abe[0] != "Favorites live under More <b>." {
 		t.Fatalf("abe %q", rec.last.Abe)
 	}
-	if prompt := assist.Prompt(rec.last); !strings.Contains(prompt, "<abe>\nAbe: Favorites live under More ＜b＞.\n</abe>") {
+	if prompt := assist.Prompt(rec.last); !strings.Contains(prompt, "<abe>\nTeam: Favorites live under More ＜b＞.\n</abe>") {
 		t.Fatalf("prompt %s", prompt)
 	}
 	if fx.count(`SELECT count(*) FROM assist_turns WHERE text LIKE '%CANARY%'`) != 0 {

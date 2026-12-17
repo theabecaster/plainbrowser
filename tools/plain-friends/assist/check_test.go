@@ -20,9 +20,11 @@ func TestTextProblems(t *testing.T) {
 		{"In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain.", true},
 		{"Settings › Archive Tabs › Never.", true},
 		{"En tu Passport, al final: Delete Account. Te pregunta antes de borrar nada.", true},
-		{"No, I'm not a person. I answer automatically, and I'll pass things to Abe.", true},
+		{"No, I'm not a person. I answer automatically, and I'll share things with the team.", true},
+		{"No, I'm not a person. I'll pass things to Abe.", false}, // names Abe (owner, 2026-12-17)
 		{"No, no soy una persona: respondo automáticamente.", true},
-		{"Sorry about that. I'll pass it to Abe.", true},
+		{"Sorry about that. I'll share it with the team.", true},
+		{"Sorry about that. I'll pass it to Abe.", false},
 		{"Go to Settings › Extensions to add one.", false},
 		{"Open Settings › Downloads Manager.", false},
 		{"Settings › Passwords shows them.", false},
@@ -60,7 +62,8 @@ func TestCheckPlacesAndKinds(t *testing.T) {
 		{Reply{Kind: KindAnswer, Text: "Están en Favorites.", Place: "favorites"}, true, "Están en Favorites."},
 		{Reply{Kind: KindAnswer, Text: "Ok.", Place: "Favorites"}, true, "Ok."}, // case folded to the listed id
 		{Reply{Kind: KindAnswer, Text: "Ok.", Place: "passport.deleteAccount"}, false, ""},
-		{Reply{Kind: KindReport, Text: "Lo siento. Se lo paso a Abe.", Offer: OfferReport}, true, "Lo siento. Se lo paso a Abe."},
+		{Reply{Kind: KindReport, Text: "Lo siento. Lo comparto con el equipo.", Offer: OfferReport}, true, "Lo siento. Lo comparto con el equipo."},
+		{Reply{Kind: KindReport, Text: "Lo siento. Se lo paso a Abe.", Offer: OfferReport}, false, ""},
 		{Reply{Kind: KindAnswer, Text: "Ok.", Offer: "delete"}, false, ""},
 		// No question to show an impersonal request (Codex r22): the not-sure line.
 		{Reply{Kind: KindOffTopic, Text: "Here is your poem"}, true, defaultLines["notSure"]["es"]},

@@ -11,12 +11,12 @@ changed: {}
 ---
 A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.
 
-If you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.
+Touch and hold a post sent in a chat and tap Open in with the app's name; it shows whether or not you have the platform's app. Links from other apps open the site's own page.
 
 In Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.
 
 If the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.
 <!-- es -->
-Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña.
+Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app.
 
 Si el sitio no deja mostrar un post, toca Try Again o Show Website.

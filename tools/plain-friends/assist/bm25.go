@@ -181,11 +181,11 @@ func (h *Help) Search(query string, k int) []HelpArticle {
 }
 
 // Retrieve picks the articles for a question: the top three for the question
-// itself; when the thread has an earlier question, its best article takes the
+// itself (a broad question gets the tour first, tour.go); when the thread has an earlier question, its best article takes the
 // third slot if it is not already there, so a follow-up ("and just for this
 // one site?") still sees the article it follows up on.
 func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
-	arts := h.Search(question, TopArticles)
+	arts := h.withTour(h.Search(question, TopArticles), question, previousQuestion)
 	if previousQuestion == "" {
 		return arts
 	}

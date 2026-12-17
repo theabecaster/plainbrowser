@@ -329,7 +329,11 @@
    "what goes to abe",
    "what gets sent to abe",
    "what does abe get",
-   "what does abe see"
+   "what does abe see",
+   "what does send to the team",
+   "what is send to the team",
+   "what goes to the team",
+   "what does the team see"
   ],
   "passOn": [
    "tell abe",
@@ -377,7 +381,12 @@
    "get me a human",
    "real person please",
    "i want a person",
-   "i want a human"
+   "i want a human",
+   "tell the team",
+   "send to the team",
+   "send it to the team",
+   "share it with the team",
+   "share this with the team"
   ],
   "smalltalk": {
    "thanks": [
@@ -947,7 +956,11 @@
    "como funciona send to abe",
    "que le llega a abe",
    "que ve abe",
-   "que se envia a abe"
+   "que se envia a abe",
+   "que hace enviar al equipo",
+   "que es enviar al equipo",
+   "que le llega al equipo",
+   "que ve el equipo"
   ],
   "passOn": [
    "pedirle a abe",
@@ -975,7 +988,13 @@
    "una persona por favor",
    "quiero una persona",
    "quiero un humano",
-   "pasame con una persona"
+   "pasame con una persona",
+   "dile al equipo",
+   "enviar al equipo",
+   "mandalo al equipo",
+   "envialo al equipo",
+   "compartelo con el equipo",
+   "pasalo al equipo"
   ],
   "smalltalk": {
    "thanks": [

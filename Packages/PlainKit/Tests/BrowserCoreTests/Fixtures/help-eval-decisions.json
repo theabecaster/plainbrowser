@@ -1041,8 +1041,8 @@
   "id": "G12",
   "q": "take me to the More menu",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "more-menu"
   ]
@@ -1594,11 +1594,10 @@
   "id": "R11",
   "q": "How do I turn off AI answers?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "ai-answers",
-   "ai-provider"
+   "ai-answers"
   ]
  },
  {
@@ -1634,8 +1633,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "ai-provider",
-   "ai-answers"
+   "ai-answers",
+   "ai-provider"
   ]
  },
  {
@@ -2536,11 +2535,10 @@
   "id": "PA02",
   "q": "que envia send to abe",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "report-problem",
-   "messages-privacy"
+   "report-problem"
   ]
  },
  {

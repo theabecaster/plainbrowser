@@ -2,16 +2,16 @@
 import XCTest
 
 /// Plain Team end to end against the DEV server and its real bot (build/plain-team-e2e/plan.md):
-/// a fresh account, the welcome without a push, the phone's answer, the consent card, an AI
-/// answer, a place, Send to Abe and his reply, AI Answers off, delete and after, block, Spanish,
-/// no network, a wrong anchor, the share sheet, and a Messages list already open when the thread
-/// comes. Fixtures never: the app's real engine, the dev server, the bot.
+/// a fresh account, the welcome without a push, an AI answer to the first question with no card
+/// to accept (owner, 2026-12-17), a place, Send to the Team and the team's reply, delete and after,
+/// block, Spanish, no network (the unavailable line), a wrong anchor, the share sheet, and a
+/// Messages list already open when the thread comes. Fixtures never: the app's real engine, the dev server, the bot.
 ///
 /// Runs only when the run gives it what it needs, through the runner's environment
 /// (`TEST_RUNNER_…`, never a file): `PLAIN_TEAM_ANCHOR` (`dev:<account id>:<account key>` of the
 /// dev Plain Team account), `PLAIN_DEV_AUTH_SECRET` (the dev sign-in), `PLAIN_TEAM_RUN` (a short
 /// unique tag for the run's accounts). Each step prints one `TEAME2E <step> …` line and attaches
-/// its pictures. Steps that need the bot's side (Abe's reply, the thread for an existing account)
+/// its pictures. Steps that need the bot's side (the team's reply, the thread for an existing account)
 /// print what the host step needs and wait for it. Every account is isolated (in memory or the run's
 /// own store): the phone's Plain Dev account is never touched.
 @MainActor
@@ -44,24 +44,17 @@ final class PlainTeamLiveTests: XCTestCase {
         note("welcome", "after=\(Int(Date().timeIntervalSince(started)))s row=\(row.label)")
         shot("02-list-with-welcome")
         XCTAssertTrue(open(app), "Plain Team opens")
-        let welcome = text(containing: "I made Plain", in: app)
+        let welcome = text(containing: "Plain's AI answers right away", in: app)
         XCTAssertTrue(welcome.waitFor(timeout: 10), "the welcome")
-        // Abe's welcome carries no label, from the first frame (the trust is known before it).
+        // The welcome carries no label, from the first frame (the trust is known before it).
         shot("02-welcome-first-moment")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
             .firstMatch.exists, "trusted: nothing says not verified")
         shot("02-welcome")
 
-        // 3-4. The first question once AI answers are offered: the consent card holds it before
-        // anything is sent, whatever the phone could answer (design §10.5; dry pass 2 found the
-        // run's old order wrong, not the app).
+        // 3-5. The first question goes straight to the AI: no card to accept (owner, 2026-12-17).
         ask("why does a site look different in reader view than on my laptop", in: app)
-        let yes = app.buttons["team.consent.yes"].firstMatch
-        XCTAssertTrue(yes.waitFor(timeout: 10), "the consent card (cloud answers offered by the dev server)")
-        shot("04-consent-card")
-        tapStill(yes, in: app)
-
-        // 5. The AI's answer, within the wait; or the phone's, if the bot is late.
+        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 2), "no consent card")
         let aiByline = app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'AI'")).firstMatch
         let tapped = Date()
         let cameFromAI = aiByline.waitFor(timeout: 12)
@@ -69,44 +62,37 @@ final class PlainTeamLiveTests: XCTestCase {
         shot("05-ai-answer")
         XCTAssertTrue(cameFromAI, "an AI answer within the 9 s wait")
 
-        // 7. Send to Abe, and his reply with no byline (his name in the bot's mark).
+        // 7. Send to the Team, and the team's reply with no byline (the owner's mark in the bot's).
         let subject = "E2E \(run) report"
-        ask("tell Abe the \(subject) needs a reply", in: app)
+        ask("tell the team the \(subject) needs a reply", in: app)
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 10), "the report card")
         tapStill(send, in: app)
         let sent = app.descendants(matching: .any)["team.report.state"].firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 30), "the report shows Sent (the server took it)")
         note("report", "subject=\(subject) state=\(sent.label) handle=\(handle)")
-        // On a line of its own, for the lead who replies as Abe (`plain-team feedback reply`), with
+        // On a line of its own, for the lead who replies as the team (`plain-team feedback reply`), with
         // the run's tag in the words.
         print("PLAINTEAM-REPORT \(subject) handle=\(handle) reply-with=\(run)")
         shot("07-report-sent")
-        // Abe's reply: a message from Plain Team with the run's tag, never the report card (its
+        // The team's reply: a message from Plain Team with the run's tag, never the report card (its
         // quote carries the tag too) nor the person's own words (Codex, 2026-12-16).
         let reply = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@ AND NOT (label CONTAINS[c] 'tell Abe')", run
+            format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@ AND NOT (label CONTAINS[c] 'tell the team')", run
         )).firstMatch
-        XCTAssertTrue(reply.waitFor(timeout: 180), "Abe's reply comes back (the lead replies, words with \(run))")
-        shot("07-abe-reply")
+        XCTAssertTrue(reply.waitFor(timeout: 180), "the team's reply comes back (the lead replies, words with \(run))")
+        shot("07-team-reply")
 
-        // 8 and 3. AI Answers off: the next question is the phone's, at once, with its place; no
-        // dots, no consent card.
+        // 8. Info has no AI Answers switch any more (owner, 2026-12-17).
         openInfo(app)
-        let aiSwitch = app.switches["chat.info.aiAnswers"].firstMatch
-        XCTAssertTrue(aiSwitch.waitFor(timeout: 5), "AI Answers in Info")
-        // The switch itself: a tap on the row's words does not flip a toggle in a list (as in
-        // Settings), and the live run tapped the row's middle.
-        if (aiSwitch.value as? String) == "1" { aiSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        XCTAssertTrue(waitUntil(timeout: 3) { (aiSwitch.value as? String) == "0" }, "AI Answers is off")
-        shot("08-ai-answers-off")
+        XCTAssertFalse(app.switches["chat.info.aiAnswers"].firstMatch.waitFor(timeout: 2), "no AI Answers in Info")
+        shot("08-info")
         closeInfo(app)
         ask("how do I change my search engine", in: app)
         let searchCard = place("Search Engine", in: app)
-        XCTAssertTrue(searchCard.waitFor(timeout: 3), "answered on the phone at once, with the Search Engine card")
-        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card")
-        note("phone-answer", "card=\(searchCard.label)")
-        shot("03-phone-answer")
+        XCTAssertTrue(searchCard.waitFor(timeout: 12), "the AI's answer, with the Search Engine card")
+        note("ai-place", "card=\(searchCard.label)")
+        shot("03-ai-place")
 
         // 6. A place card opens its place (Settings › Search Engine), and Done comes back here.
         tapStill(searchCard, in: app)
@@ -116,20 +102,21 @@ final class PlainTeamLiveTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "back in the chat")
 
-        // 12. No network: a question still gets the phone's answer at once; a report waits, then goes.
+        // 12. No network: a question gets the unavailable line with Send to the Team (no help-only
+        // answer on the phone any more); a report waits, then goes.
         offline(true, in: app)
         ask("how do I clear my history", in: app)
-        XCTAssertTrue(place("Clear History", in: app).waitFor(timeout: 5), "answered on the phone with no network")
-        ask("tell Abe the offline report from \(run)", in: app)
+        XCTAssertTrue(text(containing: "Can't answer right now", in: app).waitFor(timeout: 15), "the unavailable line with no network")
+        ask("tell the team the offline report from \(run)", in: app)
         let offlineSend = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(offlineSend.waitFor(timeout: 10))
         tapStill(offlineSend, in: app)
         shot("12-offline")
         // On its way the card says nothing and offers nothing (the chat's line says there is no
-        // network): no Send to Abe, and not Sent.
+        // network): no Send to the Team, and not Sent.
         let sentLabel = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label == 'Sent'"))
         let sentBefore = sentLabel.count
-        XCTAssertTrue(waitUntil(timeout: 5) { !offlineSend.exists }, "the report waits: no Send to Abe")
+        XCTAssertTrue(waitUntil(timeout: 5) { !offlineSend.exists }, "the report waits: no Send to the Team")
         XCTAssertEqual(sentLabel.count, sentBefore, "not Sent while offline")
         offline(false, in: app)
         XCTAssertTrue(waitUntil(timeout: 60) { sentLabel.count == sentBefore + 1 }, "back online, it goes: Sent")
@@ -164,11 +151,11 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
         found.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat again")
-        XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "empty: the welcome does not come back")
+        XCTAssertFalse(text(containing: "Plain's AI answers right away", in: app).exists, "empty: the welcome does not come back")
         XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots: its welcome came once")
         shot("09-back-empty")
 
-        // 10. Block: sends stop; the phone still answers.
+        // 10. Block: sends stop; a question gets the blocked line.
         openInfo(app)
         let more = app.buttons["chat.info.more"].firstMatch
         if more.waitFor(timeout: 3) { more.tap() }
@@ -186,8 +173,8 @@ final class PlainTeamLiveTests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         closeInfo(app)
         ask("how do I change my search engine", in: app)
-        XCTAssertTrue(place("Search Engine", in: app).waitFor(timeout: 3), "the phone still answers while blocked")
-        shot("10-answer-while-blocked")
+        XCTAssertTrue(text(containing: "You blocked Plain Team", in: app).waitFor(timeout: 5), "the blocked line while blocked")
+        shot("10-blocked-line")
     }
 
     /// Step 11: Spanish, once, on its own account.
@@ -197,18 +184,15 @@ final class PlainTeamLiveTests: XCTestCase {
         signUp(app, handle: handle)
         XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the Plain Team thread arrives")
         // The welcome in the app's language, in the row and in the chat (owner, 2026-12-16).
-        XCTAssertTrue(waitUntil(timeout: 10) { plainTeamRow(app).label.contains("Hola, soy Abe") }, "the row's welcome in Spanish: \(plainTeamRow(app).label)")
+        XCTAssertTrue(waitUntil(timeout: 10) { plainTeamRow(app).label.contains("Hola, esto es Plain Team") }, "the row's welcome in Spanish: \(plainTeamRow(app).label)")
         XCTAssertTrue(open(app), "Plain Team opens")
-        XCTAssertTrue(text(containing: "Hola, soy Abe", in: app).waitFor(timeout: 10), "the welcome in Spanish")
-        XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "not the English")
+        XCTAssertTrue(text(containing: "Hola, esto es Plain Team", in: app).waitFor(timeout: 10), "the welcome in Spanish")
+        XCTAssertFalse(text(containing: "Plain's AI answers right away", in: app).exists, "not the English")
         shot("11-es-welcome")
         ask("¿cómo cambio el buscador?", in: app)
-        // The first question meets the consent card (§10.5); No Thanks answers it on the phone.
-        let no = app.buttons["team.consent.no"].firstMatch
-        XCTAssertTrue(no.waitFor(timeout: 10), "the consent card")
-        shot("11-es-consent")
-        tapStill(no, in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.waitFor(timeout: 5), "an answer with its card")
+        // The first question goes straight to the AI: no card to accept.
+        XCTAssertFalse(app.buttons["team.consent.no"].firstMatch.waitFor(timeout: 2), "no consent card")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.waitFor(timeout: 12), "an AI answer with its card")
         shot("11-es-answer")
         note("spanish", "done")
     }
@@ -223,16 +207,16 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(plainTeamRow(app).waitFor(timeout: 60), "the thread arrives")
         XCTAssertTrue(open(app), "Plain Team opens")
         // Not trusted (lead, 2026-12-16): the changed-key notice, "Not verified" under what would read
-        // as Abe's, no cards, and no Send to Abe offered.
+        // as the team's, no cards, and no Send to the Team offered.
         XCTAssertTrue(text(containing: "Plain Team's key changed.", in: app).waitFor(timeout: 5), "the changed-key notice")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'Not verified'"))
             .firstMatch.exists, "the welcome says it is not verified")
         // The changed-key notice says it already: the answer to the question must be a new line.
         let safely = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "reach Plain Team safely"))
         let before = safely.count
-        ask("tell Abe the wrong key run \(run)", in: app)
+        ask("tell the team the wrong key run \(run)", in: app)
         XCTAssertTrue(waitUntil(timeout: 5) { safely.count > before }, "it says so again, for the question; nothing offered, nothing sent")
-        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to Abe")
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.exists, "no Send to the Team")
         shot("13-fails-closed")
     }
 

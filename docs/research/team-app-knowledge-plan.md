@@ -5,7 +5,24 @@ give the agent access to the inner workings, from a user's perspective, of the w
 agent can help users and debug with them — some things might be misuse — and as the last resort it
 files a bug to me."
 
-Plan only. Nothing here is built. Every user-facing string is a draft for the owner.
+Phase 1 is built (lane team-map, 2026-12-17); phases 1b, 2, 3 and 4 are plan only. Every
+user-facing string is a draft for the owner.
+
+**Phase 1 as built (where it differs from the plan below, the code wins):**
+- The map is its own file, `docs/help/map.tsv` (`row | names | does | shows | rules`), one or more
+  lines per `coverage-code.tsv` row, keyed `<area> › <control>`, not new columns in
+  `coverage-code.tsv`: splitting coverage rows would have broken the eval cases' `row` keys and
+  the 3-cases-per-row rule. 440 lines over all 333 rows; the bot gets the 415 dev rows.
+- Rule 9's stamp is the first 8 hex of the sha256 of the state-rules table line(s) of that key.
+  Keys may hold "; ", so each ref ends at its `#<stamp>`. `help-build.sh --restamp '<row>'|all`.
+- Rules 3 and 4 run on `does` and `shows`; rule 4 also on the coverage `where` the bot repeats.
+- `--approve`'s digest covers the dev bundle and the bot's map together (old approvals no longer
+  match; the lead approves once again).
+- The full `<map>` block is about 400 tokens (8 rows of about 200 characters), not 200.
+- One-word names ("Share", "Done") join the block only when the question writes them capitalised,
+  as the app does; names of two or more words match in any case.
+- Eval rows: `eval/cases/map.jsonl` (48: 34 English, 14 Spanish), no `article`, so the retrieval
+  gate's rows are unchanged; `check_cases.py --map` checks each `row` is a real map row.
 
 **Bottom line.** Build three layers on what already exists, smallest first:
 1. **App map** (phase 1): one row per control, generated from the code-checked

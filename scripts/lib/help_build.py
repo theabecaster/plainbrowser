@@ -333,11 +333,217 @@ def notes(upto=None, unreleased=False, folder=RELEASES):
 
 def bot_bundle(build=0):
     """The bot's copy for `build` (0: help-dev.json): the app's articles for that build, stamped
-    with the build, and the release notes it may know."""
+    with the build, the app map's rows for those articles, and the release notes it may know."""
     b = bundle(build if build == 0 or SCALE.match(str(build)) else 0)
     b["build"] = build
+    b["map"] = bot_map({a["id"] for a in b["articles"]})
     b["releases"] = notes(upto=None if build == 0 else build, unreleased=build == 0)
     return b
+
+
+# --- the app map (docs/research/team-app-knowledge-plan.md, part 1) ---------------------------
+#
+# docs/help/map.tsv: one line per control the person can see, keyed to its coverage-code.tsv row
+# ("<area> › <control>"), tab-separated:
+#
+#     row  names  does  shows  rules
+#
+# names: empty for all of the row's names, else the "|"-separated subset this line covers (a row
+# whose names show under different conditions gets one line per condition). does: what it does;
+# shows: when it shows and when it hides, and why ("(by design)" for a deliberate hide). rules: the
+# state-rules.md rows it comes from, "<section> | <control>#<stamp>" joined by "; ", the stamp the
+# first 8 hex of the sha256 of that row's table line(s): a changed state-rules row fails the lint
+# (rule 9) until the map line is checked and restamped (help-build.sh --restamp <row>).
+
+MAP = os.path.join(HELP_DIR, "map.tsv")
+COVERAGE_CODE = os.path.join(HELP_DIR, "coverage-code.tsv")
+STATE_RULES = os.path.join(ROOT, "docs", "state-rules.md")
+CONTROL_HEADERS = ("Control", "Item", "Part", "Control or state", "Control or event")
+MAP_COLUMNS = ("row", "names", "does", "shows", "rules")
+
+
+def state_control_name(cell):
+    """A state-rules table cell as a short key: no code spans, no parentheses, at most 60 characters."""
+    c = re.sub(r"`[^`]*`", "", cell)
+    while re.search(r"\([^()]*\)", c):
+        c = re.sub(r"\s*\([^()]*\)", "", c)
+    c = re.sub(r"\s+", " ", c).strip(" ,;:")
+    return c[:60].strip()
+
+
+def state_rule_rows(path=STATE_RULES):
+    """[(key, line)]: "<section> | <control>" and the table line, for every row of the control
+    tables in state-rules.md (help-lint rule 2 and the map's stamps)."""
+    lines = open(path, encoding="utf-8").read().splitlines()
+    section, header, out = "", None, []
+    sep = re.compile(r"^\|[-| :]+\|\s*$")
+    for i, line in enumerate(lines):
+        if line.startswith("#"):
+            section = line.lstrip("#").strip()
+            section = re.sub(r"\s*\(.*\)\s*$", "", section)
+            header = None
+            continue
+        if line.startswith("|") and i + 1 < len(lines) and sep.match(lines[i + 1]):
+            header = line.split("|")[1].strip()
+            continue
+        if sep.match(line):
+            continue
+        if line.startswith("|") and header in CONTROL_HEADERS:
+            out.append((f"{section} | {state_control_name(line.split('|')[1])}", line))
+        elif not line.startswith("|"):
+            header = None
+    return out
+
+
+def state_stamps(path=STATE_RULES):
+    """{key: stamp}: a key two rows share is stamped over both lines, in order."""
+    by_key = {}
+    for key, line in state_rule_rows(path):
+        by_key.setdefault(key, []).append(line.rstrip())
+    return {k: hashlib.sha256("\n".join(v).encode("utf-8")).hexdigest()[:8] for k, v in by_key.items()}
+
+
+def coverage_index(path=COVERAGE_CODE):
+    """{"<area> › <control>": row} of coverage-code.tsv, in file order."""
+    out = {}
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if n == 1 or not line.strip() or line.startswith("#"):
+            continue
+        c = [x.strip() for x in line.rstrip("\n").split("\t")]
+        if len(c) < 8:
+            continue
+        out[f"{c[0]} › {c[1]}"] = {"n": n, "area": c[0], "control": c[1],
+                                   "names": [x.strip() for x in c[2].split("|") if x.strip()],
+                                   "where": c[3], "branch": c[4], "article": c[5], "status": c[6]}
+    return out
+
+
+STAMP = re.compile(r"#([0-9a-f]{8})\Z")
+
+
+def parse_rules(cell, known=None):
+    """[(key, stamp or None)] of a map line's rules cell: refs joined by "; ", each "<key>#<stamp>".
+    A key may hold "; " itself, so the parts are joined into the longest run that is a key
+    state-rules has (`known`); without `known`, a run ends at a part with a stamp."""
+    parts = [x.strip() for x in re.split(r"\s*;\s*", cell.strip()) if x.strip()]
+    out, i = [], 0
+    while i < len(parts):
+        j = i + 1
+        for k in range(len(parts), i, -1):
+            cand = "; ".join(parts[i:k])
+            key = STAMP.sub("", cand).strip()
+            if known is not None and key in known and (k == i + 1 or not any(STAMP.search(x) for x in parts[i:k - 1])):
+                j = k
+                break
+            if known is None and STAMP.search(parts[k - 1]) and not any(STAMP.search(x) for x in parts[i:k - 1]):
+                j = k
+                break
+        ref = "; ".join(parts[i:j])
+        m = STAMP.search(ref)
+        out.append((STAMP.sub("", ref).strip(), m.group(1) if m else None))
+        i = j
+    return out
+
+
+def map_lines(path=MAP, known=None):
+    """The lines of map.tsv: {n, row, names, does, shows, rules: [(key, stamp)]}. A missing file is
+    an empty map; a line without five columns is an error."""
+    out = []
+    if not os.path.exists(path):
+        return out
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        if n == 1 or not line.strip() or line.startswith("#"):
+            continue
+        c = [x.strip() for x in line.rstrip("\n").split("\t")]
+        if len(c) != len(MAP_COLUMNS):
+            raise HelpError(f"docs/help/map.tsv:{n}: needs {len(MAP_COLUMNS)} columns ({', '.join(MAP_COLUMNS)}), has {len(c)}")
+        out.append({"n": n, "row": c[0], "names": [x.strip() for x in c[1].split("|") if x.strip()],
+                    "does": c[2], "shows": c[3], "rules": parse_rules(c[4], known)})
+    return out
+
+
+_app = None
+
+
+def _app_names():
+    """(known(name), quoted_names(text)): help-lint's rule 3, loaded once. The bot's map holds only
+    names and paths the app shows, the same test the articles pass."""
+    global _app
+    if _app is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("help_lint_for_map", os.path.join(ROOT, "scripts", "help-lint.py"))
+        lint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lint)
+        pieces, system = lint.app_strings()
+        _app = (lambda n: lint.known(n, pieces, system), lint.quoted_names)
+    return _app
+
+
+def map_names(line, cov):
+    """(names, match) of a map line: the names it goes by that are strings the app shows (rule 3),
+    and the other names a question may still call it by (a name filled in at run time, "Close N
+    Other Tabs", or one rule 3 does not find), used only to pick the row."""
+    known, _ = _app_names()
+    raw = line["names"] or cov["names"]
+    cands = [x for x in raw if not x.startswith("(")] + \
+            [x.strip("()") for x in raw if x.startswith("(") and x[1:2].isupper()]
+    names = [x for x in cands if known(x)]
+    return names, [x for x in cands if x not in names]
+
+
+def map_where(where):
+    """The coverage row's where as the bot shows it: a › path only when every step is a string the
+    app shows (rule 3), else its steps joined by commas, so no made-up step reads as a control."""
+    known, quoted = _app_names()
+    ok = all(c and c[-1] and any(known(x) for x in c) for c, _ in quoted(where + "."))
+    return where if ok else re.sub(r"\s*›\s*", ", ", where)
+
+
+def bot_map(article_ids):
+    """The map rows the bot gets, in coverage order: dev rows only (a lane's rows wait for it to
+    merge), and only rows whose article is in this bundle (or that have none)."""
+    cov = coverage_index()
+    out = []
+    for line in map_lines(known=state_stamps()):
+        c = cov.get(line["row"])
+        if c is None or c["branch"] != "dev" or (c["article"] and c["article"] not in article_ids):
+            continue
+        names, match = map_names(line, c)
+        row = {"row": line["row"], "name": " / ".join(names), "where": map_where(c["where"]),
+               "does": line["does"], "shows": line["shows"], "article": c["article"]}
+        if match:
+            row["match"] = match
+        out.append(row)
+    return out
+
+
+def restamp(which):
+    """Stamps the rules of the map lines for coverage row `which` ("all": every line) with the
+    state-rules rows as they are now. Returns how many lines changed."""
+    stamps = state_stamps()
+    lines = open(MAP, encoding="utf-8").read().split("\n")
+    changed, found = 0, False
+    for i, line in enumerate(lines):
+        if i == 0 or not line.strip() or line.startswith("#"):
+            continue
+        c = line.split("\t")
+        if len(c) != len(MAP_COLUMNS) or (which != "all" and c[0].strip() != which):
+            continue
+        found = True
+        refs = []
+        for key, _ in parse_rules(c[4], known=stamps):
+            if key not in stamps:
+                raise HelpError(f"docs/help/map.tsv:{i + 1}: state-rules.md has no row {key!r}: fix the line first")
+            refs.append(f"{key}#{stamps[key]}")
+        new = "; ".join(refs)
+        if new != c[4].strip():
+            c[4] = new
+            lines[i] = "\t".join(c)
+            changed += 1
+    if not found:
+        raise HelpError(f"docs/help/map.tsv has no line for row {which!r}")
+    write(MAP, "\n".join(lines))
+    return changed
 
 
 def bot_path(name):
@@ -387,8 +593,11 @@ def dumps(obj):
 
 
 def digest():
-    """The hash of the dev bundle: what the lead approves (help-build.sh --approve)."""
-    return hashlib.sha256(dumps(bundle(0)).encode("utf-8")).hexdigest()
+    """The hash of what the lead approves (help-build.sh --approve): the dev bundle and the bot's
+    app map, so a changed map phrase never rides on an older approval."""
+    b = bundle(0)
+    approved = {"bundle": b, "map": bot_map({a["id"] for a in b["articles"]})}
+    return hashlib.sha256(dumps(approved).encode("utf-8")).hexdigest()
 
 
 def write(path, text):
@@ -437,6 +646,10 @@ def main(argv):
             print(f"help: docs/help/releases/{argv[1]}.md is next.md again")
         elif argv[:1] == ["digest"]:
             print(digest())
+        elif argv[:1] == ["restamp"]:          # restamp <row>|all: the map's state-rules stamps
+            n = restamp(argv[1])
+            write(bot_path("dev"), dumps(bot_bundle(0)))
+            print(f"help: restamped {n} map line(s); checked against docs/state-rules.md as it is now")
         elif argv[:1] == ["future"]:           # future <build>: ids whose since is above build
             build = int(argv[1])
             for a in articles():
@@ -444,7 +657,7 @@ def main(argv):
                     print(a["id"])
         else:
             print("usage: help_build.py compile [build] | bot <build>|dev | check | digest | future <build> | "
-                  "cutcheck | cut <build> <version> <yyMMddHHmm> | uncut <build>", file=sys.stderr)
+                  "cutcheck | cut <build> <version> <yyMMddHHmm> | uncut <build> | restamp <row>|all", file=sys.stderr)
             return 2
     except HelpError as e:
         print(f"help: {e}", file=sys.stderr)

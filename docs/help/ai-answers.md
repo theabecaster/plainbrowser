@@ -2,15 +2,15 @@
 title: AI Answers in this chat
 title_es: AI Answers: respuestas con IA en este chat
 keys: { en: [ai answers, turn off ai, ai, artificial intelligence, answers with ai, stop sending to ai, consent, no thanks, continue], es: [respuestas con ia, apagar ia, inteligencia artificial, desactivar ia] }
-context: { en: "Chat with Plain Team: stop questions going to an AI, or let them.", es: "Chat con Plain Team: evita que tus preguntas vayan a una IA, o permítelo." }
+context: { en: "Chat with Plain Team: every question goes to Plain's AI, with no switch.", es: "Chat con Plain Team: cada pregunta va a la IA de Plain, sin interruptor." }
 asks: { en: ["stop sending my questions to an ai", "turn off ai in this chat", "what gets sent along with my question", "what is that card asking about ai", "how do i turn ai answers back on", "i tapped continue and want to undo it", "keep my questions on my phone"], es: ["como apago la ia en este chat", "no quiero que mis preguntas vayan a una ia", "que es esa tarjeta sobre ia", "como vuelvo a prender la ia", "como dejo mis preguntas solo en mi iphone"] }
 place: none
 kind: privacy
 since: 2612091530
 changed: {}
 ---
-To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.
+Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice. Older versions of Plain asked first with an Answers with AI card; there's none now.
 
-The first time a question could go to the AI, a card called Answers with AI asks first: it reads your question and the last day of questions and answers, with a small Privacy Policy link under it. No Thanks keeps answers on your iPhone; Sure sends that question. Turning AI Answers back on shows the card again.
+You can mute, delete or block this chat like any other.
 <!-- es -->
-Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone.
+Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no.

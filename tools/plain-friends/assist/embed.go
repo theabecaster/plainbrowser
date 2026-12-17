@@ -843,9 +843,11 @@ func (h *Help) RetrieveK(question, previous string, k int) []HelpArticle {
 	return h.pickArticles(h.bm25Rank(question, k), prev, k)
 }
 
-// useArticles sets the request's articles and the places they allow.
-func (req *Request) useArticles(h *Help, arts []HelpArticle) {
+// useArticles sets the request's articles, the places they allow, and the
+// app map's rows for them and the question (MapFor).
+func (req *Request) useArticles(h *Help, arts []HelpArticle, question string) {
 	req.Articles, req.Places = nil, nil
+	defer func() { req.Map = h.MapFor(question, req.Articles) }()
 	seen := map[string]bool{}
 	for _, a := range arts {
 		req.Articles = append(req.Articles, a.forModel(req.Lang))
@@ -912,7 +914,7 @@ func (s *Service) retrieve(ctx context.Context, q Question, ev *Eval, tr *Trace,
 	if arts == nil {
 		arts = h.RetrieveK(q.Text, prev, k)
 	}
-	req.useArticles(h, arts)
+	req.useArticles(h, arts, q.Text)
 	if tr != nil {
 		tr.Retrieval, tr.RetrievalFallback = used, why
 		tr.Articles, tr.Places = []string{}, append([]string{}, req.Places...)

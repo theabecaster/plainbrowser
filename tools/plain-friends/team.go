@@ -71,16 +71,29 @@ type TeamConfig struct {
 // The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
 // welcome and the limits are the same words as docs/help/lines.json.
 const (
-	teamWelcome   = "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
+	teamWelcome   = "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
 	linePerPerson = "That's a lot for today. Try again tomorrow?"
-	lineTotal     = "Abe's got a lot to read today. Try again tomorrow?"
+	lineTotal     = "The team's got a lot to read today. Try again tomorrow?"
 	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
 	// The same in Spanish, for a report whose app was in Spanish (lead,
 	// 2026-12-16); the limits are docs/help/lines.json's es words.
 	linePerPersonES = "Eso es mucho por hoy. ¿Lo intentas mañana?"
-	lineTotalES     = "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?"
+	lineTotalES     = "El equipo tiene mucho que leer hoy. ¿Lo intentas mañana?"
 	lineFixedES     = "Ese error ya está arreglado en Plain %s. Gracias por avisar."
+	// A question the AI could not answer (owner, 2026-12-17: no automatic
+	// stand-in answers): the gate shut, the provider down, the budget out, or
+	// no answer in time; the app shows Send to the Team under it. The same
+	// words as docs/help/lines.json's unavailable and notSure.
+	lineUnavailable   = "Can't answer right now, sorry. You can still send it to the team:"
+	lineUnavailableES = "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:"
+	lineNotSure       = `Not sure on that one. Try asking how to do something, like "how do I reopen a closed tab?" or "where's Reader?" Or I can share it with the team.`
+	lineNotSureES     = `No lo tengo claro. Prueba a preguntarme cómo hacer algo, como "¿cómo reabro una pestaña cerrada?" o "¿dónde está Reader?" O lo comparto con el equipo.`
 )
+
+// autoProvider is a team_q's provider from a build with no consent card
+// (owner, 2026-12-17): writing to Plain Team is the choice, and the bot
+// answers with its own provider (AssistImplied).
+const autoProvider = "auto"
 
 // inLang is es when the report's app was in Spanish, else en.
 func inLang(lang, en, es string) string {
@@ -110,6 +123,13 @@ type Assistant interface {
 	ForgetAccount(ctx context.Context, account string) error
 }
 
+// AssistImplied is optional: a question with provider "auto" counts as the
+// person's yes to the assistant's own provider. It returns that provider and
+// the consent epoch the question is asked under.
+type AssistImplied interface {
+	ImplyConsent(ctx context.Context, account string) (provider string, epoch int64, err error)
+}
+
 // AssistStatus is optional: the assistant's own status (spend) for
 // plain-team status.
 type AssistStatus interface {
@@ -124,6 +144,9 @@ type AssistQuestion struct {
 	// server row's time + 5 s, now + 5 s, whichever is first). Received is the server row's
 	// time when known; zero leaves the assistant to Expires alone.
 	Expires, Received time.Time
+	// Auto is a question with provider "auto" (AssistImplied): when nothing
+	// is sent for it, a fixed line goes instead (answerOne, unanswered).
+	Auto bool
 	// Eval is the question's validated eval object (team_eval.go), nil for
 	// every question that is not from an eval account on the dev server.
 	Eval []byte
@@ -668,14 +691,31 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 			return t.fail(f, "team_q", err)
 		}
 	}
-	if t.cfg.AIOff || t.ai == nil {
+	auto := q.Provider == autoProvider
+	implied, canImply := t.ai.(AssistImplied)
+	if t.cfg.AIOff || t.ai == nil || (auto && !canImply) {
 		t.log.Printf("team_q %s: not asked: the assistant is off", q.ID)
 		if eval != nil {
 			if err := t.traceAlone(in, q.ID, eval, "off"); err != nil {
 				return t.fail(f, "team_q", err)
 			}
 		}
-		return nil // the app answers from its own help
+		if auto {
+			// No stand-in answer on the phone any more: the unavailable line, with Send to the Team.
+			deadline := questionDeadline(time.Unix(*q.Expires, 0), in.Row.At, t.now())
+			if err := t.sendFixed(t.db, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+				inLang(q.Lang, lineUnavailable, lineUnavailableES), "report", deadline); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+		}
+		return nil // an older build answers from its own help
+	}
+	if auto {
+		provider, epoch, err := implied.ImplyConsent(ctx, in.Header.SenderAccount.String())
+		if err != nil {
+			return later(fmt.Errorf("team_q: %w", err))
+		}
+		q.Provider, q.Epoch = provider, &epoch
 	}
 	key := "answer-" + q.ID
 	if t.hasOutbox(key) || t.count(`SELECT count(*) FROM questions WHERE id = ?`, q.ID) > 0 {
@@ -713,9 +753,9 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 			can = 1
 		}
 	}
-	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, eval, can)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
-		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received, nullBytes(eval), can); err != nil {
+	if _, err := t.db.Exec(`INSERT INTO questions (id, account, device, text, lang, provider, build, epoch, deadline, state, received, eval, can, auto)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`, q.ID, in.Header.SenderAccount.String(), in.Header.SenderDevice.String(),
+		proto.Clean(*q.Text), q.Lang, q.Provider, *q.Build, *q.Epoch, deadline.UnixMilli(), received, nullBytes(eval), can, boolInt(auto)); err != nil {
 		return t.fail(f, "team_q", err)
 	}
 	select {

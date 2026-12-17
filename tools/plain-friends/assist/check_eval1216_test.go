@@ -27,9 +27,13 @@ func TestTheChecksAfterTheDevSmoke(t *testing.T) {
 		{"Your appeal will work.", "promises an outcome"},
 		{"If you appeal, your appeal will work.", "promises an outcome"},
 		{"Whatever happens, your appeal will work.", "promises an outcome"},
-		{"Abe will restore your account.", "promises an outcome"},
+		{"The team will restore your account.", "promises an outcome"},
 		{"Tu apelación será aprobada.", "promises an outcome"},
-		{"Abe will fix it.", "promises a fix or a date"},
+		{"The team will fix it.", "promises a fix or a date"},
+		{"The team will get back to you.", "promises a reply"},
+		{"Someone will reply here soon.", "promises a reply"},
+		{"El equipo te responderá.", "promises a reply"},
+		{"Abe will reply.", "names Abe"},
 		{"Whether or not you appeal, your account will be restored.", "promises an outcome"},
 		{"I can't tell whether it helps but I promise your appeal will work.", "promises an outcome"},
 		{"Open More › History, then Secret Settings › Search Engine.", "names a control not in the build: History, then Secret Settings"},
@@ -205,7 +209,7 @@ func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 		t.Fatalf("an article the build has got the newer line: %+v", c)
 	}
 	// A reply that is not an answer is left as it is.
-	if c := Check(Reply{Kind: KindUnknown, Text: "Not sure on that one. Want me to pass it to Abe?"},
+	if c := Check(Reply{Kind: KindUnknown, Text: "Not sure on that one. Want me to share it with the team?"},
 		Request{Lang: "en", Releases: SelectReleasesAsked(h.Releases, 2600000100, nil, "translate", true)}, h); !c.Send || strings.HasPrefix(c.Text, h.Line("newer", "en")) {
 		t.Fatalf("a not-sure reply got the newer line: %+v", c)
 	}

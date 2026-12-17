@@ -73,11 +73,10 @@ import UIKit
         for _ in 0..<50 where view.shownIcon != .paper { await Task.yield() }
         #expect(view.shownIcon == .paper)
         // The new icon's own picture, not the one before.
-        for _ in 0..<400 where picture.cached(.paper) == nil || view.imageForTest !== picture.cached(.paper) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(picture.cached(.paper) != nil)
-        #expect(view.imageForTest === picture.cached(.paper))
+        let paper = await picture.image(.paper)
+        #expect(paper != nil)
+        for _ in 0..<1000 where view.imageForTest !== paper { await Task.yield() }
+        #expect(view.imageForTest === paper)
     }
 
     @Test func aGroupAfterPlainTeamInAReusedViewIsRoundWithItsGlyph() {

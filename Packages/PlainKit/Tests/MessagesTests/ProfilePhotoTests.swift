@@ -34,11 +34,14 @@ import UniformTypeIdentifiers
         return out as Data
     }
 
-    private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), shared: MessagesSharedFiles? = nil) async -> TestDevice {
+    private func device(
+        _ secrets: InMemorySecretStore = InMemorySecretStore(), shared: MessagesSharedFiles? = nil,
+        configure: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
+    ) async -> TestDevice {
         let clock = clock
         return await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: root.appending(path: UUID().uuidString),
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared
+            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: shared, configure: configure
         )
     }
 
@@ -329,12 +332,7 @@ import UniformTypeIdentifiers
         let ana = try await signUp("ana")
         let teamID = await team.accountID
         let anaID = await ana.accountID
-        let clock = clock
-        let ben = await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "x", directory: root.appending(path: UUID().uuidString),
-            sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }, shared: files,
-            configure: { $0.plainTeam = ID16(uuidString: teamID) }
-        )
+        let ben = await device(shared: files, configure: { $0.plainTeam = ID16(uuidString: teamID) })
         try await ben.signUp(name: "ben", handle: "ben")
         try await online(ben)
         let teamPhoto = Self.photo(red: 0.9, green: 0.1)

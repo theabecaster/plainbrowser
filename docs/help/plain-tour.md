@@ -21,7 +21,7 @@ Favorites and Read Later: your sites are in More › Favorites. On an article, M
 
 Privacy: ads and trackers are blocked by default, and private tabs lock when you leave Plain.
 
-And me: ask me how to do anything in Plain, tell me something for the person who made it, or ask what's new. Ask me about any of them.
+And me: ask me how to do anything in Plain, share something with the team, or ask what's new. Ask me about any of them.
 <!-- es -->
 Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:
 
@@ -35,4 +35,4 @@ Favorites y Read Later: tus sitios están en More › Favorites. En un artículo
 
 Privacidad: los anuncios y rastreadores se bloquean de entrada, y las pestañas privadas se bloquean cuando sales de Plain.
 
-Y yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para quien lo hizo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas.
+Y yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para compartirlo con el equipo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas.

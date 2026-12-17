@@ -73,7 +73,7 @@
     "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. Intro Music lista los créditos de la música de bienvenida."
    },
    "body": {
-    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll pass it to Abe.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll share it with the team.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
     "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. Intro Music lista los créditos de la música de bienvenida."
    },
    "changed": []
@@ -1189,7 +1189,7 @@
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes."
    },
    "body": {
-    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
+    "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from. Under the answer, Sources lists those pages: touch and hold one for Open in New Tab, Open in Background, Copy Link or Share.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
     "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nSi no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
    },
    "changed": []
@@ -1613,7 +1613,7 @@
     "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio."
    },
    "body": {
-    "en": "Plain's ad and tracker blocking can break a site now and then. Open More › Site Settings and turn off Content Blocking for this site; the page reloads.\n\nBlocking is always on everywhere else; there's no switch for every site. If the site still doesn't work, tell me what happens and you can send it to Abe.",
+    "en": "Plain's ad and tracker blocking can break a site now and then. Open More › Site Settings and turn off Content Blocking for this site; the page reloads.\n\nBlocking is always on everywhere else; there's no switch for every site. If the site still doesn't work, tell me what happens and you can send it to the team.",
     "es": "El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio."
    },
    "changed": []
@@ -3882,8 +3882,8 @@
     "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías."
    },
    "body": {
-    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to Abe, and your questions with the answers shown, which Abe can read for 30 days. If you said yes to Answers with AI, your questions also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
-    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to Abe, y tus preguntas con las respuestas que ves, que Abe puede leer 30 días. Si aceptaste Answers with AI, tus preguntas van también a la IA de Plain."
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to the Team, and your questions with the answers shown, which the team can read for 30 days. If you said yes to Answers with AI, your questions also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
+    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to the Team, y tus preguntas con las respuestas que ves, que el equipo puede leer 30 días. Si aceptaste Answers with AI, tus preguntas van también a la IA de Plain."
    },
    "changed": []
   },
@@ -5033,11 +5033,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "body": {
-    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nAfter you pick dark for a few sites, a card asks if you want every website dark. Tap Use Dark to turn it on for all, or No Thanks. After you pick light for a few dark sites, the card offers Use Light instead.",
-    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Tras elegir oscuro en varios sitios, una tarjeta pregunta si lo quieres en todos: Use Dark o No Thanks."
+    "en": "That's Settings › Page Appearance. Dark turns light sites dark, Light turns dark sites light, and Original shows each site as it was made.\n\nA site can have its own choice: tap the moon or sun at the start of the address bar, or open More › Site Settings › Appearance.\n\nThis is only for websites. Plain's own colors are Settings › Appearance.\n\nWhen a page doesn't match Plain's own look, a card may offer it for every website: Use Dark (or Use Light), or No Thanks. It goes away after your first pick of a look, and No Thanks ends it for good.",
+    "es": "Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio."
    },
    "changed": []
   },
@@ -5868,8 +5868,8 @@
     ]
    },
    "context": {
-    "en": "This chat: who answers you, where answers come from, and what reaches Abe.",
-    "es": "Este chat: quién te responde, de dónde salen las respuestas y qué le llega a Abe."
+    "en": "This chat: who answers you, where answers come from, and what reaches the team.",
+    "es": "Este chat: quién te responde, de dónde salen las respuestas y qué le llega al equipo."
    },
    "asks": {
     "en": [
@@ -5901,7 +5901,7 @@
     "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
    },
    "body": {
-    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
+    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
     "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
    },
    "changed": []
@@ -5975,8 +5975,8 @@
     "es": "Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:"
    },
    "body": {
-    "en": "Plain is a fast, simple web browser. A few things people love:\n\nTabs: swiping the address bar sideways hops between them, and More › All Tabs shows them all (Tabs on iPad).\n\nReader and Listen to Page: on an article, open More and tap Reader for just the text, or Listen to Page to hear it read aloud.\n\nMessages and Site Comments: tap Messages in the bar to chat with friends, or the comment bubble for a site's comments.\n\nFavorites and Read Later: your sites are in More › Favorites. On an article, More › Read Later saves it to read offline.\n\nPrivacy: ads and trackers are blocked by default, and private tabs lock when you leave Plain.\n\nAnd me: ask me how to do anything in Plain, tell me something for the person who made it, or ask what's new. Ask me about any of them.",
-    "es": "Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:\n\nPestañas: deslizando la barra de lado pasas de una a otra, y More › All Tabs te las muestra todas (Tabs en iPad).\n\nReader y Listen to Page: en un artículo, abre More y toca Reader para ver solo el texto, o Listen to Page para que te lo lea en voz alta.\n\nMessages y Site Comments: toca Messages en la barra para hablar con amigos, o la burbuja de comentarios para los comentarios de un sitio.\n\nFavorites y Read Later: tus sitios están en More › Favorites. En un artículo, More › Read Later lo guarda para después.\n\nPrivacidad: los anuncios y rastreadores se bloquean de entrada, y las pestañas privadas se bloquean cuando sales de Plain.\n\nY yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para quien lo hizo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas."
+    "en": "Plain is a fast, simple web browser. A few things people love:\n\nTabs: swiping the address bar sideways hops between them, and More › All Tabs shows them all (Tabs on iPad).\n\nReader and Listen to Page: on an article, open More and tap Reader for just the text, or Listen to Page to hear it read aloud.\n\nMessages and Site Comments: tap Messages in the bar to chat with friends, or the comment bubble for a site's comments.\n\nFavorites and Read Later: your sites are in More › Favorites. On an article, More › Read Later saves it to read offline.\n\nPrivacy: ads and trackers are blocked by default, and private tabs lock when you leave Plain.\n\nAnd me: ask me how to do anything in Plain, share something with the team, or ask what's new. Ask me about any of them.",
+    "es": "Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:\n\nPestañas: deslizando la barra de lado pasas de una a otra, y More › All Tabs te las muestra todas (Tabs en iPad).\n\nReader y Listen to Page: en un artículo, abre More y toca Reader para ver solo el texto, o Listen to Page para que te lo lea en voz alta.\n\nMessages y Site Comments: toca Messages en la barra para hablar con amigos, o la burbuja de comentarios para los comentarios de un sitio.\n\nFavorites y Read Later: tus sitios están en More › Favorites. En un artículo, More › Read Later lo guarda para después.\n\nPrivacidad: los anuncios y rastreadores se bloquean de entrada, y las pestañas privadas se bloquean cuando sales de Plain.\n\nY yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para compartirlo con el equipo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas."
    },
    "changed": []
   },
@@ -6100,11 +6100,11 @@
    "since": 2612091530,
    "answer": {
     "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña."
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app."
    },
    "body": {
-    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nIf you have the platform's app, touch and hold a post sent in a chat and tap Open in with the app's name. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
-    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
+    "en": "A post from Instagram, TikTok, X, YouTube and a few others shows in Post View, Plain's clean view of it. Tap Show Website for the post's own page.\n\nTouch and hold a post sent in a chat and tap Open in with the app's name; it shows whether or not you have the platform's app. Links from other apps open the site's own page.\n\nIn Post View, tap Open as Tab to keep the page as a tab. The small menu has Share… and Copy Link.\n\nIf the site won't show a post, it says it can't show this post here: tap Try Again, or Show Website. A card that didn't load in a chat says Tap to reload.",
+    "es": "Una publicación de Instagram, TikTok, X, YouTube y otros se muestra en Post View. Toca Show Website para ver la página. En Post View, toca Open as Tab para dejar la página como pestaña. En un chat, mantén pulsada una publicación y toca Open in con el nombre de la app; sale tengas o no la app.\n\nSi el sitio no deja mostrar un post, toca Try Again o Show Website."
    },
    "changed": []
   },
@@ -6954,10 +6954,10 @@
   },
   {
    "id": "report-problem",
-   "title": "Report a problem or tell Abe something",
+   "title": "Report a problem or tell the team something",
    "titles": {
-    "en": "Report a problem or tell Abe something",
-    "es": "Reportar un problema o decirle algo a Abe"
+    "en": "Report a problem or tell the team something",
+    "es": "Reportar un problema o contarle algo al equipo"
    },
    "keys": {
     "en": [
@@ -6978,8 +6978,8 @@
     ]
    },
    "context": {
-    "en": "Chat with Plain Team: tell Abe about a bug or send feedback.",
-    "es": "Chat con Plain Team: cuéntale a Abe de un error o manda tu opinión."
+    "en": "Chat with Plain Team: tell the team about a bug or send feedback.",
+    "es": "Chat con Plain Team: cuéntale al equipo de un error o manda tu opinión."
    },
    "asks": {
     "en": [
@@ -7005,12 +7005,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.",
-    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+    "en": "Tell me what happened in your own words, and I'll show a Send to the Team card with them. Nothing goes until you tap it.",
+    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team. No se envía nada hasta que la toques."
    },
    "body": {
-    "en": "Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.\n\nTo change the words first, tap Edit on the card.",
-    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques."
+    "en": "Tell me what happened in your own words, and I'll show a Send to the Team card with them. Nothing goes until you tap it.\n\nThe card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. It's shared with the team.\n\nTo change the words first, tap Edit on the card.",
+    "es": "Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team. No se envía nada hasta que la toques."
    },
    "changed": []
   },
@@ -8227,7 +8227,7 @@
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "body": {
-    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. Under it, Sources lists the pages used. Touch and hold one for Open in New Tab, Open in Background, Copy Link or Share. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
+    "en": "On an article, open More and tap Summarize, or pinch in on the page when it's zoomed all the way out. Apple Intelligence writes the summary on your iPhone.\n\nIt shows only where Apple Intelligence is on and can write in the page's language. On a page in another language, Translate takes its place.\n\nIf Apple Intelligence is off, turn it on in your iPhone's Settings, under Apple Intelligence & Siri. A first-launch screen has a Turn On Apple Intelligence button that goes there. It may need a while to get ready.\n\nThe sheet is titled Summary. After you summarize from More a few times, a tip called Pinch to Summarize shows the pinch. A page summary has no list of sources. To flag a bad summary, see Report a wrong summary.\n\nIf a summary can't be written, tap Try Again.",
     "es": "En un artículo, abre More y toca Summarize, o pellizca la página hacia dentro. Apple Intelligence escribe el resumen en tu iPhone. Si no aparece, activa Apple Intelligence en Settings, en Apple Intelligence & Siri."
    },
    "changed": []
@@ -9415,7 +9415,11 @@
     "what goes to abe",
     "what gets sent to abe",
     "what does abe get",
-    "what does abe see"
+    "what does abe see",
+    "what does send to the team",
+    "what is send to the team",
+    "what goes to the team",
+    "what does the team see"
    ],
    "passOn": [
     "tell abe",
@@ -9463,7 +9467,12 @@
     "get me a human",
     "real person please",
     "i want a person",
-    "i want a human"
+    "i want a human",
+    "tell the team",
+    "send to the team",
+    "send it to the team",
+    "share it with the team",
+    "share this with the team"
    ],
    "smalltalk": {
     "thanks": [
@@ -10033,7 +10042,11 @@
     "como funciona send to abe",
     "que le llega a abe",
     "que ve abe",
-    "que se envia a abe"
+    "que se envia a abe",
+    "que hace enviar al equipo",
+    "que es enviar al equipo",
+    "que le llega al equipo",
+    "que ve el equipo"
    ],
    "passOn": [
     "pedirle a abe",
@@ -10061,7 +10074,13 @@
     "una persona por favor",
     "quiero una persona",
     "quiero un humano",
-    "pasame con una persona"
+    "pasame con una persona",
+    "dile al equipo",
+    "enviar al equipo",
+    "mandalo al equipo",
+    "envialo al equipo",
+    "compartelo con el equipo",
+    "pasalo al equipo"
    ],
    "smalltalk": {
     "thanks": [
@@ -10349,61 +10368,61 @@
  },
  "lines": {
   "en": {
-   "welcome": "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in.",
+   "welcome": "Hey, this is Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that.",
    "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
    "reportBlock": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
    "offTopic": "I only know Plain, sorry. Anything there?",
-   "notSure": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can pass it to Abe.",
+   "notSure": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",
    "mightBe": "Could be this one:",
    "which": "Did you mean {a} or {b}? Or just ask me how to do something.",
    "sorry": "Ah, sorry about that.",
-   "stillWrong": "Still not right? Send it to Abe.",
+   "stillWrong": "Still not right? Send it to the team.",
    "thanks": "Anytime.",
    "hello": "Hey! Ask me anything about Plain, like how to reopen a closed tab or what Reader does.",
    "who": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
-   "person": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
-   "provider": "I'm the Plain Team AI. Need a person? Just say so.",
+   "person": "Nope, I'm the Plain Team AI. Want something shared with the team? Just say so.",
+   "provider": "I'm the Plain Team AI. Want something shared with the team? Just say so.",
    "rough": "Sorry it's being a pain. What were you trying to do?",
-   "passOn": "Sure. Check this and tap Send to Abe.",
-   "sent": "Done, it's with Abe. He reads these himself.",
+   "passOn": "Sure. Check this and tap Send to the Team.",
+   "sent": "Done, I've shared it with the team.",
    "tooMany": "That's a lot for today. Try again tomorrow?",
-   "tooManyAll": "Abe's got a lot to read today. Try again tomorrow?",
+   "tooManyAll": "The team's got a lot to read today. Try again tomorrow?",
    "cantReach": "Can't reach Plain Team safely right now. Update Plain and try again.",
-   "blocked": "You blocked Plain Team. Unblock it in Info to send this to Abe.",
-   "bot": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
+   "blocked": "You blocked Plain Team. Unblock it in Info to send this to the team.",
+   "bot": "Yep, I'm the Plain Team AI. Want something shared with the team? Just say so.",
    "whoAuto": "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.",
-   "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
-   "botAuto": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
+   "personAuto": "Nope, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
+   "botAuto": "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
    "privacy": "That's in the Privacy Policy: Settings › About.",
    "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
    "othersChats": "I can't see other people's chats, only what you write to me here."
   },
   "es": {
-   "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
+   "welcome": "Hola, esto es Plain Team. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien.",
    "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
    "reportBlock": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
    "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
-   "notSure": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O se lo paso a Abe.",
+   "notSure": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O lo comparto con el equipo.",
    "mightBe": "Puede que sea esto:",
    "which": "¿Te refieres a {a} o a {b}? O pregúntame cómo hacer algo.",
    "sorry": "Uy, perdona.",
-   "stillWrong": "¿Sigue sin ir bien? Mándaselo a Abe.",
+   "stillWrong": "¿Sigue sin ir bien? Mándaselo al equipo.",
    "thanks": "Cuando quieras.",
    "hello": "¡Hola! Pregúntame lo que sea de Plain, como reabrir una pestaña cerrada o qué hace Reader.",
    "who": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
-   "person": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
-   "provider": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "person": "No, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
+   "provider": "Soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "rough": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
-   "passOn": "Claro. Revisa esto y toca Send to Abe.",
-   "sent": "Listo, ya lo tiene Abe. Los lee él mismo.",
+   "passOn": "Claro. Revisa esto y toca Send to the Team.",
+   "sent": "Listo, se lo pasé al equipo.",
    "tooMany": "Eso es mucho por hoy. ¿Lo intentas mañana?",
-   "tooManyAll": "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?",
+   "tooManyAll": "El equipo tiene mucho que leer hoy. ¿Lo intentas mañana?",
    "cantReach": "No se puede conectar con Plain Team de forma segura. Actualiza Plain y prueba otra vez.",
-   "blocked": "Bloqueaste a Plain Team. Desbloquéalo en Info para mandárselo a Abe.",
-   "bot": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "blocked": "Bloqueaste a Plain Team. Desbloquéalo en Info para mandárselo al equipo.",
+   "bot": "Sí, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "whoAuto": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
-   "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
-   "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+   "personAuto": "No, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
+   "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "privacy": "Está en la Privacy Policy: Settings › About.",
    "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
    "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí."

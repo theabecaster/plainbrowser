@@ -1104,9 +1104,9 @@ final class SidePaneDividerHandle: UIView {
     /// Nothing to do (a double tap at the opening width): the pill gives a little and comes back.
     func bump() {
         guard !Motion.prefersCrossfade else { return }
-        UIView.animate(Motion.quick, changes: { self.pill.transform = CGAffineTransform(scaleX: 1.5, y: 0.8) }) {
+        UIView.animate(Motion.quick, changes: { self.pill.transform = CGAffineTransform(scaleX: 1.5, y: 0.8) }, completion: Motion.ensured(Motion.quickSpring) {
             UIView.animate(Motion.sidebarSettle(flicked: true)) { self.pill.transform = .identity }
-        }
+        })
     }
 
     override func accessibilityIncrement() { _ = onAdjust?(true) }

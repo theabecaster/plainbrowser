@@ -411,13 +411,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             }
         } else {
             // The bubble scrolled away or is not the stack's top card: away in place.
-            Motion.animate(Motion.surfaceLeave) {
+            Motion.animate(Motion.surfaceLeave, changes: {
                 flight.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
                 flight.alpha = 0
-            } completion: {
+            }, completion: Motion.ensured(Motion.surfaceLeaveSpring) {
                 flight.removeFromSuperview()
                 finish()
-            }
+            })
         }
     }
 

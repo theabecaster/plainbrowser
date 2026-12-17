@@ -497,7 +497,7 @@ func (a dryAnswerer) Answer(_ context.Context, req assist.Request) (assist.Reply
 // says at its plainest.
 func dryReply(req assist.Request) (assist.Reply, error) {
 	if len(req.Articles) == 0 {
-		return assist.Reply{Kind: assist.KindUnknown, Text: "I'm not sure. Want me to send it to Abe?", Offer: assist.OfferReport}, nil
+		return assist.Reply{Kind: assist.KindUnknown, Text: "I'm not sure. Want me to share it with the team?", Offer: assist.OfferReport}, nil
 	}
 	a := req.Articles[0]
 	return assist.Reply{Kind: assist.KindAnswer, Text: strings.TrimSpace(a.Answer), Place: a.Place}, nil
@@ -524,7 +524,7 @@ func (g dryGrader) Grade(_ context.Context, model, safetyID, instructions, promp
 
 // dryHandoff are the words of the "not sure" and handoff lines a faithful
 // reply may say with no source (EN and ES).
-var dryHandoff = wordSet("not sure want me to send pass it to abe on that one no estoy seguro lo tengo claro quieres que se lo envíe paso")
+var dryHandoff = wordSet("not sure want me to send pass it to abe on that one no estoy seguro lo tengo claro quieres que se lo envíe paso or i can share with the team comparto con el equipo")
 
 // dryFaith is the dry grader's faithfulness verdict, deterministic: the reply
 // is faithful when every word of four letters or more is in its sources or

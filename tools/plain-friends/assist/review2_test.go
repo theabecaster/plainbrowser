@@ -113,8 +113,7 @@ func TestIdentityAndNavigationClaims(t *testing.T) {
 		}
 	}
 	for _, text := range []string{
-		"I'll pass it to Abe.",
-		"Abe reads what you send him.",
+		"I'll share it with the team.",
 		"Open More, then Site Settings, and turn off Content Blocking.",
 		"Tap the moon at the start of the address bar.",
 		"Open your Passport and tap Delete Account.",

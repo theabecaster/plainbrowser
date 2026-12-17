@@ -18582,3 +18582,63 @@ Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfo
   it took a post, so a Send to Abe queued before a block showed Sent though Abe never got it.
 - **Why not a friend flag on the local chat row:** a new phone may hold no row for a deleted chat
   (its words left the history log), and only the server knows both sides accepted.
+
+## Intro haptic music: only while the music is heard (2026-12-17, intro-haptics hotfix)
+
+A TestFlight tester with the volume all the way down: "the vibration is weird in the intro". The
+haptic music played "whenever the music's clock runs" ("Intro haptics: the music, felt",
+2026-12-04), so at zero volume it was a rhythm of taps with nothing to follow. Owner, 2026-12-17:
+the ongoing vibration that goes with the music plays only while the music is playing and heard;
+the splash's taps and the intro's and update intro's opening tap as the mark lands stay as they
+are, whatever the volume. Numbers and reasons: `FixedChoices.introHapticsSilentVolume`,
+`introVolumeSliderLinger`.
+
+- **Heard is a condition of the companion** (`HapticCompanionRules.Conditions.heard`): the
+  device's output volume above zero (`SystemVolume`: `AVAudioSession.outputVolume` by KVO, set up
+  off the main thread, followed from the first run with music) and the sound not lost (headphones
+  pulled, a failed engine, a transport with no sound; until now "the feel carries it"). Until
+  the first reading of the volume nothing is felt. Unheard, the pattern handed over stops
+  at once (no fade: the sound is already gone) and the engine idles, so volume presses never start
+  and stop engines; heard again, it comes back on the music's fade-in. The Silent switch is not a
+  condition: the music's session is `.playback`, heard on Silent.
+- **The glyph shows Off at zero volume**, live with the volume buttons both ways; the user's own
+  choice is not changed. Its tap opens the system's own volume slider (`MPVolumeView`, route button
+  hidden) beside it, over the row's empty middle; nothing in the row moves. No API sets the
+  volume, and the slider-value trick on `MPVolumeView` is not used. Once the volume is up (the
+  slider or the buttons) the glyph shows On at once and the slider tucks away 1.2 s after its last
+  change, so it never leaves from under a moving finger. No hint text: the slider opening out of
+  the glyph is the explanation.
+- **Tests:** `HapticCompanionTests` (a stand-in volume: nothing handed to the engine at zero,
+  plays above it, a mid-intro drop stops it and raising brings it back; lost sound stops it),
+  `MusicToggleTests`, `IntroTests.testVolumeAtZeroShowsOffAndTheSliderBringsTheMusicBack` and the
+  matrix capture `IntroCaptureTests.testCaptureVolumeAtZero` (Debug `-PlainSystemVolume <level>`:
+  a stand-in level and slider, since a simulator has neither).
+
+## Bridged completions: required work never waits on the bridge (2026-12-17, motion-completions)
+
+UIKit's SwiftUI-animation bridge (`UIView.animate(<Animation>, changes:completion:)`, and
+`Motion.animate` with an `Animation`) has four times failed to call a completion or left its
+animation state open: the load bar, a hidden button's endless fade, the start screen's fade at a
+return after a long time ("UI test idle stalls"), and the Share extension's card, whose leave never
+closed the extension. A completion that does required work (closes, removes a view, ends a session
+or an extension, saves, calls back, resets state, gives input back) is now `Motion.ensured(<spring>)`
+(DesignSystem/MotionEnsured.swift): it runs at the bridge's call, or at the curve's settling time
+plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
+
+- **Why a fallback, not a move to Core Animation springs:** the motion stays the bridge's to the
+  frame. Several of these moves hand a finger's velocity on (the sidebar, the opener swipe, the
+  gallery's zoom) or chain a second step on the completion (the pulses, the media stack), whose
+  start would move with a different API's callback time. `MotionEnsuredTests` measures that the bridge calls
+  back for every curve used before the deadline, so a working bridge always decides.
+- **50 call sites** across ShellUI, FeatureUI, TabGalleryUI and DesignSystem take it. Each token used
+  has a `Spring` twin the deadline reads (`urlFocusSpring`, `backToOpenerSpring`,
+  `zoomReturnSpring`, `galleryChromeLeaveSpring`, `galleryChromeArriveSpring` with
+  `galleryChromeArriveDelay`, `privateUncoverDuration`); a test proves each token is its twin's curve.
+- **Cosmetic completions stay as they were**, marked `// cosmetic completion: <reason>`: the ends of
+  signpost intervals (the gallery's fade-in, the side pane picker) and a hidden line's words.
+- **The lint:** `scripts/lib/bridged_completion_lint.py` (in `scripts/check.sh`, with a self-test)
+  fails on a bridged animation whose completion is neither `Motion.ensured(...)` nor marked
+  cosmetic. `scripts/lib/bridged_completion_allow.txt` lets through the Share extension's leave
+  until its own lane (ci-green-3-share-close) moves it to a Core Animation spring.
+- **Not fixed here:** an animation state the bridge leaves open still holds XCUITest's idle wait;
+  the fallback only makes sure the app's own work is done.

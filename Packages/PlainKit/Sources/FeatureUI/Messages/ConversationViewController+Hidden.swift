@@ -556,11 +556,11 @@ extension ConversationViewController {
     func lowerSwitcherCover() {
         guard let cover = switcherCover else { return }
         switcherCover = nil
-        Motion.animate(Motion.quick) {
+        Motion.animate(Motion.quick, changes: {
             cover.alpha = 0
-        } completion: {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             cover.removeFromSuperview()
-        }
+        })
     }
 
     // MARK: Menus

@@ -287,8 +287,9 @@ public enum FixedChoices {
     // MARK: Intro haptic music (docs/research/intro-haptics.md)
 
     /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
-    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, and the music's
-    /// one glyph turns it off and on with the sound.
+    /// (the owner's ask, 2026-12-04). It plays while the music's clock runs and the music is
+    /// heard (`introHapticsSilentVolume`), and the music's one glyph turns it off and on with the
+    /// sound.
     public static let introHapticsEnabled = true
     /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
     /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
@@ -367,6 +368,23 @@ public enum FixedChoices {
     public static let introHapticsEngineRestarts = 1
     /// The user asked the phone to save power: decorative haptics are the first thing to drop.
     public static let introHapticsOffInLowPower = true
+    /// The haptic music is felt only while the music is heard (owner, 2026-12-17: a TestFlight
+    /// tester with the volume all the way down felt "weird" vibration). With no sound the taps
+    /// follow nothing anyone can hear, so they read as a fault. It stops at once when the
+    /// device's volume reaches this level (or the sound is lost: headphones pulled, a failed
+    /// engine) and comes back on the music's fade-in when the volume comes up. The music session
+    /// is `.playback`, so the Silent switch never silences it and is not a condition. Zero, not a
+    /// step above: iOS's lowest step (1/16) is quiet but heard, and the taps still follow it.
+    /// Until the first reading of the volume, it counts as not heard.
+    /// Only the ongoing haptic music is gated: the splash's fold and dive, and the intro's and
+    /// update intro's opening tap as the mark lands, are one-off moments with their own meaning
+    /// and play whatever the volume (owner, 2026-12-17).
+    public static let introHapticsSilentVolume: Float = 0
+    /// Muted by the device's volume, the music glyph shows Off, and its tap opens the system's
+    /// own volume slider beside it (no API sets the volume; the slider is Apple's public way).
+    /// Once the volume is up, the slider stays this long after its last change, so it never
+    /// leaves from under a finger still sliding, then tucks away.
+    public static let introVolumeSliderLinger: Double = 1.2
     /// The same for a hot phone: off at `ProcessInfo.ThermalState.serious` and above.
     public static let introHapticsOffAtSeriousThermal = true
     /// iOS cannot tell an app the Silent switch's state (Apple QA1417), so the companion plays

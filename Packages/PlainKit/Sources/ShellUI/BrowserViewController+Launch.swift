@@ -304,10 +304,10 @@ extension BrowserViewController {
             MainThreadQuiet.release()
             return cover.removeFromSuperview()
         }
-        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) {
+        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) {
             cover.removeFromSuperview()
             MainThreadQuiet.release()
-        }
+        })
     }
 
     /// Keeps the picture over a page the pool attached under it.

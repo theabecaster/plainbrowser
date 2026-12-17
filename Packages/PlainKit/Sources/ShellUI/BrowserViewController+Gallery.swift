@@ -42,8 +42,8 @@ final class TabsUIState: Observable {
     var isLaunchDone = false
     /// The page ↔ card transition running now, if any.
     var galleryTransition: TabGalleryTransition?
-    /// Bumped whenever a running transition is replaced or dropped, so its late completion is
-    /// ignored instead of removing the gallery a newer transition uses.
+    /// Bumped whenever a running transition is replaced or dropped, and at each showing, so a
+    /// late completion is ignored instead of removing the gallery a newer showing uses.
     var galleryGeneration = 0
     /// Bumped by each animated change of the page's bar for the gallery, so an older change's
     /// end (hide the bar) never lands on a newer one (show it).
@@ -199,6 +199,8 @@ extension BrowserViewController: GalleryHost {
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
         if !isHint { gallery.showArchiveNotice(animated: false) }
         gallery.view.isHidden = false
+        // A new showing: an earlier one's late end (a fade out) no longer applies to it.
+        tabsUI.galleryGeneration += 1
         tabsUI.gallery = gallery
         if !isHint { notePersonAction() }
         updatePrivateShield(animated: true)
@@ -231,6 +233,7 @@ extension BrowserViewController: GalleryHost {
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0
+            // cosmetic completion: ends a signpost interval only; nothing the user sees or waits on depends on it.
             Motion.animate(Motion.quick, changes: { gallery.view.alpha = 1 }) {
                 Signposts.signposter.endInterval(Signposts.galleryShow, showInterval)
             }
@@ -391,7 +394,7 @@ extension BrowserViewController: GalleryHost {
         let target: CGFloat = hidden ? 1 : 0
         Motion.animate(Motion.galleryZoom, changes: {
             self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.galleryZoomSpring, finish))
         let fade = !staggered ? Motion.galleryZoom : (hidden ? Motion.galleryChromeLeave : Motion.galleryChromeArrive)
         Motion.animate(fade) {
             self.chromeGlass.alpha = 1 - target
@@ -470,9 +473,13 @@ extension BrowserViewController: GalleryHost {
         // back may have gone with the last private card).
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
-        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
-            self?.removeGallery()
-        }
+        let generation = tabsUI.galleryGeneration
+        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { [weak self, weak gallery] in
+            // Only the gallery that faded, and only if nothing took it over since (it opened
+            // again, another fade or zoom began): a late end never removes a newer one.
+            guard let self, let gallery, tabsUI.gallery === gallery, generation == tabsUI.galleryGeneration else { return }
+            removeGallery()
+        })
     }
 
     // MARK: GalleryHost

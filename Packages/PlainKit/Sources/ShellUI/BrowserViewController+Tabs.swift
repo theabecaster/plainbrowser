@@ -365,7 +365,7 @@ extension BrowserViewController {
                 if !tab.isLoading, tab.tier == .live, tab.url != nil { break }
             }
             guard let cover else { return }
-            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
         }
     }
 

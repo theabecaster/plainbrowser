@@ -334,7 +334,7 @@ final class ShellToast: UIView {
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.quickSpring, finish))
     }
 }
 

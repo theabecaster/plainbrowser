@@ -182,7 +182,7 @@ final class DarkPagesSuggestionView: UIView {
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: self.slideOffset * 0.66) }
-        }, completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, !self.isShowing else { return }
             self.isHidden = true
         })

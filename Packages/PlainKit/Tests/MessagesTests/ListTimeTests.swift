@@ -634,8 +634,8 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         let store2 = try #require(await ana2.engine.store)
         try await eventually("ana2 restored the unsent place") { await newest(store2)?.state == StoredMessageState.unsent.rawValue }
-        let before = await newest(store2)
-        try #require(before?.at == nil, "the unsend's place has no server time yet")
+        let before = try #require(await newest(store2))
+        try #require(before.at == nil, "the unsend's place has no server time yet")
         // Then the place goes up from ana1, and ana2 reads it as it comes.
         _ = try await store1.write { db in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")

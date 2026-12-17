@@ -45,7 +45,7 @@ HELP = os.path.join(ROOT, "docs", "help")
 ANSWER_MAX, ARTICLE_MAX = 300, 1200
 LINE_KEYS = ("welcome", "safety", "reportBlock", "offTopic", "notSure", "mightBe", "which", "sorry", "stillWrong",
              "thanks", "hello", "who", "person", "bot", "provider", "rough", "passOn", "sent", "tooMany", "tooManyAll",
-             "cantReach", "whoAuto", "personAuto", "botAuto", "privacy", "newer")
+             "cantReach", "blocked", "whoAuto", "personAuto", "botAuto", "privacy", "newer")
 CONTROL_HEADERS = ("Control", "Item", "Part", "Control or state", "Control or event")
 CONNECTORS = {"and", "or", "from", "to", "on", "in", "of", "for", "a", "the", "with"}
 

@@ -96,6 +96,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card while blocked")
         ask("tell Abe the share sheet is slow", in: app)
         XCTAssertFalse(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "no Send to Abe while blocked")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'You blocked Plain Team'")).firstMatch.exists,
+                      "it says how to send it")
         shot("team-blocked")
     }
 

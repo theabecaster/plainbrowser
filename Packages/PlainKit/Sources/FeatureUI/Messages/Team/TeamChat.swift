@@ -682,14 +682,16 @@ public final class TeamChat {
         // Blocked: the same, nothing that would send is offered.
         guard !isTrusted || transport.isBlocked(), entry.report != nil else { return entry }
         func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
+        // Blocked: what would offer Send to Abe says how to send it (owner's words, 2026-12-16).
+        let cannotSend: HelpLine = transport.isBlocked() ? .blocked : .cantReach
         switch decision {
         case .problemArticle(let i):
             let a = article(i)
-            return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.cantReach, lang), places: places(a))
+            return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(cannotSend, lang), places: places(a))
         case .problem:
             return TeamEntry(role: .assistant, text: line(.sorry, lang))
         default:
-            return TeamEntry(role: .assistant, text: line(.cantReach, lang))
+            return TeamEntry(role: .assistant, text: line(cannotSend, lang))
         }
     }
 
@@ -1302,9 +1304,13 @@ public final class TeamChat {
     public func merged(_ real: [ChatMessage], me: ChatPerson, plainTeam: ChatPerson?) -> [ChatMessage] {
         guard !entries.isEmpty else { return real }
         let team = plainTeam ?? ChatPerson(id: conversation, name: "Plain Team", handle: "plain.team")
+        let blocked = transport.isBlocked()
         let local = entries.map { entry -> ChatMessage in
+            // An offer of Send to Abe shown before a block says how to send it now, without its card.
+            let blockedOffer = blocked && entry.report != nil && entry.reportState != .sent
             var message = ChatMessage(
-                id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: entry.text, date: entry.date
+                id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me,
+                text: blockedOffer ? line(.blocked, entry.report?.facts?.lang ?? HelpText.language(of: entry.text)) : entry.text, date: entry.date
             )
             // A place the cloud named shows only while Plain Team's key is the shipped one; the
             // phone's own places are the app's (§6.2). The label shows whatever the trust.
@@ -1314,7 +1320,7 @@ public final class TeamChat {
                 places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)),
                 // Not trusted: a report not sent yet is not offered; it stays in the log as it was
                 // written, and shows again once Plain Team can be reached safely. One sent shows.
-                report: (isTrusted && !transport.isBlocked()) || entry.reportState == .sent ? entry.report : nil,
+                report: (isTrusted && !blocked) || entry.reportState == .sent ? entry.report : nil,
                 reportState: entry.reportState, reportFailed: entry.reportFailed == true, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
                 device: entry.device, isLocal: true
             )

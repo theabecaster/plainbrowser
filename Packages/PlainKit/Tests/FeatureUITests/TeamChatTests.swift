@@ -263,7 +263,27 @@ import Testing
         await until("the answer") { answered(chat) }
         #expect(chat.merged([], me: ChatPerson(id: UUID(), name: "Me", handle: "me"), plainTeam: nil).allSatisfy { $0.team?.report == nil },
                 "no Send to Abe offered")
+        #expect(chat.entries.last?.text == HelpLine.blocked.fallback, "it says how to send it: unblock")
         #expect(recorder.sent.isEmpty, "nothing sent while blocked")
+    }
+
+    /// An offer of Send to Abe shown before a block says the blocked line once the block lands,
+    /// with no card; unblocked, the offer is back as it was.
+    @Test func aBlockLandingOnAnOfferSaysHowToSendIt() async {
+        let recorder = Recorder()
+        let chat = await make(recorder)
+        chat.ask("tell Abe the share sheet is slow")
+        await until("the report card") { chat.entries.last?.report != nil }
+        let card = chat.entries.last!
+        let me = ChatPerson(id: UUID(), name: "Me", handle: "me")
+        func shown() -> ChatMessage? { chat.merged([], me: me, plainTeam: nil).first { $0.id == card.id } }
+        #expect(shown()?.team?.report != nil)
+        recorder.blocked = true
+        #expect(shown()?.team?.report == nil, "no card while blocked")
+        #expect(shown()?.text == HelpLine.blocked.fallback, "the blocked line, not \"tap Send to Abe\"")
+        recorder.blocked = false
+        #expect(shown()?.team?.report != nil, "unblocked: the offer is back")
+        #expect(shown()?.text == card.text)
     }
 
     /// The report card shows the message once, as its quote: a subject made from the words is

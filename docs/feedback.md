@@ -20,6 +20,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   delete cannot be told from a replayed old one by `through` alone. Fix idea: keep the delete's
   id per chat (the `clearedBy` settings value and the `sync` message's `deleteID`) and act on a
   delete whose id this phone has not applied, whatever its `through`.
+  And a third (Codex, 2026-12-16): a Send to Abe already queued when the person blocks Plain
+  Team (an offline report, or one still sealing) may be taken by the server and then dropped
+  between blocked accounts, and the card could say Sent for a report Abe never gets. New sends
+  are refused at the block (one gate for every body to Plain Team); the queued one is not. Fix
+  idea: a block withdraws Plain Team's queued bodies (the outbox rows to its account) and the
+  cards they belong to show "Couldn't send".
 
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar

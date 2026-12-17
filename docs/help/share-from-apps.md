@@ -18,3 +18,7 @@ If a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved 
 Type in Search to find someone in the list.
 <!-- es -->
 En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain.
+
+Puedes enviar el enlace o el texto sin salir de esa app, con una nota en Add a message… si quieres. Si no sale nadie, abre Plain una vez para que cargue a tus amigos; sin sesión, dice Sign in to Messages in Plain to send. Con Send Later from Plain, Plain dice Saved.
+
+Escribe en Search para encontrar a alguien en la lista.

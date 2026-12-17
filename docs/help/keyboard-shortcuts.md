@@ -24,3 +24,11 @@ The ones you will use most:
 In a chat, Return sends; Shift-Return starts a new line.
 <!-- es -->
 Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page.
+
+También:
+- Shift-Command-T: Reopen Closed Tab
+- Shift-Command-R: Reader
+- Command-Plus y Command-Minus: Zoom In y Zoom Out
+- Command-1 a Command-9: ir a una pestaña
+
+En un chat, Return envía; Shift-Return empieza una línea nueva.

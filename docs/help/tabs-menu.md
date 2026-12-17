@@ -16,3 +16,7 @@ Previous Tab and Next Tab do what swiping the address bar right or left does. Sh
 Tabs from your other devices are listed under On Other Devices. Each item shows only where it works.
 <!-- es -->
 Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás.
+
+Close Other Tabs dice cuántas. Previous Tab y Next Tab hacen lo mismo que deslizar la barra de direcciones a la derecha o a la izquierda. Show All Tabs es lo mismo que deslizar hacia arriba en la barra.
+
+Las pestañas de tus otros dispositivos están en On Other Devices. Cada opción sale solo donde funciona.

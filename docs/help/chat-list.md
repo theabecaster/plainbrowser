@@ -16,3 +16,7 @@ Delete asks first; it removes the chat from your devices, and others keep their 
 Touch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and ••• at the top has Delete Conversation in a one-to-one chat. A group has Leave Group instead.
 <!-- es -->
 Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba.
+
+Una vez hecho, salen Unpin, Mark Read y Unmute. Mute pregunta cuánto tiempo: For 1 Hour, For 8 Hours, For 1 Week o Always.
+
+Delete pregunta antes; quita el chat de tus dispositivos, y los demás conservan sus copias. Delete Conversation está en un chat de dos; un grupo tiene Leave Group en su lugar.

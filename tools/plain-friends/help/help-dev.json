@@ -647,7 +647,7 @@
    },
    "body": {
     "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
    },
    "changed": []
   },
@@ -1350,7 +1350,7 @@
    },
    "body": {
     "en": "Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.\n\nTouch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and ••• at the top has Delete Conversation in a one-to-one chat. A group has Leave Group instead.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba."
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba.\n\nUna vez hecho, salen Unpin, Mark Read y Unmute. Mute pregunta cuánto tiempo: For 1 Hour, For 8 Hours, For 1 Week o Always.\n\nDelete pregunta antes; quita el chat de tus dispositivos, y los demás conservan sus copias. Delete Conversation está en un chat de dos; un grupo tiene Leave Group en su lugar."
    },
    "changed": []
   },
@@ -2109,7 +2109,7 @@
    },
    "body": {
     "en": "When you type an address Plain can't find, it tries to fix the typo. If one site clearly fits, Plain goes there and a note says Went to that site instead. If none fits, it searches for what you typed and the note says Searched instead.\n\nIf a few sites could fit, you get a page called Did you mean. Tap one, tap Search for what you typed, or tap Try Again to load your address once more.\n\nIf Plain picked the wrong site, tap the address bar and type the full address.",
-    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again."
+    "es": "Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again.\n\nEn Did you mean también puedes tocar Search para buscar lo que escribiste; Try Again vuelve a cargar tu dirección. Si Plain eligió el sitio equivocado, toca la barra de direcciones y escribe la dirección completa."
    },
    "changed": []
   },
@@ -2488,7 +2488,7 @@
    },
    "body": {
     "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.\n\nEl último botón es Let’s Go. El interruptor Block Ads and Trackers solo muestra la diferencia: el bloqueo siempre está activado."
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono de la app, los resúmenes y Messages. Una puede ofrecer Turn On Apple Intelligence o Not Now. Set as Default Browser abre Settings.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
    },
    "changed": []
   },
@@ -2606,7 +2606,7 @@
    },
    "body": {
     "en": "Tap the group's name at the top for its info, then find Members, swipe one left and tap Remove (only the one marked Admin can). Add People is below the list. To leave the group yourself, tap the ••• button at the top, then Leave Group; it asks first.\n\nWhen you leave, the group's messages stay on this device until you delete the conversation.",
-    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group, en el botón ••• de arriba, te saca a ti."
+    "es": "Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group, en el botón ••• de arriba, te saca a ti.\n\nLos miembros están en Members, y Add People está debajo de la lista. Leave Group pregunta antes. Cuando sales, los mensajes del grupo se quedan en este dispositivo hasta que borras la conversación."
    },
    "changed": []
   },
@@ -2667,7 +2667,7 @@
    },
    "body": {
     "en": "In a group chat, type @ in the message field. The group's people show above it: tap one, or keep typing to narrow the list. Their name goes into your message.\n\nA muted group still notifies you of mentions and replies to you. Mentions work only in groups.",
-    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan."
+    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan.\n\nPuedes seguir escribiendo para acotar la lista; su nombre entra en tu mensaje. Un grupo silenciado también te avisa de las respuestas a ti. Las menciones solo funcionan en grupos."
    },
    "changed": []
   },
@@ -3457,7 +3457,7 @@
    },
    "body": {
     "en": "With a keyboard connected, hold the Command key to see every shortcut Plain has.\n\nThe ones you will use most: - Command-T: New Tab - Command-W: Close Tab - Shift-Command-T: Reopen Closed Tab - Command-L: Open Location - Command-F: Find on Page - Shift-Command-R: Reader - Command-Plus and Command-Minus: Zoom In and Zoom Out - Command-1 to Command-9: jump to a tab\n\nIn a chat, Return sends; Shift-Return starts a new line.",
-    "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page."
+    "es": "Con un teclado conectado, mantén pulsada la tecla Command para ver todos los atajos de Plain. Los más usados: Command-T para New Tab, Command-W para Close Tab, Command-L para Open Location, Command-F para Find on Page.\n\nTambién: - Shift-Command-T: Reopen Closed Tab - Shift-Command-R: Reader - Command-Plus y Command-Minus: Zoom In y Zoom Out - Command-1 a Command-9: ir a una pestaña\n\nEn un chat, Return envía; Shift-Return empieza una línea nueva."
    },
    "changed": []
   },
@@ -3516,7 +3516,7 @@
    },
    "body": {
     "en": "Open More and tap Leave Private, or tap Leave Private on a private start screen. Your private tabs stay on the tab switcher's Private side until you close them.",
-    "es": "Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada."
+    "es": "Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada.\n\nTus pestañas privadas se quedan en el lado Private del selector de pestañas hasta que las cierras."
    },
    "changed": []
   },
@@ -4606,7 +4606,7 @@
    },
    "body": {
     "en": "Plain doesn't switch on a timer by itself. In Settings › Appearance, pick System. Plain then follows your iPhone, which can change on its own at night (Automatic, in Display & Brightness).",
-    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone."
+    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone.\n\nTu iPhone sí puede cambiar solo por la noche (Automatic, en Display & Brightness), y Plain lo sigue."
    },
    "changed": []
   },
@@ -4732,7 +4732,7 @@
    },
    "body": {
     "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.\n\nDon't enter passwords or card numbers on it. To leave, tap Back, or open the site again from a search.\n\nI can't tell you a site is safe; Not Secure only says the connection isn't protected.",
-    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back."
+    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back.\n\nCualquiera en la misma red podría leer o cambiar lo que escribes ahí. También puedes volver a abrir el sitio desde una búsqueda.\n\nYo no puedo decirte si un sitio es seguro; Not Secure solo dice que la conexión no está protegida."
    },
    "changed": []
   },
@@ -5168,7 +5168,7 @@
    },
    "body": {
     "en": "When a page can't open, Plain says in a line why and gives you Try Again. Tap it once your connection is back.\n\nYou're offline means your iPhone has no internet. Can't find this site usually means the address has a typo. The site isn't answering or took too long usually means the site is down; try later.\n\nIf the page says Wi-Fi or Cellular data is off for Plain, tap Open Settings and turn it on. If it says the connection isn't private, see the warning's own help.",
-    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings."
+    "es": "Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings.\n\nSi el sitio no responde o tarda demasiado, suele estar caído; inténtalo más tarde. Si dice que la conexión no es privada, mira la ayuda de ese aviso."
    },
    "changed": []
   },
@@ -5672,7 +5672,7 @@
    },
    "body": {
     "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nEn el visor, desliza a los lados para ver otras fotos, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar."
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video empieza un video, y Save la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene."
    },
    "changed": []
   },
@@ -5728,7 +5728,7 @@
    },
    "body": {
     "en": "Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player. Leaving Plain while it plays full screen does the same when your iPhone's Settings let Picture in Picture start automatically. It keeps playing in a small window you can move or resize.\n\nIt goes on when you switch tabs or apps, and every iPhone and iPad that runs this version of Plain has it. Some sites turn it off for their videos.",
-    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan."
+    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan.\n\nSalir de Plain mientras se reproduce a pantalla completa hace lo mismo si los ajustes de tu iPhone dejan que imagen dentro de imagen empiece sola. Puedes cambiar el tamaño de la ventana, y sigue al cambiar de pestaña o de app."
    },
    "changed": []
   },
@@ -6044,7 +6044,7 @@
    },
    "body": {
     "en": "When a page tries to open a window by itself, Plain stops it and shows Pop-up blocked with Open. To always allow that site, touch and hold Open, then Allow Pop-ups.\n\nYou can change it later in More › Site Settings › Pop-ups. It says Allowed or Blocked; tap it to switch. A window you open with a tap always opens.",
-    "es": "Cuando una página intenta abrir una ventana sola, Plain la detiene y muestra Pop-up blocked con Open. Mantén pulsado Open y elige Allow Pop-ups para ese sitio."
+    "es": "Cuando una página intenta abrir una ventana sola, Plain la detiene y muestra Pop-up blocked con Open. Mantén pulsado Open y elige Allow Pop-ups para ese sitio.\n\nPuedes cambiarlo después en More › Site Settings › Pop-ups. Dice Allowed o Blocked; tócalo para cambiarlo. Una ventana que abres tú con un toque siempre se abre."
    },
    "changed": []
   },
@@ -7219,7 +7219,7 @@
    },
    "body": {
     "en": "At the top of Messages is a Search field. Type a name, a username or a word from the last message, and the list narrows to the chats that match.\n\nIt looks through your chats' names, people and the last message of each. It doesn't search inside older messages. No match shows \"No conversations match.\"",
-    "es": "Arriba en Messages hay un campo Search. Escribe un nombre, un username o una palabra del último mensaje y la lista se reduce a los chats que coinciden."
+    "es": "Arriba en Messages hay un campo Search. Escribe un nombre, un username o una palabra del último mensaje y la lista se reduce a los chats que coinciden.\n\nBusca en los nombres de tus chats, en las personas y en el último mensaje de cada uno. No busca dentro de mensajes más antiguos. Si no hay coincidencias, dice No conversations match."
    },
    "changed": []
   },
@@ -7477,7 +7477,7 @@
    },
    "body": {
     "en": "In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.\n\nIf a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.\n\nType in Search to find someone in the list.",
-    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain.\n\nPuedes enviar el enlace o el texto sin salir de esa app, con una nota en Add a message… si quieres. Si no sale nadie, abre Plain una vez para que cargue a tus amigos; sin sesión, dice Sign in to Messages in Plain to send. Con Send Later from Plain, Plain dice Saved.\n\nEscribe en Search para encontrar a alguien en la lista."
    },
    "changed": []
   },
@@ -7816,7 +7816,7 @@
    },
    "body": {
     "en": "In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, unsent ones too; your account stays.\n\nBrowsing keeps working without an account.",
-    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue."
+    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue.\n\nTambién se borran los que no se enviaron. Navegar sigue funcionando sin cuenta."
    },
    "changed": []
   },
@@ -8301,7 +8301,7 @@
    },
    "body": {
     "en": "If you sign in with an account that isn't the one on this device, Plain says \"This is a different account\". Tap Use This Account to switch, or Cancel to stay as you were.\n\nSwitching deletes the Messages on this device from your other account.\n\nIf your sign-in matches no account, you can tap Use a New Account to start one. That clears them too.\n\nIf Messages says Sign in again to use Messages., tap it and sign in.",
-    "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta."
+    "es": "Si entras con una cuenta distinta a la de este dispositivo, Plain avisa \"This is a different account\". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta.\n\nCancel te deja como estabas. Si tu inicio de sesión no coincide con ninguna cuenta, puedes tocar Use a New Account para crear una; eso también los borra.\n\nSi Messages dice Sign in again to use Messages., tócalo e inicia sesión."
    },
    "changed": []
   },
@@ -8371,7 +8371,7 @@
    },
    "body": {
     "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.\n\nIf the page is in another of your windows, the row says Switch to Window.\n\nTo search every open tab by title or address, open Tabs, then More › Search Tabs.\n\nIt lists Open Tabs, then Archived ones; touch and hold one for Copy Link.",
-    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window."
+    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window.\n\nPara buscar en todas las pestañas abiertas por título o dirección, abre Tabs y luego More › Search Tabs. Lista Open Tabs y luego las archivadas; mantén pulsada una para Copy Link."
    },
    "changed": []
   },
@@ -8613,7 +8613,7 @@
    },
    "body": {
     "en": "Touch and hold More in the bar on iPhone, or Tabs on iPad and the unfolded Duo. The menu has New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab and Archived Tabs. At the bottom are Close Tab, Close Other Tabs (it says how many) and Close All.\n\nPrevious Tab and Next Tab do what swiping the address bar right or left does. Show All Tabs is the same as swiping up on the bar. Close Tab closes the tab you're on.\n\nTabs from your other devices are listed under On Other Devices. Each item shows only where it works.",
-    "es": "Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás."
+    "es": "Mantén pulsado More en la barra del iPhone, o Tabs en iPad y en el Duo abierto. El menú tiene New Tab, New Private Tab, Previous Tab, Next Tab, Show All Tabs, Reopen Closed Tab y Archived Tabs. Abajo están Close Tab, Close Other Tabs y Close All. Close Tab cierra la pestaña en la que estás.\n\nClose Other Tabs dice cuántas. Previous Tab y Next Tab hacen lo mismo que deslizar la barra de direcciones a la derecha o a la izquierda. Show All Tabs es lo mismo que deslizar hacia arriba en la barra.\n\nLas pestañas de tus otros dispositivos están en On Other Devices. Cada opción sale solo donde funciona."
    },
    "changed": []
   },
@@ -8800,7 +8800,7 @@
    },
    "body": {
     "en": "In your Passport, tap Blocked, then Unblock next to them. They can message you again; they were never told about the block.\n\nOr swipe their row left and tap Unblock.",
-    "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte."
+    "es": "En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte.\n\nNunca se le avisó del bloqueo. También puedes deslizar su fila a la izquierda y tocar Unblock."
    },
    "changed": []
   },
@@ -8924,7 +8924,7 @@
    },
    "body": {
     "en": "On an iPad, touch and hold Tabs, then tap New Window. You get a second Plain window with its own tabs.\n\nTo go back to another window, tap More › Windows, or touch and hold Tabs. Each window shows its page, or Start Page if it has none, and how many tabs it has.\n\nOn a keyboard, press Command-N.\n\nA new window can't open on a phone, or in a small iPad window.",
-    "es": "En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone."
+    "es": "En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone.\n\nTambién puedes mantener pulsado Tabs. Cada ventana muestra su página, o Start Page si no tiene, y cuántas pestañas tiene. Con un teclado, pulsa Command-N. Tampoco se abren en una ventana pequeña de iPad."
    },
    "changed": []
   },

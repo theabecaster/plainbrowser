@@ -12,3 +12,5 @@ changed: {}
 Open More and tap Leave Private, or tap Leave Private on a private start screen. Your private tabs stay on the tab switcher's Private side until you close them.
 <!-- es -->
 Abre More y toca Leave Private, o toca Leave Private en la pantalla de inicio privada.
+
+Tus pestañas privadas se quedan en el lado Private del selector de pestañas hasta que las cierras.

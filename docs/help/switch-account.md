@@ -18,3 +18,7 @@ If your sign-in matches no account, you can tap Use a New Account to start one. 
 If Messages says Sign in again to use Messages., tap it and sign in.
 <!-- es -->
 Si entras con una cuenta distinta a la de este dispositivo, Plain avisa "This is a different account". Toca Use This Account para cambiar, o Cancel. Cambiar borra de este dispositivo los mensajes de la otra cuenta.
+
+Cancel te deja como estabas. Si tu inicio de sesión no coincide con ninguna cuenta, puedes tocar Use a New Account para crear una; eso también los borra.
+
+Si Messages dice Sign in again to use Messages., tócalo e inicia sesión.

@@ -12,3 +12,5 @@ changed: {}
 Plain doesn't switch on a timer by itself. In Settings › Appearance, pick System. Plain then follows your iPhone, which can change on its own at night (Automatic, in Display & Brightness).
 <!-- es -->
 Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone.
+
+Tu iPhone sí puede cambiar solo por la noche (Automatic, en Display & Brightness), y Plain lo sigue.

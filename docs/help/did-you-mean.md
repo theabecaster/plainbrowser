@@ -16,3 +16,5 @@ If a few sites could fit, you get a page called Did you mean. Tap one, tap Searc
 If Plain picked the wrong site, tap the address bar and type the full address.
 <!-- es -->
 Si escribes una dirección que Plain no encuentra, intenta corregir el error. Si un sitio encaja, va ahí y un aviso dice Went to y su nombre. Si no, busca lo que escribiste (Searched instead). Si hay varios posibles, ves Did you mean: toca uno o Try Again.
+
+En Did you mean también puedes tocar Search para buscar lo que escribiste; Try Again vuelve a cargar tu dirección. Si Plain eligió el sitio equivocado, toca la barra de direcciones y escribe la dirección completa.

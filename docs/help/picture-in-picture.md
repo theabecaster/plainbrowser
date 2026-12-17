@@ -14,3 +14,5 @@ Yes, as in Safari. Play a video full screen and tap the Picture in Picture butto
 It goes on when you switch tabs or apps, and every iPhone and iPad that runs this version of Plain has it. Some sites turn it off for their videos.
 <!-- es -->
 Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan.
+
+Salir de Plain mientras se reproduce a pantalla completa hace lo mismo si los ajustes de tu iPhone dejan que imagen dentro de imagen empiece sola. Puedes cambiar el tamaño de la ventana, y sigue al cambiar de pestaña o de app.

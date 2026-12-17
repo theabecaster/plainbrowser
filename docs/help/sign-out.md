@@ -14,3 +14,5 @@ In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, uns
 Browsing keeps working without an account.
 <!-- es -->
 En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue.
+
+También se borran los que no se enviaron. Navegar sigue funcionando sin cuenta.

@@ -222,6 +222,44 @@ struct MessagesAdapterTests {
         model.setVisible(false, conversation: chat)
     }
 
+    /// Two windows made off the main actor between two reads (a send's bubble, then the store's
+    /// answer with it sent): the second names what changed since the window the screen last read,
+    /// through the one it never saw. Each made only from the last, the second was "not known", and
+    /// the screen compared the whole history (aSendNamesOnlyTheRowsItChanged failed run alone on
+    /// b97, "windows 1, known 0").
+    @Test func windowsTheScreenNeverReadStillNameWhatChanged() throws {
+        let ana = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000001", handle: "ana", name: "Ana", isMe: false)
+        let me = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000002", handle: "abe", name: "Abe", isMe: true)
+        func item(_ text: String, _ sender: MessageItem.Sender, _ delivery: MessageItem.Delivery?, id: String = UUID().uuidString) -> MessageItem {
+            MessageItem(
+                id: id, conversationID: "c0000000-0000-0000-0000-000000000001", sender: sender, sentAt: Date(timeIntervalSince1970: 1_765_000_000),
+                content: .text(text), reactions: [], delivery: delivery
+            )
+        }
+        let read = (0..<6).map { item("line \($0)", $0 % 2 == 0 ? ana : me, nil) }
+        let sentID = UUID().uuidString
+        let bubble = read + [item("Coming", me, .sending, id: sentID)]
+        let answer = read + [item("Coming", me, .sent, id: sentID)]
+        func derive(_ items: [MessageItem], from last: MessagesThread.Derived?) throws -> MessagesThread.Derived {
+            let made = try #require(MessagesServiceModel.derive(items, last: last) as? MessagesServiceModel.Converted)
+            return MessagesThread.Derived(items: items, output: made)
+        }
+        let seen = try derive(read, from: nil)
+        let withBubble = try derive(bubble, from: seen)
+        let answered = try derive(answer, from: withBubble)
+        let made = try #require(answered.output as? MessagesServiceModel.Converted)
+        let sent = try #require(UUID(uuidString: sentID))
+        #expect(made.changed(since: read).map(Set.init) == [sent], "only the sent message, named through the window never read")
+        #expect(made.changed(since: bubble).map(Set.init) == [sent])
+        #expect(made.changed(since: read.map(\.self)) == nil, "a window not made from (another array) is not known")
+        // Further back than the steps kept is not known.
+        var last = answered
+        for n in 0..<MessagesServiceModel.Converted.stepsKept {
+            last = try derive(answer + [item("more \(n)", ana, nil)], from: last)
+        }
+        #expect((last.output as? MessagesServiceModel.Converted)?.changed(since: read) == nil)
+    }
+
     /// A send the server refused never started a countdown: its bubble's provisional ring does
     /// not keep Countdown off the composer (Codex review, countdown-activity-v2 r1). Fails on the
     /// old code, which counted it.

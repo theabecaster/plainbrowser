@@ -33,11 +33,14 @@ run away 'print -r -- "$2 away the test phone does not answer (cable, Wi-Fi or p
 check "a phone away goes on, loudly" '[[ $(<$T/away.rc) == 0 ]] && grep -q "!!! PHONE CHECK NOT RUN: the test phone does not answer" $T/away.out'
 
 began=$SECONDS
-run slow 'exec sleep 300' 3
+# This run's own stand-in, by a length no other process uses: other lanes' lints run this test
+# at the same time, and their `sleep 300` is not ours (a lint failed on one, ci-green-3).
+nap=300.$$
+run slow "exec sleep $nap" 3
 check "a check that never answers goes on, loudly, within the wait" '[[ $(<$T/slow.rc) == 0 ]] && grep -q "no verdict in 3 s" $T/slow.out && (( SECONDS - began < 15 ))'
-check "and is ended, with what it started" '! kill -0 $PHONE_GATE_PID 2>/dev/null && ! pgrep -f "sleep 300" >/dev/null'
+check "and is ended, with what it started" '! kill -0 $PHONE_GATE_PID 2>/dev/null && ! pgrep -f "sleep $nap" >/dev/null'
 
-run stale 'print -r -- "cut-0-0 pass from another cut" > $1/verdict; exec sleep 300' 3
+run stale "print -r -- \"cut-0-0 pass from another cut\" > \$1/verdict; exec sleep $nap" 3
 check "a verdict from another cut is never read" '[[ $(<$T/stale.rc) == 0 ]] && grep -q "no verdict in 3 s" $T/stale.out && ! grep -q "PASS" $T/stale.out'
 
 run dead 'exit 7'

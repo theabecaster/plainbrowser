@@ -266,6 +266,13 @@ extension BrowserViewController {
         // the layout changing.
         applyPaneEdges(layout, force: flushSlide && sidePaneUI.divider?.isActive != true)
         let shown = layout.splitShown ? [0, 1] : [session.tabs.focusedPane]
+        // Whenever nothing drives the lane (a side-pane slide, the divider), it is the layout's
+        // now, even when the layout itself did not change: a lane from another moment never
+        // stays under the bar.
+        if layout == previous, sidePaneUI.slideLane == nil, !sidePaneUI.slideDeferredLayout,
+           sidePaneUI.divider?.isActive != true {
+            setChromeLane(layout.chromeLane)
+        }
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
         // Messages moves between its full-screen surface and the side pane with the window's
@@ -286,8 +293,7 @@ extension BrowserViewController {
         applyStripLayout(layout)
         // While a side-pane slide runs, it drives the chrome lane on every frame.
         if sidePaneUI.slideLane == nil {
-            duo.laneLeading.constant = layout.chromeLane.lowerBound
-            duo.laneWidth.constant = layout.chromeLane.upperBound - layout.chromeLane.lowerBound
+            setChromeLane(layout.chromeLane)
         } else {
             sidePaneUI.slideDeferredLayout = true
         }
@@ -324,6 +330,23 @@ extension BrowserViewController {
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+    }
+
+    /// Puts the chrome's lane at `lane`, touching only the constants that differ.
+    private func setChromeLane(_ lane: ClosedRange<CGFloat>) {
+        let width = lane.upperBound - lane.lowerBound
+        if duo.laneLeading.constant != lane.lowerBound { duo.laneLeading.constant = lane.lowerBound }
+        if duo.laneWidth.constant != width { duo.laneWidth.constant = width }
+    }
+
+    /// Back in front (the scene became active): the bar's mode and the whole layout are worked
+    /// out again from the traits and bounds as they are now, whatever changed while the scene
+    /// was away (a turn, a fold, the system's snapshots at other sizes).
+    func relayOutOnReturn() {
+        guard isViewLoaded, view.window != nil else { return }
+        if barModeIsStale { updateBarMode() }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
     }
 
     private static func slideGeometryChanged(
@@ -827,17 +850,23 @@ extension BrowserViewController {
     /// screen follows its pane's new size once it settles (`WebViewPool.panesDidChange()`).
     func windowWillResize(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
         let generation = beginWindowResize(to: size)
+        // The resize ends at the transition's completion, or at its end plus a margin if UIKit
+        // never calls it (a size change while the scene is in the background, a transition cut
+        // short): `isResizing` holds the page insets and parts of the layout, so it must never
+        // outlive the resize (owner, 2026-12-17 10:57: the vertical bar and a bottom pill too
+        // wide, until the app left and came back).
+        // A size transition is never interactive; the extra second only keeps a slow frame from
+        // ending it before UIKit does.
+        let end = Motion.ensured(within: coordinator.transitionDuration + 1) { [weak self] in
+            self?.endWindowResize(generation: generation)
+        }
         let scheduled = coordinator.animate(alongsideTransition: { [weak self] _ in
             guard let self else { return }
             DuoUIState.logger.notice("fold layout pass \(Int(self.view.bounds.width))x\(Int(self.view.bounds.height))")
             updateDuoLayout()
             view.layoutIfNeeded()
-        }, completion: { [weak self] _ in
-            self?.endWindowResize(generation: generation)
-        })
-        if !scheduled {
-            endWindowResize(generation: generation)
-        }
+        }, completion: { _ in end() })
+        if !scheduled { end() }
     }
 
     @discardableResult
@@ -917,7 +946,19 @@ extension BrowserViewController {
         let drops = "drops:trace=" + self.panes.dropTarget.trace.joined(separator: ">")
         // The window's safe area sides, as UIKit has them: what a page on a phone on its side
         // keeps clear of (`RotationTests`).
+        let wanted = DuoLayout(layoutInput()).chromeLane
         let safe = "safe:left=\(Int(view.safeAreaInsets.left.rounded())),right=\(Int(view.safeAreaInsets.right.rounded()))"
+        let bar = "bar:"
+            // The bar's mode and its lane, as laid out and as the layout has them now
+            // (`DuoReturnLayoutTests`: one layout, never the vertical bar and the bottom pill's
+            // lane from another moment).
+            + "width=\(Int(view.bounds.width.rounded()))"
+            + ",edge=\(traitCollection.verticalBarEdge == .unspecified ? "none" : String(describing: traitCollection.verticalBarEdge))"
+            + ",vbar=\(usesVerticalBar),glassBar=\(buttonBar.superview != nil)"
+            + ",lane=\(Int(duo.laneLeading.constant.rounded()))+\(Int(duo.laneWidth.constant.rounded()))"
+            + ",wants=\(Int(wanted.lowerBound.rounded()))+\(Int((wanted.upperBound - wanted.lowerBound).rounded()))"
+            + ",pill=\(Int(pill.frame.minX.rounded()))...\(Int(pill.frame.maxX.rounded()))"
+            + ",resizing=\(duo.isResizing),slide=\(sidePaneUI.slideLane != nil)"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),
@@ -933,7 +974,7 @@ extension BrowserViewController {
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
                 + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
                 + ",page=\(webView.url?.lastPathComponent ?? "none")"
-        } + [drops, safe]).joined(separator: ";")
+        } + [drops, safe, bar]).joined(separator: ";")
     }
 }
 #endif

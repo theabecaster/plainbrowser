@@ -288,8 +288,10 @@ final class SidePaneSheetTapTests: XCTestCase {
         }
         let searchField = app.textFields["searchField"].firstMatch
         if waitUntil(timeout: 5, { searchField.exists && searchField.hasKeyboardFocus }) {
-            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-            XCTAssertTrue(waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus }, "Escape did not end the search")
+            let cancel = app.buttons["search.cancel"].firstMatch
+            XCTAssertTrue(cancel.waitFor(timeout: 3), "no Cancel beside the launch search")
+            app.tapMiddle(of: cancel)
+            XCTAssertTrue(waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus }, "Cancel did not end the search")
         }
         let startFresh = app.buttons.matching(identifier: "messages.setup.startFresh").allElementsBoundByIndex
             .first { $0.exists && $0.isHittable }
@@ -300,10 +302,33 @@ final class SidePaneSheetTapTests: XCTestCase {
         shot("pane-launch-6-passport-baseline")
     }
 
-    /// The launch search beside the side pane has a visible way out, Cancel, and Command-period
-    /// ends it as everywhere else (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard
-    /// and no Cancel, and Command-period did nothing).
-    func testTheLaunchSearchBesideThePaneHasCancelAndCommandPeriodEndsIt() throws {
+    /// The launch search beside the side pane has a visible way out: Cancel, and a tap on it ends
+    /// the search (ship-gaps-2, 2026-12-16: on the Duo's inner screen a keyboard and no Cancel).
+    func testTheLaunchSearchBesideThePaneHasCancel() throws {
+        let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
+        let cancel = app.buttons["search.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitFor(timeout: 3), "no Cancel beside the launch search")
+        searchField.waitForStableFrame()
+        shot("pane-launch-4-cancel")
+        app.tapMiddle(of: cancel)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "Cancel did not end the launch search"
+        )
+        shot("pane-launch-5-ended")
+    }
+
+    /// Command-period ends the launch search beside the side pane, as everywhere else.
+    func testCommandPeriodEndsTheLaunchSearchBesideThePane() throws {
+        let (app, searchField) = try launchWithPaneAndTheLaunchSearch()
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
+            "Command-period did not end the launch search"
+        )
+    }
+
+    private func launchWithPaneAndTheLaunchSearch() throws -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
         app.launch()
@@ -317,18 +342,7 @@ final class SidePaneSheetTapTests: XCTestCase {
             waitUntil(timeout: 5) { searchField.exists && searchField.hasKeyboardFocus },
             "launch opened no search here"
         )
-        let cancel = app.buttons["search.cancel"].firstMatch
-        searchField.waitForStableFrame()
-        shot("pane-launch-4-cancel")
-        XCTAssertTrue(cancel.exists && cancel.isHittable, "no Cancel beside the launch search")
-
-        app.typeKey(".", modifierFlags: .command)
-
-        XCTAssertTrue(
-            waitUntil(timeout: 5) { !searchField.exists || !searchField.hasKeyboardFocus },
-            "Command-period did not end the launch search"
-        )
-        shot("pane-launch-5-ended")
+        return (app, searchField)
     }
 
     private func launchWithPaneAndStartPageSearchSheet() throws -> (

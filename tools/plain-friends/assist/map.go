@@ -262,3 +262,58 @@ func (h *Help) addMapNames(add func(string)) {
 		}
 	}
 }
+
+// newerArticles are the articles of the note lines that the person's build
+// does not have yet: shipped in a newer version, or unreleased. A Removed
+// line and a line of their own version are not.
+func newerArticles(r Releases) map[string]bool {
+	out := map[string]bool{}
+	for _, l := range r.Lines {
+		if l.Yours || l.Kind == LineRemoved || (l.Version != "" && l.Version == r.Version) {
+			continue
+		}
+		if l.Article != "" && (l.Unreleased || l.Version != "") {
+			out[l.Article] = true
+		}
+	}
+	return out
+}
+
+// MapForBuild leaves out the map rows of a feature the person's build does
+// not have (newerArticles): the map is the newest build's, and a row of a
+// newer feature reads to the model as a way there (REL-034, smoke-34 on
+// 2026-12-17: dictation, newer for that build, got its steps).
+func MapForBuild(rows []MapRow, r Releases) []MapRow {
+	newer := newerArticles(r)
+	if len(newer) == 0 {
+		return rows
+	}
+	var out []MapRow
+	for _, row := range rows {
+		if !newer[row.Article] {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// newerMapName reports whether name is a map row's shown name for a feature
+// the person's build does not have (dropNewerSteps' second net).
+func (h *Help) newerMapName(r Releases, name string) bool {
+	if h == nil {
+		return false
+	}
+	newer := newerArticles(r)
+	want := nameKey(name)
+	for _, row := range h.Map {
+		if !newer[row.Article] {
+			continue
+		}
+		for _, n := range row.names() {
+			if nameKey(n) == want {
+				return true
+			}
+		}
+	}
+	return false
+}

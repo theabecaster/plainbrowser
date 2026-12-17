@@ -133,14 +133,7 @@ func askedBackAlready(req Request, h *Help) bool {
 	if n == 0 {
 		return false
 	}
-	question, prev := req.Turns[n-1].Text, ""
-	for i := n - 2; i >= 0; i-- {
-		if req.Turns[i].Role == "user" {
-			prev = req.Turns[i].Text
-			break
-		}
-	}
-	if len(req.Articles) > 0 && req.Articles[0].ID == TourArticle && BroadQuestion(question, prev) {
+	if broadAsked(req) {
 		return true
 	}
 	if n < 2 || req.Turns[n-2].Role != "assistant" {
@@ -174,4 +167,36 @@ func askedBackAlready(req Request, h *Help) bool {
 		}
 	}
 	return true
+}
+
+// broadAsked reports a request for a broad question the tour answers: its
+// first article is the tour and the person's last message is broad.
+func broadAsked(req Request) bool {
+	n := len(req.Turns)
+	if n == 0 || len(req.Articles) == 0 || req.Articles[0].ID != TourArticle {
+		return false
+	}
+	prev := ""
+	for i := n - 2; i >= 0; i-- {
+		if req.Turns[i].Role == "user" {
+			prev = req.Turns[i].Text
+			break
+		}
+	}
+	return BroadQuestion(req.Turns[n-1].Text, prev)
+}
+
+// dropLeadingQuestion takes a question back off the front of a tour: "What
+// would you like to use? I can help with tabs, …" keeps the tour (GEN-254,
+// smoke-34 on 2026-12-17). A reply that is only a question is left alone.
+func dropLeadingQuestion(text string) string {
+	sentences := splitSentences(text)
+	if len(sentences) < 2 || !strings.HasSuffix(strings.TrimSpace(sentences[0]), "?") {
+		return text
+	}
+	var rest []string
+	for _, s := range sentences[1:] {
+		rest = append(rest, strings.TrimSpace(s))
+	}
+	return strings.Join(rest, " ")
 }

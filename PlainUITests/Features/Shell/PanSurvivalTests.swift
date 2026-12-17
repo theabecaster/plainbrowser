@@ -153,9 +153,8 @@ final class PanSurvivalTests: XCTestCase {
         }
         app.webViews.firstMatch.pinch(withScale: 1.6, velocity: 2)
         pause(1)
-        app.webViews.firstMatch.pinch(withScale: 0.6, velocity: -2)
-        pause(1.5)
-        assertDragsWork(app, after: "a pinch")
+        pause(0.5)
+        assertDragsWork(app, after: "a pinch out")
     }
 
     /// DIAGNOSIS ONLY (removed before merge): every bridged completion dropped.

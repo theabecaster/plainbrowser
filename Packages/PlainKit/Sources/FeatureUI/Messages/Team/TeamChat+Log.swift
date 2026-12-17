@@ -56,7 +56,7 @@ extension TeamChat {
     func logShown(_ answer: TeamEntry, for asker: UUID?, asked: String?) {
         guard !isClosed, isLogged(asker), let asker, let question = entries.first(where: { $0.id == asker }) else { return }
         // Blocked: nothing goes to Plain Team, the log included.
-        guard !transport.isBlocked() else { return }
+        guard !isBlockedNow else { return }
         let body = TeamBodies.log(
             id: asked ?? asker.uuidString.lowercased(), question: question.text, answer: answer.text, place: answer.places.first,
             at: Int(question.date.timeIntervalSince1970), questionMax: FixedChoices.teamQuestionMaxScalars,

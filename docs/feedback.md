@@ -43,6 +43,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Chat header in the narrow side pane truncates the title to a few letters (open; lead 2026-12-16):**
   the back button and the trailing space take the room ("Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane). Picture: build/team-avatar-proof/matrix-duo/sheets/team-avatar-chat.png (duo-inner).
+  Fixed in lane pane-header-title, to ship: centring gives way before the name, the hidden Hide Again leaves its room, and the line under the name is cut before the name (ChatHeaderTitleTests). After: build/pane-header-title-proof/matrix-duo/sheets/team-avatar-chat.png and matrix/sheets/countdown-6-start-menu.png (ipad-mini).
 
 - **WebKit: a crash in the first cookie fetch at launch (open, WebKit's, test runs only; ci-green-3,
   2026-12-17):** Plain ends 4 to 5 s after a launch with SIGSEGV in WebKit's

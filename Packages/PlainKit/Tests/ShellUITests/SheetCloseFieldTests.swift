@@ -101,7 +101,7 @@ struct SheetCloseFieldTests {
         let (browser, window) = try Self.makeBrowser()
         defer { Self.close(window, browser) }
         var ran = false
-        browser.present(UIViewController(), signpost: Signposts.favoritesEditorOpen, onClose: { ran = true })
+        browser.present(UIViewController(), signpost: "test.sheet", onClose: { ran = true })
         await withCheckedContinuation { done in browser.dismiss(animated: false) { done.resume() } }
         let other = UIViewController()
         await withCheckedContinuation { done in browser.present(other, animated: false) { done.resume() } }

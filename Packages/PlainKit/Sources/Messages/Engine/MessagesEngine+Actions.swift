@@ -1644,6 +1644,10 @@ extension MessagesEngine {
             let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [id]) ?? 0
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest))
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
+            // The chat's Hide marks go with its messages, here and in the account's record: a chat
+            // started again never carries one from before (lead, 2026-12-16).
+            let marks = try String.fetchAll(db, sql: "SELECT message FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
+            try db.execute(sql: "DELETE FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
@@ -1656,7 +1660,7 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             try Self.keepSettings(
                 [.clear(conversationID, through), .clearedBy(conversationID, deleteID.uuidString), .pin(conversationID, false),
-                 .mark(conversationID, false)],
+                 .mark(conversationID, false)] + marks.map { .hideMessage(conversationID, $0, false) },
                 in: db
             )
             return (through, teamHelp, forget.map(\.client))

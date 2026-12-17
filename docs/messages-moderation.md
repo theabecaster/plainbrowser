@@ -480,7 +480,7 @@ Accepted limits, stated plainly:
 
 ### 7.6 Lifting and appeals
 
-Appeals go by email to the support address. The owner answers within 14 days and re-reads the
+Appeals are made in the app (below); the support address takes questions, and each notice names it. The owner answers within 14 days and re-reads the
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
 
 **In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every

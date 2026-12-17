@@ -1460,6 +1460,13 @@ extension MessagesEngine {
         else { return [] }
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
+        // The deleted messages' Hide marks go with them (a chat started again carries none).
+        for target in forget {
+            try db.execute(
+                sql: "DELETE FROM hidden_mark WHERE lower(conversation) = lower(?) AND lower(message) = lower(?)",
+                arguments: [server.uuidString, target.client.uuidString]
+            )
+        }
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
@@ -1478,6 +1485,10 @@ extension MessagesEngine {
         var words: [ForgetTarget] = []
         if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
             words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
+            // Deleted here too, as when it is deleted on this phone: no draft and no pending effect
+            // stays for a chat started again (Codex, 2026-12-16).
+            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
+            try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
         }
         try recountUnread(id, in: db)
         return forget + words

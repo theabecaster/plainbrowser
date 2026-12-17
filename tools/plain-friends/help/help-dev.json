@@ -10649,7 +10649,7 @@
     {
      "kind": "Fixed",
      "article": "intro-music",
-     "text": "The music vibration in the intro plays only while the music is heard; at zero volume the sound button shows Off and opens the volume control."
+     "text": "The intro's music vibration plays only while the music is heard; at zero volume the sound button shows Off and opens the volume."
     }
    ]
   }

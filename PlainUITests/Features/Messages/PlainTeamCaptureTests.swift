@@ -16,6 +16,25 @@ final class PlainTeamCaptureTests: XCTestCase {
         server = try startTestServer()
     }
 
+    /// Plain Team's picture, the app icon in use (owner, 2026-12-16): its list row beside the round
+    /// faces of friends, the chat's header, and Info.
+    func testCapture0Avatar() throws {
+        let app = launch("team")
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 30), "the list shows")
+        pause(1.5)
+        shot("team-avatar-list")
+        openPlainTeam(app)
+        pause(1.5)
+        shot("team-avatar-chat")
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 5), "the chat's title")
+        title.tap()
+        pause(1.5)
+        shot("team-avatar-info")
+        app.terminate()
+    }
+
     /// The chat at its newest, its top (the welcome), and the report editor.
     func testCapture1Chat() throws {
         let app = launch("team")

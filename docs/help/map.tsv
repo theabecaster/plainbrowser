@@ -395,9 +395,6 @@ Outside the app › Default browser	Set as Default Browser	opens iOS Settings to
 Outside the app › Default browser	(iOS Settings)|Apps|Default Apps|Browser App	where you pick Plain to open links from other apps	always, in your iPhone's Settings app	
 Sync › iCloud sync		syncs tabs, favorites, reading list and history through iCloud	no switch in Plain (by design); turned off only in iOS Settings, iCloud, Plain; private tabs never sync	
 Sync › iCloud full		tells you iCloud is full, so Plain can't sync	a short note, once per launch, only when iCloud refuses a save for lack of space	
-Plain Team › AI Answers switch		turns AI answers on or off for Plain Team	in Plain Team's chat info once you answered the AI card, while AI answers are offered; turning it on shows the card again	Messages: Plain Team's chat | Info: AI Answers#225a3435
-Plain Team › Consent card		asks before a question goes to the AI: No Thanks or Sure	the first question that would go to the AI, with AI Answers on; never when Plain offers no AI answers	Messages: Plain Team's chat | Consent card#254c1cde
-Plain Team › Privacy Policy link		opens Plain's Privacy Policy, which names who handles AI questions	always under the AI card's words while the card shows	Messages: Plain Team's chat | Consent card#254c1cde
 Plain Team › Send to the Team card		sends your problem, in your words, to the team with your app and device details	in Plain Team's chat after you describe a problem or ask to tell the team; nothing goes until you tap Send to the Team	Messages: Plain Team's chat | Send to Abe card#77ffded6
 Site Comments › Mention a friend in a comment		names a friend in your comment and lets them know	when you type @ at a word's start, signed in, and a friend you chat with matches; up to 5 people per comment	
 Site Comments › Page capsule on a mention		sends your friend the page address with the mention; × leaves it out	above the field once a friend is named, on a secure page; never in a private tab	
@@ -440,4 +437,5 @@ Outside the app › Favorites in Spotlight		opens a favorite in Plain from iPhon
 Settings › Import: another file, cancel, result	Choose Another File…	picks a different file before importing	after a file is read, before you tap Import	
 Settings › Import: another file, cancel, result	Import Another File…	starts a new import	after an import finishes, under what it added	
 Plain Team › Tour		a short tour of what people do in Plain and what this chat can do	in Plain Team's chat, when you ask what Plain or the chat can do, how to use it or what features it has	
+Plain Team › AI answers		every question goes to Plain's AI, and its answers are marked AI	always, in Plain Team's chat; there's no switch and no card	
 Outside the app › Plain links		opens Plain's search or a page from any app or shortcut	when another app or a shortcut opens a plainbrowser link; each does only what a tap in Plain does	

@@ -9,6 +9,6 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. When AI answers are offered here, AI Answers in this chat's info (tap Plain Team at the top) turns them on or off.
+The Plain Team AI writes every answer here, from Plain's help, and each one is marked as AI.
 <!-- es -->
-Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. Cuando hay respuestas con IA aquí, AI Answers, en la info de este chat, las enciende o las apaga.
+La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una va marcada como IA.

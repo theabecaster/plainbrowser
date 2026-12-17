@@ -249,6 +249,11 @@ CREATE INDEX flag_log_at ON flag_log (at);
 	`
 CREATE TABLE team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
 `,
+	// 9: a question from a build with no consent card (provider "auto",
+	// owner 2026-12-17): when nothing is sent for it, a fixed line goes.
+	`
+ALTER TABLE questions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 func migrate(db *sql.DB) error {

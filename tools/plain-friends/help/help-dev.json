@@ -300,8 +300,8 @@
     ]
    },
    "context": {
-    "en": "Chat with Plain Team: stop questions going to an AI, or let them.",
-    "es": "Chat con Plain Team: evita que tus preguntas vayan a una IA, o permítelo."
+    "en": "Chat with Plain Team: every question goes to Plain's AI, with no switch.",
+    "es": "Chat con Plain Team: cada pregunta va a la IA de Plain, sin interruptor."
    },
    "asks": {
     "en": [
@@ -325,12 +325,12 @@
    "kind": "privacy",
    "since": 2612091530,
    "answer": {
-    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.",
-    "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+    "en": "Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice.",
+    "es": "Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas van marcadas como IA. No hay interruptor ni tarjeta: escribir aquí es la elección."
    },
    "body": {
-    "en": "To turn AI answers off, tap Plain Team at the top of this chat, then switch off AI Answers. Nothing more goes to the AI, and I answer from the help on your iPhone.\n\nThe first time a question could go to the AI, a card called Answers with AI asks first: it reads your question and the last day of questions and answers, with a small Privacy Policy link under it. No Thanks keeps answers on your iPhone; Sure sends that question. Turning AI Answers back on shows the card again.",
-    "es": "Para apagarlas, toca Plain Team arriba en este chat y desactiva AI Answers. Ya no se envía nada a la IA y respondo con la ayuda de tu iPhone."
+    "en": "Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice.\n\nYou can mute, delete or block this chat like any other.",
+    "es": "Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas van marcadas como IA. No hay interruptor ni tarjeta: escribir aquí es la elección."
    },
    "changed": []
   },
@@ -389,12 +389,12 @@
    "kind": "privacy",
    "since": 2612091530,
    "answer": {
-    "en": "With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. When AI answers are offered here, AI Answers in this chat's info (tap Plain Team at the top) turns them on or off.",
-    "es": "Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. Cuando hay respuestas con IA aquí, AI Answers, en la info de este chat, las enciende o las apaga."
+    "en": "The Plain Team AI writes every answer here, from Plain's help, and each one is marked as AI.",
+    "es": "La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una va marcada como IA."
    },
    "body": {
-    "en": "With Answers with AI on, the Plain Team AI writes the answers here from Plain's help; with it off, the help on your iPhone answers. When AI answers are offered here, AI Answers in this chat's info (tap Plain Team at the top) turns them on or off.",
-    "es": "Con Answers with AI activado, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain; si no, responde la ayuda de tu iPhone. Cuando hay respuestas con IA aquí, AI Answers, en la info de este chat, las enciende o las apaga."
+    "en": "The Plain Team AI writes every answer here, from Plain's help, and each one is marked as AI.",
+    "es": "La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una va marcada como IA."
    },
    "changed": []
   },
@@ -3882,8 +3882,8 @@
     "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías."
    },
    "body": {
-    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to the Team, and your questions with the answers shown, which the team can read for 30 days. If you said yes to Answers with AI, your questions also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
-    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to the Team, y tus preguntas con las respuestas que ves, que el equipo puede leer 30 días. Si aceptaste Answers with AI, tus preguntas van también a la IA de Plain."
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to the Team, and your questions with the answers shown, which the team can read for 30 days. Your questions there also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
+    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to the Team, y tus preguntas con las respuestas que ves, que el equipo puede leer 30 días. Tus preguntas también van a la IA de Plain."
    },
    "changed": []
   },
@@ -5897,12 +5897,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.",
-    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti."
+    "en": "I'm Plain Team: Plain's AI answers here from Plain's help, and its answers are marked as AI.",
+    "es": "Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas van marcadas como IA. No veo chats de otros ni envío mensajes por ti."
    },
    "body": {
-    "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
-    "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
+    "en": "I'm Plain Team: Plain's AI answers here from Plain's help, and its answers are marked as AI.\n\nWhen you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
+    "es": "Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas van marcadas como IA. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
    },
    "changed": []
   },
@@ -6240,7 +6240,7 @@
     "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "body": {
-    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, with Answers with AI on, your questions also go to Plain's AI. The full policy is Settings › About › Privacy Policy.",
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, your questions also go to Plain's AI. The full policy is Settings › About › Privacy Policy.",
     "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "changed": []
@@ -10368,7 +10368,7 @@
  },
  "lines": {
   "en": {
-   "welcome": "Hey, this is Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that.",
+   "welcome": "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away.",
    "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
    "reportBlock": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
    "offTopic": "I only know Plain, sorry. Anything there?",
@@ -10395,10 +10395,11 @@
    "botAuto": "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
    "privacy": "That's in the Privacy Policy: Settings › About.",
    "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
-   "othersChats": "I can't see other people's chats, only what you write to me here."
+   "othersChats": "I can't see other people's chats, only what you write to me here.",
+   "unavailable": "Can't answer right now, sorry. You can still send it to the team:"
   },
   "es": {
-   "welcome": "Hola, esto es Plain Team. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien.",
+   "welcome": "Hola, esto es Plain Team. Pregunta lo que quieras de Plain y la IA de Plain te responde al momento.",
    "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
    "reportBlock": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
    "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
@@ -10425,7 +10426,8 @@
    "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "privacy": "Está en la Privacy Policy: Settings › About.",
    "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
-   "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí."
+   "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
+   "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:"
   }
  },
  "map": [
@@ -13695,37 +13697,6 @@
    "article": "icloud-full"
   },
   {
-   "row": "Plain Team › AI Answers switch",
-   "name": "",
-   "where": "Plain Team chat, Plain Team at the top, AI Answers",
-   "does": "turns AI answers on or off for Plain Team",
-   "shows": "in Plain Team's chat info once you answered the AI card, while AI answers are offered; turning it on shows the card again",
-   "article": "ai-answers",
-   "match": [
-    "AI Answers"
-   ]
-  },
-  {
-   "row": "Plain Team › Consent card",
-   "name": "No Thanks",
-   "where": "Plain Team chat, first AI question",
-   "does": "asks before a question goes to the AI: No Thanks or Sure",
-   "shows": "the first question that would go to the AI, with AI Answers on; never when Plain offers no AI answers",
-   "article": "ai-answers",
-   "match": [
-    "Answers with AI",
-    "Sure"
-   ]
-  },
-  {
-   "row": "Plain Team › Privacy Policy link",
-   "name": "Privacy Policy",
-   "where": "Plain Team chat, under the consent card's words",
-   "does": "opens Plain's Privacy Policy, which names who handles AI questions",
-   "shows": "always under the AI card's words while the card shows",
-   "article": "ai-answers"
-  },
-  {
    "row": "Plain Team › Send to the Team card",
    "name": "",
    "where": "Plain Team chat, describe a problem",
@@ -13875,6 +13846,14 @@
    "does": "a short tour of what people do in Plain and what this chat can do",
    "shows": "in Plain Team's chat, when you ask what Plain or the chat can do, how to use it or what features it has",
    "article": "plain-tour"
+  },
+  {
+   "row": "Plain Team › AI answers",
+   "name": "",
+   "where": "Plain Team chat",
+   "does": "every question goes to Plain's AI, and its answers are marked AI",
+   "shows": "always, in Plain Team's chat; there's no switch and no card",
+   "article": "ai-answers"
   },
   {
    "row": "Outside the app › Plain links",

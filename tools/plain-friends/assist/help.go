@@ -454,6 +454,10 @@ var defaultLines = map[string]map[string]string{
 		"en": "Sorry it's being a pain. What were you trying to do?",
 		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
 	},
+	"unavailable": {
+		"en": "Can't answer right now, sorry. You can still send it to the team:",
+		"es": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:",
+	},
 	"notSure": {
 		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",
 		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O lo comparto con el equipo.",

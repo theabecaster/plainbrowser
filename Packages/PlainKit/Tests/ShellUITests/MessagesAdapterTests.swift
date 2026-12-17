@@ -13,6 +13,8 @@ import Testing
 @MainActor
 struct MessagesAdapterTests {
     private final class Flag { var value = false }
+
+    init() { MainHeartbeat.start() }
     /// A flag set from a main-actor task (main-actor isolated, so a `@Sendable` closure may hold it).
     @MainActor private final class MainFlag { var value = false }
 

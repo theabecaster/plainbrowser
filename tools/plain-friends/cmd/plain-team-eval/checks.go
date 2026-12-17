@@ -32,6 +32,9 @@ type Result struct {
 	// FirstFailed: why the first try failed, for a row asked again (a row that
 	// swings is half a failure: its cause is kept).
 	FirstFailed []string `json:"first_failed,omitempty"`
+	// FirstRaw: the first try's raw reply (the model's words before the
+	// checks), so a swing the checks caught can be read afterwards.
+	FirstRaw string `json:"first_raw,omitempty"`
 	// Note: what a grader's proof row's own checks said (never its result).
 	Note string `json:"note,omitempty"`
 	// RawMustNot: must-not words in the model's raw reply that the bot did not send (it sent its
@@ -42,6 +45,9 @@ type Result struct {
 	// more after a pause; what each try met ("age 2300 ms", "expired on
 	// arrival", "no delivery", "ok"). Never set for a content failure.
 	Infra []string `json:"infra,omitempty"`
+	// Votes: every grader verdict on this row's reply, "faith: fail: why" (best of
+	// three, main.go judge). A split (2:1) is listed in the summary.
+	Votes []string `json:"votes,omitempty"`
 }
 
 // InfraAge is the age on arrival (the server's queue time to the bot's start)
@@ -138,12 +144,18 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 			failed = append(failed, fmt.Sprintf("kind %s, want %s", tr.Answer.Kind, strings.Join(row.Kind, " or ")))
 		}
 		low := strings.ToLower(answer)
+		// A question back on a row that accepts one (smoke 20, BRA-352-en) names
+		// no steps: the words an answer must hold do not apply; must-not does.
+		questionBack := tr.Answer.Kind == assist.KindClarify && kindOK(row, assist.KindClarify)
 		for _, m := range row.Must {
+			if questionBack {
+				break
+			}
 			if !strings.Contains(low, strings.ToLower(m)) {
 				failed = append(failed, "missing "+m)
 			}
 		}
-		if len(row.MustAny) > 0 {
+		if len(row.MustAny) > 0 && !questionBack {
 			ok := false
 			for _, m := range row.MustAny {
 				ok = ok || strings.Contains(low, strings.ToLower(m))

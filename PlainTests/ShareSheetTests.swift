@@ -813,6 +813,7 @@ final class ShareSheetTests: XCTestCase {
             // A poll's interval, inside a bounded wait that ends as soon as the card closed.
             try await Task.sleep(for: .milliseconds(20))
         }
+        XCTAssertEqual(closes, [false], "the card did not close")
         // A second close would come from the second ask's own move: a short wait for nothing
         // (a slow Mac only lets it pass).
         try await Task.sleep(for: .milliseconds(800))

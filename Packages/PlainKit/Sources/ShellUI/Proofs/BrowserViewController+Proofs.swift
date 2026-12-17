@@ -193,6 +193,8 @@ extension BrowserViewController {
     func hideProofConversation() {
         guard let conversation = proofs?.conversation, proofs?.zoom == nil else { return }
         Motion.animate(Motion.quick, changes: { conversation.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) {
+            // Shown again meanwhile (its alpha set back to 1): it stays.
+            guard conversation.view.alpha == 0 else { return }
             conversation.view.isHidden = true
             conversation.view.alpha = 1
         })

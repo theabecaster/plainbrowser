@@ -15,7 +15,8 @@ closed; docs/decisions.md, "Bridged completions"). So a completion that is not `
   - marked `// cosmetic completion: <reason>` on the comment lines right above the call (or on
     its first line), when nothing depends on it (a signpost's end, a hidden label's words); or
   - listed in scripts/lib/bridged_completion_allow.txt (`<path> <animation> # reason`), for a
-    file another lane owns. An entry that matches nothing is reported, not failed.
+    file another lane owns; each entry lets one call through. One that matches nothing is
+    reported, not failed.
 
 Scans Packages/PlainKit/Sources, Plain, PlainShare, PlainWidgets and PlainNotifications. A token
 scanner over comment- and string-masked Swift, not a parser: it reads labeled (`completion:`) and
@@ -28,8 +29,8 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DIRS = ["Packages/PlainKit/Sources", "Plain", "PlainShare", "PlainWidgets", "PlainNotifications"]
 ALLOW = os.path.join(ROOT, "scripts/lib/bridged_completion_allow.txt")
-NOT_BRIDGED = ("withDuration", "springDuration", "withSpringDuration", "keyframes", "spring:")
-CALL = re.compile(r"\b(UIView|Motion)\.animate\(")
+NOT_BRIDGED = {"withDuration", "springDuration", "withSpringDuration", "keyframes", "spring"}
+CALL = re.compile(r"\b(UIView|Motion)\s*\.\s*animate\s*\(")
 MARK = re.compile(r"//\s*cosmetic completion:\s*(\S+(?:\s+\S+){2,})")
 
 
@@ -83,6 +84,30 @@ def closing(masked, i, opener, closer):
     return len(masked) - 1
 
 
+def top_level_args(masked, p, e):
+    """The call's own arguments, split at depth 0: [(label or None, start, end)]."""
+    args, depth, start = [], 0, p + 1
+    for j in range(p + 1, e + 1):
+        ch = masked[j]
+        if j == e or (ch == "," and depth == 0):
+            text = masked[start:j]
+            label = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*:(?!:)", text)
+            lead = len(text) - len(text.lstrip())
+            if text.strip():
+                if label:
+                    value = start + label.end()
+                    value += len(masked[value:j]) - len(masked[value:j].lstrip())
+                    args.append((label.group(1), value, j))
+                else:
+                    args.append((None, start + lead, j))
+            start = j + 1
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+    return args
+
+
 def calls(source):
     """Every bridged animation call: (line, animation, completion text or None)."""
     masked = mask(source)
@@ -90,10 +115,11 @@ def calls(source):
     for match in CALL.finditer(masked):
         p = match.end() - 1
         e = closing(masked, p, "(", ")")
-        args = masked[p + 1:e].strip()
-        if args.startswith(NOT_BRIDGED):
+        args = top_level_args(masked, p, e)
+        if not args or args[0][0] in NOT_BRIDGED:
             continue
-        labeled_changes = re.search(r"\b(changes|animations):", masked[p:e]) is not None
+        labels = {label: (b, end) for label, b, end in args if label}
+        labeled_changes = "changes" in labels or "animations" in labels
         trailing = {}
         t = e + 1
         while True:
@@ -116,24 +142,11 @@ def calls(source):
         if "completion" in trailing:
             b, end = trailing["completion"]
             completion = source[b:end + 1]
-        else:
-            labeled = re.search(r"\bcompletion:\s*", masked[p:e])
-            if labeled:
-                start = j = p + labeled.end()
-                depth = 0
-                while j < e:
-                    ch = masked[j]
-                    if ch in "([{":
-                        depth += 1
-                    elif ch in ")]}":
-                        depth -= 1
-                    elif ch == "," and depth == 0:
-                        break
-                    j += 1
-                completion = source[start:j].strip()
+        elif "completion" in labels:
+            b, end = labels["completion"]
+            completion = source[b:end].strip()
         line = source.count("\n", 0, match.start()) + 1
-        animation = re.split(r",\s*[A-Za-z_]+:", args, maxsplit=1)[0].strip()
-        animation = " ".join(animation.split())
+        animation = " ".join(source[args[0][1]:args[0][2]].split())
         found.append((line, animation, completion))
     return found
 
@@ -162,7 +175,7 @@ def findings(files, allow):
                 continue
             if marked(lines, line):
                 continue
-            if (path, animation) in allow:
+            if (path, animation) in allow and (path, animation) not in used:
                 used.add((path, animation))
                 continue
             bad.append(f"{path}:{line}: {animation}")
@@ -208,6 +221,11 @@ func a() {
     UIView.animate(Motion.quick) { v.alpha = 0 }
     let s = "UIView.animate(Motion.quick) { } completion: { }"
     UIView.animate(Motion.surfaceLeave, changes: gone) { close() }
+    UIView.animate(a, changes: { f(completion: nil, value: 1) }, completion: close)
+    UIView.animate(a, changes: { f(completion: done) }, completion: nil)
+    UIView .animate(Motion.quick, changes: c, completion : close)
+    UIView.animate(springDurationToken, changes: c, completion: close)
+    UIView.animate(Motion.surfaceLeave, changes: gone) { close() }
 }
 '''
 
@@ -215,7 +233,7 @@ func a() {
 def self_test():
     bad, used = findings([("Sample.swift", SAMPLE)], {("Sample.swift", "Motion.surfaceLeave")})
     lines = [int(b.split(":")[1]) for b in bad]
-    expected = [3, 4, 5, 6, 12]
+    expected = [3, 4, 5, 6, 12, 19, 21, 22, 23]
     if lines != expected or used != {("Sample.swift", "Motion.surfaceLeave")}:
         print(f"bridged_completion_lint self-test: found lines {lines}, expected {expected}; allow used {used}")
         return 1

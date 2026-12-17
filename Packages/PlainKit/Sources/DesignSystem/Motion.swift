@@ -142,7 +142,6 @@ public enum Motion {
     public static let cardReflow = Spring(duration: 0.3, bounce: 0.1)
     /// A card that was swiped up but not far or fast enough springs back, with the release
     /// velocity. Slight bounce: momentum drives it (WWDC18, "Designing Fluid Interfaces").
-    public static let cardReturnSpring = Spring(duration: 0.32, bounce: 0.12)
     public static let cardReturn = Animation.spring(cardReturnSpring)
     /// The sidebar springing to Hidden, Rail or Expanded (M3): the tab switch's spring, with bounce
     /// only when a flick released it.

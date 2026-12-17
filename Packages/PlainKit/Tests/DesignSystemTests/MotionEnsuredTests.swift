@@ -40,9 +40,20 @@ final class MotionEnsuredTests: XCTestCase {
         wait(for: [ran], timeout: 5)
         XCTAssertEqual(runs, 1)
         XCTAssertGreaterThanOrEqual(ranAt ?? .zero, .seconds(0.1 + Motion.ensuredMargin) - .milliseconds(5))
+        XCTAssertLessThan(ranAt ?? .seconds(99), .seconds(0.1 + Motion.ensuredMargin + 2), "ran near its deadline")
         XCTAssertEqual(Motion.ensuredMissed, missed + 1)
         completion()
         XCTAssertEqual(runs, 1, "a late call runs nothing")
+    }
+
+    /// The deadline: the curve's end plus the margin, stretched by a frame strip's slower time.
+    func testTheDeadlineIsTheCurvesEndPlusTheMargin() {
+        XCTAssertEqual(Motion.ensuredWait(within: 0.5), 0.5 + Motion.ensuredMargin, accuracy: 1e-9)
+        XCTAssertEqual(Motion.ensuredWait(within: -1), Motion.ensuredMargin, accuracy: 1e-9)
+        let scale = SpringDriver.debugTimeScale
+        defer { SpringDriver.debugTimeScale = scale }
+        SpringDriver.debugTimeScale = 0.1
+        XCTAssertEqual(Motion.ensuredWait(within: 0.5), (0.5 + Motion.ensuredMargin) * 10, accuracy: 1e-9)
     }
 
     /// The `Spring` twins the call sites pass are the tokens' own curves.

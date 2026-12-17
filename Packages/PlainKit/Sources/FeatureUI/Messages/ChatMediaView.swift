@@ -1114,6 +1114,8 @@ final class ChatMediaView: UIView {
         Motion.animate(Motion.quick, changes: {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
         }, completion: Motion.ensured(Motion.quickSpring) {
+            // The cell was given another message meanwhile (reused): this throw is no longer its.
+            guard self.message?.id == message.id else { return }
             self.stackTop = next
             onChange(next)
             self.showStack(message, layout: layout, pictures: pictures, animated: true)

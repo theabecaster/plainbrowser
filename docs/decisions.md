@@ -18581,7 +18581,7 @@ plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
   which would have held each chained step back. `MotionEnsuredTests` measures that the bridge calls
   back for every curve used before the deadline, so a working bridge always decides.
 - **50 call sites** across ShellUI, FeatureUI, TabGalleryUI and DesignSystem take it. Each token used
-  has a `Spring` twin the deadline reads (`urlFocusSpring`, `backToOpenerSpring`, `cardReturnSpring`,
+  has a `Spring` twin the deadline reads (`urlFocusSpring`, `backToOpenerSpring`,
   `zoomReturnSpring`, `galleryChromeLeaveSpring`, `galleryChromeArriveSpring` with
   `galleryChromeArriveDelay`, `privateUncoverDuration`); a test proves each token is its twin's curve.
 - **Cosmetic completions stay as they were**, marked `// cosmetic completion: <reason>`: the ends of

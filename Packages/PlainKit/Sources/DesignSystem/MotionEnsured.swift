@@ -28,15 +28,20 @@ extension Motion {
     ///   (a spring's `settlingDuration`).
     public static func ensured(within duration: TimeInterval, _ work: @escaping @MainActor () -> Void) -> () -> Void {
         let once = EnsuredCompletion(work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + ensuredWait(within: duration)) {
+            MainActor.assumeIsolated { once.run(missed: true) }
+        }
+        return { MainActor.assumeIsolated { once.run(missed: false) } }
+    }
+
+    /// How long `ensured(within:)` waits for the bridge before it runs the work itself.
+    static func ensuredWait(within duration: TimeInterval) -> TimeInterval {
         var wait = max(0, duration) + ensuredMargin
         #if DEBUG
         // Frame strips (`-PlainAnimationSpeed`) slow the bridge's animations by this share.
         if SpringDriver.debugTimeScale > 0 { wait /= SpringDriver.debugTimeScale }
         #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-            MainActor.assumeIsolated { once.run(missed: true) }
-        }
-        return { MainActor.assumeIsolated { once.run(missed: false) } }
+        return wait
     }
 
     /// `ensured(within:)` for an animation made from `spring` (`Animation.spring(spring)`, or a

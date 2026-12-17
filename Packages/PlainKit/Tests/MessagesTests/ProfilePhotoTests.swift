@@ -348,7 +348,7 @@ import UniformTypeIdentifiers
             let anas = await photo(ben, of: anaID)
             return teams == teamPhoto && anas == anaPhoto
         }
-        func avatar(_ account: String) -> String? {
+        @Sendable func avatar(_ account: String) -> String? {
             guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: ben.secrets, session: session) else { return nil }
             return snapshot.contacts.first { $0.accountID.uuidString == account }?.avatar
         }

@@ -139,10 +139,15 @@ struct ContentModeTests {
         let before = try await topParagraph(harness, tab)
         try await mark(harness, tab)
 
+        let folded = ContinuousClock.now
         fold(harness, to: Self.outer)
-        // Nothing happens before the fold has settled.
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(try await isMarked(harness, tab))
+        // Nothing happens before the fold has settled: the pages are checked the full settle delay
+        // after it, never sooner. Read in the fold's own turn, before anything else can run. (A
+        // 200 ms sleep, then a look at the page, raced the 450 ms delay on a loaded Mac: the sleep
+        // and the page's answer together can take longer.)
+        #expect(tab.contentMode == .desktop && !tab.isLoading)
+        let check = try #require(harness.pool.modeChecks.pendingDeadline)
+        #expect(check - folded >= FixedChoices.contentModeSettleDelay)
         try await waitForMode(.mobile, tab, harness)
         // The page's picture covers the reload.
         let covered = harness.container.subviews.count > 1

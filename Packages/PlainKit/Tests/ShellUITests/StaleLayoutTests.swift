@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-import DesignSystem
+@_spi(Testing) import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -24,22 +24,32 @@ struct StaleLayoutTests {
         browser.windowWillResize(to: Self.phoneSize, with: coordinator)
         #expect(browser.duo.isResizing, "the resize holds the insets while it runs")
         #expect(coordinator.scheduled, "the alongside animation was asked for")
-        try await Task.sleep(for: .seconds(0.1 + 0.25 + 0.4))
+        let missed = Motion.ensuredMissed
+        try await eventually { !browser.duo.isResizing }
         #expect(!browser.duo.isResizing, "a resize UIKit never completes ends by itself at its end and a margin")
+        #expect(Motion.ensuredMissed > missed, "ended by its deadline, not by a completion")
     }
 
-    @Test func aResizeThatCompletesEndsOnceAtItsCompletion() async throws {
+    @Test func aResizeThatCompletesEndsAtItsCompletion() throws {
         let (browser, window) = try Self.makeHost()
         defer { Self.tearDown(browser, in: window) }
         let coordinator = SilentCoordinator(duration: 0.1)
         browser.windowWillResize(to: Self.phoneSize, with: coordinator)
         coordinator.complete()
         #expect(!browser.duo.isResizing, "the completion ends it")
-        // A later resize is not ended by the first one's deadline.
-        let second = SilentCoordinator(duration: 2)
+    }
+
+    @Test func anEarlierResizesDeadlineLeavesTheNextOneAlone() async throws {
+        let (browser, window) = try Self.makeHost()
+        defer { Self.tearDown(browser, in: window) }
+        let missed = Motion.ensuredMissed
+        // The first never completes; the second starts before the first's deadline.
+        browser.windowWillResize(to: Self.phoneSize, with: SilentCoordinator(duration: 0.1))
+        let second = SilentCoordinator(duration: 60)
         browser.windowWillResize(to: Self.phoneSize, with: second)
-        try await Task.sleep(for: .seconds(0.1 + 0.25 + 0.4))
-        #expect(browser.duo.isResizing, "the first resize's deadline leaves the next one alone")
+        try await eventually { Motion.ensuredMissed > missed }
+        #expect(Motion.ensuredMissed > missed, "the first resize's deadline ran")
+        #expect(browser.duo.isResizing, "and left the running resize alone")
         second.complete()
         #expect(!browser.duo.isResizing)
     }
@@ -82,6 +92,15 @@ struct StaleLayoutTests {
         browser.relayOutOnReturn()
         #expect(!browser.barModeIsStale)
         #expect(browser.duo.laneLeading.constant == lane.lowerBound)
+    }
+
+    /// Waits for `condition`, polling; the deadline only guards against a hang.
+    private func eventually(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(30)
+        while !condition(), Date() < deadline {
+            // A poll's interval inside a bounded wait (the deadline's work runs on the main queue).
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     // MARK: Host

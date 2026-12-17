@@ -4,20 +4,82 @@ import MessagesCore
 import Testing
 
 /// A DM deleted here and started again (New Message: a friend's, or Plain Team's) comes back in
-/// the list, empty of what was deleted. Before, the engine answered with the deleted DM's id and
-/// kept it deleted: it never listed, and the chat never opened (Plain Team live run, 2026-12-16).
+/// the list. Before, the engine answered with the deleted DM's id and kept it deleted: it never
+/// listed, and the chat never opened (Plain Team live run, 2026-12-16). Nothing deleted comes
+/// back with it, after a relaunch too, and what comes after shows as usual (lead, 2026-12-16).
 @Suite(.serialized) struct ReopenDeletedDMTests {
-    @Test func aDeletedDMStartedAgainIsListed() async throws {
-        let pair = try await Pair.make()
-        _ = await pair.ana.send("hello", in: pair.conversation)
-        try await eventually("Ana's chat is listed") { await pair.ana.probe.conversations.contains { $0.id == pair.conversation } }
-        try await pair.ana.engine.deleteConversation(conversationID: pair.conversation)
-        try await eventually("gone from the list") { await !pair.ana.probe.conversations.contains { $0.id == pair.conversation } }
-        let benID = await pair.ben.accountID
-        let again = try await pair.ana.engine.openConversation(withAccount: benID)
-        #expect(again.lowercased() == pair.conversation.lowercased(), "the same DM")
-        try await eventually("listed again") { await pair.ana.probe.conversations.contains { $0.id == pair.conversation } }
-        #expect(await pair.ana.said(in: pair.conversation).isEmpty, "empty of what was deleted")
-        await pair.stop()
+    @Test func aDeletedDMStartedAgainComesBackWithNothingFromBefore() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        try await ben.signUp(name: "ben", handle: "ben")
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reopen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        var ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        try await ana.signUp(name: "ana", handle: "ana")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let benID = await ben.accountID
+        let chat = try await ana.engine.openConversation(withAccount: benID)
+
+        // Before the delete: words both ways, a Hide mark, a draft, a pin, a mark unread.
+        _ = await ana.send("mine before", in: chat)
+        try await eventually("Ben has it") { await ben.said(in: chat).contains("mine before") }
+        _ = await ben.send("theirs before", in: chat)
+        try await eventually("Ana has it") { await ana.said(in: chat).contains("theirs before") }
+        let theirs = try #require(await ana.item("theirs before", in: chat))
+        _ = await ana.engine.setHidden(true, messageID: theirs.id, conversationID: chat)
+        await ana.engine.setDraft("a draft from before", conversationID: chat)
+        await ana.engine.setPinned(true, conversationID: chat)
+        await ana.engine.setMarkedUnread(true, conversationID: chat)
+        try await eventually("pinned and marked") {
+            let s = await ana.probe.conversations.first { $0.id == chat }
+            return s?.isPinned == true && s?.isMarkedUnread == true && s?.draft != nil
+        }
+
+        try await ana.engine.deleteConversation(conversationID: chat)
+        try await eventually("gone from the list") { await !ana.probe.conversations.contains { $0.id == chat } }
+
+        // Started again: the same DM, listed, with nothing from before.
+        let again = try await ana.engine.openConversation(withAccount: benID)
+        #expect(again.lowercased() == chat.lowercased(), "the same DM")
+        func nothingFromBefore(_ device: TestDevice, _ when: String) async {
+            let summary = await device.probe.conversations.first { $0.id == chat }
+            #expect(summary != nil, "listed (\(when))")
+            #expect(await !device.texts(in: chat).contains { $0.contains("before") }, "no message from before (\(when))")
+            #expect(summary?.unreadCount == 0, "no unread count from before (\(when))")
+            #expect(summary?.isMarkedUnread == false, "no mark unread (\(when))")
+            #expect(summary?.isPinned == false, "no pin (\(when))")
+            #expect(summary?.draft == nil, "no draft (\(when))")
+            #expect(summary?.hiddenMessageIDs.isEmpty != false, "no Hide mark (\(when))")
+            #expect(!(summary?.preview ?? "").contains("before"), "no preview from before (\(when))")
+        }
+        try await eventually("listed again") { await ana.probe.conversations.contains { $0.id == chat } }
+        await nothingFromBefore(ana, "revived")
+
+        // After a relaunch, with history read again from the server.
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+        ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        try await eventually("Ana is ready") { await ana.probe.account.isReady }
+        await ana.engine.setActive(true)
+        _ = await ben.send("after", in: chat)
+        try await eventually("what came after shows") { await ana.said(in: chat).contains("after") }
+        await nothingFromBefore(ana, "after a relaunch")
+        #expect(await ana.said(in: chat) == ["after"], "only what came after")
+
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
     }
 }

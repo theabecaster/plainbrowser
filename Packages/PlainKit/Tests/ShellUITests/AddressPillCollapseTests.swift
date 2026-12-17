@@ -931,7 +931,7 @@ struct AddressPillCollapseTests {
         ("http://localhost/", true, "short-warning", 190),
         ("https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page", false, "faded", 226),
     ] as [(String, Bool, String, CGFloat)])
-    func theHeadIsRevealedAtTheGlasssLeadingEdge(url: String, notSecure: Bool, name: String, width: CGFloat) throws {
+    func theHeadIsRevealedAtTheGlasssLeadingEdge(url: String, notSecure: Bool, name: String, width: CGFloat) async throws {
         let pill = pill(width: width, url: URL(string: url), notSecure: notSecure)
         pill.setCollapse(0.5)
         let host = try #require(pill.hostLabelView as? HostLabel)
@@ -953,6 +953,7 @@ struct AddressPillCollapseTests {
             }
             var notes: [String] = [], failing: [String] = []
             for step in 1..<50 {
+                await Task.yield() // between frames: the run's other main-actor tests go on (see aLongHostCrossesOverDrawnOnce)
                 let e = CGFloat(step) / 50
                 pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
                 let frame = renderer.render(scale: scale)
@@ -1367,6 +1368,7 @@ struct AddressPillCollapseTests {
                 let pixel = 1 / scale
                 var narrowFound = false
                 for step in 1..<100 {
+                    await Task.yield() // between frames: the run's other main-actor tests go on (see aLongHostCrossesOverDrawnOnce)
                     let ne = CGFloat(step) / 100
                     pill.setCollapseOutset(1 + ne * 160, widening: ne, wideWidth: 560)
                     let narrowFrame = renderer.render(scale: scale)
@@ -1437,6 +1439,7 @@ struct AddressPillCollapseTests {
         }
         try #require(!running.isEmpty, "no frame mid-crossover")
         for e in [running.first!, running[running.count / 2], running.last!] {
+            await Task.yield() // between frames: the run's other main-actor tests go on (see aLongHostCrossesOverDrawnOnce)
             pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
             let good = try #require(HostCheck(pill: pill, renderer: renderer, frame: renderer.render(), widening: e, restingOrigin: restingOrigin))
             #expect(good.holds(), "the check failed a good frame at \(e): \(good.description)")
@@ -1456,6 +1459,7 @@ struct AddressPillCollapseTests {
         // A fade 3 pt early or late (a sixth of its width) fails too, wherever the head is cut.
         var tried = 0
         for e in stride(from: CGFloat(0.02), to: 1, by: 0.02) where tried < 3 {
+            await Task.yield() // between frames: the run's other main-actor tests go on (see aLongHostCrossesOverDrawnOnce)
             pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
             let frame = renderer.render()
             guard let good = HostCheck(pill: pill, renderer: renderer, frame: frame, widening: e, restingOrigin: restingOrigin),
@@ -1553,7 +1557,7 @@ struct AddressPillCollapseTests {
     /// one glyph (never split inside it), and in a line of two fonts. Each part draws nothing of
     /// the other's.
     @Test(arguments: ["words", "symbol", "none", "ligatures", "mixed"])
-    func twoPartsOfALineDrawEveryGlyphOnce(lead: String) throws {
+    func twoPartsOfALineDrawEveryGlyphOnce(lead: String) async throws {
         let host = "jiffy-fjord.of/wikipedia.org"
         let system = UIFont.preferredFont(forTextStyle: .body)
         let serif = try #require(UIFont(name: "HoeflerText-Regular", size: system.pointSize))
@@ -1608,6 +1612,7 @@ struct AddressPillCollapseTests {
             let whole = render([a]), blank = render([])
             var failing: [String] = [], splits = 0
             for index in 1..<text.length where a.canSplit(at: index) {
+                await Task.yield() // between splits: the run's other main-actor tests go on (see aLongHostCrossesOverDrawnOnce)
                 splits += 1
                 a.part = .before(index)
                 b.part = .from(index)

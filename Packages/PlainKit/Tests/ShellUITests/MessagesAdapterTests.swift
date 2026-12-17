@@ -34,7 +34,7 @@ struct MessagesAdapterTests {
             polls += 1
         }
         if !condition() {
-            Issue.record("the wait at \(fileID):\(line) ran out after 30 s (\(polls) looks, the longest gap between two \(longestGap))")
+            Issue.record("the wait at \(fileID):\(line) ran out after 30 s (\(polls) poll intervals, the longest poll gap \(longestGap))")
         }
     }
 

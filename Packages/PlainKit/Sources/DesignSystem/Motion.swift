@@ -223,7 +223,16 @@ public enum Motion {
         changes: @escaping () -> Void,
         completion: (() -> Void)? = nil
     ) {
-        if prefersCrossfade, let view {
+        if let scene = view?.window?.windowScene, scene.activationState != .foregroundActive {
+            // The scene is not active (a return from the background, `sceneWillEnterForeground`;
+            // Control Center or a call banner over Plain): the change is made at once, with no
+            // movement and no crossfade, and `completion` runs before this returns. A SwiftUI
+            // animation started there stayed open in UIKit's animation state for good
+            // (EmptyTabView's recede at a return after a long time; XCUITest waited 60 s at every
+            // step, -PlainIdleProbe; docs/decisions.md, "UI test idle stalls").
+            UIView.performWithoutAnimation(changes)
+            completion?()
+        } else if prefersCrossfade, let view {
             crossfade(view, changes: changes, completion: completion)
         } else if prefersCrossfade {
             UIView.performWithoutAnimation(changes)

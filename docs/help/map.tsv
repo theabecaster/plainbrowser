@@ -33,7 +33,7 @@ Bar › Listen glyph		controls reading aloud: pause, previous or next paragraph,
 Bar › Not Secure label		warns that the connection to this page isn't protected	on http pages, pages mixing in unprotected parts, or after Visit Anyway on a certificate warning; becomes a warning triangle when space is short	Every bar control | Pill#a81f88bb
 Bar › Private / Reader / Post View / Translated labels	Private	says this is a private tab	on a page in a private tab; the word gives way when the site name needs the room, the private mark stays	Every bar control | Pill#a81f88bb; The phone bar | A host too long for the pill#a97a74dc
 Bar › Private / Reader / Post View / Translated labels	Reader	says Reader is open	while Reader is open; a page icon when space is short	Every bar control | Pill#a81f88bb
-Bar › Private / Reader / Post View / Translated labels	Post View	says the post shows in Post View, not its website	while a tab shows a post in Post View	Post View: the post frame | The pill's lead "Post View"#05e5ffe8
+Bar › Private / Reader / Post View / Translated labels	Post View	says the post shows in Post View, not its website	while a tab shows a post in Post View; in a private tab the label says Private instead; a small glyph where the bar is narrow	Post View: the post frame | The pill's lead "Post View"#05e5ffe8
 Bar › Private / Reader / Post View / Translated labels	Translated	says the page is translated	on a translated page; a translate icon when space is short	Every bar control | Pill#a81f88bb
 Bar › Dictation in the address field		types what you say into the address field	in an empty address field, where your iPhone can dictate on the device; filled while listening	Search field | The field's options#39c34c40
 Bar › Browse for Me in the address field	(binoculars)	sets Return to make Plain read a few sites and answer your question	in an empty address field where Apple Intelligence is on, private tabs too	Search field | The field's options#39c34c40; Search field | Browse for Me armed#eabd5d5f
@@ -142,7 +142,7 @@ Page states › Pop-up blocked toast	(touch and hold Open)|Allow Pop-ups	always 
 Page states › Page Appearance suggestion card		offers to show every website dark, or every one light	on a page made only in light while Plain is dark (or the reverse), before any page appearance pick; regular tabs only; No Thanks ends it for good	
 Page states › First Page Appearance pick toast		keeps your first Dark or Light pick for this site only	right after your first ever Dark or Light pick, which becomes the default for every site; never in a private tab (by design)	
 Page states › Tab closed toast		brings back the tab you just closed	after you close a regular tab by hand; never for private tabs (by design); not when Back or the page itself closes it	
-Page states › Tabs closed toast		brings back the tabs you just closed	after Close All or Close Other Tabs on regular tabs; never for private tabs (by design)	
+Page states › Tabs closed toast		brings back the tabs you just closed	after Close All or Close Other Tabs on regular tabs in this window, while that batch can still come back; never for private tabs (by design)	5. The tabs menu | Close N Other Tabs / Close N Other Private Tabs#497528f4; 5. The tabs menu | Close All N Tabs#3dbb3e3c; 5. The tabs menu | Reopen Closed Tab#ea0b5f1c
 Page states › Wallet pass from a page		adds a boarding pass or ticket to Apple Wallet	when you tap a site's Add to Apple Wallet; nothing is added until you tap Add	
 Page states › Calendar, contact and 3D files		opens an event, contact or 3D model in your iPhone's own sheet	when you tap a calendar, contact or 3D model file link; nothing is added until you confirm; these files skip Downloads	
 Links and downloads › Link menu: Open in New Tab		opens the link in a new tab and goes there	when you touch and hold a web link; not on mail, phone or app links	
@@ -206,7 +206,7 @@ Library › Archive search and row actions	Search Archive|Open|Delete	finds, ope
 Library › Archive search and row actions	Copy Link	copies an archived tab's address	in a row's touch-and-hold menu when that tab has an address	
 Library › Tab search sheet		searches open and archived tabs by title or address	in the tab switcher's More when the list has 2 or more tabs, or there are archived tabs; archived ones never show in private	Tab gallery | More → Search Tabs#260dcad1
 Tabs › Tab switcher		shows your open tabs as cards to pick or close	from Tabs, a swipe up or All Tabs, whenever there is a tab to show, one tab too; not when nothing is open	Tab gallery | Cards#46d7d0a8; Every bar control | Tabs slot#d51acd86
-Tabs › Private / Tabs sides		switches between private and regular tabs	always, at the top of the switcher, each side with its count	Tab gallery | Private \#a7fd7637
+Tabs › Private / Tabs sides		switches between private and regular tabs	always, in the tab switcher's bar at the bottom; each side shows its count, none at zero, and the counts drop when the bar is tight	Tab gallery | Private \#a7fd7637
 Tabs › Done		closes the switcher and goes back to your tab	when the tab you were on is in the list shown; tapping around the cards does the same	Tab gallery | Done#37c5bf42
 Tabs › New Tab in the switcher		opens a new tab of the list shown	when the list shown has tabs; an empty list has its own New Tab button instead	Tab gallery | New Tab "+"#3d1ac990
 Tabs › Close a card	Close | ×	closes that tab; Reopen brings a regular tab back	on every card at least half uncovered; hidden on a card the next one mostly covers	Tab gallery | Close button on a card#069f1109
@@ -426,7 +426,7 @@ Messages › Countdown actions	Nudge	puts the names of people late or not answer
 Messages › Countdown Live Activity		shows a countdown's time left on the Lock Screen and in the Dynamic Island	for a countdown you sent or answered In or Late, started while Plain is open; at most 2; ends 15 minutes after zero, at Can't or a cancel	
 Messages › Chat gallery tabs	Links	lists the links sent in the chat	always in a chat's info, under Mute	
 Messages › Chat gallery tabs	Media | Files	lists the photos, videos and files sent in the chat	always in a chat's info; in Plain Team's chat only when it holds some (by design)	
-Messages › Gallery: Pin		pins an item to the top of its list, under Pinned, on all your devices	touch and hold any item in a chat's Media, Links or Files; Unpin once pinned	
+Messages › Gallery: Pin		pins an item to the top of its list, under Pinned, on all your devices	touch and hold an item in a chat's Media, Links or Files; Unpin once pinned; an item no longer available can be unpinned, never pinned	
 Messages › Gallery: Show in Chat		goes to the item's message in the chat	touch and hold any item in a chat's Media, Links or Files	
 Passport › Your Name in Comments		lists public comments that name you, so you can remove your name	on your Passport while signed in and the server has the list, a closed account's too; shows how many, or None	
 Add Friends › Group invite	Join	joins the group you were invited to	under Friend Requests when someone you haven't accepted adds you to a group	Add Friends | Friend Requests#1bc8b8c1

@@ -166,7 +166,7 @@ Library	Archived Tabs screen	Archived Tabs	Touch and hold Tabs › Archived Tabs
 Library	Archive search and row actions	Search Archive | Open | Copy Link | Delete	Archived Tabs › search or touch and hold a row	dev	archived-tabs	covered	search and delete not mentioned
 Library	Tab search sheet	Search Tabs	Tab switcher › More › Search Tabs	dev	switch-to-tab	covered	named only
 Tabs	Tab switcher	(cards)	Bar › Tabs, or swipe up on the bar	dev	tab-switcher	covered	
-Tabs	Private / Tabs sides	Private | Tabs	Tab switcher › top	dev	private-tabs	covered	
+Tabs	Private / Tabs sides	Private | Tabs	Tab switcher › bottom bar	dev	private-tabs	covered	
 Tabs	Done	Done	Tab switcher › Done	dev		none	closes the switcher
 Tabs	New Tab in the switcher	(the + in the tab switcher)	Tab switcher › +	dev	new-tab	covered	switcher's + not mentioned
 Tabs	Close a card	Close | × | (swipe the card up)	Tab switcher › × or swipe up	dev	tab-switcher	covered	

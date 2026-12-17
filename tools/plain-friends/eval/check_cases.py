@@ -110,7 +110,10 @@ def map_row(where, r, rows):
     if r.get("cat") not in ("where", "trouble", "absent"):
         out.append(f"{where}: a map row's cat is where, trouble or absent")
     keys = r.get("row")
-    keys = [keys] if isinstance(keys, str) else (keys or [])
+    if keys is not None and not isinstance(keys, str):
+        out.append(f"{where}: row is one map row's name (a string)")
+        keys = None
+    keys = [keys] if keys else []
     if not keys and r.get("cat") != "absent":
         out.append(f"{where}: a map row names its map row in row (only cat absent, a control Plain never had, has none)")
     text = []

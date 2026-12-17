@@ -31,7 +31,12 @@ func mapHelp(t *testing.T) *Help {
 		row("Tabs › New Private Tab", "New Private Tab", "Tabs › New Private Tab", "private-tabs"),
 		row("Tabs › Private", "Private", "Tabs › Private", "private-tabs"),
 		row("Library › Reading List", "Reading List / Read Later", "More › Reading List", "reading-list"),
+		row("Bar › Swipe up", "", "Swipe up on the bar", "tab-switcher"),
 	)
+	b0, _ := json.Marshal(rows)
+	var withMatch []map[string]any
+	json.Unmarshal(b0, &withMatch)
+	withMatch[len(withMatch)-1]["match"] = []string{"Close N Other Tabs"}
 	b, _ := json.Marshal(map[string]any{"build": 1, "places": []string{},
 		"articles": []any{
 			art("site-comments", "Site Comments", "Tap the comment bubble."),
@@ -41,7 +46,7 @@ func mapHelp(t *testing.T) *Help {
 			art("private-tabs", "Private tabs", "Tap Tabs."),
 			art("reading-list", "Reading List", "Tap More."),
 		},
-		"map": rows})
+		"map": withMatch})
 	h, err := ParseHelpJSON(b)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +76,7 @@ func rowNames(rows []MapRow) []string {
 
 func TestMapParsesAndCaps(t *testing.T) {
 	h := mapHelp(t)
-	if len(h.Map) != 16 {
+	if len(h.Map) != 17 {
 		t.Fatalf("map rows: %d", len(h.Map))
 	}
 	got := h.MapFor("how do comments work", arts(h, "site-comments", "tab-switcher"))
@@ -88,7 +93,7 @@ func TestMapParsesAndCaps(t *testing.T) {
 func TestMapOrderTopArticleThenOthers(t *testing.T) {
 	h := mapHelp(t)
 	got := rowNames(h.MapFor("how do i open tabs", arts(h, "tab-switcher", "private-tabs", "reading-list")))
-	want := []string{"Bar › Tabs", "Tabs › New Private Tab", "Tabs › Private", "Library › Reading List"}
+	want := []string{"Bar › Tabs", "Bar › Swipe up", "Tabs › New Private Tab", "Tabs › Private", "Library › Reading List"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -113,6 +118,11 @@ func TestMapNamedRowJoinsFirst(t *testing.T) {
 		if r == "Tabs › Private" {
 			t.Fatalf("a name inside a longer match counted: %v", got)
 		}
+	}
+	// The same word on its own elsewhere in the question still names its row.
+	got = rowNames(h.MapFor("New Private Tab and Private", nil))
+	if len(got) != 2 || got[0] != "Tabs › New Private Tab" || got[1] != "Tabs › Private" {
+		t.Fatalf("a second, standalone name: %v", got)
 	}
 	// One of several names of a row brings it.
 	got = rowNames(h.MapFor("why can't I see Read Later", nil))
@@ -165,8 +175,20 @@ func TestMapInPromptAndChecks(t *testing.T) {
 		t.Fatal("the map block goes after the articles, before the question")
 	}
 	// A name and path only the map holds are known to the checks.
-	if prob := TextProblem("It's in Address bar › Comment Thing C.", h); prob != "" {
+	if prob := TextProblem("Open More › Read Later.", h); prob != "" {
 		t.Fatalf("a map name was refused: %s", prob)
+	}
+	// A match-only name picks its row but is never shown or made known.
+	req = BuildRequest(h, "where is close n other tabs", "en", nil)
+	if len(req.Map) != 1 || req.Map[0].Row != "Bar › Swipe up" {
+		t.Fatalf("match-only name: %v", rowNames(req.Map))
+	}
+	p = Prompt(req)
+	if !strings.Contains(p, "- Swipe up on the bar: does . Shows: shows .\n") || strings.Contains(p, "Close N Other Tabs") {
+		t.Fatalf("a nameless row renders by its place, without its match names:\n%s", p)
+	}
+	if prob := TextProblem("Open More › Close N Other Tabs.", h); prob == "" {
+		t.Fatal("a match-only name became known to the checks")
 	}
 	if prob := TextProblem("It's in Address bar › Secret Panel.", h); prob == "" {
 		t.Fatal("a name in neither the map nor the articles passed")

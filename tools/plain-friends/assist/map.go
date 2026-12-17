@@ -17,12 +17,16 @@ import (
 
 // MapRow is one row of the app map, in the app's own words.
 type MapRow struct {
-	Row     string `json:"row"`     // its coverage row, "<area> › <control>": the eval's key
-	Name    string `json:"name"`    // the name it goes by; several joined by " / "
-	Where   string `json:"where"`   // where it is (A › B)
-	Does    string `json:"does"`    // what it does
-	Shows   string `json:"shows"`   // when it shows, and when it hides and why
-	Article string `json:"article"` // the article that explains it, or ""
+	Row  string `json:"row"`  // its coverage row, "<area> › <control>": the eval's key
+	Name string `json:"name"` // the names it goes by, strings the app shows, joined by " / "; "" for none
+	// Match is other names a question may call it by (a name the app fills
+	// in, "Close N Other Tabs"): used only to pick the row, never shown or
+	// made known to the checks.
+	Match   []string `json:"match,omitempty"`
+	Where   string   `json:"where"`   // where it is (A › B)
+	Does    string   `json:"does"`    // what it does
+	Shows   string   `json:"shows"`   // when it shows, and when it hides and why
+	Article string   `json:"article"` // the article that explains it, or ""
 }
 
 // MaxMapRows bounds the <map> block (about 200 tokens).
@@ -31,7 +35,7 @@ const MaxMapRows = 8
 // minMapName is the shortest name a question can name a row by.
 const minMapName = 3
 
-// names are the row's names, one per " / " part.
+// names are the row's shown names, one per " / " part.
 func (r MapRow) names() []string {
 	var out []string
 	for _, n := range strings.Split(r.Name, " / ") {
@@ -40,6 +44,11 @@ func (r MapRow) names() []string {
 		}
 	}
 	return out
+}
+
+// matchNames are every name a question may pick the row by.
+func (r MapRow) matchNames() []string {
+	return append(r.names(), r.Match...)
 }
 
 // mapFold lowercases text and turns every run of characters that are not
@@ -64,26 +73,29 @@ func mapFold(s string) string {
 	return b.String()
 }
 
-// namedIn reports where the question names name, as a span of folded
-// question, or false. A name of two or more words matches in any case; a
-// one-word name ("Share", "Done") only as the app writes it, capitalised, so
-// an everyday word in a question ("how do I share") does not pull in every
-// row of that name.
-func namedIn(question, folded, name string) (int, int, bool) {
+// spans are every place the question names name, as spans of the folded
+// question. A name of two or more words matches in any case; a one-word name
+// ("Share", "Done") only as the app writes it, capitalised, so an everyday
+// word in a question ("how do I share") does not pull in every row of that
+// name.
+func spans(question, folded, name string) [][2]int {
 	fn := mapFold(name)
 	if len([]rune(strings.TrimSpace(fn))) < minMapName {
-		return 0, 0, false
+		return nil
 	}
-	if !strings.Contains(strings.TrimSpace(fn), " ") {
-		if !containsWord(question, name) {
-			return 0, 0, false
+	if !strings.Contains(strings.TrimSpace(fn), " ") && !containsWord(question, name) {
+		return nil
+	}
+	var out [][2]int
+	for i := 0; i < len(folded); {
+		j := strings.Index(folded[i:], fn)
+		if j < 0 {
+			break
 		}
+		out = append(out, [2]int{i + j, i + j + len(fn)})
+		i += j + 1
 	}
-	i := strings.Index(folded, fn)
-	if i < 0 {
-		return 0, 0, false
-	}
-	return i, i + len(fn), true
+	return out
 }
 
 // containsWord reports whether text has word as a whole word, case and all.
@@ -134,14 +146,14 @@ func (h *Help) MapFor(question string, articles []Article) []MapRow {
 	type hit struct{ i, start, end int }
 	var hits []hit
 	for i, r := range h.Map {
-		for _, n := range r.names() {
-			if s, e, ok := namedIn(question, folded, n); ok {
-				hits = append(hits, hit{i, s, e})
-				break
+		for _, n := range r.matchNames() {
+			for _, sp := range spans(question, folded, n) {
+				hits = append(hits, hit{i, sp[0], sp[1]})
 			}
 		}
 	}
-	// A match inside a longer match is the longer name's word, not a name.
+	// A match inside a longer match is the longer name's word, not a name;
+	// the same word elsewhere in the question still counts.
 	named := map[int]bool{}
 	for _, a := range hits {
 		inner := false
@@ -212,21 +224,41 @@ func mapBlock(rows []MapRow) string {
 	var b strings.Builder
 	b.WriteString("<map>\n")
 	for _, r := range rows {
+		if r.Name == "" {
+			fmt.Fprintf(&b, "- %s: %s. Shows: %s.\n", r.Where, r.Does, r.Shows)
+			continue
+		}
 		fmt.Fprintf(&b, "- %s (%s): %s. Shows: %s.\n", r.Name, r.Where, r.Does, r.Shows)
 	}
 	b.WriteString("</map>\n")
 	return b.String()
 }
 
-// addMapNames makes the map's names and paths known to the checks (Check),
-// as the articles' are: the model may write what the map gives it.
+// addMapNames makes the map's shown names and › paths known to the checks
+// (Check), as the articles' are: the model may write what the map gives it.
+// Both are strings the app shows (help_build.py, help-lint rule 3): a where
+// with a step that is not is shown without › and adds nothing, and the
+// does and shows phrases add nothing.
 func (h *Help) addMapNames(add func(string)) {
 	for _, r := range h.Map {
 		for _, n := range r.names() {
 			add(n)
 		}
-		for _, text := range []string{r.Where, r.Does, r.Shows} {
-			h.addNamesFrom(Normalize(text), add)
+		if !rePath.MatchString(r.Where) {
+			continue
+		}
+		parts := rePath.Split(Normalize(r.Where), -1)
+		for k, part := range parts {
+			switch {
+			case k == 0:
+				if c := firstStep(part); len(c) > 0 {
+					add(c[0]) // the shortest: the name the lint found
+				}
+			case k == len(parts)-1:
+				add(lastStep(part))
+			default:
+				add(strings.Trim(strings.TrimSpace(part), namePunct))
+			}
 		}
 	}
 }

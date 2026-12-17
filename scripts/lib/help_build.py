@@ -418,32 +418,30 @@ def coverage_index(path=COVERAGE_CODE):
     return out
 
 
+STAMP = re.compile(r"#([0-9a-f]{8})\Z")
+
+
 def parse_rules(cell, known=None):
     """[(key, stamp or None)] of a map line's rules cell: refs joined by "; ", each "<key>#<stamp>".
-    A key may hold "; " itself, so a stamped ref ends at its "#<8 hex>"; an unstamped part is joined
-    to the next while that makes a key state-rules has (`known`)."""
-    out, rest = [], cell.strip()
-    stamped = re.compile(r"(.+?)#([0-9a-f]{8})(?:\s*;\s*|\s*\Z)")
-    while rest:
-        m = stamped.match(rest)
-        if m and "#" not in m.group(1):
-            out.append((m.group(1).strip(), m.group(2)))
-            rest = rest[m.end():]
-            continue
-        head, rest = rest, ""
-        parts = [x for x in re.split(r"\s*;\s*", head) if x.strip()]
-        i = 0
-        while i < len(parts):
-            j, key = i + 1, parts[i].strip()
-            if known is not None and key not in known:
-                for k in range(i + 2, len(parts) + 1):
-                    cand = "; ".join(x.strip() for x in parts[i:k])
-                    if cand in known:
-                        j, key = k, cand
-                        break
-            k2, sep, st = key.rpartition("#")
-            out.append((k2.strip(), st.strip()) if sep else (key, None))
-            i = j
+    A key may hold "; " itself, so the parts are joined into the longest run that is a key
+    state-rules has (`known`); without `known`, a run ends at a part with a stamp."""
+    parts = [x.strip() for x in re.split(r"\s*;\s*", cell.strip()) if x.strip()]
+    out, i = [], 0
+    while i < len(parts):
+        j = i + 1
+        for k in range(len(parts), i, -1):
+            cand = "; ".join(parts[i:k])
+            key = STAMP.sub("", cand).strip()
+            if known is not None and key in known and (k == i + 1 or not any(STAMP.search(x) for x in parts[i:k - 1])):
+                j = k
+                break
+            if known is None and STAMP.search(parts[k - 1]) and not any(STAMP.search(x) for x in parts[i:k - 1]):
+                j = k
+                break
+        ref = "; ".join(parts[i:j])
+        m = STAMP.search(ref)
+        out.append((STAMP.sub("", ref).strip(), m.group(1) if m else None))
+        i = j
     return out
 
 
@@ -464,14 +462,41 @@ def map_lines(path=MAP, known=None):
     return out
 
 
-def map_name(line, cov):
-    """The name a map line goes by: its names, else the coverage row's literal names, else a
-    template name the app fills in ("Close N Other Tabs"), else the coverage row's control."""
-    names = line["names"] or cov["names"]
-    concrete = [x for x in names if not x.startswith("(")]
-    if not concrete:
-        concrete = [x.strip("()") for x in names if x.startswith("(") and x[1:2].isupper()]
-    return " / ".join(concrete) if concrete else cov["control"]
+_app = None
+
+
+def _app_names():
+    """(known(name), quoted_names(text)): help-lint's rule 3, loaded once. The bot's map holds only
+    names and paths the app shows, the same test the articles pass."""
+    global _app
+    if _app is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("help_lint_for_map", os.path.join(ROOT, "scripts", "help-lint.py"))
+        lint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lint)
+        pieces, system = lint.app_strings()
+        _app = (lambda n: lint.known(n, pieces, system), lint.quoted_names)
+    return _app
+
+
+def map_names(line, cov):
+    """(names, match) of a map line: the names it goes by that are strings the app shows (rule 3),
+    and the other names a question may still call it by (a name filled in at run time, "Close N
+    Other Tabs", or one rule 3 does not find), used only to pick the row."""
+    known, _ = _app_names()
+    raw = line["names"] or cov["names"]
+    cands = [x for x in raw if not x.startswith("(")] + \
+            [x.strip("()") for x in raw if x.startswith("(") and x[1:2].isupper()]
+    names = [x for x in cands if known(x)]
+    return names, [x for x in cands if x not in names]
+
+
+def map_where(where):
+    """The coverage row's where as the bot shows it: a › path only when every step is a string the
+    app shows (rule 3), else its steps joined by commas, so no made-up step reads as a control."""
+    known, quoted = _app_names()
+    ok = all(c and c[-1] and any(known(x) for x in c) for c, _ in quoted(where + "."))
+    return where if ok else re.sub(r"\s*›\s*", ", ", where)
 
 
 def bot_map(article_ids):
@@ -479,12 +504,16 @@ def bot_map(article_ids):
     merge), and only rows whose article is in this bundle (or that have none)."""
     cov = coverage_index()
     out = []
-    for line in map_lines():
+    for line in map_lines(known=state_stamps()):
         c = cov.get(line["row"])
         if c is None or c["branch"] != "dev" or (c["article"] and c["article"] not in article_ids):
             continue
-        out.append({"row": line["row"], "name": map_name(line, c), "where": c["where"], "does": line["does"],
-                    "shows": line["shows"], "article": c["article"]})
+        names, match = map_names(line, c)
+        row = {"row": line["row"], "name": " / ".join(names), "where": map_where(c["where"]),
+               "does": line["does"], "shows": line["shows"], "article": c["article"]}
+        if match:
+            row["match"] = match
+        out.append(row)
     return out
 
 

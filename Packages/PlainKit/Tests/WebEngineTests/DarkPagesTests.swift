@@ -797,7 +797,11 @@ struct DarkPagesTests {
 
     /// Waits until `condition` (a script in the page's world) is true, or 5 s.
     private func waitFor(_ condition: String, in tab: Tab, harness: Harness) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        // A guard against a hang, never a measurement: the condition waits on WebKit's processes
+        // (a swapped picture loads and is read again), so `webKitWait` as every WebEngine wait. A
+        // 5 s deadline ran out on a loaded test Mac (blackAndWhiteLogosAreInverted's swap, 1 of 4
+        // full package runs on test Mac 1, ci-green-3, 2026-12-16).
+        let deadline = ContinuousClock.now + webKitWait
         while ContinuousClock.now < deadline {
             let check = "(() => { try { return !!(\(condition)); } catch (e) { return false; } })()"
             if try await harness.evaluate(check, in: tab) as? Bool == true { return true }

@@ -13,4 +13,4 @@ Every question you write here goes to Plain's AI, which answers from Plain's hel
 
 You can mute, delete or block this chat like any other.
 <!-- es -->
-Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas van marcadas como IA. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no.
+Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no.

@@ -11,4 +11,4 @@ changed: {}
 ---
 The Plain Team AI writes every answer here, from Plain's help, and each one is marked as AI.
 <!-- es -->
-La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una va marcada como IA.
+La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una lleva la etiqueta AI.

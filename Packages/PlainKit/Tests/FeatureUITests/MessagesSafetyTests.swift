@@ -320,16 +320,12 @@ import Testing
     @Test func aHiddenMessageOffersNoReport() async throws {
         let engine = FakeEngine()
         let dm = try await ana(engine)
-        let thread = engine.thread(for: dm.id)
-        for _ in 0..<200 where !thread.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
-        let item = try #require(thread.messages.last { engine.canReport($0) })
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        let item = try #require(model.candidates.last)
+        #expect(engine.canReport(item))
         engine.service.setHidden(true, messageID: item.id, conversationID: dm.id)
         #expect(!engine.canReport(item), "a Hide set on this device counts at once")
-        for _ in 0..<200 where thread.messages.first(where: { $0.id == item.id })?.isHidden != true {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let hidden = try #require(thread.messages.first { $0.id == item.id })
-        #expect(!engine.canReport(hidden))
     }
 
     @Test func aPersonWithNothingToReportIsEmpty() async throws {

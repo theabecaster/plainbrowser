@@ -1002,7 +1002,7 @@ struct AddressPillCollapseTests {
         ("http://localhost/", true, "short-warning", 190),
         ("https://www.a-registrable-domain-too-long-for-the-resting-pill.com/page", false, "faded", 226),
     ] as [(String, Bool, String, CGFloat)])
-    func aLongHostCrossesOverDrawnOnce(url: String, notSecure: Bool, name: String, width: CGFloat) throws {
+    func aLongHostCrossesOverDrawnOnce(url: String, notSecure: Bool, name: String, width: CGFloat) async throws {
         let pill = pill(width: width, url: URL(string: url), notSecure: notSecure)
         if name != "short-warning" {
             try #require(pill.restingHostScale < 1 || pill.restingHostFades, "the rest draws the host smaller")
@@ -1054,6 +1054,11 @@ struct AddressPillCollapseTests {
             if scale == 3 { zeroBefore3x = zeroBefore }
             var checks: [String] = [], failing: [String] = []
             for (index, e) in (es + es.reversed().dropFirst()).enumerated() {
+                // Each frame's rendering and pixel checks hold the main thread for a while (Debug):
+                // between frames the other main-actor tests of the run go on. Held for 20 s and
+                // more at a time, they ran past their own limits (SwitchToOpenTabTests' 60 s,
+                // MessagesAdapterTests' 30 s waits; sampled on test Mac 1, ci-green-3).
+                await Task.yield()
                 pill.setCollapseOutset(1 + e * 160, widening: e, wideWidth: 560)
                 let frame = renderer.render(scale: scale)
                 if index < es.count, scale == 3 {

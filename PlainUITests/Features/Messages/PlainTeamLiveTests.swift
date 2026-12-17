@@ -165,6 +165,7 @@ final class PlainTeamLiveTests: XCTestCase {
         found.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat again")
         XCTAssertFalse(text(containing: "I made Plain", in: app).exists, "empty: the welcome does not come back")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots: its welcome came once")
         shot("09-back-empty")
 
         // 10. Block: sends stop; the phone still answers.

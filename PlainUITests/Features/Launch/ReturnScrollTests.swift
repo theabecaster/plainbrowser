@@ -33,9 +33,16 @@ final class ReturnScrollTests: XCTestCase {
         let field = app.textFields["searchField"]
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "back after a long time: a fresh search")
         XCTAssertTrue(field.hasKeyboardFocus)
-        let cancel = app.buttons["search.cancel"].firstMatch
-        XCTAssertTrue(cancel.waitFor(timeout: 3), "the fresh search's Cancel")
-        cancel.tap()
+        // Cancel where the bar has one (the Duo, a top bar); the phone bar's sheet closes by its
+        // grabber; ⌘. everywhere else.
+        let cancel = app.buttons["search.cancel"].firstMatch, close = app.buttons["search.close"].firstMatch
+        if cancel.waitFor(timeout: 2), cancel.isHittable {
+            cancel.tap()
+        } else if close.exists, close.isHittable {
+            close.tap()
+        } else {
+            app.typeKey(".", modifierFlags: .command)
+        }
         pause(1.5)
         assertPageScrolls(app, "after the fresh search's Cancel")
     }

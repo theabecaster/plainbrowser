@@ -29,6 +29,26 @@ final class MessagesListOrderTests: XCTestCase {
         XCTAssertTrue(top.label.contains("Home safe"), "the row says her message: \(top.label)")
     }
 
+    /// A list taller than the screen scrolls, and its last chat comes fully into view, at the
+    /// open and after a chat is opened and left (b97 on the Duo's outer screen: the list stood
+    /// still and its last chats could not be reached; owner, 2026-12-17).
+    func testALongListScrollsToItsLastChat() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "crowd", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")
+        pause(1)
+        assertScrollsToTheEnd(app, "at the open")
+        let row = try XCTUnwrap(topRow(in: app), "a row to open")
+        row.tap()
+        let back = app.buttons["chat.back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 15), "the conversation opens")
+        back.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 15), "back on the list")
+        pause(1)
+        assertScrollsToTheEnd(app, "after a chat")
+    }
+
     /// The search field's corners are the paper behind it, not the field's fill, at the open,
     /// after the app leaves and comes back, focused, with text, and cleared.
     func testTheSearchFieldStaysACapsule() throws {
@@ -155,6 +175,41 @@ final class MessagesListOrderTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "arrival", "-PlainMessagesOpen", "list"] + extra
         app.launch()
         return app
+    }
+
+    /// Swipes the list up until its bottom row stops changing: the rows moved, and the last one
+    /// ends inside the window, whole and hittable.
+    private func assertScrollsToTheEnd(_ app: XCUIApplication, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        let list = app.descendants(matching: .any)["messages.rows"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "the rows \(when)", file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        let firstTop = topRow(in: app)?.label
+        var last = bottomRow(in: app)?.label
+        XCTAssertGreaterThan(bottomRow(in: app)?.frame.maxY ?? 0, window.maxY - 1,
+                             "the list is taller than the window \(when)", file: file, line: line)
+        for _ in 0..<12 {
+            list.swipeUp(velocity: .fast)
+            pause(0.8)
+            let now = bottomRow(in: app)?.label
+            if now == last { break }
+            last = now
+        }
+        XCTAssertNotEqual(topRow(in: app)?.label, firstTop, "the list scrolled \(when)", file: file, line: line)
+        let bottom = bottomRow(in: app)
+        XCTAssertNotNil(bottom, "a last row \(when)", file: file, line: line)
+        if let bottom {
+            XCTAssertLessThanOrEqual(bottom.frame.maxY, window.maxY + 0.5, "the last chat is whole on screen \(when): \(bottom.frame) in \(window)", file: file, line: line)
+            XCTAssertTrue(bottom.isHittable, "the last chat can be tapped \(when)", file: file, line: line)
+        }
+        list.swipeDown(velocity: .fast)
+        list.swipeDown(velocity: .fast)
+        pause(0.8)
+    }
+
+    /// The lowest conversation row on screen.
+    private func bottomRow(in app: XCUIApplication) -> XCUIElement? {
+        let rows = app.descendants(matching: .any).matching(identifier: "messages.row").allElementsBoundByIndex
+        return rows.filter { $0.exists && !$0.frame.isEmpty }.max { $0.frame.maxY < $1.frame.maxY }
     }
 
     /// The topmost conversation row on screen.

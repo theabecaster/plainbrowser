@@ -18562,3 +18562,7 @@ The records named the prompt, the help (answer hash), the model and the retrieva
 ## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
 
 Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).
+
+## Notification filtering entitlement: refused (2026-12-17)
+
+Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfortunately, this capability is not available for the purposes you describe." Plain builds without it for good: the notification extension must always show something, so silent drops and retract pushes stay out (see "No filtering entitlement yet" and "No retract push" above). Owner, 2026-12-17: not reapplying.

@@ -14,3 +14,5 @@ That's Settings › Appearance: System follows your iPhone, or pick Light or Dar
 To make websites dark, that's Page Appearance: Settings › Page Appearance for every site, or the moon at the start of the address bar for one site.
 <!-- es -->
 Es Settings › Appearance: System sigue a tu iPhone, o elige Light o Dark. Cambia Plain, no las páginas web.
+
+Para oscurecer las páginas web, eso es Page Appearance: Settings › Page Appearance para todos los sitios, o la luna al inicio de la barra de direcciones para un sitio.

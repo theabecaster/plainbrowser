@@ -12,3 +12,5 @@ changed: {}
 Open More and tap Find, then type. The arrows go from one match to the next. It works in Reader too. In the side pane, Find has a field that says Find on Page, and it says No matches when nothing is found.
 <!-- es -->
 Abre More y toca Find y escribe. Las flechas van de una coincidencia a la siguiente.
+
+También funciona en Reader. En el panel lateral, Find tiene un campo que dice Find on Page, y dice No matches cuando no encuentra nada.

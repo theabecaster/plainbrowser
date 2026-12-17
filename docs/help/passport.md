@@ -22,3 +22,11 @@ In Settings, the first row opens it too. It says Messages until you sign in, the
 If it says Camera is off for Plain, tap Settings to allow the camera.
 <!-- es -->
 Tu Passport es tu cuenta de Messages. En Messages, toca tu foto arriba, o la primera fila de Settings. Para cambiar tu nombre o tu foto, toca Name and Photo bajo la tarjeta, haz los cambios y toca Save. Toca la tarjeta para ver tu código, que tus amigos escanean para añadirte.
+
+La tarjeta muestra tu username, cuándo te uniste (Member since) y tu número.
+
+En Name and Photo (muestra tu nombre cuando ya pusiste uno), escribe un nombre. Toca la foto y elige Choose Photo, Take Photo o Remove Photo. En Move and Scale, arrastra y pellizca, y toca Choose. Tus amigos ven tu nombre y tu foto.
+
+También tiene Add Friends, Blocked, Read Receipts, Notifications, Sign Out y, al final, Delete Account.
+
+En Settings, la primera fila dice Messages hasta que inicias sesión; luego muestra tu nombre y username. Si dice que Camera está apagada para Plain, toca Settings para permitir la cámara.

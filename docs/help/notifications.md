@@ -16,3 +16,9 @@ Messages from people you've accepted notify you; requests arrive quietly. To qui
 In a chat, a line above the field may ask "Know when Ana replies." Tap Turn On to allow them, or the × to say not now. It shows once and doesn't come back. After you sign up, a card asks too: Turn On, or Not Now.
 <!-- es -->
 La fila Notifications de tu Passport muestra si están activas. Tócala para activarlas. En un chat, una línea sobre el campo puede ofrecer Turn On para activarlas.
+
+La fila muestra On, Off, Delivered Quietly o Not set up. Tócala y luego Turn On Notifications, u Open Settings si tu iPhone las tiene apagadas para Plain.
+
+Los mensajes de gente que aceptaste te avisan; las solicitudes llegan en silencio. Para silenciar un chat, deslízalo a la izquierda y toca Mute.
+
+Esa línea del chat dice, por ejemplo, Know when Ana replies.: toca Turn On para permitirlas, o la × para dejarlo para luego. Sale una vez y no vuelve. Después de registrarte, una tarjeta también pregunta: Turn On o Not Now.

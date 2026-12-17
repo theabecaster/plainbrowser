@@ -16,3 +16,7 @@ The tab keeps translating its next pages until you tap Translated in More to see
 The first time you open a page in another language, a note says This page is in that language, with a Translate button. It comes only once; after that use More › Translate.
 <!-- es -->
 En una página en un idioma que no lees, abre More y toca Translate. Se traduce en tu iPhone. La primera vez, un aviso ofrece Translate; después, usa More › Translate.
+
+Funciona sin conexión cuando el idioma ya está descargado. La pestaña sigue traduciendo las páginas siguientes hasta que tocas Translated en More para ver el original.
+
+Ese aviso dice que la página está en ese idioma, con un botón Translate, y solo sale una vez.

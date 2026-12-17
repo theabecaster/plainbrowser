@@ -14,3 +14,5 @@ Plain's ad and tracker blocking can break a site now and then. Open More › Sit
 Blocking is always on everywhere else; there's no switch for every site. If the site still doesn't work, tell me what happens and you can send it to the team.
 <!-- es -->
 El bloqueo de anuncios de Plain a veces rompe un sitio. Abre More › Site Settings y desactiva Content Blocking para este sitio.
+
+La página se recarga. En todos los demás sitios el bloqueo sigue activado; no hay interruptor para todos. Si el sitio sigue sin funcionar, cuéntame qué pasa y puedes mandárselo al equipo.

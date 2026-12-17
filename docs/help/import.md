@@ -16,3 +16,7 @@ Bookmarks become Favorites, in one list: no folders. Safari's Reading List goes 
 You can also tap Import on a new tab's start screen until you've imported, or Import from Another Browser in an empty Favorites.
 <!-- es -->
 Es Settings › Import from Another Browser. Elige el navegador o un archivo exportado y Plain trae tus marcadores, historial y lista de lectura. Los marcadores pasan a Favorites, en una sola lista.
+
+Los botones están en Import step by step. No hay carpetas. La Reading List de Safari va a tu Reading List. El historial llega del último año. Las contraseñas y las tarjetas nunca se importan, y no se envía nada a ningún sitio.
+
+También puedes tocar Import en la pantalla de inicio de una pestaña nueva hasta que importes, o Import from Another Browser en Favorites vacío.

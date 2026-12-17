@@ -14,3 +14,5 @@ Plain stops pages that only serve ads or tracking. If you need it, tap Open Anyw
 To undo it, open More › Site Settings and tap Open Blocked Pages.
 <!-- es -->
 Plain detiene páginas que solo sirven anuncios o rastreo. Si la necesitas, toca Open Anyway.
+
+Plain recuerda ese sitio, y los anuncios y rastreadores siguen bloqueados. Para deshacerlo, abre More › Site Settings y toca Open Blocked Pages.

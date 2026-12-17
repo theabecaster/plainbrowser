@@ -16,3 +16,7 @@ Also new: Read Later and Add to Favorites from other apps' share sheet, group ph
 After an update, a New in Plain screen may show once, with what's new. Skip or Not Now closes it; Done ends it.
 <!-- es -->
 Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat.
+
+Está en New in Plain. El menú More más simple trae Zoom y Hide Distracting Items en Site Settings, y desde la hoja de compartir de otras apps también puedes usar Add to Favorites. Los grupos tienen fotos y nombres. Tu versión está en Settings › About.
+
+Después de una actualización, una pantalla New in Plain puede salir una vez con las novedades. Skip o Not Now la cierra; Done la termina.

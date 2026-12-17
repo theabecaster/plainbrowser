@@ -15,6 +15,9 @@ import Testing
         let narrow = ConversationViewController.reactionRows(six, width: 250)
         #expect(narrow == [Array(six.prefix(3)), Array(six.suffix(3))], "a narrow pane: three and three, same order")
         #expect(narrow.flatMap { $0 } == six)
+        // The line itself, in points: 300 holds six, anything narrower splits.
+        #expect(ConversationViewController.reactionRows(six, width: 300).count == 1)
+        #expect(ConversationViewController.reactionRows(six, width: 299.5).count == 2)
     }
 }
 #endif

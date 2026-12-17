@@ -4607,9 +4607,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.endMenuLift()
             self.releaseRows(heldBy: hold)
         }
-        return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
+        let configuration = UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
+        // Two rows of reactions read top to bottom wherever the menu opens: the system's own
+        // order would flip them when the menu sits above the message (Codex, ui-reaction-rows).
+        if Self.reactionRows(FixedChoices.messagesQuickReactions, width: collectionView.bounds.width).count > 1 {
+            configuration.preferredMenuElementOrder = .fixed
+        }
+        return configuration
     }
 
     /// The keyboard steps aside for a message's menu, as in Messages: the menu and the lifted

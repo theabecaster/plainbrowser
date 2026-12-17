@@ -9,10 +9,10 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Tell me what happened in your own words, and I'll show a Send to the team card with them. Nothing goes until you tap it.
+Tell me what happened in your own words, and I'll show a Send to the Team card with them. Nothing goes until you tap it.
 
 The card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. It's shared with the team.
 
 To change the words first, tap Edit on the card.
 <!-- es -->
-Cuéntame qué pasó con tus palabras y te muestro una tarjeta Enviar al equipo. No se envía nada hasta que la toques.
+Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to the Team. No se envía nada hasta que la toques.

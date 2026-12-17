@@ -401,8 +401,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",
 	},
 	"passOn": {
-		"en": "Sure. Check this and tap Send to the team.",
-		"es": "Claro. Revisa esto y toca Enviar al equipo.",
+		"en": "Sure. Check this and tap Send to the Team.",
+		"es": "Claro. Revisa esto y toca Send to the Team.",
 	},
 	"thanks": {
 		"en": "Anytime.",

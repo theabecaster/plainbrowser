@@ -11,7 +11,7 @@ changed: {}
 ---
 I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.
 
-The card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to the team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.
+The card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.
 
 Touch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.
 <!-- es -->

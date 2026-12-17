@@ -185,7 +185,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .person: "Nope, I'm the Plain Team AI. Want something shared with the team? Just say so."
         case .bot: "Yep, I'm the Plain Team AI. Want something shared with the team? Just say so."
         case .rough: "Sorry it's being a pain. What were you trying to do?"
-        case .passOn: "Sure. Check this and tap Send to the team."
+        case .passOn: "Sure. Check this and tap Send to the Team."
         case .sent: "Done, I've shared it with the team."
         case .tooMany: "That's a lot for today. Try again tomorrow?"
         case .tooManyAll: "The team's got a lot to read today. Try again tomorrow?"

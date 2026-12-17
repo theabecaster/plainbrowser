@@ -1868,7 +1868,7 @@ extension MessagesFixtureModel {
                 TeamEntry(date: at(10), role: .me, text: "tell Abe the share sheet is slow"),
             ]
             var sent = TeamEntry(
-                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to the team.",
+                date: at(10), role: .assistant, text: "Sure. Check this and tap Send to the Team.",
                 report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001302", subject: "Tell Abe the share sheet is slow",
                                         words: "tell Abe the share sheet is slow")
             )

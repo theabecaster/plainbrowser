@@ -141,26 +141,6 @@ import UIKit
         )
     }
 
-    /// A change not flat yet, held to what it reached: its extra work at 3,000 over 60, in million
-    /// instructions, is at most `extraAllowed`. Absolute, not a ratio: instructions do not move with
-    /// a loaded Mac, and a guard divided by another measure (the walk, the change at 60) loosens
-    /// when that measure grows. Prints the extra in history walks too (`walk`, same run).
-    private static func expectExtraWithin(
-        _ name: String, key: String, small: [Double], large: [Double], walks: [Double], extraAllowed: Double
-    ) {
-        let low = median(small), high = median(large), walk = median(walks)
-        let extra = high - low
-        print(
-            "COST \(key) small=\(String(format: "%.2f", low)) large=\(String(format: "%.2f", high)) extra=\(String(format: "%.2f", extra))"
-                + " allowed=\(String(format: "%.2f", extraAllowed)) walk=\(String(format: "%.2f", walk)) extraWalks=\(String(format: "%.2f", extra / walk))"
-                + " ratio=\(String(format: "%.2f", high / max(low, floorWork))) samplesSmall=[\(ms(small))] samplesLarge=[\(ms(large))]"
-        )
-        #expect(
-            extra <= extraAllowed,
-            "\(name): \(high) million instructions of main-thread work at 3,000 messages against \(low) on a small history, \(String(format: "%.1f", extra)) million more, past \(extraAllowed) (samples \(ms(small)) and \(ms(large)))"
-        )
-    }
-
     /// Where the main thread's time went in the last change (the screen's own clocks, DEBUG).
     private static func split(_ controller: ConversationViewController) -> String {
         func ms(_ duration: Duration) -> String { String(format: "%.1f", Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000) }
@@ -665,14 +645,11 @@ import UIKit
 
     /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
     /// makes every chat judge its covers, so the send must cost what it changed there too (the
-    /// visit's covers come from `HiddenIndex`, row by row). Not flat yet: at 3,000 it does at most
-    /// 608 million instructions more than at 60 (medians of 28 runs on test Mac 2, 2026-12-15:
-    /// 596 to 608, or 469 to 537 where heavy load let model changes coalesce), about 5.3 history
-    /// walks; dev before the index 869 to 876 (4a06400dc, 3 runs). In CPU time against 60 it read 2.9x under
-    /// load and 4.4x to 4.6x on a quieter Mac, so its old 3.5x guard failed every quiet merge gate
-    /// and passed on the retry. A regression guard at what it reached, 660 million: about 9% over
-    /// the most measured, and dev before the index fails it. The rest of the send's walk is in
-    /// docs/feedback.md and docs/perf-log.md (flat, within 2x of 60, is the goal).
+    /// visit's covers come from `HiddenIndex`, row by row, and since send-changed-rows only from
+    /// the rows the model says changed). Flat, like a plain send: at most twice the work at 60, so
+    /// one walk of the history (about 116 million instructions) already fails it. Measured
+    /// 2026-12-16: 93 at 60 and 97-101 at 3,000 on both test Macs (it read 606-614 extra before,
+    /// docs/perf-log.md).
     @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
         try Self.requireWork()
         let run = try await measureSends(state: .twoScreens, recordWalks: true, hideMedia: true)
@@ -681,9 +658,8 @@ import UIKit
                 "COST state.send.hideMedia n=\(size) work=\(String(format: "%.2f", Self.median(run.costs[size] ?? [])))"
             )
         }
-        Self.expectExtraWithin(
-            "a send under Hide Media", key: "state.send.hideMedia.work", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: run.walks,
-            extraAllowed: 660
+        Self.expectFlat(
+            "a send under Hide Media", key: "state.send.hideMedia.work", small: run.costs[60] ?? [], large: run.costs[3000] ?? [], walks: run.walks
         )
     }
 

@@ -286,3 +286,23 @@ func TestEveryPartOfTheQuestionIsMatched(t *testing.T) {
 		t.Errorf("parts %q", parts)
 	}
 }
+
+// Smoke 24, BRA-097-en: an em dash right after a control's name is a word
+// break, not part of the name; a hyphen inside a name stays (Pop-ups).
+func TestADashEndsAName(t *testing.T) {
+	h := devHelp(t)
+	for _, text := range []string{
+		"Tap Plain’s address bar, then tap Open Copied Link—the link appears in the first row.",
+		"Tap Plain’s address bar, then tap Open Copied Link – the link appears in the first row.",
+	} {
+		if got := TextProblem(text, h); got != "" {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	if got := Normalize("Allow Pop-ups—now"); got != "Allow Pop-ups - now" {
+		t.Errorf("normalized %q", got)
+	}
+	if got := TextProblem("Open More › Secret Panel—then tap it.", h); got == "" {
+		t.Error("an invented name before a dash went through")
+	}
+}

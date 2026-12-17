@@ -14,5 +14,9 @@ The first time you open Plain, a few screens show what it does. Tap Next to move
 They cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.
 
 They show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.
+
+The last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.
 <!-- es -->
 La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.
+
+El último botón es Let’s Go. El interruptor Block Ads and Trackers solo muestra la diferencia: el bloqueo siempre está activado.

@@ -389,8 +389,8 @@ the iPhone 17 simulator's test process, `aSendShowsUnderHideMedia`, extra 621 mi
 | The rest of `HiddenIndex.update` (`step`, `judgeHiding`, `judgeAll`) | about 24% | Matching the new rows to the old (`step`) and judging the changed ones; `judgeAll` (about 5%) judges every row when the index starts over instead of stepping. |
 | The rest of `modelChanged` (the title, `summary`) | about 12% | Per change, not per row. |
 
-The cut, in order: (1) the model hands the rows its conversion did not reuse, with a revision
-(`MessagesServiceModel.convert(_:reusing:)` knows them), so `changedRows` reads only those; (2)
+The cut, in order: (1) DONE 2026-12-16 (lane `send-changed-rows`, below): the model hands the
+rows its conversion did not reuse, with a revision, so `changedRows` reads only those; (2)
 until then, each row keeps a small hiding key (mark, kind, media, file, card, quote's id, flag and
 text hash) built once when the row converts, so `changedRows` compares one value per row instead
 of reading optional values out of every message; (3) find why the index starts over (`judgeAll`)
@@ -445,3 +445,34 @@ landing adds was cut by the time box): a pin tap whose landing took that path le
 and a later pin's landing counts it as its own, about 2 ms. Fix idea: consume (clear)
 `pinActionElapsedForTest` on every landing path, and record which tap turn it belongs to so a
 landing adds only its own tap. The limit stays 8.3 ms.
+
+## A send under Hide Media, flat, 2026-12-16 (lane `send-changed-rows`, cut 1 of the send's walks)
+
+The model names, for each new window of a chat's history, the messages its conversion made anew
+instead of reusing (`convertNoting`), with a revision (`messageChanges(in:since:)`, one window on
+only: across more the reuse by place does not add up, Codex on 60d2b9d46). The hidden index
+compares only those rows, each checked to stand where it stood; anything not known compares every
+row as before. `ConversationStateCostTests.aSendShowsUnderHideMedia`, million instructions of
+main-thread work per send:
+
+| Build | Test Mac 1: 60 / 3,000 (extra) | Test Mac 2: 60 / 3,000 (extra) |
+|---|---|---|
+| dev before (with the Plain Team mark boxed) | 98.4 / 712.4 (614.1) | 98.3 / 704.0 (605.7) |
+| this lane | 93.2 / 99.0 (5.7) | 93.1 / 96.8 (3.7) |
+
+The send no longer follows the length of the chat; the guard is now the plain send's (at most
+twice the work at 60), which one walk of the history fails. Left of the open item: cuts 2 and 3
+(a per-row hiding key, why the index starts over during a send) now matter only for the changes
+the model cannot name (marks ahead, Plain Team's chat).
+
+## Gallery: one Hide Media pin move's apply turn at 9.15 ms, 2026-12-16 (open, for the end-of-work perf pass)
+
+`ChatGalleryCostTests.aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia`, with each turn held to a
+frame (lane `landing-tap-turn`): in 1 of 3 runs on test Mac 2 (lane head eb80a3459), one pin
+move's apply turn read 9.95 ms of main-thread work (instructions at 4.5 a nanosecond), limit 8.3 ms.
+Its phases: apply 9.15 ms against 4.4-4.8 ms in every other pin move of these runs, layout 0.61,
+redraw 0.05, cover 0.09. One turn really over a frame, not a sum: the measure before would have
+failed it too. The other runs, and test Mac 1's (2 runs), stay at 5.7-6.0 ms for the busiest turn.
+Not named yet: which pin move (its section and what the snapshot apply did; a whole-list apply, a
+new month section, or a fallback from section steps are the first things to read from
+`listAppliesForTest` and the landing's steps), and what makes it come in some runs only.

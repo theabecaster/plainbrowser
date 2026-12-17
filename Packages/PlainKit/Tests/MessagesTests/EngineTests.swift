@@ -413,8 +413,12 @@ import Testing
         #expect(first < second && second < third, "expected 0.5s, 1s, 2s backoff waits in order in \(sleeps)")
         #expect(await pair.server.count("POST /v1/bundles") >= 4)
         // The count comes as an event at the end of the outbox's pass, after the message reads
-        // sent, and the probe applies events on a task of its own: waited for, not read once.
-        try await eventually("nothing unsent") { await pair.ana.probe.unsent == 0 }
+        // sent, and the probe applies events on a task of its own: waited for, not read once. The
+        // peak makes it the count going back to zero, not the probe's starting zero.
+        try await eventually("nothing unsent, after one was") {
+            let unsent = await pair.ana.probe.unsent, peak = await pair.ana.probe.unsentPeak
+            return unsent == 0 && peak >= 1
+        }
         await pair.stop()
     }
 

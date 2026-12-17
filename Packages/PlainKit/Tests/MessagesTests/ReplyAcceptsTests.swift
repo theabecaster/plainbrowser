@@ -5,9 +5,10 @@ import PlainSQLite
 import Testing
 
 /// Replying in a DM request accepts it (api §8), whatever the reply carries (OQ-55, lead
-/// 2026-12-08: fix it, never keep the quirk). Ana's first message makes the DM a request for Ben;
-/// Ben's reply, a text, a link card with its picture, photos, a video or a file, ends the request
-/// on his phone and on the server, reaches Ana whole, and Ana stops waiting.
+/// 2026-12-08: fix it, never keep the quirk). The DM is a request for Ben from its creation, and
+/// Ana's first message is in it; Ben's reply, a text, a link card with its picture, photos, a
+/// video or a file, ends the request on his phone and on the server, reaches Ana whole, and Ana
+/// stops waiting.
 @Suite(.serialized) struct ReplyAcceptsTests {
     private let media = MediaTests()
 

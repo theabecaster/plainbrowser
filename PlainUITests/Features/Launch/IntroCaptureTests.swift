@@ -134,6 +134,33 @@ final class IntroCaptureTests: XCTestCase {
         shot("h3-inside", app)
     }
 
+    /// The device's volume at zero (owner, 2026-12-17), for the device matrix: the glyph Off, the
+    /// volume slider opening beside it (two shots apart), the glyph On once the volume is up,
+    /// and the row after the slider tucked away.
+    func testCaptureVolumeAtZero() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake", "-PlainSystemVolume", "0"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8))
+        pause(1.8)
+        shot("v1-volume-zero-off", app)
+        let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph")
+        glyph.tap()
+        pause(0.12)
+        shot("v2a-slider-opening", app)
+        pause(0.6)
+        shot("v2b-slider-open", app)
+        let slider = app.sliders["introVolumeSlider"]
+        XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
+        slider.adjust(toNormalizedSliderPosition: 0.6)
+        pause(0.3)
+        shot("v3-volume-up-on", app)
+        pause(2.0)
+        shot("v4-slider-tucked", app)
+    }
+
     /// The Browse for Me step in one availability state, for the device matrix:
     /// `TEST_RUNNER_PLAIN_CAPTURE_AI` is the `-PlainAIAvailability` value (default `available`),
     /// `PLAIN_CAPTURE_TAG` names the shots.

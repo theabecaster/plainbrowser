@@ -10564,6 +10564,38 @@
      "text": "Dragging the divider under the search works on the first try."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The side pane opens on Find when the page has no article; Reader comes back once it has one."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The search beside the side pane always shows Cancel, and one tap on the pane both closes the search and acts."
+    },
+    {
+     "kind": "Fixed",
+     "article": "favorites",
+     "text": "After Done in the Favorites editor opened from the search, the search comes back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-phone",
+     "text": "Start Fresh and the Passport's questions no longer block each other."
+    },
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A message to someone whose phone isn't ready yet waits and sends by itself."
+    }
+   ]
   }
  ]
 }

@@ -41,12 +41,12 @@ import Testing
             OutgoingMessage(text: "a photo before", replyTo: nil, attachments: [OutgoingAttachment(kind: .photo, file: picks.photo(800, 600))]),
             id: photoID, sentAt: Date(), conversationID: chat
         ))
-        var photoFile: URL?
+        let reader = ana
         try await eventually("Ana's photo is here", seconds: 30) {
-            let item = await ana.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }
-            photoFile = MediaTests.media(item).first?.file
-            return photoFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            let item = await reader.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }
+            return MediaTests.media(item).first?.file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         }
+        let photoFile = MediaTests.media(await ana.engine.messages(conversationID: chat, limit: 200).items.first { $0.id == photoID }).first?.file
         for tab in [GalleryTab.media, .links] {
             #expect(await !ana.engine.galleryPage(tab, conversationID: chat, after: nil, includeHidden: true).items.isEmpty, "\(tab) before the delete")
         }

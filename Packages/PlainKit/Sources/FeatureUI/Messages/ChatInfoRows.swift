@@ -23,8 +23,6 @@ final class ChatInfoState {
     /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media
     /// off that answers after is dropped.
     var hidesMediaAsk = 0
-    /// AI Answers turned on here: Info closes and the chat shows the consent card to answer.
-    @ObservationIgnored var onShowCard: ((UUID) -> Void)?
     var isAdding = false
     var confirmsLeave = false
     var confirmsDelete = false
@@ -244,24 +242,6 @@ struct ChatInfoHideMediaRow: View {
         .onChange(of: scenePhase) { _, phase in if phase == .background { state.hidesMediaAsk += 1 } }
         .onDisappear { state.hidesMediaAsk += 1 }
         .accessibilityIdentifier("chat.info.hideMedia")
-    }
-}
-
-/// AI Answers in Plain Team's chat (design §10.5): On asks again at the next question; Off stops
-/// at once and has Plain Team delete this person's AI thread.
-struct ChatInfoAIAnswersRow: View {
-    let state: ChatInfoState
-
-    var body: some View {
-        if let team = state.model.team(in: state.conversation) {
-            Toggle(isOn: Binding(get: { team.aiAnswersOn }, set: { on in
-                if let card = team.setAIAnswers(on) { state.onShowCard?(card) }
-            })) {
-                Label(TeamWording.aiAnswers, systemImage: "sparkles").foregroundStyle(Style.ink)
-            }
-            .tint(Style.accent)
-            .accessibilityIdentifier("chat.info.aiAnswers")
-        }
     }
 }
 

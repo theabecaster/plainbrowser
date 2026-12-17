@@ -3,9 +3,9 @@ import XCTest
 
 /// Plain Team's chat between states, for the lead's eye (lead, 2026-12-16), on the made-up data:
 /// the first frame as the chat opens (nothing pops in after), a Plain Team whose key is not the
-/// shipped one (its labels, the changed-key notice, nothing read as Abe's), no network (the phone
-/// answers at once, no dots), a question asked before the trust is known (dots, then the consent
-/// card), and the consent card after a Spanish question. Runs in the matrix's rows.
+/// shipped one (its labels, the changed-key notice), no network (the unavailable line with Send to
+/// the Team, at once, no dots), a question asked before the trust is known (dots, then the AI's
+/// answer), and a Spanish question's answer. Runs in the matrix's rows.
 @MainActor
 final class PlainTeamStatesCaptureTests: XCTestCase {
     override func setUp() async throws {
@@ -37,8 +37,9 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         let app = launch("team-offline")
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("can I save my card so I don't type it every time", in: app)
-        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'")).firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 3), "the phone's answer at once")
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Can't answer right now, sorry.")).firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 3), "the unavailable line at once")
+        XCTAssertTrue(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "with Send to the Team")
         shot("team-offline")
     }
 
@@ -47,16 +48,19 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("why does a site look different in reader view than on my laptop", in: app)
         shot("team-unknown-waiting")
-        XCTAssertTrue(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 10), "then the consent card")
-        shot("team-unknown-consent")
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+        XCTAssertTrue(answer.waitFor(timeout: 10), "then the AI's answer")
+        shot("team-unknown-answer")
     }
 
-    func testCaptureTheConsentCardAfterASpanishQuestion() throws {
+    func testCaptureASpanishQuestionGoesToTheAI() throws {
         let app = launch("team-ai")
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("¿por qué una web se ve distinta en el lector que en mi portátil?", in: app)
-        XCTAssertTrue(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 10), "the consent card")
-        shot("team-consent-spanish")
+        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card")
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+        XCTAssertTrue(answer.waitFor(timeout: 10), "the AI's answer")
+        shot("team-spanish-answer")
     }
 
     // MARK: Helpers

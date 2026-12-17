@@ -307,14 +307,6 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             _ = bridge
             fold.measured(y)
         }
-        // AI Answers turned on here: the consent card it asks shows in this window's chat.
-        info.onShowCard = { [weak self] card in
-            guard let self else { return }
-            self.dismiss(animated: true) { [weak self] in
-                guard let chat = self?.conversation, chat.conversationID == id else { return }
-                chat.showConsentCard(card)
-            }
-        }
         let host = presentSheet(
             info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)

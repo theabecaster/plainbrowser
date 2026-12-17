@@ -1852,18 +1852,19 @@ extension MessagesFixtureModel {
                 TeamEntry(
                     date: at(40), role: .assistant,
                     text: "Yes, in Settings › AutoFill. A card stays on this iPhone and asks for Face ID, Touch ID or your passcode each time.",
-                    places: [HelpPlace.settingsAutofill.id]
+                    places: [HelpPlace.settingsAutofill.id], layer: 2, ai: true
                 ),
                 TeamEntry(date: at(30), role: .me, text: "make plain dark"),
                 TeamEntry(
                     date: at(30), role: .assistant, text: "Plain's own colors, or websites?",
-                    places: [HelpPlace.settingsAppearance.id, HelpPlace.pageAppearance.id]
+                    places: [HelpPlace.settingsAppearance.id, HelpPlace.pageAppearance.id], layer: 2, ai: true
                 ),
                 TeamEntry(date: at(20), role: .me, text: "the page goes blank when I rotate my phone"),
                 TeamEntry(
                     date: at(20), role: .assistant, text: "Ah, sorry about that. Want me to pass it to the team?",
                     report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001301", subject: "The page goes blank when I rotate my phone",
-                                            words: "the page goes blank when I rotate my phone")
+                                            words: "the page goes blank when I rotate my phone"),
+                    layer: 2, ai: true
                 ),
                 TeamEntry(date: at(10), role: .me, text: "tell the team the share sheet is slow"),
             ]
@@ -1875,9 +1876,6 @@ extension MessagesFixtureModel {
             sent.reportState = .sent
             entries.append(sent)
             entries.append(TeamEntry(date: at(9.5), role: .assistant, text: HelpLine.sent.fallback))
-            var reply = ChatMessage(id: Self.id(1301), sender: team, isOwn: false, text: "Thanks for this. I'm looking at it now.", date: at(2))
-            reply.team = ChatTeamMark(byline: nil, isLocal: false)
-            messages.append(reply)
         }
         // `-PlainFixtureTeamLink`: Plain Team sent a link, so Info's gallery has Links to show
         // (its heading over them); without it the help chat's gallery is empty.
@@ -1903,12 +1901,13 @@ extension MessagesFixtureModel {
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
         // A made-up provider id: the app never names a real one (owner, 2026-12-10).
         let provider = "fixture"
-        let offer = [.teamAI, .teamDevice, .teamUnknown, .teamOffline].contains(scenario) ? TeamAssistOffer(assist: "on", provider: provider) : nil
+        // Plain Team's AI answers in every scenario (owner, 2026-12-17); the untrusted one cannot use it.
+        let offer: TeamAssistOffer? = TeamAssistOffer(assist: "on", provider: provider)
         let transport = FixtureTeamTransport(
             trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice, knownAtOpen: scenario != .teamUnknown, offline: scenario == .teamOffline
         )
-        // The device and offline scenarios have said yes to cloud answers already.
-        let consent = scenario == .teamDevice || scenario == .teamOffline
+        // The chats with earlier answers have the consent their first question recorded.
+        let consent = [.team, .teamDevice, .teamOffline].contains(scenario)
             ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,

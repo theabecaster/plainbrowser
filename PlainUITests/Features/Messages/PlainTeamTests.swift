@@ -3,7 +3,7 @@ import XCTest
 
 /// Plain Team's chat on the made-up data (`-PlainMessagesDesign team`, `team-ai`,
 /// `team-untrusted`, `team-device`; docs/research/team-friend-design.md §2): the labels, the
-/// bylines, answers with their cards, Send to Abe, the consent card, the device card, and a Plain
+/// bylines, answers with their cards, Send to the Team, the device card, and a Plain
 /// Team whose key is not the shipped one. Debug builds.
 /// Captures and frame strips: `PlainTeamCaptureTests`.
 @MainActor
@@ -19,8 +19,8 @@ final class PlainTeamTests: XCTestCase {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
         // The header's line is part of its title button's label.
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Automatic answers'")).firstMatch
-            .waitFor(timeout: 5), "the header says answers are automatic")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
+            .waitFor(timeout: 5), "the header says the AI answers")
         // The welcome is the first message: the chat opens at the newest, so it is further up.
         let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
         let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "this is Plain Team")).firstMatch
@@ -84,20 +84,17 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertEqual(bubbles.count, 0, "empty: no message, the welcome included")
     }
 
-    /// Blocked, Plain Team is as offline (lead, 2026-12-16): a question gets the phone's answer
-    /// at once with its card, never the consent card (cloud answers are on offer here), and
-    /// "tell Abe" offers no Send to Abe.
+    /// Blocked, Plain Team is as offline (lead, 2026-12-16): no question goes to the AI; a question
+    /// gets the blocked line at once, and "tell the team" offers no Send to the Team.
     func testABlockedPlainTeamAnswersOnThePhone() throws {
         let app = launch("team-ai", extra: ["-PlainFixtureTeamBlocked"])
         XCTAssertTrue(open(app), "Plain Team opens")
         ask("how do I change my search engine to duckduckgo", in: app)
-        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 3), "the phone's answer with its card, at once")
-        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card while blocked")
+        let blocked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'You blocked Plain Team'")).firstMatch
+        XCTAssertTrue(blocked.waitFor(timeout: 3), "the blocked line, at once")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.exists, "no answer of the phone's own")
         ask("tell Abe the share sheet is slow", in: app)
-        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "no Send to Abe while blocked")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'You blocked Plain Team'")).firstMatch.exists,
-                      "it says how to send it")
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "no Send to the Team while blocked")
         shot("team-blocked")
     }
 
@@ -156,32 +153,28 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch.waitFor(timeout: 2), "no Plain Team in a group")
     }
 
-    /// A question is answered at once, on the phone, with the place's card.
-    func testAQuestionIsAnsweredAtOnceWithItsCard() throws {
+    /// Every question goes to Plain Team's AI (owner, 2026-12-17): the typing dots, then its
+    /// answer with the place's card and the AI byline. No help answer of the phone's own.
+    func testAQuestionIsAnsweredByTheAIWithItsCard() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
-        ask("how do I change my search engine to duckduckgo", in: app)
-        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 3), "the Search Engine card")
+        ask("where do I keep my cards", in: app)
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+        XCTAssertTrue(answer.waitFor(timeout: 8), "the AI's answer")
+        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'"))
+        XCTAssertGreaterThanOrEqual(card.count, 1, "its card")
         shot("team-answer")
     }
 
-    /// With AI answers off (the made-up data offers none) the chat says it is Plain Team's
-    /// auto-helper, never the AI (lead's ruling, 2026-12-10); "which company gets my questions?"
-    /// gets the policy line alone (owner, 2026-12-10).
-    func testWithAIAnswersOffItIsTheAutoHelper() throws {
-        let app = launch("team")
+    /// No network: the unavailable line with Send to the Team, at once (owner's words, 2026-12-17).
+    func testOfflineGetsTheUnavailableLineAndTheCard() throws {
+        let app = launch("team-offline")
         XCTAssertTrue(open(app), "Plain Team opens")
-        ask("who are you", in: app)
-        let line = "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you."
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", line)).firstMatch.waitFor(timeout: 5),
-                      "the auto-helper's who line")
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain Team AI")).firstMatch.exists,
-                       "never the AI's")
-        ask("which company gets my questions?", in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's in the Privacy Policy: Settings › About."))
-            .firstMatch.waitFor(timeout: 5), "the policy line")
-        shot("team-auto-helper")
+        ask("how do I change my search engine to duckduckgo", in: app)
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Can't answer right now, sorry.")).firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 3), "the unavailable line")
+        XCTAssertTrue(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "Send to the Team under it")
+        shot("team-unavailable")
     }
 
     /// A card's Open, tapped as a person taps it (no test hook): Settings rises over the chat with
@@ -189,12 +182,14 @@ final class PlainTeamTests: XCTestCase {
     func testAPlaceCardOpensItsPlace() throws {
         let app = launch("team")
         XCTAssertTrue(open(app), "Plain Team opens")
-        ask("how do I change my search engine to duckduckgo", in: app)
-        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 3), "the Search Engine card")
+        ask("where do I keep my cards", in: app)
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+        XCTAssertTrue(answer.waitFor(timeout: 8), "the AI's answer")
+        let cards = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'AutoFill'"))
+        let card = cards.element(boundBy: cards.count - 1)
         tapOnceStill(card, in: app)
-        let row = app.descendants(matching: .any)["settings.searchEngine"].firstMatch
-        XCTAssertTrue(row.waitFor(timeout: 10), "Settings with its Search Engine row")
+        let row = app.descendants(matching: .any)["settings.autoFill"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "Settings with its AutoFill row")
         XCTAssertTrue(row.isHittable, "the row is on screen")
         shot("team-place-opened")
     }
@@ -206,7 +201,7 @@ final class PlainTeamTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 5), "the ready card")
         send.tap()
-        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, it's with")).element(boundBy: 1)
+        let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Done, I've shared it with the team")).element(boundBy: 1)
         // In a narrow pane (the Duo's side pane) the new line lands below the fold: scroll to it.
         let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
         var came = line.waitFor(timeout: 3)
@@ -217,30 +212,6 @@ final class PlainTeamTests: XCTestCase {
         // The picture first: it shows the state after the tap whether or not the line came.
         shot("team-sent")
         XCTAssertTrue(came, "the second Sent line")
-    }
-
-    /// Cloud answers offered: the first question shows the consent card, which names no provider
-    /// with a small Privacy Policy link under it and the server's "Processed by" line under that
-    /// (owner, 2026-12-10); Sure sends it and the answer comes back with its card.
-    func testTheConsentCardThenACloudAnswer() throws {
-        let app = launch("team-ai")
-        XCTAssertTrue(open(app), "Plain Team opens")
-        ask("where do I keep my cards", in: app)
-        let yes = app.buttons["team.consent.yes"].firstMatch
-        XCTAssertTrue(yes.waitFor(timeout: 3), "the consent card")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Plain's AI here. OK if I read")).firstMatch.exists,
-                      "the card's words")
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.consent.privacy").firstMatch.exists, "the Privacy Policy link")
-        // No name of a provider or processor on the card (owner, 2026-12-10: "No name, link to privacy").
-        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Processed by")).firstMatch.exists,
-                       "no processor line")
-        shot("team-consent")
-        tapOnceStill(yes, in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Answers with AI'")).firstMatch
-            .waitFor(timeout: 5), "the header follows")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch.waitFor(timeout: 5),
-                      "the cloud's answer")
-        shot("team-cloud")
     }
 
     /// Plain Team asks for the device details (docs/research/team-assistant-next.md §2): the card

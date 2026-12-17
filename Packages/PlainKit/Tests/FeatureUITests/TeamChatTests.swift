@@ -20,6 +20,11 @@ import Testing
         var failSends = false
         var blocked = false
         func isBlocked() -> Bool { blocked }
+        /// No network. Unset, a recorder with no `provider` plays a Plain Team whose AI cannot be
+        /// reached, so a question gets the phone's line at once, as with no network; set
+        /// `provider` for the AI.
+        var offline: Bool?
+        func isOffline() -> Bool { offline ?? (provider == nil) }
         /// Every report reads as still on its way (the test decides its fate once it has seen it).
         var holdsAll = false
         /// Ids the outbox never got (the app ended between choosing one and queuing it).
@@ -138,41 +143,42 @@ import Testing
     /// The chat's last entry is an answer (not the question just asked).
     func answered(_ chat: TeamChat) -> Bool { chat.entries.last?.role == .assistant }
 
-    @Test func aHelpAnswerShowsAtOnceWithItsPlaceAndNothingLeaves() async {
+    /// With no AI to answer (no offer here), the phone gives no help answer of its own: the
+    /// unavailable line with Send to the Team, and nothing leaves (owner, 2026-12-17).
+    @Test func withNoAIAQuestionGetsTheUnavailableLineAndTheCard() async {
         let recorder = Recorder()
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
         await until("the answer") { answered(chat) }
         #expect(chat.entries.count == 2)
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
-        #expect(chat.entries.last?.places == ["settings.autofill"])
+        #expect(chat.entries.last?.text == HelpLine.unavailable.fallback)
+        #expect(chat.entries.last?.places == [])
+        #expect(chat.entries.last?.report?.words == "can I save my credit card")
         #expect(recorder.sent.isEmpty)
         #expect(chat.label == "Automatic answers")
     }
 
-    @Test func safetyTellAbeAndSmallTalkAreFixedLines() async {
+    @Test func safetyAndTellTheTeamAreFixedLines() async {
         let recorder = Recorder()
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("someone said they will hurt me")
         chat.ask("tell Abe the share sheet is slow")
-        chat.ask("thanks")
-        await until("three answers") { chat.entries.filter { $0.role == .assistant }.count == 3 }
+        await until("two answers") { chat.entries.filter { $0.role == .assistant }.count == 2 }
         // Each is decided off the main thread: under load they may land in any order.
         let answers = chat.entries.filter { $0.role == .assistant }
-        #expect(Set(answers.map(\.text)) == [HelpLine.safety.fallback, HelpLine.passOn.fallback, HelpLine.thanks.fallback])
+        #expect(Set(answers.map(\.text)) == [HelpLine.safety.fallback, HelpLine.passOn.fallback])
         #expect(answers.first { $0.text == HelpLine.passOn.fallback }?.report?.words == "tell Abe the share sheet is slow")
-        // Never to a provider, even with cloud answers offered and no answer yet: no card either.
+        // Never to the AI, even with it offered: no consent word, no question.
         #expect(recorder.sent.isEmpty)
-        #expect(!answers.contains { $0.consent != nil })
     }
 
-    @Test func aProblemWithNoArticleOffersTheReportCard() async {
+    @Test func aProblemWithNoAIOffersTheReportCard() async {
         let chat = await make(Recorder())
         chat.ask("the page goes blank when I rotate")
         await until("the answer") { answered(chat) }
         let answer = chat.entries.last
-        #expect(answer?.text == HelpLine.sorry.fallback)
+        #expect(answer?.text == HelpLine.unavailable.fallback)
         #expect(answer?.report?.subject == "The page goes blank when I rotate")
         #expect(answer?.reportState == .ready)
     }
@@ -248,8 +254,8 @@ import Testing
         #expect(chat.entries.first { $0.id == card.id }?.report?.showsSubject == false)
     }
 
-    /// Blocked, Plain Team is as offline (lead, 2026-12-16): with cloud answers on and a yes
-    /// given, a question is answered on the phone and nothing is sent (no question, no log), and
+    /// Blocked, Plain Team is as offline (lead, 2026-12-16): with the AI offered, a question gets
+    /// the blocked line and nothing is sent (no consent word, no question, no log), and
     /// "tell Abe" offers no Send to Abe.
     @Test func aBlockedPlainTeamGetsNothing() async {
         let recorder = Recorder()
@@ -258,7 +264,7 @@ import Testing
         let chat = await make(recorder)
         chat.ask("why does a site look different in reader view than on my laptop")
         await until("the answer") { answered(chat) }
-        #expect(!chat.entries.contains { $0.consent != nil }, "no consent card")
+        #expect(chat.entries.last?.text == HelpLine.blocked.fallback, "no AI while blocked")
         chat.ask("tell Abe the share sheet is slow")
         await until("the answer") { answered(chat) }
         #expect(chat.merged([], me: ChatPerson(id: UUID(), name: "Me", handle: "me"), plainTeam: nil).allSatisfy { $0.team?.report == nil },
@@ -302,11 +308,10 @@ import Testing
         let chat = await make(recorder)
         chat.ask("the page goes blank when I rotate")
         await until("the answer") { answered(chat) }
-        // Layer 1 still answers; no consent card while the key is not the shipped one, and no
-        // Send to Abe offered (lead, 2026-12-16: nothing that cannot work is offered).
+        // Nothing goes to the AI while the key is not the shipped one, and no Send to the Team
+        // is offered (lead, 2026-12-16: nothing that cannot work is offered).
         #expect(chat.entries.last?.report == nil)
-        #expect(chat.entries.last?.text == HelpLine.sorry.fallback)
-        #expect(!chat.entries.contains { $0.consent != nil })
+        #expect(chat.entries.last?.text == HelpLine.cantReach.fallback)
         #expect(recorder.sent.isEmpty)
     }
 
@@ -483,196 +488,20 @@ import Testing
         #expect(chat.entries.contains { $0.text == HelpLine.tooMany.fallback })
     }
 
-    @Test func theFirstQuestionWithCloudAnswersShowsTheConsentCardAndSendsNothing() async {
+    /// No card to accept (owner, 2026-12-17): every question goes to the AI as `auto`, with no
+    /// consent word, and the AI's answer shows.
+    @Test func everyQuestionGoesToTheAIWithNoConsentWord() async {
         let recorder = Recorder()
         recorder.provider = "openai"
         let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { answered(chat) }
-        let card = chat.entries.last
-        #expect(card?.consent?.provider == "openai")
-        #expect(card?.consent?.question == "can I save my credit card")
-        #expect(recorder.sent.isEmpty)
-    }
-
-    @Test func noThanksAnswersFromThePhoneAndTellsPlainTeam() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(false, entry: chat.entries.last!.id)
-        await until("the phone's answer and the word sent") { chat.entries.last?.text == "Yes, in Settings › AutoFill." && !recorder.sent.isEmpty }
-        #expect(recorder.kinds() == ["team_consent"])
-        #expect(recorder.sent[0]["state"] as? String == "no")
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
-        #expect(!chat.answersWithAI)
-        // No card comes back by itself.
-        let asked = chat.entries.count
-        chat.ask("can I save my credit card")
-        await until("the second answer") { chat.entries.count == asked + 2 }
-        #expect(chat.entries.last?.consent == nil)
-        #expect(recorder.kinds() == ["team_consent"])
-    }
-
-    @Test func noThanksAnswersFromThePhoneWhileTheNetworkStalls() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        // Every read of the key hangs from here (a stalled connection).
-        recorder.holdsTrust = true
-        chat.answerConsent(false, entry: chat.entries.last!.id)
-        await until("answered from the phone") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
-        recorder.releaseTrust()
-    }
-
-    @Test func continueAnswersWithinOneWaitFromTheTapWhileTheNetworkStalls() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        recorder.holdsTrust = true
-        let refreshes = chat.refreshes
-        let tapped = ContinuousClock.now
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        #expect(chat.isWriting)
-        await until("answered from the phone") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
-        // The phone's answer came at the end of the one wait, not after the stalled read.
-        #expect(ContinuousClock.now - tapped < FixedChoices.teamCloudAnswerWait + .seconds(2))
-        #expect(!chat.isWriting)
-        recorder.releaseTrust()
-        // The read that came back late sends no question: its questions were answered.
-        await until("the late read done") { chat.refreshes > refreshes }
-        #expect(!recorder.kinds().contains("team_q"))
-    }
-
-    @Test func aStalledQuestionNeverHoldsBackTheNextPastTheWait() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.ask("can I save my credit card")
-        await until("the second question held") { chat.entries.compactMap(\.consent).first?.later?.count == 1 }
-        // Every question's send stalls; the consent and the key's read go through.
-        recorder.holdsQuestions = true
-        let tapped = ContinuousClock.now
-        chat.answerConsent(true, entry: chat.entries.first { $0.consent != nil }!.id)
-        await until("both answered from the phone") { chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
-        #expect(ContinuousClock.now - tapped < FixedChoices.teamCloudAnswerWait + .seconds(2))
-        // The stalled sends end late: nothing more shows.
-        recorder.releaseSends()
-        // A "nothing happens" pause (docs/testing.md): a slow Mac makes it pass, never fail.
-        try? await Task.sleep(for: .milliseconds(300))
-        #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
-        #expect(!chat.isWriting)
-        #expect(chat.entries.allSatisfy { $0.owed != true })
-    }
-
-    @Test func aQuestionLeftUnansweredWhenTheAppEndedIsAnsweredAtTheNextOpen() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: "log.json")
-        // Saved between Continue and its answer: the question owed, its card answered.
-        var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
-        asked.owed = true
-        var card = TeamConsentCard(provider: "openai", question: asked.text, answer: .yes)
-        card.askers = [asked.id]
-        // And one still on an open card: it waits for that card's answer.
-        var waiting = TeamEntry(date: Date(timeIntervalSince1970: 7), role: .me, text: "can I save my credit card")
-        waiting.owed = true
-        var open = TeamConsentCard(provider: "openai", question: waiting.text)
-        open.askers = [waiting.id]
-        let log = TeamLogFile(
-            entries: [
-                asked, TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: TeamWording.consentTitle, consent: card),
-                waiting, TeamEntry(date: Date(timeIntervalSince1970: 8), role: .assistant, text: TeamWording.consentTitle, consent: open),
-            ],
-            consent: nil, reports: []
-        )
-        try JSONEncoder().encode(log).write(to: url)
-        // Cloud answers still offered: the open card stays open (with none, it would leave the chat).
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = TeamChat(
-            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: url, helpData: { Self.data() }
-        )
-        await until("the owed question answered") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
-        #expect(chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 1)
-        #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
-        #expect(chat.entries.first { $0.id == waiting.id }?.owed == true)
-    }
-
-    @Test func aQuestionAddedToAnOlderCardWaitsForItAcrossARelaunch() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let url = folder.appending(path: "log.json")
-        // A card from before askers were kept: its question has none.
-        let legacy = TeamEntry(
-            date: Date(timeIntervalSince1970: 5), role: .assistant, text: TeamWording.consentTitle,
-            consent: TeamConsentCard(provider: "openai", question: "can I save my credit card")
-        )
-        try JSONEncoder().encode(TeamLogFile(entries: [legacy], consent: nil, reports: [])).write(to: url)
-        let facts = TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en")
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let before = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
-        await until("the first read") { before.refreshes > 0 }
-        before.ask("can I save my credit card")
-        await until("held on the older card") { before.entries.first { $0.id == legacy.id }?.consent?.later?.count == 1 }
-        let asker = before.entries.first { $0.role == .me }!.id
-        #expect(before.entries.first { $0.id == legacy.id }?.consent?.askers == [nil, asker])
-        // The log on disk has it, then the app ends.
-        await until("saved") {
-            (try? JSONDecoder().decode(TeamLogFile.self, from: Data(contentsOf: url)))?.entries.first?.consent?.later?.count == 1
-        }
-        // At the next open (the app ended; no delete) it still waits for the card: no answer of its own.
-        let after = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: url, helpData: { Self.data() })
-        await until("loaded") { after.refreshes > 0 && after.entries.contains { $0.id == asker } }
-        #expect(!after.entries.contains { $0.text == "Yes, in Settings › AutoFill." })
-        after.answerConsent(false, entry: legacy.id)
-        await until("both answered once") { after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
-        // A "nothing happens" pause (docs/testing.md): no third answer; a slow Mac makes it pass, never fail.
-        try? await Task.sleep(for: .milliseconds(200))
-        #expect(after.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2)
-        #expect(after.entries.first { $0.id == asker }?.owed == nil)
-    }
-
-    @Test func aSecondQuestionWaitsOnTheSameCardAndBothGetTheOneAnswer() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.ask("can I save my credit card")
-        await until("the second question held") { chat.entries.compactMap(\.consent).first?.later?.count == 1 }
-        #expect(chat.entries.filter { $0.consent != nil }.count == 1)
-        chat.answerConsent(false, entry: chat.entries.first { $0.consent != nil }!.id)
-        await until("both answered from the phone") { chat.entries.filter { $0.text == "Yes, in Settings › AutoFill." }.count == 2 }
-        #expect(chat.entries.allSatisfy { $0.consent == nil || $0.consent?.answer == .no })
-        #expect(recorder.kinds() == ["team_consent"])
-    }
-
-    @Test func continueSendsTheQuestionAndTheCloudAnswerShows() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the consent and the question sent") { recorder.sent.count == 2 }
-        #expect(recorder.kinds() == ["team_consent", "team_q"])
-        #expect(chat.answersWithAI)
         #expect(chat.label == "Answers with AI")
+        chat.ask("can I save my credit card")
+        await until("the question sent") { recorder.sent.count == 1 }
+        #expect(recorder.kinds() == ["team_q"])
+        let question = recorder.sent[0]
+        #expect(question["provider"] as? String == "auto" && question["epoch"] as? Int == 0)
+        #expect(chat.answersWithAI)
         #expect(chat.isWriting)
-        let question = recorder.sent[1]
-        #expect(question["provider"] as? String == "openai" && (question["epoch"] as? Int ?? 0) > 1_700_000_000_000)
         // An answer to some other question is dropped.
         recorder.onAnswer?(TeamAnswer(inReplyTo: "someone-else", kind: "answer", text: "Nope"))
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", place: "settings.autofill"))
@@ -680,62 +509,97 @@ import Testing
         #expect(chat.entries.last?.layer == 2)
         #expect(!chat.entries.contains { $0.text == "Nope" })
         #expect(!chat.isWriting)
+        // Small talk goes to the AI too.
+        chat.ask("thanks")
+        await until("the second question sent") { recorder.sent.count == 2 }
+        #expect(recorder.kinds() == ["team_q", "team_q"])
     }
 
-    @Test func aLateCloudAnswerFallsBackToThePhoneAndIsThenDropped() async {
+    /// A consent an older build recorded keeps its epoch on the questions; no word is sent.
+    @Test func anOlderConsentsEpochGoesWithTheQuestions() async {
+        let recorder = Recorder()
+        recorder.provider = "openai"
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: nil, consent: TeamConsent(provider: "openai", yes: false, cardVersion: 2, epoch: 5), helpData: { Self.data() }
+        )
+        await until("the first read") { chat.refreshes > 0 }
+        chat.ask("can I save my credit card")
+        await until("the question sent") { recorder.sent.count == 1 }
+        #expect(recorder.kinds() == ["team_q"])
+        #expect(recorder.sent[0]["epoch"] as? Int == 5 && recorder.sent[0]["provider"] as? String == "auto")
+    }
+
+    /// The AI does not answer in time: the unavailable line with Send to the Team, never a help
+    /// answer of the phone's own; the late answer is dropped.
+    @Test func aLateAIAnswerFallsBackToTheUnavailableLineAndIsThenDropped() async {
         let recorder = Recorder()
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
-        let id = recorder.sent[1]["id"] as! String
-        // No answer: the wait (`teamCloudAnswerWait`) runs out and the phone answers.
-        await until("the phone's answer after the wait") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        await until("the question sent") { recorder.sent.count == 1 }
+        let id = recorder.sent[0]["id"] as! String
+        await until("the unavailable line after the wait") { chat.entries.last?.text == HelpLine.unavailable.fallback }
         #expect(chat.entries.last?.layer == 1)
+        #expect(chat.entries.last?.report?.words == "can I save my credit card")
         #expect(!chat.isWriting)
         recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "answer", text: "Late"))
         #expect(!chat.entries.contains { $0.text == "Late" })
     }
 
-    @Test func aiAnswersOffTellsPlainTeamToForgetAndAnswersLocally() async {
+    @Test func aStalledQuestionNeverHoldsBackTheNextPastTheWait() async {
         let recorder = Recorder()
         recorder.provider = "openai"
+        // Every question's send stalls.
+        recorder.holdsQuestions = true
         let chat = await make(recorder)
+        let asked = ContinuousClock.now
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
-        chat.setAIAnswers(false)
-        await until("the off word sent") { recorder.sent.count == 3 }
-        #expect(recorder.sent.last?["state"] as? String == "off")
-        #expect((recorder.sent.last?["epoch"] as? Int ?? 0) > (recorder.sent[0]["epoch"] as? Int ?? 0))
-        let before = recorder.sent.count
-        let asked = chat.entries.count
         chat.ask("can I save my credit card")
-        await until("the phone's answer") { chat.entries.count == asked + 2 }
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
-        #expect(recorder.sent.count == before)
-        // On again: the card first, before anything is sent.
-        chat.setAIAnswers(true)
-        #expect(chat.entries.last?.consent?.question == "")
+        await until("both answered") { chat.entries.filter { $0.text == HelpLine.unavailable.fallback }.count == 2 }
+        #expect(ContinuousClock.now - asked < FixedChoices.teamCloudAnswerWait + .seconds(2))
+        // The stalled sends end late: nothing more shows.
+        recorder.releaseSends()
+        // A "nothing happens" pause (docs/testing.md): a slow Mac makes it pass, never fail.
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(chat.entries.filter { $0.role == .assistant }.count == 2)
+        #expect(!chat.isWriting)
+        #expect(chat.entries.allSatisfy { $0.owed != true })
     }
 
-    @Test func offWhileACloudAnswerIsWrittenShowsThePhonesAnswerAndDropsTheLateOne() async {
+    /// An older build's log: its consent cards leave the chat, and every question left owed (one
+    /// mid-wait, one held by an open card) is answered at the next open.
+    @Test func anOlderLogsCardsLeaveAndItsOwedQuestionsAreAnswered() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "team-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "log.json")
+        var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
+        asked.owed = true
+        var card = TeamConsentCard(provider: "openai", question: asked.text, answer: .yes)
+        card.askers = [asked.id]
+        var waiting = TeamEntry(date: Date(timeIntervalSince1970: 7), role: .me, text: "can I save my credit card")
+        waiting.owed = true
+        var open = TeamConsentCard(provider: "openai", question: waiting.text)
+        open.askers = [waiting.id]
+        let log = TeamLogFile(
+            entries: [
+                asked, TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: "Answers with AI", consent: card),
+                waiting, TeamEntry(date: Date(timeIntervalSince1970: 8), role: .assistant, text: "Answers with AI", consent: open),
+            ],
+            consent: nil, reports: []
+        )
+        try JSONEncoder().encode(log).write(to: url)
         let recorder = Recorder()
         recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
-        let id = recorder.sent[1]["id"] as! String
-        chat.setAIAnswers(false)
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
-        #expect(!chat.isWriting)
-        recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "answer", text: "Late"))
-        #expect(!chat.entries.contains { $0.text == "Late" })
+        let chat = TeamChat(
+            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
+            logURL: url, helpData: { Self.data() }
+        )
+        await until("both owed questions answered") { chat.entries.filter { $0.text == HelpLine.unavailable.fallback }.count == 2 }
+        #expect(!chat.entries.contains { $0.consent != nil }, "the cards left")
+        #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
+        #expect(chat.entries.first { $0.id == waiting.id }?.owed == nil)
     }
 
     @Test func aCloudOfferQuotesTheQuestionItAnswers() async {
@@ -743,12 +607,10 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("first question about my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the first question sent") { recorder.sent.count == 2 }
-        let first = recorder.sent[1]["id"] as! String
+        await until("the first question sent") { recorder.sent.count == 1 }
+        let first = recorder.sent[0]["id"] as! String
         chat.ask("second question about history")
-        await until("the second question sent") { recorder.sent.count == 3 }
+        await until("the second question sent") { recorder.sent.count == 2 }
         recorder.onAnswer?(TeamAnswer(inReplyTo: first, kind: "answer", text: "Sorry about that.", offer: "report"))
         #expect(chat.entries.last?.report?.words == "first question about my credit card")
     }
@@ -838,14 +700,12 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
+        await until("the question sent") { recorder.sent.count == 1 }
         #expect(chat.isWriting)
         chat.close()
         #expect(chat.closedWaits == 1)
         // The answer that comes after finds nothing to land in.
-        recorder.onAnswer?(TeamAnswer(inReplyTo: recorder.sent[1]["id"] as! String, kind: "answer", text: "Late"))
+        recorder.onAnswer?(TeamAnswer(inReplyTo: recorder.sent[0]["id"] as! String, kind: "answer", text: "Late"))
         #expect(chat.entries.isEmpty)
     }
 
@@ -995,8 +855,8 @@ import Testing
         let body = recorder.sent[1]
         #expect(Set(body.keys) == ["t", "v", "in_reply_to", "declined"])
         #expect(body["declined"] as? Bool == true && body["in_reply_to"] as? String == entry.device?.questionID)
-        // No answer from Plain Team: the phone's, after the wait.
-        await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        // No answer from Plain Team: the unavailable line, after the wait.
+        await until("the unavailable line") { chat.entries.last?.text == HelpLine.unavailable.fallback }
         #expect(chat.entries.last?.layer == 1)
     }
 
@@ -1008,118 +868,18 @@ import Testing
         await until("the details sent") { recorder.kinds() == ["team_q", "team_device"] }
         recorder.onAnswer?(TeamAnswer(inReplyTo: entry.device!.questionID, kind: "device", text: "Again?", reason: .screen))
         #expect(chat.entries.filter { $0.device != nil }.count == 1)
-        #expect(chat.entries.last?.text == "Yes, in Settings › AutoFill.")
+        #expect(chat.entries.last?.text == HelpLine.unavailable.fallback)
     }
 
-    @Test func aChoiceAfterCloudAnswersStoppedSendsNothing() async throws {
+    @Test func aChoiceWithNoNetworkSendsNothing() async throws {
         let recorder = Recorder()
         let chat = await makeWithAI(recorder)
         let entry = try #require(await deviceAsk(chat, recorder))
-        chat.setAIAnswers(false)
+        // The network went since the ask.
+        recorder.offline = true
         chat.answerDevice(true, entry: entry.id)
         #expect(chat.entries.first { $0.id == entry.id }?.device?.choice == .declined)
-        await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+        await until("the unavailable line") { chat.entries.last?.text == HelpLine.unavailable.fallback }
         #expect(!recorder.kinds().contains("team_device"))
-    }
-
-    /// The card's words are the owner's (2026-12-10): Plain's AI, no provider's name and not "AI
-    /// provider", no policy in the words; the small Privacy Policy link sits under them.
-    @Test func theConsentCardSaysPlainsAIAndLinksThePolicy() {
-        #expect(TeamWording.consentBody == "Plain's AI here. OK if I read your question and the last day of this chat?")
-        #expect(TeamWording.consentLink == "Privacy Policy" && TeamWording.consentYes == "Sure" && TeamWording.noThanks == "No Thanks")
-        #expect(!TeamWording.consentBody.localizedCaseInsensitiveContains("provider"))
-        #expect(!TeamWording.consentBody.contains("Privacy Policy"))
-    }
-
-    // MARK: Who processes the questions (App Review 5.1.2(i))
-
-    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
-        let chat = TeamChat(
-            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, consent: consent, helpData: { Self.data() }
-        )
-        await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
-        return chat
-    }
-
-    /// The card names no provider and no processor (owner, 2026-12-10: "No name, link to
-    /// privacy"): its words are the owner's, verbatim, with the Privacy Policy link; the policy
-    /// names who processes the questions.
-    @Test func theConsentCardNamesNoOne() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        #expect(chat.entries.last?.consent?.provider == "openai")
-        #expect(TeamWording.consentBody == "Plain's AI here. OK if I read your question and the last day of this chat?")
-        #expect(TeamWording.consentLink == "Privacy Policy")
-    }
-
-    // MARK: Cards from before the current card version
-
-    /// A chat whose log holds `entries` and whose earlier answer was `consent`, against `recorder`.
-    func restored(_ recorder: Recorder, entries: [TeamEntry], consent: TeamConsent?) async -> TeamChat {
-        let chat = TeamChat(
-            conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, entries: entries, consent: consent, helpData: { Self.data() }
-        )
-        await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
-        return chat
-    }
-
-    /// A yes given on the card before it named the processor (version 1) no longer counts: nothing
-    /// goes to the cloud, the label stays Automatic, and the next question shows the new card once,
-    /// with the line.
-    @Test func aYesOnTheOldCardAsksAgainOnce() async {
-        #expect(FixedChoices.teamConsentCardVersion == 2)
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let old = TeamConsent(provider: "openai", yes: true, cardVersion: 1, epoch: 5)
-        let chat = await restored(recorder, entries: [], consent: old)
-        #expect(!chat.answersWithAI && !chat.aiAnswersOn && chat.label == TeamWording.automaticAnswers)
-        chat.ask("can I save my credit card")
-        await until("the new card") { chat.entries.last?.consent != nil }
-        #expect(recorder.sent.isEmpty)
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the word and the question sent") { recorder.kinds() == ["team_consent", "team_q"] }
-        #expect(recorder.sent[0]["card_v"] as? Int == 2)
-        #expect(chat.consent?.cardVersion == 2 && chat.aiAnswersOn)
-    }
-
-    /// Sure is refused on a card for another provider than the one the server offers now:
-    /// nothing is sent and the card stays open. No Thanks still works.
-    @Test func sureNeedsTheCurrentProvider() async {
-        let recorder = Recorder()
-        recorder.provider = "openai"
-        let chat = await make(recorder)
-        chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        let id = chat.entries.last!.id
-        chat.entries[chat.entries.firstIndex { $0.id == id }!].consent?.provider = "other"
-        chat.answerConsent(true, entry: id)
-        #expect(recorder.sent.isEmpty && chat.entries.first { $0.id == id }?.consent?.answer == nil && chat.consent == nil)
-        chat.answerConsent(false, entry: id)
-        await until("the No Thanks word sent") { recorder.kinds() == ["team_consent"] }
-        #expect(recorder.sent[0]["state"] as? String == "no")
-    }
-
-    /// The offer goes (a server with no Plain Team offers none) while a card waits: the card leaves
-    /// the chat and its questions get the phone's answers. Nothing is sent.
-    @Test func anOpenCardLeavesWhenTheOfferGoes() async {
-        do {
-            let recorder = Recorder()
-            recorder.provider = nil
-            var asked = TeamEntry(date: Date(timeIntervalSince1970: 5), role: .me, text: "can I save my credit card")
-            asked.owed = true
-            var card = TeamConsentCard(provider: "openai", question: asked.text)
-            card.askers = [asked.id]
-            let entry = TeamEntry(date: Date(timeIntervalSince1970: 6), role: .assistant, text: TeamWording.consentTitle, consent: card)
-            let chat = await restored(recorder, entries: [asked, entry], consent: nil)
-            await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
-            #expect(!chat.entries.contains { $0.consent != nil })
-            #expect(chat.entries.first { $0.id == asked.id }?.owed == nil)
-            #expect(recorder.sent.isEmpty)
-        }
     }
 }

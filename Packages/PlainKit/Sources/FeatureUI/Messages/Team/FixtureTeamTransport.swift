@@ -17,7 +17,7 @@ final class FixtureTeamTransport: TeamChatTransport {
     private var inFlight: Set<String> = []
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
-    /// - Parameter offer: what the made-up server offers; nil is articles only.
+    /// - Parameter offer: what the made-up server offers; nil: no AI to answer.
     init(trusted: Bool, offer: TeamAssistOffer?, asksDevice: Bool = false, knownAtOpen: Bool = true, offline: Bool = false) {
         self.trusted = trusted
         self.offer = offer
@@ -65,7 +65,7 @@ final class FixtureTeamTransport: TeamChatTransport {
                     ))
                     return
                 }
-                onAnswer?(Self.autofill(question, ai: false))
+                onAnswer?(Self.autofill(question, ai: true))
             }
         }
         if object?["t"] as? String == "team_device", let question = object?["in_reply_to"] as? String {

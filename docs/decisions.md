@@ -18580,7 +18580,8 @@ are, whatever the volume. Numbers and reasons: `FixedChoices.introHapticsSilentV
 - **Heard is a condition of the companion** (`HapticCompanionRules.Conditions.heard`): the
   device's output volume above zero (`SystemVolume`: `AVAudioSession.outputVolume` by KVO, set up
   off the main thread, followed from the first run with music) and the sound not lost (headphones
-  pulled, a failed engine; until now "the feel carries it"). Unheard, the pattern handed over stops
+  pulled, a failed engine, a transport with no sound; until now "the feel carries it"). Until
+  the first reading of the volume nothing is felt. Unheard, the pattern handed over stops
   at once (no fade: the sound is already gone) and the engine idles, so volume presses never start
   and stop engines; heard again, it comes back on the music's fade-in. The Silent switch is not a
   condition: the music's session is `.playback`, heard on Silent.

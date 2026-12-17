@@ -26,8 +26,12 @@ public final class SystemVolume {
 
     /// The last level read; nil before the first.
     public private(set) var level: Float?
-    /// The device's volume is at zero: nothing Plain plays is heard. False until known.
+    /// The device's volume is at zero: nothing Plain plays is heard. False until known (the glyph
+    /// never flashes Off at a run's start).
     public var isSilent: Bool { level.map { $0 <= FixedChoices.introHapticsSilentVolume } ?? false }
+    /// The volume is known to be above zero. False until known: the haptic music waits for the
+    /// first reading (a few milliseconds; its engine takes longer to start).
+    public var isAudible: Bool { level.map { $0 > FixedChoices.introHapticsSilentVolume } ?? false }
     /// The level is a stand-in (`-PlainSystemVolume`): the glyph shows its own slider in place of
     /// the system's, which a simulator cannot draw.
     public var isFake: Bool { source.isFake }
@@ -40,8 +44,8 @@ public final class SystemVolume {
         self.source = source
     }
 
-    /// A stand-in at `level` (tests).
-    convenience init(fake level: Float) {
+    /// A stand-in at `level`; nil: not read yet (tests).
+    convenience init(fake level: Float?) {
         self.init(source: Source(start: { _ in nil }, isFake: true))
         self.level = level
     }
@@ -78,8 +82,10 @@ public final class SystemVolume {
     /// The session's `outputVolume`, observed with KVO (Apple: key-value observable).
     nonisolated static let live = Source { report in
         #if os(iOS)
-        let observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) { session, _ in
-            report(session.outputVolume)
+        // The change's own value: the session is never read again here, whatever thread KVO
+        // calls back on.
+        let observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) { _, change in
+            if let level = change.newValue { report(level) }
         }
         return KVOHolder(observation)
         #else

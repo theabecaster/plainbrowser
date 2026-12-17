@@ -146,14 +146,14 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.8)
         shot("v1-volume-zero-off", app)
         let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
-        guard glyph.exists else { return }
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph")
         glyph.tap()
         pause(0.12)
         shot("v2a-slider-opening", app)
         pause(0.6)
         shot("v2b-slider-open", app)
         let slider = app.sliders["introVolumeSlider"]
-        guard slider.waitFor(timeout: 2) else { return }
+        XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
         slider.adjust(toNormalizedSliderPosition: 0.6)
         pause(0.3)
         shot("v3-volume-up-on", app)

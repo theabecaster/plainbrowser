@@ -253,7 +253,7 @@ public final class HapticCompanion {
     /// The music can be heard: the device's volume is above zero and the sound is not lost.
     /// (The user's own audio and a page's sound stop the run itself.)
     private var isHeard: Bool {
-        if volume?.isSilent == true { return false }
+        if let volume, !volume.isAudible { return false }
         return audibility != .silent(.routeLost) && audibility != .silent(.failed)
     }
 
@@ -278,7 +278,7 @@ public final class HapticCompanion {
 
     private func followVolume(_ volume: SystemVolume) {
         withObservationTracking {
-            _ = volume.isSilent
+            _ = volume.isAudible
         } onChange: { [weak self, weak volume] in
             Task { @MainActor in
                 guard let self, let volume else { return }

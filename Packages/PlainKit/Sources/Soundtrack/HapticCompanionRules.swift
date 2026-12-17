@@ -177,7 +177,7 @@ struct HapticCompanionRules: Sendable {
     var isAvailable: Bool { capable && !failed && score != nil }
 
     private var allowed: Bool {
-        isAvailable && conditions.felt
+        isAvailable && conditions.felt && timeline?.hasAudio != false
             && !(FixedChoices.introHapticsOffInLowPower && conditions.lowPower)
             && !(FixedChoices.introHapticsOffAtSeriousThermal && conditions.hot)
     }
@@ -248,12 +248,13 @@ struct HapticCompanionRules: Sendable {
             let turnedOff = !new.felt && conditions.felt
             // The volume at zero (or the sound lost): nothing is heard to fade with, so what was
             // handed over stops now. The glyph turned off fades with the music instead.
-            let unheard = turnedOff && !new.heard
+            // Checked on its own: the volume can drop during the glyph's or an ending's fade.
+            let unheard = conditions.heard && !new.heard
             conditions = new
             // An ending's pluck does not outlive the glyph turned off, Low Power or heat.
             if phase == .resolving, !allowed { return finish() }
             var commands = reconcile()
-            if unheard, phase == .live {
+            if unheard, phase == .live || phase == .ended {
                 // Any glyph fade under way is over too.
                 glyphToken += 1
                 envelope = envelope.moving(to: 0, at: now, over: 0)

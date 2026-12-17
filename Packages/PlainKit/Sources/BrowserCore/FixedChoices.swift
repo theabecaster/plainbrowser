@@ -375,10 +375,11 @@ public enum FixedChoices {
     /// engine) and comes back on the music's fade-in when the volume comes up. The music session
     /// is `.playback`, so the Silent switch never silences it and is not a condition. Zero, not a
     /// step above: iOS's lowest step (1/16) is quiet but heard, and the taps still follow it.
+    /// Until the first reading of the volume, it counts as not heard.
     /// Only the ongoing haptic music is gated: the splash's fold and dive, and the intro's and
     /// update intro's opening tap as the mark lands, are one-off moments with their own meaning
     /// and play whatever the volume (owner, 2026-12-17).
-    public static let introHapticsSilentVolume: Float = 0.001
+    public static let introHapticsSilentVolume: Float = 0
     /// Muted by the device's volume, the music glyph shows Off, and its tap opens the system's
     /// own volume slider beside it (no API sets the volume; the slider is Apple's public way).
     /// Once the volume is up, the slider stays this long after its last change, so it never

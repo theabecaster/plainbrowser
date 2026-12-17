@@ -202,6 +202,53 @@ import Testing
         #expect(plays.count == 1 && plays[0].scene == "icon")
     }
 
+    /// The volume drops while the glyph's fade-out is under way: it stops at once, not at the
+    /// fade's end.
+    @Test func aDropDuringTheGlyphsFadeStopsAtOnce() async {
+        let volume = SystemVolume(fake: 0.5)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        companion.followMusic(.off)
+        await companion.settle()
+        recording.clear()
+        volume.set(0)
+        await companion.settle()
+        #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
+        // The fade's own stop finds nothing left to stop.
+        try? await Task.sleep(for: .seconds(FixedChoices.soundtrackMuteFade + 0.2))
+        await companion.settle()
+        #expect(recording.entries == [.stopPlayer], "\(recording.entries)")
+    }
+
+    /// Until the first reading of the volume, nothing is felt: it might be zero.
+    @Test func anUnknownVolumeWaits() async {
+        let volume = SystemVolume(fake: nil)
+        let companion = companion(volume: volume)
+        companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.isEmpty)
+        volume.set(0.5)
+        await companion.settle()
+        #expect(plays.count == 1)
+    }
+
+    /// A transport with no sound (the clock alone) is never felt, even before its reason arrives.
+    @Test func aClockWithNoSoundIsNotFelt() async {
+        let companion = companion()
+        companion.begin()
+        var clockOnly = timeline()
+        clockOnly.hasAudio = false
+        companion.receive(.started(clockOnly))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        #expect(plays.isEmpty, "\(recording.entries)")
+    }
+
     /// Headphones pulled or the audio engine failed: the clock runs on with no sound, so the
     /// haptic music stops with it.
     @Test func noSoundNoFeel() async {

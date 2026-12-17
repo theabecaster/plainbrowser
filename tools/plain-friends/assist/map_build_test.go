@@ -42,3 +42,23 @@ func TestMapLeavesOutANewerFeature(t *testing.T) {
 		t.Fatalf("no notes: %v", got)
 	}
 }
+
+// REL-034 (smoke-36, 2026-12-17): the model took the newer note's own steps;
+// the sentence that repeats them goes, the newer-version line stays, and a
+// sentence about something else stays too.
+func TestTheNewerNotesStepsAreDropped(t *testing.T) {
+	h, ok := FixtureHelp(devHelp(t), 2600000100)
+	if !ok {
+		t.Fatal("no fixture help")
+	}
+	req := BuildRequest(h, "can i search by talking instead of typing", "en", nil)
+	req.Releases = SelectReleasesAsked(h.Releases, 2600000100, nil, "dictate", true)
+	reply := "Yes—dictate a search by tapping the address bar, then the microphone at the right end of the field. That's in a newer version of Plain; update in the App Store."
+	c := Check(Reply{Kind: KindAnswer, Text: reply}, req, h)
+	if !c.Send || strings.Contains(strings.ToLower(c.Text), "microphone") || !strings.Contains(c.Text, "newer version") {
+		t.Fatalf("%+v", c)
+	}
+	if got := dropNewerNoteSteps("Your search engine is in Settings › Search Engine.", h, req); got != "Your search engine is in Settings › Search Engine." {
+		t.Fatalf("an unrelated sentence went: %q", got)
+	}
+}

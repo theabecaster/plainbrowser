@@ -162,6 +162,9 @@ func Check(r Reply, req Request, h *Help) Checked {
 	} else {
 		r.Text = addNewerUpdate(r.Text, h, req)
 	}
+	if r.Kind == KindAnswer {
+		r.Text = dropNewerNoteSteps(r.Text, h, req)
+	}
 	// No provider's name (owner, 2026-12-10), unless the articles it answers
 	// from hold it in another sense (the search engine ChatGPT).
 	if name := providerName(r.Text, req); name != "" {
@@ -1065,4 +1068,69 @@ func commonWord(k string) bool {
 		return true
 	}
 	return false
+}
+
+// dropNewerNoteSteps drops the sentences that repeat a newer note's steps:
+// the way to a feature the person's build does not have (REL-034, smoke-36 on
+// 2026-12-17: "dictate a search by tapping the address bar, then the
+// microphone at the right end of the field", the note's own words). A
+// sentence goes when it holds at least three of the step's words and most of
+// them. When nothing else is left, the fixed newer-version line stands alone.
+func dropNewerNoteSteps(text string, h *Help, req Request) string {
+	var steps []map[string]bool
+	for _, l := range req.Releases.Lines {
+		if l.Unreleased || l.Yours || l.Version == "" || l.Version == req.Releases.Version || l.Kind == LineRemoved {
+			continue
+		}
+		step := l.Text
+		if i := strings.Index(step, ":"); i >= 0 {
+			step = step[i+1:]
+		}
+		words := map[string]bool{}
+		for _, w := range Words(step) {
+			if len([]rune(w)) >= 4 && !helpStop[w] {
+				words[w] = true
+			}
+		}
+		if len(words) >= 3 {
+			steps = append(steps, words)
+		}
+	}
+	if len(steps) == 0 {
+		return text
+	}
+	var kept []string
+	dropped := false
+	for _, sentence := range splitSentences(text) {
+		have := map[string]bool{}
+		for _, w := range Words(sentence) {
+			have[w] = true
+		}
+		repeat := false
+		for _, words := range steps {
+			n := 0
+			for w := range words {
+				if have[w] {
+					n++
+				}
+			}
+			if n >= 3 && n*5 >= len(words)*3 {
+				repeat = true
+				break
+			}
+		}
+		if repeat {
+			dropped = true
+			continue
+		}
+		kept = append(kept, strings.TrimSpace(sentence))
+	}
+	if !dropped {
+		return text
+	}
+	rest := strings.TrimSpace(strings.Join(kept, " "))
+	if rest == "" {
+		return h.Line("newer", req.Lang)
+	}
+	return rest
 }

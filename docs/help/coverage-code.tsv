@@ -302,6 +302,7 @@ Plain Team	AI Answers switch	AI Answers	Plain Team chat › Plain Team at the to
 Plain Team	Consent card	Answers with AI | No Thanks | Sure	Plain Team chat, first AI question	dev	ai-answers	covered	
 Plain Team	Privacy Policy link	Privacy Policy	Plain Team chat › under the consent card's words	dev	ai-answers	covered	the card's one link; the policy names who processes questions (owner, 2026-12-10)
 Plain Team	Send to Abe card	Send to Abe	Plain Team chat › describe a problem	dev	report-problem	covered	
+Plain Team	Tour	(a broad question, answered with a tour)	Plain Team chat › a broad question (what can you do, what is Plain)	dev	plain-tour	covered	the bot's answer to a broad question: what people do in Plain and what this chat can do (owner, 2026-12-17)
 Site Comments	Mention a friend in a comment	(type @ and pick a friend)	Site Comments › type @ at a word's start	comment-mentions	site-comments	covered	article has no mentions
 Site Comments	Page capsule on a mention	(the page address above the field, with its ×)	Site Comments › a comment with a name › capsule above the field	comment-mentions	site-comments	covered	
 Site Comments	Mention card and notification	(a card in your chat and a notification)	Chat with the commenter › mention card, or the notification	comment-mentions	site-comments	covered	tapping opens the comment, tinted
@@ -332,3 +333,4 @@ Search	Rows under the field and while typing	(recent pages, Reading List, search
 Outside the app	Handoff	(Handoff)	Other device's Dock or app switcher	dev	handoff	covered	
 Outside the app	Favorites in Spotlight	(Spotlight result)	iPhone search	dev	spotlight	covered	
 Settings	Import: another file, cancel, result	Choose Another File… | Import Another File…	Settings › Import from Another Browser	dev	import-steps	covered	
+Outside the app	Plain links	(plainbrowser links)	Any app or shortcut	dev	plain-links	covered	

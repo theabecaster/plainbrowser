@@ -22,7 +22,7 @@ import (
 // TestEveryFileIsClassified fails on a new file that is in neither, so
 // nobody has to remember the list.
 
-//go:embed assist.go bm25.go call.go check.go device.go embed.go eval.go fixtures.go evalfixtures.json help.go local.go mask.go moderation.go prompt.go releases.go service.go anthropic.go gemini.go openai.go provider_names.go provider_names.txt prices.go grade.go
+//go:embed assist.go bm25.go call.go check.go device.go embed.go eval.go fixtures.go evalfixtures.json help.go local.go mask.go moderation.go prompt.go releases.go service.go anthropic.go gemini.go openai.go provider_names.go provider_names.txt prices.go grade.go tour.go
 var botFiles embed.FS
 
 // answerFiles decide or change an answer; the bot hash covers them.
@@ -32,6 +32,7 @@ var answerFiles = []string{
 	"anthropic.go", "gemini.go", "openai.go", "provider_names.go", "provider_names.txt",
 	"prices.go", // the providers' construction and the spend caps (Codex, 2026-12-16)
 	"grade.go",  // the safety identifiers sent with every call (Codex, 2026-12-16)
+	"tour.go",   // a broad question's tour article, and no second question back (2026-12-17)
 }
 
 // harmlessFiles change nothing a person is sent.

@@ -5785,6 +5785,59 @@
    "changed": []
   },
   {
+   "id": "plain-links",
+   "title": "Open Plain from a shortcut or another app",
+   "titles": {
+    "en": "Open Plain from a shortcut or another app",
+    "es": "Abrir Plain desde un atajo u otra app"
+   },
+   "keys": {
+    "en": [
+     "url scheme",
+     "plainbrowser link",
+     "open plain from shortcuts",
+     "deep link",
+     "link to open plain",
+     "open url in plain"
+    ],
+    "es": [
+     "esquema de url",
+     "enlace plainbrowser",
+     "abrir plain desde atajos",
+     "enlace profundo"
+    ]
+   },
+   "context": {
+    "en": "plainbrowser: links open Plain on a search, a page, a new tab, your tabs or Messages.",
+    "es": "Los enlaces plainbrowser: abren Plain en una búsqueda, una página, pestañas o Messages."
+   },
+   "asks": {
+    "en": [
+     "how do i open plain from a shortcut",
+     "is there a url scheme for plain",
+     "open a page in plain from another app",
+     "open plain on a private tab from a shortcut"
+    ],
+    "es": [
+     "como abro plain desde un atajo",
+     "hay un esquema de url para plain",
+     "abrir una pagina en plain desde otra app"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612091530,
+   "answer": {
+    "en": "Any app or shortcut that opens a link can open Plain with a plainbrowser link. Each does only what a tap in Plain does.",
+    "es": "Cualquier app o atajo que abra un enlace puede abrir Plain con plainbrowser://search, plainbrowser://open?url= y una dirección, plainbrowser://new-tab, plainbrowser://private-tab, plainbrowser://tabs o plainbrowser://messages."
+   },
+   "body": {
+    "en": "Any app or shortcut that opens a link can open Plain with a plainbrowser link. Each does only what a tap in Plain does.\n\n- plainbrowser://search opens the search field; add ?q= and words to search for them - plainbrowser://open?url= and a web address opens that page - plainbrowser://new-tab and plainbrowser://private-tab open a new tab - plainbrowser://tabs shows your tabs - plainbrowser://messages opens Messages\n\nFor ready-made actions, see Use Plain with Siri and Shortcuts.",
+    "es": "Cualquier app o atajo que abra un enlace puede abrir Plain con plainbrowser://search, plainbrowser://open?url= y una dirección, plainbrowser://new-tab, plainbrowser://private-tab, plainbrowser://tabs o plainbrowser://messages."
+   },
+   "changed": []
+  },
+  {
    "id": "plain-team",
    "title": "About this chat",
    "titles": {
@@ -5850,6 +5903,80 @@
    "body": {
     "en": "I'm Plain Team, and I answer from Plain's help. Said yes to Answers with AI? Then the Plain Team AI writes the answer from that help; if not, your iPhone answers from Plain's help.\n\nThe card that asks says what goes. AI Answers, in this chat's info (tap Plain Team at the top), turns it off. When you tap Send to Abe, what the card shows goes to Abe, who made Plain, and he may reply here. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
     "es": "Soy Plain Team y respondo con la ayuda de Plain. ¿Aceptaste Answers with AI? Entonces la IA de Plain Team escribe la respuesta con esa ayuda; si no, tu iPhone responde con la ayuda de Plain. AI Answers, en la info de este chat, lo apaga. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
+   },
+   "changed": []
+  },
+  {
+   "id": "plain-tour",
+   "title": "What Plain can do, and what I can do",
+   "titles": {
+    "en": "What Plain can do, and what I can do",
+    "es": "Lo que puede hacer Plain, y lo que puedo hacer yo"
+   },
+   "keys": {
+    "en": [
+     "what can you do",
+     "what can plain do",
+     "what is plain",
+     "how do i use plain",
+     "how do i use it",
+     "what is it for",
+     "what can it be used for",
+     "what features are there",
+     "what features does plain have",
+     "tour",
+     "getting started",
+     "show me around",
+     "what does plain do",
+     "what can i use plain for"
+    ],
+    "es": [
+     "qué puedes hacer",
+     "qué puede hacer plain",
+     "qué es plain",
+     "cómo uso plain",
+     "cómo se usa",
+     "para qué sirve",
+     "para qué se puede usar",
+     "qué funciones tiene",
+     "qué funciones hay",
+     "primeros pasos",
+     "enséñame plain"
+    ]
+   },
+   "context": {
+    "en": "A quick tour: what people love doing in Plain, and what this chat can do.",
+    "es": "Un recorrido rápido: lo que más se usa en Plain, y lo que puede hacer este chat."
+   },
+   "asks": {
+    "en": [
+     "what can you do",
+     "how do i use it",
+     "idk what can it be used for",
+     "what features are there",
+     "what is plain",
+     "what's good in plain",
+     "show me what plain can do"
+    ],
+    "es": [
+     "qué puedes hacer",
+     "cómo se usa",
+     "para qué sirve plain",
+     "qué funciones hay",
+     "qué es plain",
+     "qué tiene de bueno plain"
+    ]
+   },
+   "place": null,
+   "kind": "about",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain is a fast, simple web browser. A few things people love:",
+    "es": "Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:"
+   },
+   "body": {
+    "en": "Plain is a fast, simple web browser. A few things people love:\n\nTabs: swiping the address bar sideways hops between them, and More › All Tabs shows them all (Tabs on iPad).\n\nReader and Listen to Page: on an article, open More and tap Reader for just the text, or Listen to Page to hear it read aloud.\n\nMessages and Site Comments: tap Messages in the bar to chat with friends, or the comment bubble for a site's comments.\n\nFavorites and Read Later: your sites are in More › Favorites. On an article, More › Read Later saves it to read offline.\n\nPrivacy: ads and trackers are blocked by default, and private tabs lock when you leave Plain.\n\nAnd me: ask me how to do anything in Plain, tell me something for the person who made it, or ask what's new. Ask me about any of them.",
+    "es": "Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:\n\nPestañas: deslizando la barra de lado pasas de una a otra, y More › All Tabs te las muestra todas (Tabs en iPad).\n\nReader y Listen to Page: en un artículo, abre More y toca Reader para ver solo el texto, o Listen to Page para que te lo lea en voz alta.\n\nMessages y Site Comments: toca Messages en la barra para hablar con amigos, o la burbuja de comentarios para los comentarios de un sitio.\n\nFavorites y Read Later: tus sitios están en More › Favorites. En un artículo, More › Read Later lo guarda para después.\n\nPrivacidad: los anuncios y rastreadores se bloquean de entrada, y las pestañas privadas se bloquean cuando sales de Plain.\n\nY yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para quien lo hizo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas."
    },
    "changed": []
   },
@@ -10226,13 +10353,13 @@
    "safety": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
    "reportBlock": "Someone bothering you? Tap their name at the top of the chat to Report or Block them.",
    "offTopic": "I only know Plain, sorry. Anything there?",
-   "notSure": "Not sure on that one. Want me to pass it to Abe?",
+   "notSure": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can pass it to Abe.",
    "mightBe": "Could be this one:",
-   "which": "{a} or {b}?",
+   "which": "Did you mean {a} or {b}? Or just ask me how to do something.",
    "sorry": "Ah, sorry about that.",
    "stillWrong": "Still not right? Send it to Abe.",
    "thanks": "Anytime.",
-   "hello": "Hey. What can I help with in Plain?",
+   "hello": "Hey! Ask me anything about Plain, like how to reopen a closed tab or what Reader does.",
    "who": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
    "person": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
    "provider": "I'm the Plain Team AI. Need a person? Just say so.",
@@ -10256,13 +10383,13 @@
    "safety": "Siento que estés pasando por esto. Si estás en peligro, llama ya al número de emergencias de tu país o a una línea de crisis cerca de ti. Si alguien en un chat te hace daño, toca su nombre arriba para Report o Block.",
    "reportBlock": "¿Alguien te está molestando? Toca su nombre arriba en el chat para Report o Block.",
    "offTopic": "Solo sé de Plain, perdona. ¿Algo de Plain?",
-   "notSure": "No lo tengo claro. ¿Se lo paso a Abe?",
+   "notSure": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O se lo paso a Abe.",
    "mightBe": "Puede que sea esto:",
-   "which": "¿{a} o {b}?",
+   "which": "¿Te refieres a {a} o a {b}? O pregúntame cómo hacer algo.",
    "sorry": "Uy, perdona.",
    "stillWrong": "¿Sigue sin ir bien? Mándaselo a Abe.",
    "thanks": "Cuando quieras.",
-   "hello": "Hola. ¿En qué te ayudo con Plain?",
+   "hello": "¡Hola! Pregúntame lo que sea de Plain, como reabrir una pestaña cerrada o qué hace Reader.",
    "who": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
    "person": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
    "provider": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",

@@ -409,8 +409,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Cuando quieras.",
 	},
 	"hello": {
-		"en": "Hey. What can I help with in Plain?",
-		"es": "Hola. ¿En qué te ayudo con Plain?",
+		"en": "Hey! Ask me anything about Plain, like how to reopen a closed tab or what Reader does.",
+		"es": "¡Hola! Pregúntame lo que sea de Plain, como reabrir una pestaña cerrada o qué hace Reader.",
 	},
 	"who": {
 		"en": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
@@ -450,8 +450,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
 	},
 	"notSure": {
-		"en": "Not sure on that one. Want me to pass it to Abe?",
-		"es": "No lo tengo claro. ¿Se lo paso a Abe?",
+		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can pass it to Abe.",
+		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O se lo paso a Abe.",
 	},
 }
 

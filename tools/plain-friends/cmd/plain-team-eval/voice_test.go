@@ -70,7 +70,9 @@ func TestFixedLinesAreInPlainTeamsVoice(t *testing.T) {
 		if strings.HasSuffix(name, "Auto") && (strings.Contains(v, " AI") || strings.Contains(v, " IA")) {
 			t.Errorf("%s says it is the AI: %q", name, v)
 		}
-		long := strings.HasSuffix(name, ".safety") || strings.HasSuffix(name, ".welcome")
+		// notSure carries two example questions, the owner's own words (2026-12-17: the
+		// fallback should be useful, not a menu).
+		long := strings.HasSuffix(name, ".safety") || strings.HasSuffix(name, ".welcome") || strings.HasSuffix(name, ".notSure")
 		// Short: the owner's own "Yep, I'm the Plain Team AI. Need a person? Just say so." is the
 		// longest a plain line gets.
 		if n := len([]rune(v)); n > 90 && !long {

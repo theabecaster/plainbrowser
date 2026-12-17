@@ -1192,7 +1192,7 @@
    },
    "body": {
     "en": "Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.\n\nIt's there only where Apple Intelligence is on. Every point links to the page it came from. Under the answer, Sources lists those pages: touch and hold one for Open in New Tab, Open in Background, Copy Link or Share.\n\nWhile you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.",
-    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nSi no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
+    "es": "Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.\n\nLo hace en tu iPhone, y solo está donde Apple Intelligence está activado. Cada punto enlaza a la página de donde salió. Debajo de la respuesta, Sources lista esas páginas: mantén pulsada una para Open in New Tab, Open in Background, Copy Link o Share.\n\nMientras escribes una pregunta, la fila Browse for Me (Read the top results and summarize them) hace lo mismo. Si no puede responder, Search Instead hace una búsqueda normal, o toca Try Again."
    },
    "changed": []
   },
@@ -1412,7 +1412,7 @@
    },
    "body": {
     "en": "That's Settings › Clear History and Data. It removes your history, the Downloads list, cookies and website data, so sites sign you out.\n\nDownloaded files, open tabs, favorites and your reading list stay. It also forgets each site's choices, like zoom. With iCloud on, history is cleared on your other devices too.\n\nTo clear only part of it, open More › History, then Clear…: Last Hour, Today or All History.",
-    "es": "Es Settings › Clear History and Data. Borra el historial, la lista de Downloads, las cookies y los datos de los sitios. Tus pestañas, favoritos y lista de lectura se quedan."
+    "es": "Es Settings › Clear History and Data. Borra el historial, la lista de Downloads, las cookies y los datos de los sitios. Tus pestañas, favoritos y lista de lectura se quedan.\n\nAl borrar las cookies, los sitios cierran tu sesión. Los archivos descargados también se quedan. También olvida lo que elegiste en cada sitio, como el zoom. Con iCloud activado, el historial se borra también en tus otros dispositivos.\n\nPara borrar solo una parte, abre More › History y luego Clear…: Last Hour, Today o All History."
    },
    "changed": []
   },
@@ -2919,7 +2919,7 @@
    },
    "body": {
     "en": "Touch and hold a message, then Hide: it's covered until you tap it. Tap a cover to see that message. Everything you showed covers again when you leave the chat.\n\nThe first time you show one, Plain asks for Face ID, Touch ID or your passcode. While anything shows, it doesn't ask again.\n\nShow All, at the top right of the chat, shows every hidden message until you leave. While anything shows, Hide Again is there instead and covers them all at once. A cover's touch-and-hold menu has Show All too.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Unhide takes a message's cover off on all your devices.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado."
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado.\n\nToca un mensaje tapado para verlo. Mientras se ve algo, no vuelve a pedir Face ID. El menú de un mensaje tapado (mantenlo pulsado) también tiene Show All.\n\nHide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Unhide le quita el tapado a un mensaje en todos tus dispositivos."
    },
    "changed": []
   },
@@ -3329,7 +3329,7 @@
    },
    "body": {
     "en": "While the first-launch screens play, tap the speaker button at the top, next to Skip. A slash on it means the music is off. Tap it again to turn it back on.\n\nThe button shows only where the music can play. Once the screens end, the music ends with them.\n\nWhere the music can't play, the same button turns the screens' vibrations on and off.",
-    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla."
+    "es": "Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.\n\nEl botón solo sale donde la música puede sonar. Cuando terminan las pantallas, la música termina con ellas.\n\nDonde la música no puede sonar, el mismo botón enciende y apaga las vibraciones de las pantallas."
    },
    "changed": []
   },
@@ -3393,7 +3393,7 @@
    },
    "body": {
     "en": "A friend's key changes when they set up Messages fresh on a new phone. If you had checked their code, your chat shows the change with Accept, and messages to them wait (Not delivered, with Review) until you tap Accept.\n\nOtherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code scans their code in person. If it says This code doesn't match, the code doesn't fit the key Plain has for them: tap Scan Again.",
-    "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola."
+    "es": "La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola.\n\nMientras esperan, tus mensajes dicen Not delivered, con Review. Cuando la clave se acepta sola, sale una línea discreta en tu chat. Si un amigo que comprobó tu código no recibe tus mensajes desde tu teléfono nuevo, pídele que toque Accept en vuestro chat.\n\nCheck Code escanea su código en persona. Si dice This code doesn't match, el código no coincide con la clave que Plain tiene de esa persona: toca Scan Again."
    },
    "changed": []
   },
@@ -4547,7 +4547,7 @@
    },
    "body": {
     "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
-    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android."
+    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.\n\nCon iCloud activado, tus favoritos y tu lista de lectura te siguen a tu iPad."
    },
    "changed": []
   },
@@ -5461,7 +5461,7 @@
    },
    "body": {
     "en": "Plain doesn't keep passwords itself. Your iPhone's Passwords app, or the password manager you use, fills them in the bar above the keyboard, and passkeys work too.\n\nTo see or change a saved password, open the Passwords app.",
-    "es": "Plain no guarda contraseñas. La app Passwords de tu iPhone, o tu gestor, las rellena sobre el teclado."
+    "es": "Plain no guarda contraseñas. La app Passwords de tu iPhone, o tu gestor, las rellena sobre el teclado.\n\nLas llaves de acceso (passkeys) también funcionan. Para ver o cambiar una contraseña guardada, abre la app Passwords."
    },
    "changed": []
   },
@@ -5840,7 +5840,7 @@
    },
    "body": {
     "en": "Any app or shortcut that opens a link can open Plain with a plainbrowser link. Each does only what a tap in Plain does.\n\n- plainbrowser://search opens the search field; add ?q= and words to search for them - plainbrowser://open?url= and a web address opens that page - plainbrowser://new-tab and plainbrowser://private-tab open a new tab - plainbrowser://tabs shows your tabs - plainbrowser://messages opens Messages\n\nFor ready-made actions, see Use Plain with Siri and Shortcuts.",
-    "es": "Cualquier app o atajo que abra un enlace puede abrir Plain con plainbrowser://search, plainbrowser://open?url= y una dirección, plainbrowser://new-tab, plainbrowser://private-tab, plainbrowser://tabs o plainbrowser://messages."
+    "es": "Cualquier app o atajo que abra un enlace puede abrir Plain con plainbrowser://search, plainbrowser://open?url= y una dirección, plainbrowser://new-tab, plainbrowser://private-tab, plainbrowser://tabs o plainbrowser://messages.\n\nCada uno hace solo lo que haría un toque en Plain. plainbrowser://search abre el campo de búsqueda; añade ?q= y palabras para buscarlas. plainbrowser://open?url= con una dirección web abre esa página. plainbrowser://new-tab y plainbrowser://private-tab abren una pestaña nueva, plainbrowser://tabs muestra tus pestañas y plainbrowser://messages abre Messages.\n\nPara acciones ya hechas, mira Use Plain with Siri and Shortcuts."
    },
    "changed": []
   },
@@ -6688,7 +6688,7 @@
    },
    "body": {
     "en": "On an article, open More and tap Reader. It shows just the text. Tap Reader again, or Back, to see the page.\n\nIt shows only on pages Plain can read as an article. There are no reader settings: text size follows your iPhone's text size, and colors follow light and dark.",
-    "es": "En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página."
+    "es": "En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página.\n\nSolo sale en páginas que Plain puede leer como artículo. No hay ajustes de Reader: el tamaño del texto sigue el de tu iPhone, y los colores siguen el modo claro u oscuro."
    },
    "changed": []
   },
@@ -7978,7 +7978,7 @@
    },
    "body": {
     "en": "Open More, then Site Settings. It holds what Plain remembers for this site: Zoom, Hide Distracting Items, Desktop Site, Content Blocking, Cookie Banner Blocking, Appearance, Pop-ups and the permissions it asked for.\n\nEach choice is for this site only. Clear History and Data forgets them all.",
-    "es": "Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más."
+    "es": "Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más.\n\nTambién Hide Distracting Items, Cookie Banner Blocking, Pop-ups y los permisos que pidió. Cada elección es solo para este sitio. Clear History and Data las olvida todas."
    },
    "changed": []
   },

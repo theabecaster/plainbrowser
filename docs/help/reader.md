@@ -14,3 +14,5 @@ On an article, open More and tap Reader. It shows just the text. Tap Reader agai
 It shows only on pages Plain can read as an article. There are no reader settings: text size follows your iPhone's text size, and colors follow light and dark.
 <!-- es -->
 En un artículo, abre More y toca Reader. Muestra solo el texto. Toca Reader otra vez, o Back, para volver a la página.
+
+Solo sale en páginas que Plain puede leer como artículo. No hay ajustes de Reader: el tamaño del texto sigue el de tu iPhone, y los colores siguen el modo claro u oscuro.

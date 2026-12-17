@@ -16,3 +16,7 @@ Show All, at the top right of the chat, shows every hidden message until you lea
 Hide Media, in the chat's info, covers every photo, video, file and link there. Unhide takes a message's cover off on all your devices.
 <!-- es -->
 Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado.
+
+Toca un mensaje tapado para verlo. Mientras se ve algo, no vuelve a pedir Face ID. El menú de un mensaje tapado (mantenlo pulsado) también tiene Show All.
+
+Hide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Unhide le quita el tapado a un mensaje en todos tus dispositivos.

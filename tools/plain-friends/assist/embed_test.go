@@ -629,3 +629,61 @@ func TestOpenAIEmbedderBody(t *testing.T) {
 		t.Fatal("a short vector passed")
 	}
 }
+
+// A whole help's article texts come back as several MB of JSON: the build
+// splits them into batches whose replies fit embedReplyBytes, and each
+// reply is read whole (dev, 2026-12-17: one 600-text batch was cut at 1 MB,
+// "unreadable embeddings"). The local server answers like the provider,
+// pretty printed, with long floats.
+func TestEmbedBatchesFitTheirReply(t *testing.T) {
+	var batches []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &req)
+		batches = append(batches, len(req.Input))
+		var data []any
+		for i := range req.Input {
+			vec := make([]float32, EmbedDimensions)
+			for j := range vec {
+				vec[j] = -0.012345678 - float32(j)*1e-9
+			}
+			data = append(data, map[string]any{"object": "embedding", "index": i, "embedding": vec})
+		}
+		out, _ := json.MarshalIndent(map[string]any{"object": "list", "data": data, "model": EmbedModel,
+			"usage": map[string]any{"prompt_tokens": 10 * len(req.Input), "total_tokens": 10 * len(req.Input)}}, "", "    ")
+		w.Write(out)
+	}))
+	defer srv.Close()
+	e := &openAIEmbedder{key: "sk-test", base: srv.URL, hc: srv.Client()}
+	inputs := make([]string, embedReplyInputs)
+	for i := range inputs {
+		inputs[i] = "where are my tabs"
+	}
+	vecs, _, err := e.Embed(context.Background(), inputs, "")
+	if err != nil || len(vecs) != len(inputs) {
+		t.Fatalf("a full batch: %d vectors, %v", len(vecs), err)
+	}
+	if embedReplyInputs < 64 || embedReplyInputs >= 600 {
+		t.Fatalf("embedReplyInputs %d: a help (about 600 texts) must take more than one batch, and a batch at least 64", embedReplyInputs)
+	}
+	batches = nil
+	h := devHelp(t)
+	s := embedService(t, &fakeAnswerer{}, newClock(), e, RetrievalHybrid, func(cfg *Config) {
+		cfg.Help = SeedSource{H: h}
+		cfg.DailyUSD, cfg.MonthlyUSD = 5, 50
+	})
+	if err := s.WarmRetrieval(context.Background(), h); err != nil {
+		t.Fatalf("the dev help's vectors: %v", err)
+	}
+	for _, n := range batches {
+		if n > embedReplyInputs {
+			t.Fatalf("a batch of %d inputs, over %d", n, embedReplyInputs)
+		}
+	}
+	if len(batches) < 2 {
+		t.Fatalf("batches %v", batches)
+	}
+}

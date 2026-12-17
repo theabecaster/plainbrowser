@@ -14,3 +14,5 @@ Open More, then Site Settings. It holds what Plain remembers for this site: Zoom
 Each choice is for this site only. Clear History and Data forgets them all.
 <!-- es -->
 Abre More y luego Site Settings. Ahí está lo que Plain recuerda de este sitio: Zoom, Desktop Site, Content Blocking, Appearance y más.
+
+También Hide Distracting Items, Cookie Banner Blocking, Pop-ups y los permisos que pidió. Cada elección es solo para este sitio. Clear History and Data las olvida todas.

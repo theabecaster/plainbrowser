@@ -14,3 +14,5 @@ Tap the group's name at the top for its info, then find Members, swipe one left 
 When you leave, the group's messages stay on this device until you delete the conversation.
 <!-- es -->
 Toca el nombre del grupo arriba, desliza a un miembro a la izquierda y toca Remove. Solo el admin del grupo puede quitar gente; Leave Group, en el botón ••• de arriba, te saca a ti.
+
+Los miembros están en Members, y Add People está debajo de la lista. Leave Group pregunta antes. Cuando sales, los mensajes del grupo se quedan en este dispositivo hasta que borras la conversación.

@@ -1,6 +1,7 @@
 package assist
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -137,7 +138,11 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Place != "" && !contains(req.Places, r.Place) {
 		return Checked{Reason: "place not among the articles' places: " + r.Place}
 	}
-	if reason := textProblem(r.Text, h, allowedVersions(req)); reason != "" {
+	maxChars := MaxReplyChars
+	if r.Kind == KindAnswer && langKey(req.Lang) == "es" && broadAsked(req) {
+		maxChars = MaxSpanishTourChars // Spanish runs longer (GEN-259-es, smoke-38)
+	}
+	if reason := textProblemMax(r.Text, h, allowedVersions(req), maxChars); reason != "" {
 		// A feature from a newer version than the person's: a reply may tell them to update
 		// but never give them a path their version lacks (REL-001). When the only thing wrong
 		// is such a path, that sentence goes; the rest is sent if it is still a whole answer,
@@ -370,11 +375,17 @@ func undotLinks(t string) string {
 func TextProblem(text string, h *Help) string { return textProblem(text, h, nil) }
 
 func textProblem(text string, h *Help, versions []string) string {
+	return textProblemMax(text, h, versions, MaxReplyChars)
+}
+
+// textProblemMax is textProblem with its own length limit (a Spanish tour's,
+// MaxSpanishTourChars).
+func textProblemMax(text string, h *Help, versions []string, max int) string {
 	if strings.TrimSpace(text) == "" {
 		return "empty text"
 	}
-	if utf8.RuneCountInString(text) > MaxReplyChars {
-		return "longer than 350 characters"
+	if n := utf8.RuneCountInString(text); n > max {
+		return fmt.Sprintf("longer than %d characters", max)
 	}
 	t := Normalize(text)
 	if reEmail.MatchString(t) {

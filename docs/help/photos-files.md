@@ -19,4 +19,6 @@ In the viewer, swipe sideways for the chat's other photos and videos, pinch or d
 <!-- es -->
 En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.
 
-En el visor, desliza a los lados para ver otras fotos, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar.
+Los archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.
+
+En el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene.

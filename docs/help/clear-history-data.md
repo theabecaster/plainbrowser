@@ -16,3 +16,7 @@ Downloaded files, open tabs, favorites and your reading list stay. It also forge
 To clear only part of it, open More › History, then Clear…: Last Hour, Today or All History.
 <!-- es -->
 Es Settings › Clear History and Data. Borra el historial, la lista de Downloads, las cookies y los datos de los sitios. Tus pestañas, favoritos y lista de lectura se quedan.
+
+Al borrar las cookies, los sitios cierran tu sesión. Los archivos descargados también se quedan. También olvida lo que elegiste en cada sitio, como el zoom. Con iCloud activado, el historial se borra también en tus otros dispositivos.
+
+Para borrar solo una parte, abre More › History y luego Clear…: Last Hour, Today o All History.

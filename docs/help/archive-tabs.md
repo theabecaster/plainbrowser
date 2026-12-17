@@ -13,4 +13,6 @@ That's Settings › Archive Tabs. Tabs you haven't opened for a while move to th
 
 Archived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.
 <!-- es -->
-Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never.
+Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never.
+
+Las pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs.

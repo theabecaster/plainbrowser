@@ -18,3 +18,7 @@ This is only for websites. Plain's own colors are Settings › Appearance.
 When a page doesn't match Plain's own look, a card may offer it for every website: Use Dark (or Use Light), or No Thanks. It goes away after your first pick of a look, and No Thanks ends it for good.
 <!-- es -->
 Es Settings › Page Appearance. Dark oscurece las páginas claras, Light aclara las oscuras y Original las muestra tal como son. Con Plain en oscuro, una tarjeta puede ofrecer todos los sitios oscuros: Use Dark o No Thanks (al revés, Use Light). Deja de salir al elegir un aspecto para un sitio.
+
+Un sitio puede tener su propia elección: toca la luna o el sol al inicio de la barra de direcciones, o abre More › Site Settings › Appearance.
+
+Esto es solo para páginas web. Los colores propios de Plain están en Settings › Appearance. No Thanks quita la tarjeta para siempre.

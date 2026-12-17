@@ -15,4 +15,8 @@ Don't enter passwords or card numbers on it. To leave, tap Back, or open the sit
 
 I can't tell you a site is safe; Not Secure only says the connection isn't protected.
 <!-- es -->
-Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back.
+Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni números de tarjeta ahí. Para salir, toca Back.
+
+Cualquiera en la misma red podría leer o cambiar lo que escribes ahí. También puedes volver a abrir el sitio desde una búsqueda.
+
+Yo no puedo decirte si un sitio es seguro; Not Secure solo dice que la conexión no está protegida.

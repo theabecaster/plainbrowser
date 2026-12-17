@@ -17,4 +17,6 @@ While you type a question, the Browse for Me row (Read the top results and summa
 <!-- es -->
 Toca la barra de direcciones, toca los binoculares (Browse for Me) y escribe una pregunta. Plain lee varios sitios y escribe una respuesta con sus fuentes.
 
-Si no puede responder, Search Instead hace una búsqueda normal, o toca Try Again.
+Lo hace en tu iPhone, y solo está donde Apple Intelligence está activado. Cada punto enlaza a la página de donde salió. Debajo de la respuesta, Sources lista esas páginas: mantén pulsada una para Open in New Tab, Open in Background, Copy Link o Share.
+
+Mientras escribes una pregunta, la fila Browse for Me (Read the top results and summarize them) hace lo mismo. Si no puede responder, Search Instead hace una búsqueda normal, o toca Try Again.

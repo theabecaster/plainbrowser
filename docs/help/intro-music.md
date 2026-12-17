@@ -16,3 +16,7 @@ The button shows only where the music can play. Once the screens end, the music 
 Where the music can't play, the same button turns the screens' vibrations on and off.
 <!-- es -->
 Mientras ves las pantallas de bienvenida, toca el botón de la bocina arriba, junto a Skip. Con una raya, la música está apagada. Tócalo otra vez para encenderla.
+
+El botón solo sale donde la música puede sonar. Cuando terminan las pantallas, la música termina con ellas.
+
+Donde la música no puede sonar, el mismo botón enciende y apaga las vibraciones de las pantallas.

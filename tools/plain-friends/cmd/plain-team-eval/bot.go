@@ -316,7 +316,8 @@ func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	}
 	// "can" as the app sends it: this build can show the device card.
 	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": build, "lang": q.Lang,
-		"provider": assist.ProviderOpenAI, "epoch": b.epoch, "expires": time.Now().Add(QuestionLife).Unix(), "eval": evalObject(q),
+		"provider": "auto", "epoch": b.epoch, // as a build with no consent card asks (owner, 2026-12-17)
+		"expires": time.Now().Add(QuestionLife).Unix(), "eval": evalObject(q),
 		"can": []string{"device-rows"}}
 	raw, err := b.exchange(ctx, id, body)
 	b.mu.Lock()

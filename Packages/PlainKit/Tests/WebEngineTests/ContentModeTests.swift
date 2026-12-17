@@ -142,20 +142,18 @@ struct ContentModeTests {
         let folded = ContinuousClock.now
         fold(harness, to: Self.outer)
         // Nothing happens before the fold has settled: the pages are checked the full settle delay
-        // after it, and the switch starts no sooner. Its start is watched for, so a late look only
-        // adds time. (A 200 ms sleep, then a look at the page, raced the 450 ms delay on a loaded
-        // Mac: the sleep and the page's answer together can take longer.)
+        // after it, and the switch starts no sooner, by the time it recorded itself. (A 200 ms
+        // sleep, then a look at the page, raced the 450 ms delay on a loaded Mac: the sleep and
+        // the page's answer together can take longer.)
         #expect(tab.contentMode == .desktop && !tab.isLoading)
         let check = try #require(harness.pool.modeChecks.pendingDeadline)
         #expect(check - folded >= FixedChoices.contentModeSettleDelay)
-        try await waitUntil("the switch starts") { harness.pool.slot(for: tab)?.contentMode.running != nil }
-        #expect(ContinuousClock.now - folded >= FixedChoices.contentModeSettleDelay)
-        // The page's picture covers the reload from its start (read then, not after the reload,
-        // when a slow look could find it gone already).
-        let covered = harness.pool.slot(for: tab)?.contentMode.running?.cover != nil && harness.container.subviews.count > 1
         try await waitForMode(.mobile, tab, harness)
         try await settle(tab, harness)
-        #expect(covered)
+        let start = try #require(harness.pool.slot(for: tab)?.contentMode.lastStart)
+        #expect(start.at - folded >= FixedChoices.contentModeSettleDelay)
+        // The page's picture covered the reload from its start.
+        #expect(start.covered)
         // The picture fades (`contentModeCrossfade`), then leaves the container.
         try await waitUntil("the picture is gone", timeout: .seconds(2)) { harness.container.subviews.count == 1 }
         #expect(try await platform(harness, tab) != "MacIntel")

@@ -464,3 +464,15 @@ The send no longer follows the length of the chat; the guard is now the plain se
 twice the work at 60), which one walk of the history fails. Left of the open item: cuts 2 and 3
 (a per-row hiding key, why the index starts over during a send) now matter only for the changes
 the model cannot name (marks ahead, Plain Team's chat).
+
+## Gallery: one Hide Media pin move's apply turn at 9.15 ms, 2026-12-16 (open, for the end-of-work perf pass)
+
+`ChatGalleryCostTests.aHeldTapAndAReadAgainStayUnderAFrameWithHideMedia`, with each turn held to a
+frame (lane `landing-tap-turn`): in 1 of 3 runs on test Mac 2 (lane head eb80a3459), one pin
+move's apply turn read 9.95 ms of main-thread work (instructions at 4.5 a nanosecond), limit 8.3 ms.
+Its phases: apply 9.15 ms against 4.4-4.8 ms in every other pin move of these runs, layout 0.61,
+redraw 0.05, cover 0.09. One turn really over a frame, not a sum: the measure before would have
+failed it too. The other runs, and test Mac 1's (2 runs), stay at 5.7-6.0 ms for the busiest turn.
+Not named yet: which pin move (its section and what the snapshot apply did; a whole-list apply, a
+new month section, or a fallback from section steps are the first things to read from
+`listAppliesForTest` and the landing's steps), and what makes it come in some runs only.

@@ -855,7 +855,9 @@ extension BrowserViewController {
         // short): `isResizing` holds the page insets and parts of the layout, so it must never
         // outlive the resize (owner, 2026-12-17 10:57: the vertical bar and a bottom pill too
         // wide, until the app left and came back).
-        let end = Motion.ensured(within: coordinator.transitionDuration) { [weak self] in
+        // A size transition is never interactive; the extra second only keeps a slow frame from
+        // ending it before UIKit does.
+        let end = Motion.ensured(within: coordinator.transitionDuration + 1) { [weak self] in
             self?.endWindowResize(generation: generation)
         }
         let scheduled = coordinator.animate(alongsideTransition: { [weak self] _ in
@@ -946,10 +948,11 @@ extension BrowserViewController {
         // keeps clear of (`RotationTests`).
         let wanted = DuoLayout(layoutInput()).chromeLane
         let safe = "safe:left=\(Int(view.safeAreaInsets.left.rounded())),right=\(Int(view.safeAreaInsets.right.rounded()))"
+        let bar = "bar:"
             // The bar's mode and its lane, as laid out and as the layout has them now
             // (`DuoReturnLayoutTests`: one layout, never the vertical bar and the bottom pill's
             // lane from another moment).
-            + ",width=\(Int(view.bounds.width.rounded()))"
+            + "width=\(Int(view.bounds.width.rounded()))"
             + ",edge=\(traitCollection.verticalBarEdge == .unspecified ? "none" : String(describing: traitCollection.verticalBarEdge))"
             + ",vbar=\(usesVerticalBar),glassBar=\(buttonBar.superview != nil)"
             + ",lane=\(Int(duo.laneLeading.constant.rounded()))+\(Int(duo.laneWidth.constant.rounded()))"
@@ -971,7 +974,7 @@ extension BrowserViewController {
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
                 + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
                 + ",page=\(webView.url?.lastPathComponent ?? "none")"
-        } + [drops, safe]).joined(separator: ";")
+        } + [drops, safe, bar]).joined(separator: ";")
     }
 }
 #endif

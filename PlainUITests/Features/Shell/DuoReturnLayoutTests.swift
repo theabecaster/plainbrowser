@@ -67,10 +67,10 @@ final class DuoReturnLayoutTests: XCTestCase {
         let probe = app.otherElements["duo.paneProbe"].firstMatch
         XCTAssertTrue(probe.waitFor(timeout: 5), "the probe \(when)")
         let value = probe.value as? String ?? ""
-        print("DUOPROBE \(when): \(value)")
+        print("DUOPROBE \(when): orientation \(XCUIDevice.shared.orientation.rawValue) \(value)")
         attach(app, when)
         let fields = Self.fields(value)
-        guard let width = fields["width"].flatMap(Int.init), let left = fields["safe:left"].flatMap(Int.init),
+        guard let width = fields["bar:width"].flatMap(Int.init), let left = fields["safe:left"].flatMap(Int.init),
               let right = fields["right"].flatMap(Int.init), let pill = fields["pill"] else {
             XCTFail("unreadable probe \(when): \(value)")
             return
@@ -79,6 +79,8 @@ final class DuoReturnLayoutTests: XCTestCase {
         XCTAssertEqual(fields["lane"], fields["wants"], "the bar's lane is the one the layout asks for now \(when)")
         XCTAssertEqual(fields["vbar"] == "true", fields["edge"] != "none", "the vertical bar follows the system's edge \(when)")
         XCTAssertNotEqual(fields["vbar"], fields["glassBar"], "one bar, never both or none \(when)")
+        XCTAssertEqual(fields["resizing"], "false", "no resize left running \(when)")
+        XCTAssertEqual(ends.count, 2, "the pill's ends \(when): \(pill)")
         if ends.count == 2 {
             XCTAssertGreaterThanOrEqual(ends[0], left, "the pill starts in the page's width \(when)")
             XCTAssertLessThanOrEqual(ends[1], width - right, "the pill ends in the page's width, not under the bar \(when)")

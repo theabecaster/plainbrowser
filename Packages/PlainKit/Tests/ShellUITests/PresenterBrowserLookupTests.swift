@@ -32,8 +32,10 @@ import UIKit
         defer { frontWindow.isHidden = true; backWindow.isHidden = true }
         // The front window's browser is listed first; the presenter's window still decides.
         #expect(PresenterBrowserLookup.browser(for: presenter, among: [front, back]) === back)
-        // Without the window match nothing up the presenter's chain is a browser.
-        #expect(PresenterBrowserLookup.browser(for: presenter, among: [front]) == nil)
+        // Without a browser in its window: one in the same window scene, if the windows have one
+        // (the test host gives them its scene), else nothing (no browser up the chain).
+        let sameScene = backWindow.windowScene != nil && backWindow.windowScene === frontWindow.windowScene
+        #expect(PresenterBrowserLookup.browser(for: presenter, among: [front]) === (sameScene ? front : nil))
     }
 
     @Test func offScreenThePresentersChainDecides() {

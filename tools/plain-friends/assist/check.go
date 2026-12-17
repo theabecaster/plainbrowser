@@ -116,6 +116,17 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
 	}
+	if r.Kind == KindClarify && askedBackAlready(req, h) {
+		// Never two questions back in a row, and never one on a broad
+		// question the tour answers (owner, 2026-12-17: "What are you trying
+		// to use in Plain?" to "what can you do"): the fixed not-sure line,
+		// with Send to Abe, instead of another question.
+		line := h.Line("notSure", req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for notSure"}
+		}
+		return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport, Reason: "asked back again"}
+	}
 	if r.Offer != "" && r.Offer != OfferReport {
 		return Checked{Reason: "unknown offer"}
 	}

@@ -90,6 +90,9 @@ extension BrowserViewController {
                 hit = "nowatcher"
             }
 
+            // The lift's close runs on the next turn of the main loop: the watch starts after it.
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+
             let watch = SheetPaneTapWatch()
             if sheetUI.driver.target >= 1 || isEditingAddress { watch.reopened = true }
             let previousTick = SpringDriver.debugOnTick

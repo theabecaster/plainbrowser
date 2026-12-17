@@ -643,11 +643,11 @@
    "since": 2612091530,
    "answer": {
     "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never."
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never."
    },
    "body": {
     "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (lo normal), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
    },
    "changed": []
   },
@@ -1350,7 +1350,7 @@
    },
    "body": {
     "en": "Swipe a chat in Messages: right for Pin and Mark Unread (Unpin and Mark Read once set), left for Mute and Delete (Unmute once muted). Mute asks how long: For 1 Hour, For 8 Hours, For 1 Week or Always.\n\nDelete asks first; it removes the chat from your devices, and others keep their copies.\n\nTouch and hold a chat for the same actions as a menu. Inside a chat, tap its name for the info: Mute is there, and ••• at the top has Delete Conversation in a one-to-one chat. A group has Leave Group instead.",
-    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba.\n\nUna vez hecho, salen Unpin, Mark Read y Unmute. Mute pregunta cuánto tiempo: For 1 Hour, For 8 Hours, For 1 Week o Always.\n\nDelete pregunta antes; quita el chat de tus dispositivos, y los demás conservan sus copias. Delete Conversation está en un chat de dos; un grupo tiene Leave Group en su lugar."
+    "es": "Desliza un chat en Messages: a la derecha para Pin y Mark Unread, a la izquierda para Mute y Delete. Mantén pulsado un chat para ver las mismas acciones. En la info del chat (toca su nombre) está Mute, y Delete Conversation en el botón ••• de arriba.\n\nSi lo fijas, sale Unpin; si lo marcas como no leído, Mark Read; y si lo silencias, Unmute. Mute pregunta cuánto tiempo: For 1 Hour, For 8 Hours, For 1 Week o Always.\n\nDelete pregunta antes; quita el chat de tus dispositivos, y los demás conservan sus copias. Delete Conversation está en un chat de dos; un grupo tiene Leave Group en su lugar."
    },
    "changed": []
   },
@@ -2667,7 +2667,7 @@
    },
    "body": {
     "en": "In a group chat, type @ in the message field. The group's people show above it: tap one, or keep typing to narrow the list. Their name goes into your message.\n\nA muted group still notifies you of mentions and replies to you. Mentions work only in groups.",
-    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan.\n\nPuedes seguir escribiendo para acotar la lista; su nombre entra en tu mensaje. Un grupo silenciado también te avisa de las respuestas a ti. Las menciones solo funcionan en grupos."
+    "es": "En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan.\n\nSigue escribiendo para filtrar la lista; al elegir a alguien, su nombre se añade a tu mensaje. Aunque silencies el grupo, también te avisa cuando te responden. Las menciones solo funcionan en grupos."
    },
    "changed": []
   },
@@ -2919,7 +2919,7 @@
    },
    "body": {
     "en": "Touch and hold a message, then Hide: it's covered until you tap it. Tap a cover to see that message. Everything you showed covers again when you leave the chat.\n\nThe first time you show one, Plain asks for Face ID, Touch ID or your passcode. While anything shows, it doesn't ask again.\n\nShow All, at the top right of the chat, shows every hidden message until you leave. While anything shows, Hide Again is there instead and covers them all at once. A cover's touch-and-hold menu has Show All too.\n\nHide Media, in the chat's info, covers every photo, video, file and link there. Unhide takes a message's cover off on all your devices.",
-    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado.\n\nToca un mensaje tapado para verlo. Mientras se ve algo, no vuelve a pedir Face ID. El menú de un mensaje tapado (mantenlo pulsado) también tiene Show All.\n\nHide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Unhide le quita el tapado a un mensaje en todos tus dispositivos."
+    "es": "Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La primera vez pide Face ID, Touch ID o tu código. Show All, arriba a la derecha, los muestra todos hasta que sales del chat; mientras se ven, Hide Again los vuelve a tapar. Al salir del chat, todo vuelve a quedar tapado.\n\nToca un mensaje tapado para verlo. Mientras se ve algo, no vuelve a pedir Face ID. El menú de un mensaje tapado (mantenlo pulsado) también tiene Show All.\n\nHide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Con Unhide, el mensaje deja de estar tapado en todos tus dispositivos."
    },
    "changed": []
   },
@@ -4547,7 +4547,7 @@
    },
    "body": {
     "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
-    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.\n\nCon iCloud activado, tus favoritos y tu lista de lectura te siguen a tu iPad."
+    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.\n\nCon iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad."
    },
    "changed": []
   },
@@ -4606,7 +4606,7 @@
    },
    "body": {
     "en": "Plain doesn't switch on a timer by itself. In Settings › Appearance, pick System. Plain then follows your iPhone, which can change on its own at night (Automatic, in Display & Brightness).",
-    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone.\n\nTu iPhone sí puede cambiar solo por la noche (Automatic, en Display & Brightness), y Plain lo sigue."
+    "es": "Plain no cambia solo a una hora. En Settings › Appearance, elige System. Plain sigue a tu iPhone.\n\nTu iPhone sí puede cambiar de modo solo por la noche (Automatic, en Display & Brightness), y Plain lo sigue."
    },
    "changed": []
   },
@@ -4728,11 +4728,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.",
-    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back."
+    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni números de tarjeta ahí. Para salir, toca Back."
    },
    "body": {
     "en": "Not Secure appears in the address bar when the page doesn't protect what you send, or when you chose Visit Anyway on a site that couldn't prove who it is. Anyone on the same network could read or change what you type there.\n\nDon't enter passwords or card numbers on it. To leave, tap Back, or open the site again from a search.\n\nI can't tell you a site is safe; Not Secure only says the connection isn't protected.",
-    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni tarjetas ahí. Para salir, toca Back.\n\nCualquiera en la misma red podría leer o cambiar lo que escribes ahí. También puedes volver a abrir el sitio desde una búsqueda.\n\nYo no puedo decirte si un sitio es seguro; Not Secure solo dice que la conexión no está protegida."
+    "es": "Not Secure aparece en la barra de direcciones cuando la página no protege lo que envías, o cuando elegiste Visit Anyway en un sitio que no pudo demostrar quién es. No escribas contraseñas ni números de tarjeta ahí. Para salir, toca Back.\n\nCualquiera en la misma red podría leer o cambiar lo que escribes ahí. También puedes volver a abrir el sitio desde una búsqueda.\n\nYo no puedo decirte si un sitio es seguro; Not Secure solo dice que la conexión no está protegida."
    },
    "changed": []
   },
@@ -5672,7 +5672,7 @@
    },
    "body": {
     "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video empieza un video, y Save la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene."
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene."
    },
    "changed": []
   },
@@ -5724,11 +5724,11 @@
    "since": 2612091530,
    "answer": {
     "en": "Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player. Leaving Plain while it plays full screen does the same when your iPhone's Settings let Picture in Picture start automatically. It keeps playing in a small window you can move or resize.",
-    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan."
+    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón Picture in Picture. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan."
    },
    "body": {
     "en": "Yes, as in Safari. Play a video full screen and tap the Picture in Picture button in its player. Leaving Plain while it plays full screen does the same when your iPhone's Settings let Picture in Picture start automatically. It keeps playing in a small window you can move or resize.\n\nIt goes on when you switch tabs or apps, and every iPhone and iPad that runs this version of Plain has it. Some sites turn it off for their videos.",
-    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón de imagen dentro de imagen. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan.\n\nSalir de Plain mientras se reproduce a pantalla completa hace lo mismo si los ajustes de tu iPhone dejan que imagen dentro de imagen empiece sola. Puedes cambiar el tamaño de la ventana, y sigue al cambiar de pestaña o de app."
+    "es": "Sí, como en Safari. Pon un video a pantalla completa y toca el botón Picture in Picture. Sigue en una ventana pequeña que puedes mover. Está en todos los iPhone y iPad con esta versión de Plain, salvo en sitios que lo desactivan.\n\nSalir de Plain mientras se reproduce a pantalla completa hace lo mismo si los ajustes de tu iPhone dejan que Picture in Picture empiece solo. Puedes cambiar el tamaño de la ventana, y sigue al cambiar de pestaña o de app."
    },
    "changed": []
   },
@@ -7473,11 +7473,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.",
-    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain."
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again; con Send Later from Plain, se envía la próxima vez que abras Plain."
    },
    "body": {
     "en": "In any app, tap Share and pick Plain: send the link or text to friends, with a note in Add a message… if you like, without leaving that app, or tap Read Later or Add to Favorites.\n\nIt lists people you have a chat with. If nobody shows, open Plain once so it can load your friends; signed out, it says Sign in to Messages in Plain to send.\n\nIf a send fails, tap Try Again, or Send Later from Plain. Plain then says Saved and sends it the next time you open it.\n\nType in Search to find someone in the list.",
-    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again o Send Later from Plain; se envía la próxima vez que abras Plain.\n\nPuedes enviar el enlace o el texto sin salir de esa app, con una nota en Add a message… si quieres. Si no sale nadie, abre Plain una vez para que cargue a tus amigos; sin sesión, dice Sign in to Messages in Plain to send. Con Send Later from Plain, Plain dice Saved.\n\nEscribe en Search para encontrar a alguien en la lista."
+    "es": "En cualquier app, toca Share y elige Plain: envía el enlace a tus amigos o toca Read Later o Add to Favorites. Lista a la gente con la que tienes un chat. Si falla el envío, toca Try Again; con Send Later from Plain, se envía la próxima vez que abras Plain.\n\nPuedes enviar el enlace o el texto sin salir de esa app, con una nota en Add a message… si quieres. Si no sale nadie, abre Plain una vez para que cargue a tus amigos; sin sesión, dice Sign in to Messages in Plain to send. Con Send Later from Plain, Plain dice Saved.\n\nEscribe en Search para encontrar a alguien en la lista."
    },
    "changed": []
   },
@@ -7812,11 +7812,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, unsent ones too; your account stays.",
-    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue."
+    "es": "En tu Passport, toca Sign Out. Se borran los mensajes de este iPhone, pero conservas tu cuenta."
    },
    "body": {
     "en": "In your Passport, tap Sign Out. Messages on this iPhone are deleted from it, unsent ones too; your account stays.\n\nBrowsing keeps working without an account.",
-    "es": "En tu Passport, toca Sign Out. Los mensajes de este iPhone se borran de él; tu cuenta sigue.\n\nTambién se borran los que no se enviaron. Navegar sigue funcionando sin cuenta."
+    "es": "En tu Passport, toca Sign Out. Se borran los mensajes de este iPhone, pero conservas tu cuenta.\n\nTambién se borran los que no se enviaron. Navegar sigue funcionando sin cuenta."
    },
    "changed": []
   },
@@ -8371,7 +8371,7 @@
    },
    "body": {
     "en": "Tap the address bar and type part of the page's name or address. If a tab already has that page, a row shows its name with Switch to Tab under it. Tap it to go there instead of opening a second copy.\n\nIf the page is in another of your windows, the row says Switch to Window.\n\nTo search every open tab by title or address, open Tabs, then More › Search Tabs.\n\nIt lists Open Tabs, then Archived ones; touch and hold one for Copy Link.",
-    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window.\n\nPara buscar en todas las pestañas abiertas por título o dirección, abre Tabs y luego More › Search Tabs. Lista Open Tabs y luego las archivadas; mantén pulsada una para Copy Link."
+    "es": "Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window.\n\nPara buscar en todas las pestañas abiertas por título o dirección, abre Tabs y luego More › Search Tabs. Lista Open Tabs y luego Archived; mantén pulsada una para Copy Link."
    },
    "changed": []
   },

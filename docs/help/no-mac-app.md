@@ -13,4 +13,4 @@ Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iClou
 <!-- es -->
 Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.
 
-Con iCloud activado, tus favoritos y tu lista de lectura te siguen a tu iPad.
+Con iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad.

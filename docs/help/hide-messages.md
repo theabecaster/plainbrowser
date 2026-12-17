@@ -19,4 +19,4 @@ Mantén pulsado un mensaje y toca Hide: queda tapado hasta que lo toques. La pri
 
 Toca un mensaje tapado para verlo. Mientras se ve algo, no vuelve a pedir Face ID. El menú de un mensaje tapado (mantenlo pulsado) también tiene Show All.
 
-Hide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Unhide le quita el tapado a un mensaje en todos tus dispositivos.
+Hide Media, en la info del chat, tapa todas las fotos, vídeos, archivos y enlaces de ese chat. Con Unhide, el mensaje deja de estar tapado en todos tus dispositivos.

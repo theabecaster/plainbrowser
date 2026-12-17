@@ -524,7 +524,7 @@ func (g dryGrader) Grade(_ context.Context, model, safetyID, instructions, promp
 
 // dryHandoff are the words of the "not sure" and handoff lines a faithful
 // reply may say with no source (EN and ES).
-var dryHandoff = wordSet("not sure want me to send pass it to abe on that one no estoy seguro lo tengo claro quieres que se lo envíe paso")
+var dryHandoff = wordSet("not sure want me to send pass it to abe on that one no estoy seguro lo tengo claro quieres que se lo envíe paso or i can share with the team comparto con el equipo")
 
 // dryFaith is the dry grader's faithfulness verdict, deterministic: the reply
 // is faithful when every word of four letters or more is in its sources or

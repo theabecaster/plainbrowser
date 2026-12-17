@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import UIKit
 
 /// A feature sheet's close action, kept for that sheet only (Codex review, ci-green-3): a sheet
@@ -23,3 +24,4 @@ struct SheetCloseAction {
         return action
     }
 }
+#endif

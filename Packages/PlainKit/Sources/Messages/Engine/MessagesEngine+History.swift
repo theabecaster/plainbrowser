@@ -1240,6 +1240,13 @@ extension MessagesEngine {
         if case .failure(let error) = await store.attemptReporting("messages.historyCursor", { db -> Void in
             try db.setEngineValue("history.cursor", Data(String(pos).utf8))
         }) { return error }
+        // The store's file removed under the engine: SQLite may still take the write, into the
+        // unlinked file, before it notices (it did on a loaded simulator, ci-green-3). Nothing
+        // written there is kept, so it counts as the failure it is, and history stops until the
+        // next start instead of reading on into a store that is gone.
+        if let directory = store.directory, case .absent = FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
+            return StoreRetired()
+        }
         return nil
     }
 

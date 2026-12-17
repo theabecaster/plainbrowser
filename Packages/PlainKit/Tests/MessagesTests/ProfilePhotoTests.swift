@@ -353,6 +353,11 @@ import UniformTypeIdentifiers
             return snapshot.contacts.first { $0.accountID.uuidString == account }?.avatar
         }
 
+        // Before the app hands the icon over, Plain Team has no picture: never its account's photo.
+        try await eventually("the snapshot names Ana's photo", seconds: 30) { avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto) }
+        #expect(avatar(teamID) == nil)
+        #expect(files.avatar(named: TrustSnapshot.avatarFileName(teamPhoto)) == nil)
+
         // Stand-ins for two icons' previews: any bytes the snapshot takes.
         let dawn = Self.photo(red: 0.3, green: 0.7, blue: 0.9)
         let night = Self.photo(red: 0.1, green: 0.1, blue: 0.4)

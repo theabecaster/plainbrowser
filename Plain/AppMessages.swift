@@ -34,6 +34,8 @@ extension AppServices {
             ? MessagesService.preview() : MessagesService.live(countdownLabelShortener: CountdownShortLabels.onDevice())
         messages = service
         MessagesEntry.service = service
+        // Plain Team wears the app icon in use (owner, 2026-12-16), in a notification too.
+        PlainTeamPicture.shared.start(with: service)
         // One process-wide countdown effects runner (build/l2-design-plan.md §5.1, §5.2).
         var effectsRunner: CountdownEffectsRunner?
         var activityKit: SystemActivityKit?

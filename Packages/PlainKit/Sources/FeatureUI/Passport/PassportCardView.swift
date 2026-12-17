@@ -1455,7 +1455,7 @@ struct PassportAvatar: View {
         .clipShape(.rect(cornerRadius: size * FixedChoices.plainTeamAvatarCornerShare, style: .continuous))
         .animation(Motion.crossfadeAnimation, value: image == nil ? nil : icon)
         .task(id: icon) {
-            guard team.cached(icon) == nil, let image = await team.image(icon), !Task.isCancelled else { return }
+            guard let image = await team.image(icon), !Task.isCancelled else { return }
             teamIcon = (icon, image)
         }
         .accessibilityHidden(true)

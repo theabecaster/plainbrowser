@@ -55,9 +55,6 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
-    /// The app icon's change, and the hand-over of its picture under way (`handTeamPicture`).
-    @ObservationIgnored private var iconObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private var teamPictureTask: Task<Void, Never>?
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
@@ -138,37 +135,10 @@ final class MessagesServiceModel: MessagesUIModel {
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
         // (the service erases its log).
         service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
-        // Plain Team wears the app icon in use (owner, 2026-12-16): the avatars draw it
-        // (`PlainTeamPicture`), and a notification from it gets the icon's picture, again after
-        // each change of icon.
-        PlainTeamPicture.shared.accountID = service.plainTeamAnchor.flatMap { UUID(uuidString: $0.accountID) }
-        if service.plainTeamAnchor != nil {
-            handTeamPicture()
-            iconObserver = NotificationCenter.default.addObserver(forName: AppIcons.didChange, object: nil, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.handTeamPicture() }
-            }
-        }
         Task { [weak self] in
             let welcomes = await Task.detached(priority: .utility) { Self.welcomeLines() }.value
             self?.teamWelcomes = welcomes
         }
-    }
-
-    /// Hands the icon in use to the engine for the extensions' picture of Plain Team.
-    private func handTeamPicture() {
-        let icon = AppIcons.current
-        let service = service
-        teamPictureTask?.cancel()
-        teamPictureTask = Task {
-            let png = await Self.iconPNG(icon)
-            guard !Task.isCancelled else { return }
-            await service.setPlainTeamPicture(png)
-        }
-    }
-
-    /// The icon's preview file (`AppIconChoice.previewURL`), read off the main thread.
-    @concurrent nonisolated static func iconPNG(_ icon: AppIconChoice) async -> Data? {
-        icon.previewURL.flatMap { try? Data(contentsOf: $0) }
     }
 
     /// The help's welcome lines, by language; a build without help has none.

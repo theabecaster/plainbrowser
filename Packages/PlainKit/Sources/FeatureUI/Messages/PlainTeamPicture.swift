@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import Foundation
+import Messages
 import Observation
 import UIKit
 
@@ -15,7 +16,10 @@ public final class PlainTeamPicture {
 
     /// Plain Team's account on this server, set when Messages starts (`FixedChoices.plainTeam`).
     /// Nil: no account is Plain Team, and every avatar is a person's.
-    public var accountID: UUID?
+    public var accountID: UUID? {
+        // Decoded ahead, so a face drawn at once (the seen menu's) has it.
+        didSet { if accountID != nil, oldValue == nil { Task { _ = await image(icon) } } }
+    }
 
     /// The app icon in use.
     public private(set) var icon: AppIconChoice
@@ -25,6 +29,8 @@ public final class PlainTeamPicture {
     @ObservationIgnored private var images: [AppIconChoice: UIImage] = [:]
     @ObservationIgnored private var loads: [AppIconChoice: Task<UIImage?, Never>] = [:]
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    @ObservationIgnored private var service: MessagesService?
+    @ObservationIgnored private var handing: Task<Void, Never>?
 
     /// `currentIcon` and `load` are the system's icon and its preview; tests pass their own.
     public init(
@@ -41,10 +47,39 @@ public final class PlainTeamPicture {
         }
     }
 
-    /// Reads the icon in use again.
+    /// Reads the icon in use again; a new one goes to the notifications' picture too.
     public func refresh() {
         let now = currentIcon()
-        if now != icon { icon = now }
+        guard now != icon else { return }
+        icon = now
+        handOver()
+        Task { _ = await image(now) }
+    }
+
+    /// Plain Team on `service`'s server: its account, and its picture where the extensions draw it
+    /// (a notification, through the trust snapshot), handed over now and after each change of
+    /// icon. Called when the service is made, before any screen or background wake uses it.
+    public func start(with service: MessagesService) {
+        guard let id = service.plainTeamAnchor.flatMap({ UUID(uuidString: $0.accountID) }) else { return }
+        accountID = id
+        self.service = service
+        handOver()
+    }
+
+    private func handOver() {
+        guard let service else { return }
+        let icon = icon
+        handing?.cancel()
+        handing = Task {
+            let png = await Self.png(icon)
+            guard !Task.isCancelled else { return }
+            await service.setPlainTeamPicture(png)
+        }
+    }
+
+    /// The icon's preview file (`AppIconChoice.previewURL`), read off the main thread.
+    @concurrent nonisolated static func png(_ icon: AppIconChoice) async -> Data? {
+        icon.previewURL.flatMap { try? Data(contentsOf: $0) }
     }
 
     public func isTeam(_ id: UUID?) -> Bool {

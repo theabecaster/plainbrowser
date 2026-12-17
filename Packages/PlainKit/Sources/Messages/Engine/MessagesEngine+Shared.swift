@@ -399,9 +399,12 @@ extension MessagesEngine: HandoffOutbox {
             guard let account = ID16(uuidString: c.account), account != own.account, let pin = await pin(of: account) else { continue }
             guard s.live else { return }
             var avatar: String?
-            if account == config.plainTeam, let teamPictureName {
-                avatars[teamPictureName] = ""
-                avatar = teamPictureName
+            if account == config.plainTeam {
+                // Never the photo its account sent: none until the app hands the icon over.
+                if let teamPictureName {
+                    avatars[teamPictureName] = ""
+                    avatar = teamPictureName
+                }
             } else if let file = c.photo, file.hasPrefix("avatar-"), file.hasSuffix(".jpg") {
                 let name = String(file.dropFirst("avatar-".count).dropLast(".jpg".count))
                 avatars[name] = file

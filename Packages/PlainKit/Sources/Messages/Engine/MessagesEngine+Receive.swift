@@ -1038,7 +1038,10 @@ extension MessagesEngine {
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
                     try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
-                    if r.accountID == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
+                    if r.accountID == team, let team {
+                        try Self.teamForgetBlocked(nowMs: now, in: db)
+                        try Self.withdrawTeamBodies(team: team, serverSince: r.at, nowMs: now, in: db)
+                    }
                     if let preparedCut {
                         cutLc = try Self.applyBlockCutInTransaction(
                             accountTag: preparedCut.accountTag,

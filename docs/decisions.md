@@ -18562,3 +18562,23 @@ The records named the prompt, the help (answer hash), the model and the retrieva
 ## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
 
 Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).
+
+## Notification filtering entitlement: refused (2026-12-17)
+
+Apple refused `com.apple.developer.usernotifications.filtering` for Plain: "Unfortunately, this capability is not available for the purposes you describe." Plain builds without it for good: the notification extension must always show something, so silent drops and retract pushes stay out (see "No filtering entitlement yet" and "No retract push" above). Owner, 2026-12-17: not reapplying.
+
+## Friends from the server; delete ids per chat; a block withdraws Plain Team's queued bodies (2026-12-17)
+
+- **Chosen:** the friends list is the server's friendships (`GET /v1/friends`: the other member of
+  each DM both accepted, api §8 "Friends"), kept in the store and read with the account's data at
+  each connect, joined with the phone's active DMs. Each delete of a chat keeps its id and cutoff
+  per chat (`chat_delete`, by server id). A block of Plain Team withdraws every body to it still
+  on its way, and those the server took after the block began, as refused.
+- **Why:** the owner's rule that user data follows the account. Built from the active DMs, a
+  friend whose chat was deleted became "Add @x" in New Message, and a new phone knew only the
+  friends whose chats it held. A delete told apart only by its cutoff could not tell a new delete
+  at the same point from one applied before, so a chat started again stayed after a second delete
+  from another phone. The server drops content between blocked accounts and may still answer that
+  it took a post, so a Send to Abe queued before a block showed Sent though Abe never got it.
+- **Why not a friend flag on the local chat row:** a new phone may hold no row for a deleted chat
+  (its words left the history log), and only the server knows both sides accepted.

@@ -45,6 +45,8 @@ actor PreviewBackend: MessagesBackend {
     private var order: [String] = []
     private var byID: [String: Conversation] = [:]
     private var outgoingWaiting: Set<String> = []
+    /// Friends whose chat was deleted: still friends (api §8 "Friends").
+    private var friendsWithoutChats: [Friend] = []
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
     private var receipts = true
@@ -227,6 +229,7 @@ actor PreviewBackend: MessagesBackend {
             }
         }))
         var friends = accepted.compactMap(\.peer)
+        friends += friendsWithoutChats.filter { person in !friends.contains { $0.id == person.id } }
         #if DEBUG
         friends += friendsWithoutChat.filter { person in !friends.contains { $0.id == person.id } }
         #endif
@@ -946,6 +949,12 @@ actor PreviewBackend: MessagesBackend {
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
 
     func deleteConversation(conversationID: String) throws {
+        // A friend stays one with no chat (api §8 "Friends"), as the engine keeps the server's list.
+        if let c = byID[conversationID], !c.isRequest, !outgoingWaiting.contains(conversationID), c.summary.kind == .dm, var peer = c.summary.peer {
+            peer.conversationID = nil
+            friendsWithoutChats.removeAll { $0.id == peer.id }
+            friendsWithoutChats.append(peer)
+        }
         byID[conversationID] = nil
         order.removeAll { $0 == conversationID }
         drafts[conversationID] = nil

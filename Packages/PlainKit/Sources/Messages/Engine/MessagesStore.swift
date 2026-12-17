@@ -742,6 +742,30 @@ final class MessagesStore: Sendable {
             // anything; idempotent.
             try MessagesEngine.repairListTimes(in: db)
         }
+        m.registerMigration("m26.friends-and-deletes") { db in
+            // The account's friends as the server last listed them (`GET /v1/friends`, api §8
+            // "Friends"): a friend whose chat was deleted is still one, on every phone.
+            // And the deletes of each chat this phone knows of, by the chat's server id (the row
+            // may not exist yet on a new phone): the delete's id (`delete_id` in its sync,
+            // `cleared_by` in the settings record; empty for an older sender's), so a new delete is
+            // told from one applied before whatever its cutoff, and a chat the account deleted is
+            // known to be one, with its cutoff (a chat this phone makes again starts past it).
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS friend (
+                  account_id TEXT PRIMARY KEY,
+                  handle TEXT NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS chat_delete (
+                  conversation TEXT NOT NULL,
+                  delete_id TEXT NOT NULL,
+                  through INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (conversation, delete_id)
+                ) WITHOUT ROWID;
+                """)
+            // When the server took a body to Plain Team, by its clock: a block of Plain Team made
+            // on another phone drops what the server took from then on (`withdrawTeamBodies`).
+            try db.execute(sql: "ALTER TABLE team_send ADD COLUMN server_at INTEGER")
+        }
         return m
     }
 

@@ -662,6 +662,11 @@ struct ResetProofTests {
         await old.engine.leavingTask?.value
         try await old.engine.signInForDevelopment(name: "ana")
         let pendingIDs = try await old.engine.readPendingSignOutIDs()
+        if pendingIDs.count != 1 {
+            // What ended the pending sign-out, for a miss under load (ci-green-3, 2026-12-17).
+            let asked = await server.requests.filter { $0.contains("auth") || $0.contains("push") || $0.contains("session") || $0.contains("devices") }
+            print("DUMP pending sign-outs \(pendingIDs.count): sign-out tokens \(await server.signOutTokens.count), requests \(asked.suffix(25))")
+        }
         #expect(pendingIDs.count == 1, "the sign-out was meant to wait")
         // Held first, then answered: no pass gets its answer unheld.
         await server.holdAnswers(push)

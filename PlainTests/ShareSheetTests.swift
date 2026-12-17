@@ -806,6 +806,16 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertFalse(sheet.accessibilityPerformEscape(), "already closing")
         sheet.dim.sendActions(for: .touchUpInside)
         await sheet.sendTask?.value
+        // The close comes at the end of the card's move: wait for it, bounded (a fixed 800 ms
+        // ran out on a loaded test Mac, ci-green-3, 2026-12-17).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while closes.isEmpty, ContinuousClock.now < deadline {
+            // A poll's interval, inside a bounded wait that ends as soon as the card closed.
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(closes, [false], "the card did not close")
+        // A second close would come from the second ask's own move: a short wait for nothing
+        // (a slow Mac only lets it pass).
         try await Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(closes, [false])
         XCTAssertEqual(source.discarded, 1)

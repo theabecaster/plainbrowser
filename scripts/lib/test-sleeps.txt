@@ -72,6 +72,7 @@
 1 Packages/PlainKit/Tests/MessagesTests/ProfilePhotoTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ProfileSyncTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/PublishOrderTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/ReopenDeletedDMTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/SafetyEngineTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/ShareMemoryTests.swift
 5 Packages/PlainKit/Tests/MessagesTests/ShareSendTests.swift
@@ -126,7 +127,7 @@
 5 Packages/PlainKit/Tests/WebEngineTests/TierTests.swift
 3 Packages/PlainKit/Tests/WebEngineTests/TranslationTests.swift
 1 Packages/PlainKit/Tests/WebEngineTests/WalletPassTests.swift
-38 PlainTests/ShareSheetTests.swift
+39 PlainTests/ShareSheetTests.swift
 14 PlainUITests/Capture/CaptureTests.swift
 2 PlainUITests/Features/Launch/IntroTests.swift
 3 PlainUITests/Features/Messages/MessagesEntryCaptureTests.swift

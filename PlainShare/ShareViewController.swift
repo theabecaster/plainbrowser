@@ -701,7 +701,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if Motion.prefersCrossfade {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: gone) { _ in self.close(done) }
         } else {
-            UIView.animate(Motion.surfaceLeave, changes: gone) { self.close(done) }
+            // A Core Animation spring (the same curve as `Motion.surfaceLeave`), not the SwiftUI
+            // animation: that one's completion never came once in a few loaded test runs
+            // (ShareSheetTests.testTheCardClosesOnce waited 30 s for it, ci-green-3), as other
+            // SwiftUI-bridged animations in Plain never closed, and without it the extension never
+            // ends. A UIKit spring's completion comes when it ends or is cut short.
+            UIView.animate(
+                springDuration: Motion.surfaceLeaveSpring.duration, bounce: Motion.surfaceLeaveSpring.bounce,
+                initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState], animations: gone
+            ) { _ in self.close(done) }
         }
     }
 

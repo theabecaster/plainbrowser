@@ -214,7 +214,12 @@ extension MessagesEngine {
         try await withSession {
             guard let s = scope, let account = ID16(uuidString: accountID), let startStore = s.store else { throw MessagesError.notFound }
             s.blocksInFlight += 1
+            // Before the server hears of it: a body to Plain Team answered from now on may have
+            // been dropped by the block, so it settles as refused (`settle`).
+            let blocksTeam = blocked && account == config.plainTeam
+            if blocksTeam { s.teamBlocksInFlight += 1 }
             defer {
+                if blocksTeam { s.teamBlocksInFlight -= 1 }
                 s.blocksInFlight -= 1
                 s.blockChanges += 1
             }
@@ -245,7 +250,10 @@ extension MessagesEngine {
                         // reads compare them as they are (`NOT IN (SELECT account_id FROM block)`).
                         try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account.uuidString, Int64(now)])
                         try Self.dropOwedAccepts(of: account.uuidString, in: db)
-                        if account == team { try Self.teamForgetBlocked(nowMs: now, in: db) }
+                        if account == team, let team {
+                            try Self.teamForgetBlocked(nowMs: now, in: db)
+                            try Self.withdrawTeamBodies(team: team, serverSince: nil, nowMs: now, in: db)
+                        }
                         if let preparedCut {
                             return try Self.applyBlockCutInTransaction(
                                 accountTag: preparedCut.accountTag,
@@ -1624,6 +1632,7 @@ extension MessagesEngine {
         let now = nowMs
         let keys = accountDataKeys()
         let team = config.plainTeam
+        let waits = waitsSQL()
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
         let deleted: (through: UInt64, teamHelp: Bool, removed: [ID16])?
@@ -1631,6 +1640,8 @@ extension MessagesEngine {
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return nil }
             let id: Int64 = row["id"]
+            // A friend stays one with no chat (api §8 "Friends"), before the server's list says so.
+            try Self.keepFriend(of: id, waits: waits, in: db)
             // The chat with Plain Team: Plain Team is told, so it deletes its copy (`flushTeamForget`),
             // and this phone's help log is owed an erase until it is gone (Codex r22): a removal
             // that fails is tried again, and the old log is never read meanwhile.
@@ -1643,6 +1654,8 @@ extension MessagesEngine {
             // record carries the photo's key.
             let newest = try db.int("SELECT max(seq) FROM message WHERE conversation_id = ?", [id]) ?? 0
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64, newest))
+            // Applied here: the record and its sync, read back, change nothing again.
+            try Self.noteChatDelete(conversation, deleteID.uuidString, through: through, in: db)
             let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             // The chat's Hide marks go with its messages, here and in the account's record: a chat
             // started again never carries one from before (lead, 2026-12-16).

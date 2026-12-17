@@ -395,7 +395,7 @@ Outside the app › Default browser	Set as Default Browser	opens iOS Settings to
 Outside the app › Default browser	(iOS Settings)|Apps|Default Apps|Browser App	where you pick Plain to open links from other apps	always, in your iPhone's Settings app	
 Sync › iCloud sync		syncs tabs, favorites, reading list and history through iCloud	no switch in Plain (by design); turned off only in iOS Settings, iCloud, Plain; private tabs never sync	
 Sync › iCloud full		tells you iCloud is full, so Plain can't sync	a short note, once per launch, only when iCloud refuses a save for lack of space	
-Plain Team › Send to the Team card		sends your problem, in your words, to the team with your app and device details	in Plain Team's chat after you describe a problem or ask to tell the team; nothing goes until you tap Send to the Team	Messages: Plain Team's chat | Send to Abe card#77ffded6
+Plain Team › Send to the Team card		sends your problem, in your words, to the team with your app and device details	in Plain Team's chat after you describe a problem or ask to tell the team; nothing goes until you tap Send to the Team	Messages: Plain Team's chat | Send to the Team card#67613a81
 Site Comments › Mention a friend in a comment		names a friend in your comment and lets them know	when you type @ at a word's start, signed in, and a friend you chat with matches; up to 5 people per comment	
 Site Comments › Page capsule on a mention		sends your friend the page address with the mention; × leaves it out	above the field once a friend is named, on a secure page; never in a private tab	
 Site Comments › Mention card and notification		tells your friend they were named and opens the comment	to the named friend, in your chat with them and as a notification	

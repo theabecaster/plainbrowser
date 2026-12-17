@@ -86,7 +86,7 @@ func TestPrivacyPlaceholdersAreFilled(t *testing.T) {
 		days      int
 		want      []string
 	}{
-		{"Example Co.", 30, []string{"answers from Example Co.", "deletes them within 30 days"}},
+		{"Example Co.", 30, []string{"asks Example Co. for the answer", "deletes them within 30 days"}},
 		{"", 0, []string{"the AI provider Plain Team uses", "within a few days"}},
 	} {
 		s, _ := site(t, func(cfg *Config) { cfg.TeamProcessor, cfg.TeamRetentionDays = c.processor, c.days })

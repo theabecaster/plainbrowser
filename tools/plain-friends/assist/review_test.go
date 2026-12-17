@@ -23,7 +23,7 @@ func TestLocalDecisionsNeverCallProvider(t *testing.T) {
 		{"I’m going to kill myself", "en", KindSafety, ""}, // curly apostrophe
 		{"please tell Abe the share sheet is slow", "en", KindReport, OfferReport},
 		{"dile a abe que no funciona", "es", KindReport, OfferReport},
-		{"thanks!", "en", KindSmallTalk, ""},
+		{"please tell the team the share sheet is slow", "en", KindReport, OfferReport},
 		{"are you a real person?", "en", KindIdentity, ""},
 	}
 	for _, tc := range cases {

@@ -124,7 +124,7 @@ func TestEvalFaultsReachTheirStages(t *testing.T) {
 		{fault: FaultRunCeiling, text: "where are my favorites", stage: StageEvalCeiling},
 		{fault: FaultReply, text: "where are my favorites", stage: StageChecks, reply: &Reply{Kind: KindAnswer, Text: "See https://example.com"}},
 		{fault: FaultReply, text: "where are my favorites", stage: StageSent, sent: true, reply: &Reply{Kind: KindAnswer, Text: "They're in Favorites."}},
-		{fault: "", text: "thanks!", stage: StageLocal, sent: true},
+		{fault: "", text: "are you a bot?", stage: StageLocal, sent: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fault+"/"+tc.stage, func(t *testing.T) {
@@ -623,7 +623,7 @@ func TestCounts(t *testing.T) {
 	s := newService(t, f, c, nil)
 	consent(t, s, "acct", 1)
 	s.Handle(ctx, question(c, "acct", "where are my favorites"))
-	s.Handle(ctx, question(c, "acct", "thanks!"))
+	s.Handle(ctx, question(c, "acct", "are you a bot?"))
 	s.Handle(ctx, question(c, "nobody", "where are my favorites"))
 	f.reply = func(Request) (Reply, error) {
 		return Reply{Kind: KindAnswer, Text: "Visit example.com", Usage: Usage{In: 10}}, nil
@@ -667,7 +667,7 @@ func TestOutcomeAI(t *testing.T) {
 	if out, _ := s.Handle(ctx, question(c, "acct", "where are my favorites")); !out.Send || !out.AI {
 		t.Fatalf("model answer: %+v", out)
 	}
-	if out, _ := s.Handle(ctx, question(c, "acct", "thanks!")); !out.Send || out.AI {
+	if out, _ := s.Handle(ctx, question(c, "acct", "are you a bot?")); !out.Send || out.AI {
 		t.Fatalf("local answer: %+v", out)
 	}
 	f.reply = func(Request) (Reply, error) {

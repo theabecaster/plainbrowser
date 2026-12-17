@@ -528,6 +528,48 @@ redeploy an older build (section 9, "Fix forward").
 
 ## 11. Plain Team (`plain-team`, 2026-12-09, team-friend-bot)
 
+**Production waits (owner, 2026-12-16: "just wait so people don't get confused").** Nobody in
+production gets Plain Team's thread, welcome or friendship until app, bot and AI work together end
+to end. `PLAIN_TEAM_ACCOUNT` stays unset on the production `plain-server`, and the production
+`plain-team` service stays without a source, until all three hold:
+1. The production anchor (`FixedChoices.plainTeam(for: .prod)`: the account id and its public
+   account key, from `plain-team public-key`) is in a build that is live on TestFlight.
+2. One complete run on a real iPhone: the welcome, a question, an AI answer, the consent card,
+   Send to Abraham and a reply, and deleting the chat.
+3. The production AI gate's records are green (step 9: `plain-team check-config` exits 0).
+
+**The production account, only after the end-to-end run has passed** (lead). Today's `@plain.team`
+in production is the App Review bot's account (made by `review setup`, with that bot's own keys),
+so it is made new with the team seeds' key. Each step has its check and its way back:
+1. **Nobody but the reviewer is its friend.** `railway ssh --service plain-server -- ./plain-server
+   review status`: `@plain.team` friends only with `@plain.review`. If anyone else is, stop and ask
+   the owner.
+2. **Stop the App Review bot** (its LaunchAgent on test Mac 2, `launchagent.sh --review`). Check:
+   the process is gone. Back: load the LaunchAgent again.
+3. **Delete `@plain.team`**: Delete Account through the API, signed in with
+   `PLAIN_REVIEW_TEAM_CODE` and re-checked with it, as `scripts/review-account.sh reset` does for the
+   reviewer (it does the reviewer only today: a `reset team` is the small script change this
+   needs). Check: `review status` says the team has no account. Back: none needed; step 4 makes it.
+4. **Make it again**: `./plain-server review setup`. Check: `@plain.team` with a new account id,
+   friends with `@plain.review`, no keys yet. Write the new id in the lead's private notes as the
+   value of `PLAIN_TEAM_ACCOUNT` and `PLAIN_TEAM_ACCOUNT_ID`. The old id never goes into an anchor.
+5. **The anchor**: with the production seed set on `plain-team` (step 4 of the list below), and
+   `PLAIN_TEAM_ACCOUNT_ID` set to the new id: `railway ssh --service plain-team -- plain-team
+   public-key` (once the image has it; it needs no database or network, and prints only the id and
+   the public key). Check: two lines, `account_id` the new id. These two values go into
+   `FixedChoices.plainTeam(for: .prod)`.
+6. **Leave `PLAIN_TEAM_ACCOUNT` unset on `plain-server`** until the conditions above hold and the
+   bot is started. Setting it makes every sign-up Plain Team's friend at once.
+
+What App Review loses meanwhile: from step 2 the reviewer's chat with `@plain.team` gets no
+answers, and from step 3 that chat and its history are gone (the account they talked to was
+deleted). From step 4 `@plain.team` is a friend again, an empty one, with no chat. It comes back
+when the bot runs: the reviewer then writes to Plain Team like anyone. The reviewer, whose Messages
+keys are older than the new account, is never greeted (only a first identity is, and the backfill
+skips review accounts): a reviewer account made new with `scripts/review-account.sh reset` and
+`review setup` gets the welcome like any new account. The App Review guide is rewritten for this
+before the next submission.
+
 The help assistant account's bot (`docs/research/team-friend-design.md` §8) as its own Railway
 service. Do these by hand, in this order; nothing here is created by the branch. Values never go
 in a file, a commit, a log or a chat: generate them locally and pipe them into
@@ -574,7 +616,7 @@ falls back to the phone's own help, with no error line.
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
 | `PLAIN_TEAM_ENV` | Production: unset. The dev service only: `dev`, exactly. With it, a Plain Dev build (whose build number has no bundle of its own) is answered from `help-dev.json`; anything else is production |
 | `PLAIN_TEAM_AI_MODERATION` | Unset (`on`): questions and replies go through OpenAI's free moderation first, when the provider is OpenAI; `off` skips it |
-| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: unset (0.50 and 10). The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: `PLAIN_TEAM_AI_DAILY_USD` unset (0.50) and `PLAIN_TEAM_AI_MONTHLY_USD` = `8`. The provider's own hard limit on the key is $10 a month (owner, 2026-12-16): with the bot's cap below it, the bot stops first and gracefully (the app's own help answers), and the provider never cuts in. The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
 | `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
 | `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `5` and `1.50`, the defaults; a value can only lower them, and `0` turns the eval off |
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
@@ -597,7 +639,7 @@ falls back to the phone's own help, with no error line.
    after a TestFlight build, and `help-dev.json`), `PLAIN_TEAM_REPLICA_METRICS` (the start script sets Litestream's
    local metrics address when the bucket is set), `PLAIN_TEAM_EVAL_DIR` (the image's eval
    records, `/usr/local/share/plain-team/eval`: `gates.json`, `last-smoke.json`,
-   `last-retrieval.json`).
+   `last-retrieval.json`, `last-notes.json`).
 
 7. **Deploy** (`railway up` is not used; the service follows `server-prod`). The log says
    "bound to device …" or "published identity …", then "event stream connected". If the bucket
@@ -607,15 +649,77 @@ falls back to the phone's own help, with no error line.
    mailed at once (the day's first), `plain-team feedback list` shows it, and a `feedback reply`
    comes back in the chat as Abe.
 9. **Before the first production deploy** (the gate keeps the AI from calling out until the
-   records pass), and after any change to the prompt, the model, the help or
-   `PLAIN_TEAM_RETRIEVAL`: run the smoke eval and the retrieval eval on dev with `-record`
-   (`go -C tools/plain-friends run ./cmd/plain-team-eval -suite smoke -record-smoke`, then
-   `-retrieval -mode <production's mode> -record`), commit `last-smoke.json` and
-   `last-retrieval.json`, deploy, then `railway ssh --service plain-team -- plain-team
-   check-config` must exit 0. Exit 1 means the bot's production AI gate keeps the AI off; the
-   output names the missing or failing record. The bot keeps running either way: until the gate
-   passes, the app answers from its own help, and reports and replies work as before. The start
-   log and `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
+   records pass), and after any change to the prompt, the model, the help's articles, places,
+   controls, phrases or fixed lines, or `PLAIN_TEAM_RETRIEVAL`: on dev, run the smoke eval with
+   `-record-smoke`, the retrieval eval with `-retrieval -mode <production's mode> -record`, and the
+   notes eval with `-suite notes -record-notes` (`go -C tools/plain-friends run
+   ./cmd/plain-team-eval …`), commit `last-smoke.json`, `last-retrieval.json` and
+   `last-notes.json`, deploy, then `railway ssh --service plain-team -- plain-team check-config`
+   must exit 0. The smoke and retrieval records name the **answer hash** (the help without its
+   release notes) and the **bot hash** (the code that decides or changes an answer:
+   `assist/bothash.go`), so any change to the checks, fixed lines or fixtures needs them again too. Exit 1 means the bot's production AI gate keeps the AI off; the output names
+   the missing or failing record. The bot keeps running either way: until the gate passes, the
+   app answers from its own help, and reports and replies work as before. The start log and
+   `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
+
+10. **After every TestFlight cut** (part of the build routine, lead): the cut commits the build's
+   bundle, `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release
+   note). The bot reads both only from its image, so it needs a deploy:
+   - Until then, a question from the new build gets no cloud answer. The bot has no help for
+     that build and sends nothing, so the app answers from its own help: nothing wrong is said,
+     the person only goes without the cloud's answer (and without the device card, which only
+     a cloud answer can bring).
+   - **A cut that only adds the note** leaves the answer hash as it was: the gate stays open.
+     The new build's note is left out of every answer (the bot says nothing about it, and the
+     start log names it) until it has a record: on dev, after the dev deploy of the cut commit,
+     `plain-team-eval -suite notes -record-notes` (the release rows and the place test on every
+     note line, a few minutes), commit `last-notes.json`, promote, deploy.
+   - **A cut that also changes an article, place, control, phrase or fixed line** changes the
+     answer hash: the gate shuts exactly as before, until step 9's three records are made again.
+     Until then the AI stays off in production (the app's own help answers), and nothing else
+     waits.
+
+11. **Plain Team for every account** (owner, 2026-12-16: "once it's live all users should have
+   plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is
+   greeted when it first opens Messages; an account from before Plain Team is made its friend and
+   greeted at its first Messages start too. Accounts made before Plain Team that already use
+   Messages get both from the backfill, in this order, **the same day as the first deploy**, on
+   `plain-server` (`railway ssh --service plain-server -- ./plain-server …`):
+   1. Plain Team's bot is healthy: step 8 shows `"healthy": true`.
+   2. `team backfill --dry-run`: the accounts it would greet today, "would greet N of M
+      eligible", and the day's greetings left. It writes nothing.
+   3. `team backfill --account <the owner's account id>` (the id is in the lead's private notes,
+      never in the repo). `team status` counts the greeting `done` once the bot has sent the
+      welcome (within a minute while the bot is healthy).
+   4. Look at the owner's phone: Plain Team is in the Messages list with its welcome, there was no
+      friend request to accept, and nothing had to be searched.
+   5. Nothing more: the hourly `team_backfill` job does the rest by itself within the hour. It
+      waits, with no switch, until Plain Team has a device signed in and has delivered one welcome
+      it wrote (step 3's), so it never starts before that check. Only to not wait for the hour:
+      `team backfill` for everyone, oldest first.
+   - **The day limit:** at most 200 backfill greetings a UTC day, across the command and the
+     `team_backfill` job. Production had 10 accounts on 2026-12-12, of which at most 8 can be
+     greeted (Plain Team and the review account never are), so one run covers everyone. The dry
+     run's M is the real number.
+   - **No daily runs by hand.** The `team_backfill` job runs the backfill each hour. Eligible means
+     a session seen in the last 14 days (so the welcome lands well inside the queue's 30 days): an
+     account away longer is greeted the hour it is seen again. A greeting that could not be done
+     (its tries spent, or nobody signed in) is tried again once a day by the `team_greetings` job;
+     `team status` counts those as expired. Only a block, a ban or Delete Account end a greeting,
+     and a chat the person deleted is never written into again.
+   - **No push.** The backfill wakes no phone, at any hour: the friendship is made without a
+     request, the bot's chat create is not a request (they are friends), and Plain Team's first
+     message in a chat is never pushed (design §7.1.5). The thread is simply there the next time
+     the person opens Messages. The bot sends at most 20 welcomes a minute.
+
+**After Plain Team is live** (the next bot commit, each with its own smoke and records):
+- The dash fix: an em dash or en dash is a word break in the name and place checks, with a test
+  and an eval case built from BRA-097-en's first reply in smoke 24 ("…tap Open Copied Link—the
+  link appears in the first row.", stopped as an unknown place). Today such a right reply is
+  stopped and asked again, or the app's own help answers; nothing wrong is ever sent.
+- The welcome in Spanish for people whose Plain is in Spanish (owner, 2026-12-16), app side: a
+  build with the anchor shows its own welcome words in the app's language.
+- A day-long look at the bot's event stream resets (design §8.4).
 
 **What survives what.** A redeploy or crash: the volume keeps everything. A lost volume: the
 start script restores the file from the bucket. The bot acknowledges a queue row, sends a

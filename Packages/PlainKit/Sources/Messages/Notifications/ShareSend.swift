@@ -371,9 +371,12 @@ struct ShareSender: Sendable {
         }
         let plan = AudiencePlanner.plan(
             members: conversation.members.map(\.account), ownAccount: snapshot.accountID, trust: { trust[$0] },
-            offered: { offered[$0]?[$1] }, nowMs: nowMs
+            offered: { offered[$0]?[$1] }, nowMs: nowMs, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
         )
         guard case .success(let audience) = plan, !audience.targets.isEmpty else { throw Refusal.failed(.needsPlain) }
+        // Someone with no usable prekey yet: the app waits for it and sends then (protocol §7
+        // rule 3); the extension never sends without them.
+        guard audience.waiting.isEmpty else { throw Refusal.failed(.needsPlain) }
         // Someone would be left out: the app keeps who missed what and sends it after an Accept.
         guard audience.excluded.isEmpty else { throw Refusal.failed(.keyChanged) }
         let content = OutboxContent(body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone)

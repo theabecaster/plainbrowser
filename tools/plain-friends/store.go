@@ -243,6 +243,12 @@ CREATE TABLE flag_log (
 );
 CREATE INDEX flag_log_at ON flag_log (at);
 `,
+	// 8: the devices that ever sent a team_* body (a build with Plain Team's
+	// anchor), so plain text from them never gets the old-build line
+	// (team_oldbuild.go).
+	`
+CREATE TABLE team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
+`,
 }
 
 func migrate(db *sql.DB) error {

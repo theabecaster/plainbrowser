@@ -51,6 +51,7 @@ layout.
 | `duo-inner-motion` | iPhone Duo, open | inner, landscape | Reduce Motion | full | The side pane's crossfade under Reduce Motion (it opens and closes beside the page, nothing slides). |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
+| `se-ax5` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the smallest screen: what wraps, clips or falls below the screen at its worst (the Messages setup view and the Passport's questions failed here first, 2026-12-10). |
 | `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size: what switches form at the accessibility sizes (Plain's question sheet for Start Fresh, Sign Out and Delete Account) at its worst. |
 | `17-dark-ax3` | iPhone 17 | portrait | Dark appearance, text `accessibility-extra-large` | full | An accessibility size in the dark theme: alerts over Plain's dark screens. |
 | `17-dark-contrast-ax3` | iPhone 17 | portrait | Dark appearance, Increase Contrast, text `accessibility-extra-large` | full | The same with the system's higher contrast. |

@@ -12,5 +12,7 @@ changed: {}
 Tell me what happened in your own words, and I'll show a Send to Abe card with them. Nothing goes until you tap it.
 
 The card shows all that goes: your words, the version of Plain, the iOS version, your kind of device and your language. Abe gets it by email and may reply here.
+
+To change the words first, tap Edit on the card.
 <!-- es -->
 Cuéntame qué pasó con tus palabras y te muestro una tarjeta Send to Abe. No se envía nada hasta que la toques.

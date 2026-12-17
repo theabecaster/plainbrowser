@@ -1526,7 +1526,9 @@ final class ChatGalleryPresentationTests: XCTestCase {
                 visit = current
             }
         }
-        func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>) {
+        func galleryNoteChanges(_ changed: [ChatGalleryCoverQuery], removed: Set<UUID>, hidesMedia notedHides: Bool) {
+            // The note's own Hide Media, as the chat's bridge applies it.
+            let hidesMedia = notedHides
             for id in removed {
                 notedByID.removeValue(forKey: id)
                 galleryHidden.removeValue(forKey: id)

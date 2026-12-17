@@ -15,6 +15,12 @@ public enum MessagesRules {
     public static let maxResendBodyBytes = 21000
     public static let maxTextScalars = 4000
     public static let prekeyWindowMs: UInt64 = 604_800_000
+    /// How far ahead of the sender's own clock a prekey window may start and still be sealed to,
+    /// when the server's time is not known yet (protocol §7 rule 3): a phone a few minutes slow
+    /// must still reach a device that enrolled moments ago (its first window starts at its own
+    /// now). Ten minutes covers ordinary clock drift; it is a small share of a week's window, so
+    /// rotation holds, and the recipient already keeps the keys of its windows ahead.
+    public static let prekeyClockAllowanceMs: UInt64 = 600_000
     public static let prekeyWindowsAhead = 5
     public static let prekeyGraceMs: UInt64 = 600_000
     /// One `POST /v1/devices/me/prekeys` carries 1 to 10 prekeys (wire §4).

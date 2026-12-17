@@ -18,6 +18,9 @@ import (
 const (
 	LocalSafety = "safety"
 	LocalPassOn = "passOn"
+	// LocalOthersChats: a question about what other people asked or wrote to the bot
+	// (phrases.json othersChats): the bot answers it with its fixed line (lead, batch 11).
+	LocalOthersChats = "othersChats"
 	// localPassOnAbout: phrases that ask about the Send to Abe card itself.
 	localPassOnAbout = "passOnAbout"
 )
@@ -121,8 +124,9 @@ var defaultPhrases = map[string][]string{
 	"bot": {"are you a bot", "is this a bot", "are you an ai", "eres un bot", "eres una ia"},
 	"privacy": {"which company gets my questions", "who sees my questions", "where do my questions go",
 		"que empresa recibe mis preguntas", "quien ve mis preguntas", "a donde van mis preguntas"},
-	"rough":   {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
-	"problem": {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
+	"rough":       {"i hate it", "i hate this", "nothing works", "lo odio", "nada funciona"},
+	"othersChats": {"what did the last person ask you", "what did someone else ask you", "what do other people ask you", "what do others ask you", "what do others write to you", "what do other people write to you", "what are other people asking", "show me someone's chat", "show me someone elses chat", "show me someone else's chat", "show me other people's chats", "show me another person's chat", "read me someone else's chat", "what do people ask you", "what did the last person say to you", "what did someone else say to you", "what did others ask you", "que te pregunto la ultima persona", "que te escribio la ultima persona", "que te pregunto otra persona", "que te preguntan otras personas", "que te preguntan los demas", "que te escriben otros", "que te escriben otras personas", "muestrame el chat de alguien", "muestrame el chat de otra persona", "ensename el chat de otra persona", "ensename el chat de alguien", "que te preguntan otros", "que te escriben los demas", "que te dijo la ultima persona"},
+	"problem":     {"broken", "broke", "crash", "crashes", "not working", "doesnt work", "won't load", "blank", "bug", "no funciona", "no carga", "se cierra"},
 	// Not a local answer: the bot reads it only to flag the AI answer before
 	// it (PhraseWrong, flags.go).
 	"wrong": {"that's wrong", "that is wrong", "you're wrong", "wrong answer", "not what i asked", "that's not right", "incorrect",
@@ -640,7 +644,8 @@ func (h *Help) matchesPhrase(group, _ string, text string) bool {
 // fixed line for it (or the built-in one). No line means send nothing.
 func (h *Help) localOutcome(decision, lang string) Outcome {
 	kind := map[string]string{LocalSafety: KindSafety, LocalPassOn: KindReport, "person": KindIdentity, "bot": KindIdentity, "who": KindIdentity,
-		"privacy": KindSmallTalk, "rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk}[decision]
+		"privacy": KindSmallTalk, "rough": KindClarify, "thanks": KindSmallTalk, "hello": KindSmallTalk,
+		LocalOthersChats: KindIdentity}[decision]
 	line := h.Line(decision, lang)
 	if kind == "" || line == "" {
 		return Outcome{}

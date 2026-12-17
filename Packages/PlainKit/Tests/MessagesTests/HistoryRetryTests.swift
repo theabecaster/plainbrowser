@@ -72,8 +72,8 @@ import Testing
         // it meets the removed file.
         let passesAtRemoval = await ana.engine.historyReadPassesForTest()
         try #require(passesAtRemoval == passesAtRewind, "a history pass ran between the rewind and the removal")
-        _ = await ana.engine.readHistory()
-        _ = await ana.engine.readHistory()
+        let firstRead = await ana.engine.readHistory()
+        let secondRead = await ana.engine.readHistory()
 
         // Check that nothing happens; a slow Mac only makes this pass.
         try await Task.sleep(for: .seconds(1))
@@ -82,6 +82,12 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         let later = await ana.engine.historyRetryDelaysRecorded().count
 
+        if await !ana.engine.historyRetryStoppedForTest() {
+            // What the passes after the removal came to, for a miss under load (ci-green-3, 2026-12-17).
+            let passes = await ana.engine.historyReadPassesForTest()
+            let delays = await ana.engine.historyRetryDelaysRecorded()
+            print("DUMP history after removal: reads \(firstRead) \(secondRead), passes \(passes - passesAtRemoval), retries \(delays.count - before) \(delays.suffix(5)), files \(((try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []).sorted())")
+        }
         #expect(later == settled, "history retries kept going after the store's file was removed")
         #expect(settled - before <= 1, "a removed store file is retried as if it could heal")
         #expect(await ana.engine.historyRetryStoppedForTest(), "history never failed and stopped after the file was removed")

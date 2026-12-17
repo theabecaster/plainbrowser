@@ -5549,6 +5549,9 @@ final class ConversationTitleButton: UIControl {
         Pointer.highlight(self, .rounded(Radius.large))
     }
 
+    /// The name and the line under it, for tests that check what a narrow header cuts.
+    var labelsForTest: (name: UILabel, detail: UILabel) { (name, detail) }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 

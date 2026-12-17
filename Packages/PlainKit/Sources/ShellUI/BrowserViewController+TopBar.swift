@@ -316,16 +316,18 @@ extension BrowserViewController {
         let clearance = geometry.rowClearance
         for constraint in top.leadingClearance { Self.set(constraint, clearance.leading) }
         for constraint in top.trailingClearance { Self.set(constraint, -clearance.trailing) }
-        setPillOpenRoom()
+        setPillOpenRoom(clearance: clearance)
     }
 
     /// The open field leaves room beside it for Cancel, and for Messages too where it shows (an
     /// empty tab): Cancel is the visible way out, so it never gives way to Messages (ship-gaps-2,
     /// 2026-12-16: the launch search beside the side pane had a keyboard and no Cancel).
-    func setPillOpenRoom() {
+    /// `clearance`: the row's, from the geometry being placed (`duo.topGeometry` is set only
+    /// after the placement's layout pass); else the current geometry's.
+    func setPillOpenRoom(clearance given: (leading: CGFloat, trailing: CGFloat)? = nil) {
         let top = duo.top
         guard top.pillOpen.count == 2 else { return }
-        let clearance = duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
+        let clearance = given ?? duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
         let room = sheet.cancelWidth + SearchSheet.dropdownMargin
             + (sheetUI.showsMessages ? SearchSheet.messagesRoom : 0)
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft

@@ -13,4 +13,6 @@ Tap More (the three dots in the bar), or touch and hold the address bar. It has 
 
 At the top: Back, Forward, the site's name, Copy Link and Reload. Then Find, Reader, Summarize or Translate, and Share. Then Favorite, Read Later, Send and Comments; Listen to Page, Site Settings and, on a PDF, Save PDF to Files. Below: Leave Private on a private tab, Downloads while one is listed, and New Tab and All Tabs on iPhone. Last come History, Reading List, Favorites and Settings. Each shows only where it works.
 <!-- es -->
-Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. En el iPhone, mantén pulsado More para el menú de pestañas. Arriba están Back, Forward, Copy Link y Reload; luego lo que puedes hacer con la página, y abajo History, Reading List, Favorites y Settings.
+Toca More (los tres puntos de la barra) o mantén pulsada la barra de direcciones. Tiene lo que puedes hacer con la página y luego tus sitios. En el iPhone, mantén pulsado More para el menú de pestañas.
+
+Arriba: Back, Forward, el nombre del sitio, Copy Link y Reload. Luego Find, Reader, Summarize o Translate, y Share. Luego Favorite, Read Later, Send y Comments; Listen to Page, Site Settings y, en un PDF, Save PDF to Files. Abajo: Leave Private en una pestaña privada, Downloads mientras hay una en la lista, y New Tab y All Tabs en el iPhone. Al final, History, Reading List, Favorites y Settings. Cada uno sale solo donde funciona.

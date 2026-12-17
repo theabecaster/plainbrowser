@@ -17,4 +17,10 @@ To start one, touch and hold a link and tap Download File. Tap a finished row to
 
 While a file downloads, tap the × at the end of its row, or touch and hold the row and tap Cancel Download. A failed one has a retry arrow, or Retry in the same menu.
 <!-- es -->
-Los archivos van a la app Files: On My iPhone › Plain › Downloads. Mientras hay una descarga en la lista, More muestra Downloads. Para empezar una, mantén pulsado un enlace y toca Download File. Mantén pulsada una fila para Open, Show in Files, Share o Delete File.
+Los archivos descargados van a la app Files: On My iPhone › Plain › Downloads. La fila Show in Files arriba de la lista abre esa carpeta. Mientras hay una descarga en la lista, More muestra Downloads.
+
+Clear vacía la lista y conserva los archivos. Cuando un archivo termina, un aviso ofrece Show. Desliza una fila para Delete File.
+
+Para empezar una, mantén pulsado un enlace y toca Download File. Toca una fila terminada para abrirla; mantenla pulsada para Open, Show in Files, Share o Delete File.
+
+Mientras un archivo se descarga, toca la × al final de su fila, o mantén pulsada la fila y toca Cancel Download. Una que falló tiene una flecha para reintentar, o Retry en el mismo menú.

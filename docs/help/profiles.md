@@ -13,4 +13,6 @@ Yes: open your tabs, then More › New Profile…. Type a Name and tap Create. A
 
 With two or more, the name above the cards switches between them; its menu has Rename Profile… and Delete Profile…. That one asks first and lists what goes with the profile. Personal is always there.
 <!-- es -->
-Sí: abre tus pestañas y luego More › New Profile…. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones.
+Sí: abre tus pestañas y luego More › New Profile…. Escribe un Name y toca Create. Un perfil tiene sus propias pestañas, historial, favoritos y sesiones en sitios web.
+
+Con dos o más, el nombre encima de las tarjetas cambia entre ellos; su menú tiene Rename Profile… y Delete Profile…. Ese pregunta antes y lista lo que se va con el perfil. Personal siempre está.

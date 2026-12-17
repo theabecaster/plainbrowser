@@ -13,4 +13,6 @@ Open More and tap History. Type in Search History at the top. Swipe a row to Del
 
 Clear… removes the Last Hour, Today or All History.
 <!-- es -->
-Abre More y toca History. Busca arriba; desliza una fila para borrarla.
+Abre More y toca History. Escribe en Search History arriba. Desliza una fila para Delete, o mantenla pulsada para Open, Copy Link o Delete.
+
+Clear… borra la Last Hour, Today o All History.

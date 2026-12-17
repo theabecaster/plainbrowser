@@ -15,4 +15,8 @@ Copy Link is in More's top row. Plain takes the tracking bits off links you shar
 
 Tap the address bar on a page and a link button at the end of the field copies the address too. It turns into a check.
 <!-- es -->
-Abre More y toca Share. Ahí están Print, Save as PDF y Add to Home Screen. Copy Link está arriba en More. Al tocar la barra de direcciones, el botón de enlace al final también copia la dirección.
+Abre More y toca Share. Print y Save as PDF están en esa hoja, con Add to Home Screen.
+
+Copy Link está en la fila de arriba de More. Plain quita los trozos de rastreo de los enlaces que compartes. Una página que es un PDF tiene Save PDF to Files en More. Add to Home Screen no sale en pestañas privadas.
+
+Toca la barra de direcciones en una página y un botón de enlace al final del campo también copia la dirección. Se convierte en una marca.

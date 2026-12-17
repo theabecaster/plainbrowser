@@ -15,4 +15,8 @@ Add a page with More › Read Later. Plain keeps a copy of articles on this iPho
 
 Type in Search Reading List at the top to find a page by its name.
 <!-- es -->
-Abre More y toca Reading List. Desliza a la derecha para marcar como leída y a la izquierda para borrar. Escribe en Search Reading List para encontrar una página.
+Abre More y toca Reading List. Desliza a la derecha para Mark Read (Mark Unread si ya está leída) y a la izquierda para Delete. Mantén pulsada una fila para Open, Mark as Read (Mark as Unread si ya está leída), Copy Link o Delete.
+
+Añade una página con More › Read Later. Plain guarda una copia de los artículos en este iPhone para que se abran sin conexión.
+
+Escribe en Search Reading List, arriba, para encontrar una página por su nombre.

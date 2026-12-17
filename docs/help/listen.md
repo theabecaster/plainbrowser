@@ -15,6 +15,8 @@ While it reads, the headphones in the address bar have Pause, Previous Paragraph
 
 Speed has 0.75×, 1×, 1.25×, 1.5× and 2×; Plain remembers your pick.
 <!-- es -->
-En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, incluso con el iPhone bloqueado.
+En un artículo, abre More y toca Listen to Page. Plain lo lee en voz alta, y sigue si sales de Plain o bloqueas el iPhone.
+
+Mientras lee, los auriculares de la barra de direcciones tienen Pause, Previous Paragraph, Next Paragraph, Speed y Stop Listening. La pantalla bloqueada tiene Play, Pause y los botones Previous y Next Paragraph.
 
 Speed tiene 0.75×, 1×, 1.25×, 1.5× y 2×; Plain recuerda tu elección.

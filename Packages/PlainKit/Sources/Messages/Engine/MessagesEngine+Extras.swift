@@ -569,7 +569,7 @@ extension MessagesEngine {
     /// Encrypts and uploads a card's picture, keeps the plain file for this device's own
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
-    func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
+    func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64, client: ID16) async -> Data? {
         guard let s = scope, let startStore = s.store, let token = s.token, let size = Self.pixelSize(jpeg) else { return nil }
         let key = s.key
         let up: Uploaded
@@ -585,6 +585,9 @@ extension MessagesEngine {
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
         await writeStore.attempt("messages.ownCardPicture") { db -> Void in
+            // Still the message it went up for: its row number may have gone to a later message
+            // (an Undo Send during the upload).
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil else { return }
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
         }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))

@@ -222,6 +222,8 @@ import Testing
         try await eventually("Ben has the card") { await shown(id, on: pair.ben, pair) != nil }
         await pair.server.release("PUT /bucket/")
         #expect(await send.value)
+        // The picture did go up, late: this is the late case, not the failed upload's.
+        try await eventually("the late picture is on the server") { await pair.server.finalObjects.count == 1 }
         try await eventually("Ana's send settled") { await [.sent, .delivered, .read].contains(delivery(id, pair)) }
         // The card went without its picture: Ana's own bubble drops it once the upload ends
         // (lead, 2026-12-16; the picture following as an edit is planned protocol work).
@@ -232,6 +234,9 @@ import Testing
         let theirs = try #require(await shown(id, on: pair.ben, pair))
         #expect(theirs.imageFile == nil && theirs.imageAspect == nil)
         #expect(await pair.server.downloads.isEmpty, "Ben fetched a picture his card does not name")
+        let store = try #require(await pair.ana.engine.store)
+        #expect(try await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE kind = 2 AND direction = 1") } == 0,
+                "Ana kept the row of a picture her card never carried")
         await pair.stop()
     }
 

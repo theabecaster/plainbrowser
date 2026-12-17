@@ -702,7 +702,7 @@ extension MessagesEngine {
             }
             if shouldUploadPicture, var withPicture = card, let jpeg = message.cardImage {
                 // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
-                let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
+                let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID, client: client)
                 guard s.live, let refStore = s.store, startStore.sameLease(refStore) else { return .failed }
                 withPicture.imageRef = ref
                 let final = content(withPicture, reply: reply)
@@ -725,13 +725,19 @@ extension MessagesEngine {
                     if ref == nil || late, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
                         kept.imageAspect = nil
                         kept.thumb = nil
+                        // A live card only: an unsent one keeps nothing of its card (review, ci-green-3).
                         try db.execute(
-                            sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ?",
-                            arguments: [try JSONEncoder().encode(kept), messageID, client.bytes]
+                            sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ? AND state != ? AND card_url IS NOT NULL",
+                            arguments: [try JSONEncoder().encode(kept), messageID, client.bytes, StoredMessageState.unsent.rawValue]
                         )
                     }
                     if late {
-                        try db.execute(sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 1", arguments: [messageID])
+                        // This message's own picture only: a row number reused by a later message
+                        // (an Undo Send removed this one) names that message's picture.
+                        try db.execute(
+                            sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 1 AND EXISTS (SELECT 1 FROM message WHERE id = ? AND client_id = ?)",
+                            arguments: [messageID, messageID, client.bytes]
+                        )
                     }
                     return late
                 }

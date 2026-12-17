@@ -31,6 +31,9 @@ extension MessagesEngine {
         /// `outbox.last_error` when the item was read: `prekey_wait` marks a send waiting for a
         /// member's usable prekey, which never gives up for it (kept across a relaunch).
         var lastError: String? = nil
+        /// `outbox.content` as read: a bundle sealed from it is stored only while the row still
+        /// holds it (a card's picture ref written during the seal wins, `storeBundle`).
+        var contentData: Data? = nil
         static let prekeyWait = "prekey_wait"
 
         /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
@@ -226,7 +229,7 @@ extension MessagesEngine {
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
                         createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"],
                         countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"],
-                        lastError: row["last_error"]
+                        lastError: row["last_error"], contentData: row["content"]
                     ),
                     next,
                     waitingForClockSample,
@@ -776,10 +779,17 @@ extension MessagesEngine {
     /// False when the item is no longer in the outbox; nil when the write failed.
     private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool? {
         guard let store else { return false }
-        return await store.attempt("messages.storeBundle") { db -> Bool in
-            try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND state IN (1, 2)", arguments: item.rowArguments(after: data))
-            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil
+        let stored = await store.attempt("messages.storeBundle") { db -> Bool? in
+            // A ready row whose content changed during the seal (a card's picture ref arrived) is
+            // not sealed from the old content: it is read again (nil) and goes as it is now.
+            try db.execute(
+                sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND (state = 2 OR (state = 1 AND (? IS NULL OR content = ?)))",
+                arguments: item.rowArguments(after: data, item.contentData, item.contentData)
+            )
+            if try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil { return true }
+            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 1", item.rowArguments()) != nil ? nil : false
         }
+        return stored ?? nil
     }
 
     /// Stores what the server answered for an item. False when that write failed: the item is

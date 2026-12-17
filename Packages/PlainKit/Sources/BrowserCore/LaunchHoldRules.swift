@@ -3,7 +3,9 @@ import Foundation
 /// When a remembered page's picture gives way to the live page (the last tab after a launch, a
 /// post opened from Messages or from a proof): never to a blank page (fix-relaunch-white, design
 /// lead 2026-12-16). It leaves once the page has painted, when the load failed (its error page
-/// shows), or when the person went somewhere else; a load stopped before it painted keeps the
+/// shows), when the load ended with no paint seen, or when the person went somewhere else or
+/// touched it (the hotfix of 2026-12-17: a picture that never left froze the page under it);
+/// a load stopped before it painted keeps the
 /// picture, eased, with Reload in the bar. A load that never begins is started
 /// once; if that brings nothing either, the tab's error state shows. Past
 /// `FixedChoices.launchPictureMaxHold` the picture eases back so it reads as the remembered page
@@ -30,10 +32,13 @@ public enum LaunchHoldRules {
         public var stopped: Bool
         /// Seconds since the hold asked the tab to load; nil while it has not.
         public var askedFor: TimeInterval?
+        /// Seconds since the tab's load ended with no paint seen; nil while it loads or before
+        /// any load began.
+        public var loadEndedFor: TimeInterval?
 
         public init(
             held: TimeInterval, restoredFor: TimeInterval?, hasBegun: Bool, isLoading: Bool, hasPainted: Bool,
-            failed: Bool = false, stopped: Bool = false, askedFor: TimeInterval? = nil
+            failed: Bool = false, stopped: Bool = false, askedFor: TimeInterval? = nil, loadEndedFor: TimeInterval? = nil
         ) {
             self.held = held
             self.restoredFor = restoredFor
@@ -43,6 +48,7 @@ public enum LaunchHoldRules {
             self.failed = failed
             self.stopped = stopped
             self.askedFor = askedFor
+            self.loadEndedFor = loadEndedFor
         }
 
         /// Nothing under the picture has begun: no navigation, no load, no paint.
@@ -66,6 +72,11 @@ public enum LaunchHoldRules {
         /// Nothing began even when asked (or the session never came back): the tab's error state
         /// with Reload shows.
         case neverStarted
+        /// The load ended and no paint was seen (`FixedChoices.launchHoldAfterLoad`): the page is
+        /// what there is.
+        case loaded
+        /// The person touched the picture: the page is theirs now, as it is.
+        case touched
     }
 
     public static func step(_ s: State) -> Step {
@@ -76,7 +87,10 @@ public enum LaunchHoldRules {
             // The session (or the tab) never arrived: nothing will start under the picture.
             return s.held >= FixedChoices.launchHoldNeverStarted ? .drop(.neverStarted) : .hold
         }
-        guard s.nothingBegun else { return .hold }
+        guard s.nothingBegun else {
+            if !s.isLoading, let ended = s.loadEndedFor, ended >= FixedChoices.launchHoldAfterLoad { return .drop(.loaded) }
+            return .hold
+        }
         if let asked = s.askedFor {
             return asked >= FixedChoices.launchHoldNeverStarted ? .drop(.neverStarted) : .hold
         }

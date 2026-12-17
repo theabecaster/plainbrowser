@@ -14,4 +14,11 @@ public extension FixedChoices {
     /// page off would be worse than waiting for it (design lead, 2026-12-16). Ten seconds: a start
     /// is a matter of frames, so anything this late will not come by itself.
     static let launchHoldNeverStarted: TimeInterval = 10
+    /// A load that ended this long ago without the paint probe seeing it paint: the page is what
+    /// there is, and the picture lets it go. The probe can miss a page that has drawn (an address
+    /// WebKit writes differently from Foundation, a frame the hidden page never gets); the
+    /// picture then held, taking every touch, for good: the owner's page froze after a return
+    /// (b97 to b99, 2026-12-17). One and a half seconds: the probe answers within a few frames of
+    /// the load's end, so a page it has not seen by then it will not see.
+    static let launchHoldAfterLoad: TimeInterval = 1.5
 }

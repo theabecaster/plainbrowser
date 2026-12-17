@@ -61,6 +61,27 @@ final class ReturnScrollTests: XCTestCase {
         try assertRestoredPageScrolls("/long?q=a|b")
     }
 
+    /// While the picture still waits on a slow page, a finger on it ends the wait: the picture
+    /// goes at that touch and the page is the person's, never a frozen screen.
+    func testATouchOnTheHeldPictureLetsThePageGo() throws {
+        let first = XCUIApplication.introSeen()
+        first.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
+        first.launch()
+        first.go(to: server.address("/launch-slow"), heading: "Launch Page")
+        pause(1)
+        XCUIApplication.leaveForAnotherApp()
+        pause(3)
+        first.terminate()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        let picture = app.otherElements["launchPicture"]
+        // The relaunch's load answers after 5 s: the picture holds meanwhile.
+        XCTAssertTrue(picture.waitFor(timeout: 3), "the remembered picture holds the slow page")
+        picture.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 1.5) { !picture.exists || !picture.isHittable }, "a touch on the picture lets it go")
+    }
+
     // MARK: Helpers
 
     private func assertRestoredPageScrolls(_ path: String, file: StaticString = #filePath, line: UInt = #line) throws {

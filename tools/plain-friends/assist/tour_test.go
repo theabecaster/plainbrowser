@@ -38,13 +38,12 @@ func TestBroadQuestion(t *testing.T) {
 	}
 }
 
-// A broad question gets the tour first; the rest of the dev help's search
-// stays behind it, three articles in all.
+// A broad question gets the tour article alone.
 func TestBroadQuestionGetsTheTour(t *testing.T) {
 	h := devHelp(t)
 	for _, q := range []string{"Nice what can you do?", "What features are there?", "¿Qué puedes hacer?"} {
 		arts := h.Retrieve(q, "")
-		if len(arts) == 0 || arts[0].ID != TourArticle || len(arts) > TopArticles {
+		if len(arts) != 1 || arts[0].ID != TourArticle {
 			t.Errorf("%q: %v", q, ids(arts))
 		}
 	}

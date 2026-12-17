@@ -602,6 +602,7 @@ extension MessagesEngine {
                 let parkedWaits = waitsSQL()
                 let parkedTeam = config.plainTeam
                 let parkedTeamKey = config.plainTeamKey
+                let parkedGate = teamLogGate
                 #if DEBUG
                 let beforeCommitHook = queueBatchBeforeCommitForTest
                 #endif
@@ -624,7 +625,7 @@ extension MessagesEngine {
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
                                     visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys,
                                     countdownAccountTag: batchCountdownAccountTag,
-                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )
                                 for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conversation, context: ctx, in: db) {
                                     applied.append((parkedPrepared, parkedResult, conversation, parkedPrepared.fields.senderAccount, false))

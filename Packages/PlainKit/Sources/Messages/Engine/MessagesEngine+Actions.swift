@@ -1632,6 +1632,7 @@ extension MessagesEngine {
         let now = nowMs
         let keys = accountDataKeys()
         let team = config.plainTeam
+        let gate = teamLogGate
         let waits = waitsSQL()
         // The deletion, the words' removal from the log and the account's record of it (a new
         // phone does not bring it back) commit together, or nothing changes and the person is told.
@@ -1649,6 +1650,9 @@ extension MessagesEngine {
             // The delete's own id, in its sync and the settings record (review r28).
             let deleteID = Identifiers.makeClientID(nowMs: now)
             let teamHelp = try Self.oweTeamHelpEraseHere(id, team: team, nowMs: now, deleteID: deleteID.uuidString, in: db)
+            // Before the erase owed can be read: a help chat made before this delete never opens
+            // after it.
+            if teamHelp { gate?.chatDeleted() }
             // Up to the newest row this device holds: a name or a photo change read from the
             // history log sits above `last_seq` and `ingest_seq` (neither follows it), and its
             // record carries the photo's key.

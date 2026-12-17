@@ -19,6 +19,9 @@ extension MessagesEngine {
         /// Plain Team's account and shipped key (`MessagesEngineConfig`), for its marks and answers.
         let plainTeam: ID16?
         let plainTeamKey: Data?
+        /// The help log's gate (`MessagesEngine.teamLogGate`): a delete of the help chat moves its
+        /// turn in the delete's transaction (`TeamLogGate.chatDeleted`).
+        let teamLogGate: TeamLogGate?
 
         init(
             own: OwnIdentity,
@@ -29,7 +32,8 @@ extension MessagesEngine {
             keys: AccountData.Keys?,
             countdownAccountTag: String? = nil,
             plainTeam: ID16?,
-            plainTeamKey: Data?
+            plainTeamKey: Data?,
+            teamLogGate: TeamLogGate?
         ) {
             self.own = own
             self.ownShownName = ownShownName
@@ -40,6 +44,7 @@ extension MessagesEngine {
             self.countdownAccountTag = countdownAccountTag
             self.plainTeam = plainTeam
             self.plainTeamKey = plainTeamKey
+            self.teamLogGate = teamLogGate
         }
     }
 
@@ -92,7 +97,8 @@ extension MessagesEngine {
             keys: preloadedKeys ?? accountDataKeys(),
             countdownAccountTag: tag,
             plainTeam: config.plainTeam,
-            plainTeamKey: config.plainTeamKey
+            plainTeamKey: config.plainTeamKey,
+            teamLogGate: teamLogGate
         )
         return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
@@ -961,6 +967,9 @@ extension MessagesEngine {
                         if try Self.oweTeamHelpErase(
                             id, through: throughSeq, team: plainTeam, nowMs: now, repeated: true, deleteID: deleteID?.uuidString, in: db
                         ) {
+                            // Before the erase owed can be read: a help chat made before this
+                            // delete never opens after it.
+                            context.teamLogGate?.chatDeleted()
                             result.teamHelpErase = true
                         }
                         let cleared = try Self.applyClear(id, server: target, through: throughSeq, deleteID: deleteID?.uuidString, in: db)

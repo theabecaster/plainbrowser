@@ -129,7 +129,10 @@ import Testing
     @Test func deletingThePlainTeamChatTellsPlainTeam() async throws {
         let p = try await phones()
         await p.server.holdBundles(of: "ana", true)
+        let turn = try #require(p.ana.engine.teamLogGate).turn
         try await p.ana.engine.deleteConversation(conversationID: p.teamChat)
+        // The delete moved the help log's gate: a help chat made before it never opens after it.
+        #expect(p.ana.engine.teamLogGate?.turn == turn + 1)
         try await eventually("the notice is queued") { await notices(p.ana).count == 1 }
         let notice = try #require(await notices(p.ana).first)
         let team = await p.team.accountID
@@ -663,8 +666,11 @@ extension TeamForgetTests {
         try await quietPeers(p)
         _ = await p.ana.send("hello", in: p.teamChat)
         try await eventually("the second phone knows the chat's message") { await covers(ana2, p.teamChat, p.ana) }
+        let turn = try #require(p.ana.engine.teamLogGate).turn
         try await ana2.engine.deleteConversation(conversationID: p.teamChat)
         try await eventually("the first phone owes the erase") { await p.ana.engine.teamHelpEraseOwed() != nil }
+        // The delete moved this phone's gate in the transaction that owed the erase.
+        #expect((p.ana.engine.teamLogGate?.turn ?? turn) > turn)
         let first = try #require(await p.ana.engine.teamHelpEraseOwed())
         await p.ana.engine.teamHelpErased(first)
         #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
@@ -735,8 +741,10 @@ extension TeamForgetTests {
     /// Deleting another chat here owes no erase.
     @Test func deletingAnotherChatHereOwesNoErase() async throws {
         let p = try await phones()
+        let turn = p.ana.engine.teamLogGate?.turn
         try await p.ana.engine.deleteConversation(conversationID: p.benChat)
         #expect(await p.ana.engine.teamHelpEraseOwed() == nil)
+        #expect(p.ana.engine.teamLogGate?.turn == turn, "another chat's delete moved the help log's gate")
         await stop(p, p.ana)
     }
 }

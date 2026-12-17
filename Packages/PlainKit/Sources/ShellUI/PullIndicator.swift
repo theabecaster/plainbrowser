@@ -241,13 +241,13 @@ final class PullIndicator: UIView {
         accessibilityValue = nil
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
-        }) {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             guard !self.isRefreshing, self.alpha == 0 else { return }
             self.arrow.layer.removeAnimation(forKey: "spin")
             self.backgroundColor = Palette.surface
             self.arrow.backgroundColor = Palette.textSecondary
             self.lastIndex = -1
-        }
+        })
     }
 }
 

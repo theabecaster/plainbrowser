@@ -1855,11 +1855,11 @@ final class ChatMessageCell: UICollectionViewCell {
         guard let view = focusView else { return }
         // Out on `quick`, back on `zoomReturn` (ui-motion §3, the pulse): once, never a loop.
         guard !Motion.prefersCrossfade else { return }
-        Motion.animate(Motion.quick) {
+        Motion.animate(Motion.quick, changes: {
             view.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
-        } completion: {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             Motion.animate(Motion.zoomReturn) { view.transform = .identity }
-        }
+        })
     }
 }
 

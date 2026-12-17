@@ -18,7 +18,8 @@
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
-#                   (scripts/help-lint.py) and no AI provider's name (scripts/provider-name-lint.py),
+#                   (scripts/help-lint.py), no AI provider's name (scripts/provider-name-lint.py),
+#                   no unchecked bridged-animation completion (scripts/lib/bridged_completion_lint.py),
 #                   and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
 #                   hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
@@ -118,6 +119,10 @@ fi
 python3 scripts/lib/test_sleeps.py || exit 2
 # Site-setting stores and LiveBrowsingDataClearer in tests must not share NotificationCenter.default.
 python3 scripts/lib/test_notices.py || exit 2
+# A bridged animation's completion that does required work runs even when UIKit's SwiftUI bridge
+# never calls it (Motion.ensured; docs/decisions.md, "Bridged completions").
+python3 -I scripts/lib/bridged_completion_lint.py --self-test || exit 2
+python3 -I scripts/lib/bridged_completion_lint.py || exit 2
 # Deferred work in PlainKit and Plain must change the side pane only with `cause: .late(...)`.
 pane_lint_start=$(date +%s)
 python3 scripts/lib/pane_gate_lint.py || exit 2

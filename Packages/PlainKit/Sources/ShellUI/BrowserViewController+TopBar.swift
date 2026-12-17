@@ -1071,7 +1071,7 @@ extension BrowserViewController {
                 item.view.transform = item.away
             }
             self.view.layoutIfNeeded()
-        }, completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.sidebarSettleSpring(flicked: false)) { [weak self] in
             for picture in pictures { picture.removeFromSuperview() }
             self?.duo.leavingTabLists.removeAll { picture in pictures.contains { $0 === picture } }
         })

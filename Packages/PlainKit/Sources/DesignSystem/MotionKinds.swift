@@ -74,6 +74,7 @@ extension Motion {
     public static let zoom = galleryZoom
     /// A swipe to dismiss that did not commit, back where it was: `cardReturn`, whose slight
     /// bounce the finger's momentum earns.
+    public static let zoomReturnSpring = cardReturnSpring
     public static let zoomReturn = cardReturn
 
     // MARK: Waiting: someone is typing

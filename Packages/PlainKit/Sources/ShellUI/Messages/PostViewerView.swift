@@ -193,7 +193,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         guard let cover else { return }
         self.cover = nil
         coverSpinner.stopAnimating()
-        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
     /// The card's picture on the page's ground, at the page's top: what a page's cover shows.

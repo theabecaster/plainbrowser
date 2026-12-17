@@ -199,7 +199,7 @@ final class PictureHold {
         guard let paper = backing else { return }
         backing = nil
         guard animated else { return paper.removeFromSuperview() }
-        Motion.animate(Motion.quick, changes: { paper.alpha = 0 }) { paper.removeFromSuperview() }
+        Motion.animate(Motion.quick, changes: { paper.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { paper.removeFromSuperview() })
     }
 
     /// Ends the hold now, as if the tab had gone (the person navigated): the caller's end runs.

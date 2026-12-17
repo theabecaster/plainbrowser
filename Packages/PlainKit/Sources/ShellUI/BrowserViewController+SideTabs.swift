@@ -419,7 +419,7 @@ extension BrowserViewController {
             if let layout = self.duo.layout { self.applySidebarLayout(layout) }
             self.duo.sidebar?.view.isHidden = false
             self.view.layoutIfNeeded()
-        }, completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.sidebarSettleSpring(flicked: flicked)) { [weak self] in
             guard let self, duo.sidebarInterval === interval else { return }
             duo.sidebarInterval = nil
             duo.sidebar?.view.isHidden = duo.layout?.sidebar == .hidden

@@ -120,7 +120,7 @@ final class GalleryBottomBar: UIView {
             button.alpha = 0
             button.isHidden = false
         }
-        Motion.animate(Motion.quick, changes: { for button in leaving { button.alpha = 0 } }, completion: { [weak self] in
+        Motion.animate(Motion.quick, changes: { for button in leaving { button.alpha = 0 } }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, generation == rowGeneration else { return }
             for button in leaving {
                 button.isHidden = true
@@ -527,7 +527,7 @@ final class ReopenToast: UIView {
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.quickSpring, finish))
     }
 }
 
@@ -644,7 +644,7 @@ final class ArchiveNotice: UIView {
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.quickSpring, finish))
     }
 
     @objc private func swipedDown() {

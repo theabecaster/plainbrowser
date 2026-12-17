@@ -277,16 +277,16 @@ final class ChatKeyChangeCell: UICollectionViewCell {
             card.isHidden = false
             let lines = [lineLabel, quietReasonLabel, quietCheckButton]
             for view in lines { view.alpha = 0 }
-            Motion.animate(Motion.content, crossfading: contentView) {
+            Motion.animate(Motion.content, crossfading: contentView, changes: {
                 self.card.alpha = 0
                 self.card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
                 for view in lines { view.alpha = 1 }
-            } completion: {
+            }, completion: Motion.ensured(Motion.contentSpring) {
                 guard self.layout?.isPending == false else { return }
                 self.card.isHidden = true
                 self.card.alpha = 1
                 self.card.transform = .identity
-            }
+            })
         } else {
             apply()
         }

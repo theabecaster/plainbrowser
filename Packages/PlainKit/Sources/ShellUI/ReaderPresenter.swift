@@ -82,7 +82,7 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         pool = nil
         let remove = { webView.removeFromSuperview() }
         guard animated, webView.alpha > 0 else { return remove() }
-        Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: remove)
+        Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: Motion.ensured(Motion.urlFocusSpring, remove))
     }
 
     /// The top of the obscured insets alone (`followBandWithPages`).

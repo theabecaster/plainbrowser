@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import Foundation
 import Testing
 @testable import ShellUI
 

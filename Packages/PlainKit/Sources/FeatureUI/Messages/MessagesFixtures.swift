@@ -240,6 +240,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
     /// Plain Team's help chat in the team scenarios.
     @ObservationIgnored private var teamChat: TeamChat?
+    @ObservationIgnored private var emptyTeamChat: (@MainActor () -> TeamChat)?
     /// Uploads and downloads in progress, by message.
     var transfers: [UUID: Double] = [:]
     var membership: [UUID: [ChatMember]] = [:]
@@ -1276,6 +1277,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func delete(_ conversation: UUID) {
+        if conversation == Conversation.plainTeam, let emptyTeamChat {
+            teamChat?.close()
+            teamChat = emptyTeamChat()
+        }
         conversations.removeAll { $0.id == conversation }
         history[conversation] = nil
         windows[conversation] = nil
@@ -1905,6 +1910,12 @@ extension MessagesFixtureModel {
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
         )
+        // Deleting the chat erases its help log here, as the app's service does: a chat made again
+        // is empty.
+        emptyTeamChat = { [deviceFacts, deviceModel] in
+            TeamChat(conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts, logURL: nil, entries: [],
+                     consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() })
+        }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-PlainTeamAnswerDelay"), index + 1 < arguments.count,

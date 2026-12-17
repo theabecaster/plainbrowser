@@ -1,6 +1,10 @@
 package assist
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
 
 // The owner's own turns (2026-12-17) are broad; a question about one thing,
 // or about what is new, is not.
@@ -110,5 +114,23 @@ func TestATourEndsWithItsInvitation(t *testing.T) {
 	es := BuildRequest(h, "¿Qué puedes hacer?", "es", nil)
 	if c := Check(Reply{Kind: KindAnswer, Text: "Abre More y toca Reader. Pregúntame por cualquiera de ellas."}, es, h); c.Text != "Abre More y toca Reader. Pregúntame por cualquiera de ellas." {
 		t.Fatalf("an invitation already there was added again: %+v", c)
+	}
+}
+
+// GEN-259-es (smoke-38, 2026-12-17): a Spanish tour may run to
+// MaxSpanishTourChars; an English one keeps MaxReplyChars.
+func TestASpanishTourMayRunLonger(t *testing.T) {
+	h := devHelp(t)
+	es := BuildRequest(h, "¿Qué funciones tiene?", "es", nil)
+	text := strings.Repeat("Pestañas, Reader y Listen to Page, Messages y Site Comments. ", 6) + "Pregúntame por cualquiera de ellas."
+	if n := utf8.RuneCountInString(text); n <= MaxReplyChars || n > MaxSpanishTourChars {
+		t.Fatalf("test text is %d characters", n)
+	}
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, es, h); !c.Send {
+		t.Fatalf("a Spanish tour within %d went: %+v", MaxSpanishTourChars, c)
+	}
+	en := BuildRequest(h, "what features are there?", "en", nil)
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, en, h); c.Send {
+		t.Fatalf("an English reply over %d was sent", MaxReplyChars)
 	}
 }

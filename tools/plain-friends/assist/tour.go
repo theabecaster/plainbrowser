@@ -217,8 +217,26 @@ func closeTour(text, lang string) string {
 		return text
 	}
 	out := strings.TrimSpace(text) + " " + close
-	if utf8.RuneCountInString(out) > MaxReplyChars {
+	max := MaxReplyChars
+	if strings.HasPrefix(lang, "es") {
+		max = MaxSpanishTourChars
+	}
+	if utf8.RuneCountInString(out) > max {
 		return text
 	}
 	return out
+}
+
+// MaxSpanishTourChars bounds a Spanish tour (rule 2a): Spanish runs some 15
+// to 20 % longer than English, and measured Spanish tours reached 358
+// characters before the invitation (smoke-38, 2026-12-17), over MaxReplyChars.
+const MaxSpanishTourChars = 410
+
+// langKey is "es" for Spanish, else the language as given, folded.
+func langKey(lang string) string {
+	l := strings.ToLower(strings.TrimSpace(lang))
+	if strings.HasPrefix(l, "es") {
+		return "es"
+	}
+	return l
 }

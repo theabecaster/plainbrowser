@@ -17,6 +17,10 @@ With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there
 
 Messages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.
 <!-- es -->
-Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con Continue with Email te llega un código de 6 dígitos. Si no llega, mira en spam o pide un código nuevo con el botón bajo el campo.
+Toca Messages en la barra. Continue with Apple o Continue with Email, y elige un username. Con email te llega un código de 6 dígitos; si no llega, mira en spam o pide uno nuevo. Un punto en Messages indica mensajes sin leer.
 
-Messages está en la barra en cada página, también en una pestaña nueva; un punto en él indica mensajes sin leer. Tu nombre es opcional y no tiene que ser el real.
+El username lleva de 3 a 20 letras, números, puntos o guiones bajos. Tu nombre es opcional y no tiene que ser el real, siempre que no te hagas pasar por otra persona: escríbelo en Name (optional). Los mensajes tienen cifrado de extremo a extremo: solo los teléfonos de la conversación pueden leerlos, salvo lo que mandas a Plain Team, que Plain lee. No necesitas cuenta para navegar; Not Now en la introducción salta este paso.
+
+¿Escribiste mal el email? Toca Change, o Did you mean bajo el campo. También está Open Email App. Si Messages dice Update Plain to use Messages., toca Update Plain.
+
+Messages está en la barra en cada página, también en una pestaña nueva. Un punto en él indica mensajes sin leer; los chats silenciados no cuentan.

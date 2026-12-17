@@ -19,4 +19,12 @@ Left or Right: the sidebar has New Tab, Private, All Tabs and More. In Private, 
 
 A hidden sidebar also comes back with a swipe in from its edge, and dragging it hides it again.
 <!-- es -->
-En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra lateral, Show Sidebar y Hide Sidebar la muestran u ocultan.
+En una ventana ancha, como un iPad o el iPhone Duo abierto, Settings › Tab Layout pone tus pestañas Above, Left o Right. En una ventana estrecha Settings no muestra la opción. En la barra, Show Sidebar muestra la barra lateral y Hide Sidebar la oculta.
+
+Settings muestra Tab Layout solo donde cabe una lista de pestañas. En una pantalla estrecha, desliza hacia arriba en la barra de direcciones para ver tus pestañas, o toca Tabs donde la barra lo tiene.
+
+Above: mantén pulsada una pestaña para Open in Other Pane (solo donde caben dos páginas), Close Tab o Close Other Tabs. Una pestaña de la barra lateral tiene el mismo menú.
+
+Left o Right: la barra lateral tiene New Tab, Private, All Tabs y More. En Private, New Tab dice New Private Tab. Show Titles muestra los títulos y Hide Titles los oculta. Toca Hide Sidebar en la barra para guardarla, y Show Sidebar para traerla.
+
+Una barra lateral oculta también vuelve deslizando desde su borde, y arrastrarla la vuelve a ocultar.

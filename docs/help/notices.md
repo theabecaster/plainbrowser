@@ -17,4 +17,10 @@ A long entry shows Show All; Show Less folds it again. Rules opens Plain's rules
 
 If you can appeal, the entry has an Appeal button. See "If your account was closed or a comment removed".
 <!-- es -->
-Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice la regla y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal.
+Cuando Plain actúa sobre tu cuenta o un comentario tuyo, te lo dice en Passport › Notices. En Messages, toca tu foto arriba. La fila Notices solo aparece si tienes un aviso. Cada uno dice qué regla se aplicó y quién decidió. Rules abre las reglas de Plain. Si puedes apelar, verás Appeal.
+
+Cada aviso se titula Account Closed, Comment Hidden, Comment Removed, Report Reviewed o Decision Reversed. Una persona de Plain toma cada decisión final.
+
+Plain también puede mostrar un mensaje corto al abrirlo, como Plain removed your comment. Toca Show para leer el aviso.
+
+Si el aviso es largo, Show All lo muestra entero y Show Less lo vuelve a acortar. Questions, al final, dice dónde escribir. Para apelar, mira If your account was closed or a comment removed.

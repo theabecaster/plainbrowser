@@ -109,7 +109,14 @@ func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
 				add(ask, keysWeight)
 			}
 		}
-		for _, body := range a.Body {
+		// The English body whole; another language's first paragraph only
+		// (its answer). A full Spanish body is for the model: indexed whole, its
+		// everyday words pulled questions to the wrong articles (team-es-help,
+		// 2026-12-17, Spanish held-out 147 to 150 of 160 against 153 this way).
+		for lang, body := range a.Body {
+			if lang != "en" {
+				body = firstParagraph(body)
+			}
 			add(body, bodyWeight)
 		}
 		n := 0.0
@@ -202,4 +209,13 @@ func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
 		arts = arts[:TopArticles-1]
 	}
 	return append(arts, prev[0])
+}
+
+// firstParagraph is text up to its first blank line.
+func firstParagraph(text string) string {
+	text = strings.TrimSpace(text)
+	if i := strings.Index(text, "\n\n"); i >= 0 {
+		return text[:i]
+	}
+	return text
 }

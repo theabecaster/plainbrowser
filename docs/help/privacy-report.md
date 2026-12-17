@@ -14,3 +14,5 @@ That's Settings › Privacy Report. It shows the known trackers Plain blocked an
 It stays on your iPhone and never counts private tabs. It shows Trackers Blocked and Sites. For the page you're on, open More › Site Settings › Privacy Report; its Last 30 Days row opens the full report.
 <!-- es -->
 Es Settings › Privacy Report. Muestra los rastreadores que Plain bloqueó y en qué sitios, en los últimos 30 días.
+
+Se queda en tu iPhone y nunca cuenta las pestañas privadas. Muestra Trackers Blocked y Sites. Para la página en la que estás, abre More › Site Settings › Privacy Report; su fila Last 30 Days abre el informe completo.

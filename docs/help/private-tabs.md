@@ -16,3 +16,7 @@ Plain keeps no history of private tabs, and their site data goes when they close
 On a new tab's start screen, tap Private Tab. To open a link privately, touch and hold it and tap Open in Private Tab; that shows only in regular tabs. On a private tab's start screen, Leave Private goes back.
 <!-- es -->
 Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca New Private Tab, o abre tus pestañas y toca Private. Plain no guarda historial de las pestañas privadas. En la pantalla de inicio de una pestaña nueva, toca Private Tab.
+
+Plain no guarda historial de las pestañas privadas, y sus datos de sitios se borran al cerrarlas. Cuando sales de Plain, las pestañas privadas se bloquean y dicen Private Browsing is Locked. Toca Unlock with Face ID (o Touch ID, u Optic ID, según tu iPhone). Tu código también sirve. No hay ajuste para el bloqueo. Leave Private te devuelve a tus pestañas normales.
+
+En la pantalla de inicio de una pestaña nueva, toca Private Tab. Para abrir un enlace en privado, mantenlo pulsado y toca Open in Private Tab; eso solo sale en pestañas normales. En la pantalla de inicio de una pestaña privada, Leave Private te devuelve.

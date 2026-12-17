@@ -14,3 +14,5 @@ Open More and tap Favorite. Tap it again to remove it.
 Your favorites are in More › Favorites, and show when you tap the address bar. From another app, pick Plain in its share sheet, then Add to Favorites.
 <!-- es -->
 Abre More y toca Favorite. Tus favoritos están en More › Favorites.
+
+Toca Favorite otra vez para quitarlo. Los favoritos también salen al tocar la barra de direcciones. Desde otra app, elige Plain en su hoja de compartir y luego Add to Favorites.

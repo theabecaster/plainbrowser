@@ -310,3 +310,20 @@ func TestADashEndsAName(t *testing.T) {
 		t.Error("an invented name before a dash went through")
 	}
 }
+
+// GEN-243-es (2026-12-17): Spanish quotation marks around a control's name
+// read as quotes, not as part of the words around them. (› stays the path
+// separator: it is never a quote here.)
+func TestGuillemetsQuoteAName(t *testing.T) {
+	h := devHelp(t)
+	for _, text := range []string{
+		"«No Thanks» es para la tarjeta que ofrece mostrar todos los sitios en oscuro o claro.",
+	} {
+		if got := TextProblem(text, h); got != "" {
+			t.Errorf("%q: %q", text, got)
+		}
+	}
+	if got := TextProblem("Toca «Panel Secreto».", h); got == "" {
+		t.Error("an invented name in guillemets went through")
+	}
+}

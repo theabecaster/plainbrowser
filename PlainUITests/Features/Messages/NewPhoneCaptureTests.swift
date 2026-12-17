@@ -156,9 +156,8 @@ final class NewPhoneCaptureTests: XCTestCase {
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario]
-        if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
+        if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
-        if open == "list" { app.endLaunchSearch() }
         return app
     }
 

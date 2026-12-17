@@ -15,10 +15,9 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
     func testStartFreshOnTheListOpensThePassportWithTheConfirmation() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list", "-PlainNoLaunchSearch"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "no Messages list")
-        app.endLaunchSearch()
         // Not shown at launch: the list opens it.
         XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.exists, "the Passport was up before the tap")
 

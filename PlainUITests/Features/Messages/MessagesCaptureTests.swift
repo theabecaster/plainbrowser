@@ -193,9 +193,8 @@ final class MessagesCaptureTests: XCTestCase {
     /// conversation, and a card's tab and its way back.
     func testCapture5ServicePreview() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
-        app.endLaunchSearch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(2)
         shot("service-list")
@@ -219,9 +218,8 @@ final class MessagesCaptureTests: XCTestCase {
     /// menu (review package 4), and Block asks first.
     func testCapture7ServiceInfoSafety() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
-        app.endLaunchSearch()
         let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"), timeout: 30)
         XCTAssertTrue(row.waitFor(timeout: 30), "the engine's conversations show")
         row.tap()
@@ -566,9 +564,8 @@ final class MessagesCaptureTests: XCTestCase {
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario]
-        if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
+        if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
-        if open != nil { app.endLaunchSearch() }
         return app
     }
 

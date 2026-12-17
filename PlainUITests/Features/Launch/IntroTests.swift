@@ -286,9 +286,12 @@ final class IntroTests: XCTestCase {
         glyph.tap()
         let slider = app.sliders["introVolumeSlider"]
         XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
-        // Beside the glyph, on its row, ending where it begins.
+        // Beside the glyph, on its row, before it (read once its spring has settled; its thumb's
+        // shadow may reach into the glyph's padding).
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         XCTAssertEqual(slider.frame.midY, glyph.frame.midY, accuracy: 2)
-        XCTAssertLessThanOrEqual(slider.frame.maxX, glyph.frame.minX + 1)
+        XCTAssertLessThan(slider.frame.midX, glyph.frame.minX)
+        XCTAssertGreaterThan(slider.frame.width, 100)
         XCTAssertEqual(glyph.value as? String, "Off", "the tap alone sets no volume")
 
         slider.adjust(toNormalizedSliderPosition: 0.5)

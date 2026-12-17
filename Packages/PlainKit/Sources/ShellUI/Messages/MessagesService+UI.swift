@@ -1161,6 +1161,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let held = teamChats.removeValue(forKey: conversation)
         held?.chat.close()
         noteTeamAsked(false, in: conversation)
+        teamStartedForList.remove(conversation)
         if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
            let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),
            let url = teamLogURL(account: account) {

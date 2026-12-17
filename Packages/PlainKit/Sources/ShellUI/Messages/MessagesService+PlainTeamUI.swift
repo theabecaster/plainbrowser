@@ -76,8 +76,12 @@ extension MessagesServiceModel {
     /// may hold questions asked before a relaunch, is read by starting its chat, as an open would,
     /// so the row lists with them. Never inside the list's read; once per chat and run.
     func startTeamChatForList(_ conversation: UUID) {
-        guard teamChats[conversation] == nil, teamStartedForList.insert(conversation).inserted else { return }
-        Task { @MainActor [weak self] in _ = self?.team(in: conversation) }
+        guard teamChats[conversation] == nil, service.account.isReady, teamStartedForList.insert(conversation).inserted else { return }
+        Task { @MainActor [weak self] in
+            // Not made (the account changed meanwhile): the list's next read tries again.
+            guard let self, self.team(in: conversation) == nil else { return }
+            self.teamStartedForList.remove(conversation)
+        }
     }
 
     /// Whether this account has seen Plain Team's welcome on this phone (a message it marked
@@ -100,6 +104,8 @@ extension MessagesServiceModel {
             held.chat.close()
             teamChats[conversation] = nil
             noteTeamAsked(false, in: conversation)
+            // Ended (a delete, a sign-out): the list may start it again when it lists empty.
+            teamStartedForList.remove(conversation)
         }
     }
 

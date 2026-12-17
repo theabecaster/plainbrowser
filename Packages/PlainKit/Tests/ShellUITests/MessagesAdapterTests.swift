@@ -441,7 +441,10 @@ struct MessagesAdapterTests {
                 withObservationTracking {
                     shown = model.conversations.first { $0.id == chat }.map { !$0.hidesFromList }
                 } onChange: {
-                    Task { @MainActor [weak self] in self?.watch(model, chat) }
+                    Task { @MainActor [weak self, weak model] in
+                        guard let self, let model else { return }
+                        self.watch(model, chat)
+                    }
                 }
             }
         }

@@ -10,7 +10,7 @@ import Testing
 @Suite(.serialized) struct TeamPreviewKindTests {
     @Test func theListKnowsItsLastMessageIsTheWelcome() async throws {
         let pair = try await Pair.make()
-        let words = "Hey, I'm Abe. I made Plain."
+        let words = "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
         _ = await pair.ana.send(words, in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.said(in: pair.conversation).contains(words) }
         try await eventually("no kind for a plain message") {

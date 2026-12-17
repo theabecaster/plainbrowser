@@ -39,8 +39,8 @@ struct PlainTeamWelcomeTests {
     @Test func theWelcomeShowsInTheAppsLanguage() throws {
         let welcomes = MessagesServiceModel.welcomeLines()
         let spanish = try #require(welcomes["es"], "the help has the Spanish welcome")
-        #expect(spanish.hasPrefix("Hola, soy Abe."))
-        let english = "Hey, I'm Abe. I made Plain."
+        #expect(spanish.hasPrefix("Hola, esto es Plain Team."))
+        let english = "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
         func shown(_ isWelcome: Bool, _ trusted: Bool, _ language: String) -> String {
             MessagesServiceModel.shownWelcome(english, isWelcome: isWelcome, trusted: trusted, language: language, welcomes: welcomes)
         }

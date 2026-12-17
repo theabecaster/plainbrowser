@@ -13,7 +13,7 @@ Tap Messages in the bar. Continue with Apple or Continue with Email, then pick a
 
 Your name is optional and needn't be your real one, as long as it doesn't pretend to be someone else: type it in the Name (optional) field. Messages are end-to-end encrypted: only the phones in the conversation can read them, except what you send Plain Team, which Plain reads. Browsing never needs an account. Not Now on the intro's Messages step skips it, and you can set it up later from Messages in the bar.
 
-With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field. Typed the wrong address? Tap Change.
+With Continue with Email, Plain emails you a 6-digit code. Type it in. Not there? Look in your spam folder, tap Open Email App, or ask for a new code with the button under the field once its countdown ends. Typed the wrong address? Tap Change, or tap Did you mean under the field when it offers a fixed one. If Messages says Update Plain to use Messages., tap Update Plain.
 
 Messages is in the bar on every page, a new tab too. A dot on it means you have unread messages; muted chats don't count.
 <!-- es -->

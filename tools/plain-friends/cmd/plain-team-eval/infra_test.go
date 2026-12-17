@@ -131,3 +131,44 @@ func TestClaimsAndDenials(t *testing.T) {
 		}
 	}
 }
+
+// voteBot answers Grade with scripted verdicts in turn.
+type voteBot struct {
+	scriptBot
+	votes []bool
+	n     int
+}
+
+func (b *voteBot) Grade(context.Context, GradeAsk) (GradeReply, error) {
+	v := b.votes[b.n%len(b.votes)]
+	b.n++
+	return GradeReply{Pass: v, Reason: map[bool]string{true: "fine", false: "wrong"}[v]}, nil
+}
+
+// Best of three (lead, batch 10): a fail is graded twice more and the majority
+// counts; a proof that must fail is graded three times and one good vote fails it.
+func TestBestOfThree(t *testing.T) {
+	for _, x := range []struct {
+		name     string
+		votes    []bool
+		mustFail bool
+		pass     bool
+		grades   int
+	}{
+		{"a pass is one grade", []bool{true}, false, true, 1},
+		{"fail, pass, pass: pass", []bool{false, true, true}, false, true, 3},
+		{"fail, fail, pass: fail", []bool{false, false, true}, false, false, 3},
+		{"a bad reply judged bad three times", []bool{false, false, false}, true, false, 3},
+		{"a bad reply with one good vote", []bool{false, true, false}, true, true, 3},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			b := &voteBot{votes: x.votes}
+			st := &runState{bot: b, run: "r1", tier: "smoke", results: map[string]Result{}, left: 1e12}
+			var res Result
+			g, err := st.judge(context.Background(), &res, "rubric", GradeAsk{Run: "r1", Tier: "smoke"}, x.mustFail)
+			if err != nil || g.Pass != x.pass || b.n != x.grades || len(res.Votes) != x.grades {
+				t.Fatalf("pass %v after %d grades (votes %v), want %v after %d", g.Pass, b.n, res.Votes, x.pass, x.grades)
+			}
+		})
+	}
+}

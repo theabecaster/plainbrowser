@@ -40,9 +40,12 @@ extension ConversationViewController {
         // the rows the change touched (a message coming in, an edit, a mark from another device),
         // or the history whole after anything else, with the same answers as passes over all of
         // it (`HiddenIndexTests`).
+        // What the model says changed since the rows the index last saw: only those are compared.
+        // Plain Team's chat merges its rows here, so its model's answer does not describe them.
+        let changes = team == nil ? model.messageChanges(in: conversationID, since: hiddenIndex.revision) : nil
         let outcome = hiddenIndex.update(
             raw, visit: &hiddenVisit, hidesMedia: hidesMedia, asking: hiddenAsking, storeHidden: summary?.hiddenMessageIDs ?? [],
-            lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale
+            lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale, changes: changes
         )
         showHiddenHeader(outcome.header, messages: raw)
         // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
@@ -254,9 +257,11 @@ extension ConversationViewController {
     /// Incremental form of `noteGalleryItems`: updates `galleryHidden` and the visit only for
     /// items added, changed or removed since the last note, so main-thread work is proportional
     /// to what changed even with Hide Media on over a large gallery.
-    func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>) {
+    /// `notedHidesMedia`: the chat's Hide Media when Info queued this note, which may be older
+    /// than the chat's own by now (a quick off and on); each note is judged by its own.
+    func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>, hidesMedia notedHidesMedia: Bool) {
         guard !changed.isEmpty || !removed.isEmpty else { return }
-        let hides = hidesMedia
+        let hides = notedHidesMedia
         for id in removed { galleryHidden.removeValue(forKey: id) }
         for item in changed {
             let byChat = hides && item.carriesMedia
@@ -296,7 +301,7 @@ extension ConversationViewController {
         }
         if couldAffectShowing {
             let raw = chatMessages()
-            if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
+            if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia) }
             updateHiddenHeader(raw)
         }
     }

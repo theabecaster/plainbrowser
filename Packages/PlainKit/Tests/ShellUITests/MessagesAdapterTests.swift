@@ -162,6 +162,53 @@ struct MessagesAdapterTests {
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 
+    /// A send changes a few rows, never the history (send-changed-rows). Read as the screen reads
+    /// (every turn, asking what changed since the revision it saw): each answer names the new
+    /// message when it comes, and every message it does not name is the same as before. A
+    /// revision two windows back is not known (Codex on 60d2b9d46: the reuse by place does not
+    /// add up across windows the caller never saw).
+    @Test func aSendNamesOnlyTheRowsItChanged() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let service = MessagesService(backend: backend)
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        model.setVisible(true, conversation: chat)
+        await until { !model.messages(in: chat).isEmpty }
+        var rows = model.messages(in: chat)
+        var seen = try #require(model.messageChanges(in: chat, since: nil).revision)
+        let first = seen
+        #expect(model.messageChanges(in: chat, since: seen) == MessageChanges(revision: seen, changed: []), "nothing since its own revision")
+        let sent = model.send(text: "Coming", mentions: [], card: nil, replyingTo: nil, in: chat)
+        var named = false, windows = 0, known = 0
+        // Each poll reads as the screen does: the history, then what changed since its revision.
+        await until {
+            let now = model.messages(in: chat)
+            let changes = model.messageChanges(in: chat, since: seen)
+            if let revision = changes.revision, revision != seen {
+                windows += 1
+                if let changed = changes.changed {
+                    known += 1
+                    if changed.contains(sent) { named = true }
+                    let was = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                    for message in now where !changed.contains(message.id) {
+                        #expect(was[message.id] == message, "\(message.text) changed without being named")
+                    }
+                    #expect(changed.count < now.count, "only what changed, not the history")
+                }
+                seen = revision
+            }
+            rows = now
+            return named && now.last?.delivery != .sending
+        }
+        #expect(named, "the new message is named (windows \(windows), known \(known))")
+        #expect(known > 0)
+        if windows >= 2 {
+            #expect(model.messageChanges(in: chat, since: first).changed == nil, "two or more windows back is not known")
+        }
+        model.setVisible(false, conversation: chat)
+    }
+
     /// A send the server refused never started a countdown: its bubble's provisional ring does
     /// not keep Countdown off the composer (Codex review, countdown-activity-v2 r1). Fails on the
     /// old code, which counted it.

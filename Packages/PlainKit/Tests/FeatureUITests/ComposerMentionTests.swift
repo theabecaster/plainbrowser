@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import UIKit
+import BrowserCore
 import DesignSystem
 @testable import FeatureUI
 
@@ -224,6 +225,67 @@ import DesignSystem
 
     /// Independent round 45, item 4: reopening `ComposerMentionList` from hidden resets its
     /// highlight to row 0 and scrolls to the top even when the candidate rows did not change.
+    /// `@` with hundreds of friends builds the rows on screen only; the arrows, wrap-around to
+    /// the last person included, bring that person's row into view without building the rest.
+    @Test func manyPeopleBuildOnlyTheRowsOnScreen() {
+        let people = (0 ..< 500).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        let onScreen = list.builtRowCountForTest
+        #expect(onScreen > 0 && onScreen < 12, "a screenful of rows, not 500: \(onScreen)")
+        #expect(list.fittedHeight(width: 320) <= 200)
+
+        // Up from the first row wraps to the last person: in view, and still a screenful.
+        list.move(by: -1)
+        list.move(by: -1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[499])
+        #expect(list.highlightedRowIsVisibleForTest)
+        #expect(list.builtRowCountForTest < 12)
+
+        // Down again wraps to the first, in view.
+        list.move(by: 1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[0])
+        #expect(list.highlightedRowIsVisibleForTest)
+
+        // Narrowing shows only the people left.
+        #expect(list.show(Array(people.prefix(3))))
+        list.layoutIfNeeded()
+        #expect(list.builtRowCountForTest == 3)
+    }
+
+    /// A finger scrolling to the end reaches the last person.
+    @Test func scrollingToTheEndReachesTheLastPerson() throws {
+        let people = (0 ..< 200).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        let scroll = try #require(list.subviews.compactMap { $0 as? UIScrollView }.first)
+        scroll.layoutIfNeeded()
+        let bottom = scroll.contentSize.height - scroll.bounds.height
+        #expect(bottom > 0)
+        scroll.contentOffset = CGPoint(x: 0, y: bottom)
+        scroll.layoutIfNeeded()
+        let last = list.visibleRowsForTest.last?.accessibilityLabel
+        #expect(last?.hasPrefix("Friend 199") == true, "the last row on screen: \(last ?? "none")")
+    }
+
     @Test func reopeningWithUnchangedCandidatesResetsHighlightAndScroll() {
         let people = [
             ChatPerson(id: UUID(), name: "Ada One", handle: "ada"),

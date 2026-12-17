@@ -71,3 +71,15 @@ linux PlainUITests/NoticesTests
 linux PlainUITests/PlainTeamTests
 linux PlainUITests/TabSearchTests
 linux PlainUITests/TabsTests
+
+# UI classes, 3 of 3 runs on the box (6 phones, 2026-12-16, dev 60977d7b3) with the same result for
+# every test as one test Mac run of the same commit, no retry (scripts/linux-sim/compare.py, lane
+# ci-green-3). SwipeBackTests' content pop is flaky on the Macs too (quarantined, 1 of 5 there) and
+# went red once of 3 on the box: it stays on the Macs. DarkPagesUITests (8 tests red on the box) and
+# HomeScreenTests (red on the box, green on the Mac) stay on the Macs.
+linux PlainUITests/AutoFillTests
+linux PlainUITests/DownloadsTests
+linux PlainUITests/LaunchTests
+linux PlainUITests/SwipeBackTests
+mac PlainUITests/SwipeBackTests/testConversationContentSwipePopsOffABubble
+linux PlainUITests/TabCloseTests

@@ -6,7 +6,8 @@ import XCTest
 /// is scripted and not shown until the list opens it (`-PlainPassport setup-list`).
 @MainActor
 final class NewPhoneStartFreshTests: XCTestCase {
-    private static let title = "Start fresh on this iPhone?"
+    /// "Start fresh on this iPhone?" or "…iPad?" (`MessagesWording.startFreshTitle`).
+    private static let title = "Start fresh on this"
 
     override func setUp() {
         continueAfterFailure = false
@@ -14,20 +15,37 @@ final class NewPhoneStartFreshTests: XCTestCase {
 
     func testStartFreshOnTheListOpensThePassportWithTheConfirmation() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list"]
+        app.launchArguments += ["-PlainMessagesDesign", "setup-fresh", "-PlainMessagesOpen", "list", "-PlainPassport", "setup-list", "-PlainNoLaunchSearch"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "no Messages list")
-        endLaunchSearch(app)
         // Not shown at launch: the list opens it.
         XCTAssertFalse(app.buttons["passportStartFresh"].firstMatch.exists, "the Passport was up before the tap")
 
         tapHittable(app.buttons.matching(identifier: "messages.setup.startFresh"))
 
         XCTAssertTrue(app.buttons["passportStartFresh"].firstMatch.waitFor(timeout: 10), "the Passport did not open on its ask")
-        let title = app.staticTexts[Self.title].firstMatch
+        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", Self.title)).firstMatch
         XCTAssertTrue(title.waitFor(timeout: 5), "the Passport opened without the confirmation")
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Start Fresh", "passportStartFresh")).firstMatch
         XCTAssertTrue(confirm.exists, "the confirmation has no Start Fresh")
+        // The question comes once its button is whole in sight: in the window, not cut at the
+        // bottom edge (iPhone SE at the largest text, 2026-12-10), and below the Passport's
+        // header, never under it. By frames: a popover leaves nothing behind it tappable.
+        let button = app.buttons["passportStartFresh"].firstMatch
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame), "asked from a button cut by the window: \(button.frame)")
+        // The Passport's pinned header (`SheetHeader`): its title and Done on one row of at least
+        // a tap target's height, 6 pt of paper under it. Its title must be found.
+        let window = app.windows.firstMatch.frame
+        let titles = app.staticTexts.matching(NSPredicate(format: "label == %@", "Passport")).allElementsBoundByIndex
+            .map(\.frame).filter { window.intersects($0) && $0.maxY <= button.frame.maxY }
+        XCTAssertEqual(titles.count, 1, "the Passport's header title: \(titles)")
+        if let headerTitle = titles.first {
+            let done = app.buttons.matching(NSPredicate(format: "label == %@", "Done")).allElementsBoundByIndex
+                .map(\.frame).filter { abs($0.midY - headerTitle.midY) < 12 }.map(\.maxY).max() ?? 0
+            let headerBottom = max(headerTitle.midY + 22, headerTitle.maxY, done) + 6
+            XCTAssertGreaterThanOrEqual(button.frame.minY, headerBottom - 0.5,
+                                        "asked from a button under the header: \(button.frame), header ends at \(headerBottom)")
+        }
         // No other question beside it (the email-code alert); at the accessibility text sizes
         // Start Fresh's own question is Plain's question sheet, never an alert.
         XCTAssertFalse(app.alerts.matching(NSPredicate(format: "NOT (label BEGINSWITH %@)", Self.title)).firstMatch.exists,
@@ -55,17 +73,4 @@ final class NewPhoneStartFreshTests: XCTestCase {
         (element ?? query.firstMatch).tap()
     }
 
-    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
-    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
-    /// By frames, not `isHittable`: on the Duo's inner screen `isHittable` said no with Cancel in
-    /// sight, the search stayed up and the list's Start Fresh tap only ended it (matrix-t3; the
-    /// same fix as ship-gaps 0a03814c3, which moves it to `XCUIApplication.endLaunchSearch()`).
-    private func endLaunchSearch(_ app: XCUIApplication) {
-        let cancel = app.buttons["search.cancel"].firstMatch
-        let window = app.windows.firstMatch
-        func inSight() -> Bool { cancel.exists && window.frame.contains(cancel.frame) }
-        guard cancel.waitFor(timeout: 5), inSight() else { return }
-        cancel.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { !inSight() }, "the launch search did not end")
-    }
 }

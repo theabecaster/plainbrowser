@@ -9,7 +9,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Touch and hold your message. Edit works for 15 minutes after you send it; Undo Send works for 2 minutes and leaves "You unsent a message." in its place.
+Touch and hold your message. Edit works for 15 minutes after you send it: the text goes back in the field under Editing, change it and send, or tap × to stop; Undo Send works for 2 minutes and leaves "You unsent a message." in its place.
 
 An edited message says Edited under it. Tap Edited to see the earlier versions above it, and tap Hide Edits to put them away.
 

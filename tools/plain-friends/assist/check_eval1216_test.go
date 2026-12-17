@@ -210,3 +210,79 @@ func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 		t.Fatalf("a not-sure reply got the newer line: %+v", c)
 	}
 }
+
+// Smoke 16, REL-036-en: a reply that says a newer version has the feature,
+// with no number and no word of updating, gets the newer line (it says to
+// update) in both languages; one about a newer version of something else
+// (iOS, a website), or that already says to update, stays as it is.
+func TestANewerVersionWithoutUpdateGetsTheNewerLine(t *testing.T) {
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	check := func(lang, text string) Checked {
+		rel := SelectReleasesAsked(h.Releases, 2600000100, nil, "search-engine", true)
+		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
+	}
+	for _, c := range []struct{ lang, text string }{
+		{"en", "Plain 0.8 doesn’t have page translation; Translate is in a newer version. Change your search engine in Settings › Search Engine."},
+		{"es", "Plain 0.8 no traduce páginas; eso llega en una versión más nueva."},
+		// Notes run 20261216-161646, REL-036-en: "can't … yet".
+		{"en", "In your version, Plain can’t translate pages yet. Change your search engine in Settings › Search Engine."},
+		{"es", "En tu versión, Plain todavía no tiene Translate."},
+	} {
+		got := check(c.lang, c.text)
+		if !got.Send || !strings.HasPrefix(got.Text, h.Line("newer", c.lang)+" ") || !reNewerUpdate.MatchString(got.Text) {
+			t.Errorf("%s: want the newer line first: %+v", c.lang, got)
+		}
+	}
+	for _, text := range []string{
+		"Page translation needs a newer version of iOS. Change your search engine in Settings › Search Engine.",
+		"That website may need a newer version of its app. Change your search engine in Settings › Search Engine.",
+		"Plain can translate pages in a newer version; update it in the App Store. Change your search engine in Settings › Search Engine.",
+		// "Not yet" about something no newer note brings: no newer line.
+		"Plain can't see your history yet. Change your search engine in Settings › Search Engine.",
+	} {
+		if got := check("en", text); !got.Send || got.Text != text {
+			t.Errorf("%q changed: %+v", text, got)
+		}
+	}
+}
+
+// Each part of a question is matched on its own (lead, 2026-12-16): a
+// two-part question that asks for a feature only a newer build has gets the
+// newer line, in either order and either language, whatever the reply's
+// words; a question about a feature the build has, beside one it does not,
+// gets it too; a question only about features the build has does not.
+func TestEveryPartOfTheQuestionIsMatched(t *testing.T) {
+	base := devHelp(t)
+	h, ok := FixtureHelp(base, 2600000100)
+	if !ok {
+		t.Fatal("no 0.8 fixture")
+	}
+	check := func(lang, question, reply string) Checked {
+		rel := SelectReleasesAskedAll(h.Releases, 2600000100, nil, askedArticles(base, question), true)
+		return Check(Reply{Kind: KindAnswer, Text: reply}, Request{Lang: lang, Releases: rel}, h)
+	}
+	other := "Change your search engine in Settings › Search Engine."
+	for _, c := range []struct{ lang, question, reply string }{
+		{"en", "can plain translate pages, and where do i change the search engine?", "In your version, Plain doesn't translate pages. " + other},
+		{"en", "where do i change the search engine and can plain translate pages?", other + " Plain doesn't translate pages in your version."},
+		{"es", "¿puede plain traducir páginas y dónde cambio el buscador?", "En tu versión, Plain no traduce páginas. " + other},
+		{"es", "¿dónde cambio el buscador? ¿y puede plain traducir páginas?", other + " Plain no traduce páginas en tu versión."},
+	} {
+		got := check(c.lang, c.question, c.reply)
+		if !got.Send || !strings.HasPrefix(got.Text, h.Line("newer", c.lang)) || !reNewerUpdate.MatchString(got.Text) ||
+			!strings.Contains(got.Text, "Settings › Search Engine") {
+			t.Errorf("%q: want the newer line and the other answer: %+v", c.question, got)
+		}
+	}
+	// Only features the build has: nothing is added.
+	if got := check("en", "where do i change the search engine?", other); !got.Send || got.Text != other {
+		t.Errorf("a question the build answers got the newer line: %+v", got)
+	}
+	if parts := QuestionParts("can plain translate pages, and where do i change the search engine?"); len(parts) != 3 {
+		t.Errorf("parts %q", parts)
+	}
+}

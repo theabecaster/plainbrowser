@@ -14,5 +14,9 @@ Touch and hold a link on a page. You get a preview and a menu: Open in New Tab, 
 Open in Background opens the page in a new tab and you stay where you are. Open in Private Tab shows only in regular tabs.
 
 With two panes showing, you also get Open in Other Pane. Where Plain can open another window, there's Open in New Window. Links that open an app, like email, have no preview or Open items.
+
+When a link opens a new tab, Back, or a swipe in from the left edge, returns you to where you were.
 <!-- es -->
 Mantén pulsado un enlace. Verás una vista previa y un menú: Open in New Tab, Open in Private Tab, Open in Background, Copy Link, Share y Download File. Open in Background abre la página en otra pestaña y te quedas donde estás. Con dos paneles también sale Open in Other Pane.
+
+Si un enlace abre una pestaña nueva, Back o deslizar desde el borde izquierdo te devuelve a donde estabas.

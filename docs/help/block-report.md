@@ -9,12 +9,12 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-In the chat, tap their name at the top, then Block. They can't message you or add you to groups, and they aren't told.
+In the chat, tap their name at the top, then the ••• button, then Block. In Messages, touch and hold the chat for Block too. They can't message you or add you to groups, and they aren't told.
 
 To report a message, touch and hold it, then tap Report…. To report the person, it's in the same place as Block. Pick why: Child safety, Threats or self-harm, Harassment or unwanted sexual content, Spam or scam, or Something else. You can add a note, then tap Send. A switch there blocks them too.
 
-The sheet shows what Plain gets. Show Nearby Messages adds the messages around it, so Plain sees what led up to it. Plain reads every report within 24 hours.
+The sheet shows what Plain gets. Show Nearby Messages shows the messages around it: tap one to add it too, so Plain sees what led up to it. Hide Nearby Messages puts them away. Plain reads every report within 24 hours.
 
 Reporting a Site Comment works the same. People you blocked are in your Passport, under Blocked.
 <!-- es -->
-En el chat, toca su nombre arriba y luego Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas.
+En el chat, toca su nombre arriba, luego el botón ••• y Block. No pueden escribirte ni añadirte a grupos, y no se les avisa. Para denunciar un mensaje, mantenlo pulsado y toca Report…. Elige el motivo, añade una nota si quieres y toca Send. Plain lee cada denuncia en 24 horas.

@@ -28,6 +28,10 @@ extension MessagesEngine {
         var countdownActionLc: Int64? = nil
         /// The client id of `messageID`'s message when the item was read (see `stillHeld`).
         let messageClient: Data?
+        /// `outbox.last_error` when the item was read: `prekey_wait` marks a send waiting for a
+        /// member's usable prekey, which never gives up for it (kept across a relaunch).
+        var lastError: String? = nil
+        static let prekeyWait = "prekey_wait"
 
         /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
         /// was being sealed or posted (an unsend before it left, a deleted chat) must never touch
@@ -183,7 +187,7 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
-                          o.countdown_action_lc, c.server_id, m.client_id AS message_client
+                          o.countdown_action_lc, o.last_error, c.server_id, m.client_id AS message_client
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
@@ -221,7 +225,8 @@ extension MessagesEngine {
                         messageID: row["message_id"], kind: StoredOutboxKind(rawValue: row["kind"]) ?? .message, content: content,
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
                         createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"],
-                        countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"]
+                        countdownActionLc: row["countdown_action_lc"], messageClient: row["message_client"],
+                        lastError: row["last_error"]
                     ),
                     next,
                     waitingForClockSample,
@@ -654,6 +659,8 @@ extension MessagesEngine {
                     case .offline: return .retry(after: nil)
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    // An explicit wait: the item keeps its "Sending" and never gives up for it.
+                    case .waitForPrekey: return .retry(after: Self.outboxDelay(attempts: item.attempts + 1))
                     case .stopped: return .stop
                     }
                 } catch { return .failed("seal") }
@@ -955,7 +962,8 @@ extension MessagesEngine {
             // (F2, `Reducer.swift:322-325`): they keep their identical sealed bundle and retry on a
             // bounded-backoff ladder until settled or dropped at end.
             let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
-            if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
+            if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt,
+               item.lastError != OutboxItem.prekeyWait {
                 guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
                 guard await store.attempt("messages.dropOldReceipt", { db -> Void in
@@ -1126,7 +1134,9 @@ extension MessagesEngine {
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
 
-    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), stopped }
+    /// `waitForPrekey`: a member none of whose devices has a usable prekey yet; tried again with
+    /// fresh bundles, never failed for it (lead ruling, 2026-12-16).
+    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), waitForPrekey, stopped }
 
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
@@ -1194,7 +1204,9 @@ extension MessagesEngine {
                     await applyDevicesResponse(answer, of: account, source: nil)
                 case .failure(let error):
                     if case .noLocalToken = error { throw SealRefusal.stopped }
-                    if error.isUnknownOutcome { throw SealRefusal.offline }
+                    if error.isUnknownOutcome {
+                        throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : SealRefusal.offline
+                    }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
             }
@@ -1204,22 +1216,67 @@ extension MessagesEngine {
         if let team = config.plainTeam, members.contains(team) {
             guard let anchor = config.plainTeamKey, trust[team]?.pinnedKey.raw == anchor else { throw SealRefusal.cannotSend("plain_team_key") }
         }
-        var plan = AudiencePlanner.plan(
-            members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
-        )
+        // A prekey window is judged on the own clock first, as it always was. Only where that finds
+        // none for someone does the server's time, when the engine has measured it (else the own
+        // clock), get a say, with a small allowance ahead (`MessagesRules.prekeyClockAllowanceMs`,
+        // the 10 minutes the server's own bundle check allows, protocol §7 rule 4): a recipient's
+        // first window starts at its own clock, which can be ahead of the server's too. So the
+        // server's time and the allowance only ever add a window, never take one away.
+        let serverNow = sampledServerNowMs
+        func planAudience() -> Result<Audience, AudienceFailure> {
+            let byOwnClock = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+            )
+            guard case .success(let first) = byOwnClock, !first.waiting.isEmpty else { return byOwnClock }
+            let second = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] },
+                nowMs: serverNow ?? now, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
+            )
+            if case .success(let better) = second, better.waiting.count < first.waiting.count { return second }
+            return byOwnClock
+        }
+        var plan = planAudience()
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
             do { try await refreshDevices(account) } catch {
                 if case .noLocalToken = error { throw SealRefusal.stopped }
                 if error.isUnknownOutcome { throw SealRefusal.offline }
             }
-            plan = AudiencePlanner.plan(
-                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
-                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
-            )
+            plan = planAudience()
         }
-        guard case .success(let planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        guard case .success(var planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        // A member with no usable prekey now: its bundles fetched fresh once, then planned again;
+        // still none, the send waits and tries later rather than leave that member out.
+        if !planned.waiting.isEmpty {
+            if item.lastError != OutboxItem.prekeyWait {
+                // Kept with the row, so a relaunch or an offline try never ends the wait.
+                _ = await store?.attempt("messages.prekeyWait") { db -> Void in
+                    try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE \(OutboxItem.row)", arguments: item.rowArguments(after: OutboxItem.prekeyWait))
+                }
+            }
+            // Fetched together (bounded), as the members' lists are above.
+            for (account, result) in await fetchDevicesBatch(planned.waiting) {
+                switch result {
+                case .success(let answer):
+                    await applyDevicesResponse(answer, of: account, source: nil)
+                case .failure(let error):
+                    if case .noLocalToken = error { throw SealRefusal.stopped }
+                    // Offline while waiting: the wait's own backoff, never the give-up.
+                    if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
+                }
+            }
+            guard scope != nil else { throw SealRefusal.stopped }
+            guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
+            planned = again
+            if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
+            if item.lastError == OutboxItem.prekeyWait {
+                _ = await store?.attempt("messages.prekeyWaitEnds") { db -> Void in
+                    try db.execute(sql: "UPDATE outbox SET last_error = NULL WHERE \(OutboxItem.row) AND last_error = ?", arguments: [item.id, item.clientID.bytes, OutboxItem.prekeyWait])
+                }
+            }
+        }
         let leftOut = leaving.intersection(members).subtracting([own.account])
         let audience = Audience(
             targets: planned.targets.filter { !leftOut.contains($0.account) }, excluded: Array(Set(planned.excluded).union(leftOut)).sorted()

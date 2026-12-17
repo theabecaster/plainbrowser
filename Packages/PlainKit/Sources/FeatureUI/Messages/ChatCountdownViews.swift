@@ -194,6 +194,7 @@ final class CountdownCapsule: UIButton {
 
     override func accessibilityActivate() -> Bool {
         guard let onActivate else { return false }
+        ActivationWithoutTouch.announce(self)
         onActivate(answer)
         return true
     }

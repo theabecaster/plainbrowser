@@ -216,6 +216,9 @@ type Trace struct {
 	Lang         string      `json:"lang"`
 	HelpBuild    int64       `json:"help_build"`
 	HelpHash     string      `json:"help_hash"`
+	AnswerHash   string      `json:"answer_hash"` // the help without its notes (Help.AnswerHash)
+	BotHash      string      `json:"bot_hash"`    // the code that decides or changes an answer (BotHash)
+	NotesHash    string      `json:"notes_hash"`  // the notes the bot told from (NotesHash)
 	PromptHash   string      `json:"prompt_hash"`
 	Provider     string      `json:"provider"`
 	Model        string      `json:"model"`

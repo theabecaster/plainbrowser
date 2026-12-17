@@ -338,6 +338,32 @@ final class ButtonBar: UIView {
         return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * ((toggleLeading ? 0 : 1) + messages))
     }
 
+    /// Fades `view` to `alpha` on `Motion.quickSpring` as a layer animation, from what shows now.
+    static func fade(_ view: UIView, to alpha: CGFloat) {
+        let layer = view.layer
+        let from = layer.presentation()?.opacity ?? layer.opacity
+        UIView.performWithoutAnimation { view.alpha = alpha }
+        guard !Motion.prefersCrossfade else { return layer.removeAnimation(forKey: fadeKey) }
+        let spring = CASpringAnimation(perceptualDuration: Motion.quickSpring.duration, bounce: Motion.quickSpring.bounce)
+        spring.keyPath = "opacity"
+        spring.fromValue = from
+        spring.toValue = Float(alpha)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: fadeKey)
+    }
+
+    static let fadeKey = "plain.barFade"
+
+    /// The view or any view above it is hidden: nothing on it is drawn or animated.
+    static func isHiddenInHierarchy(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden { return true }
+            current = v.superview
+        }
+        return false
+    }
+
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
     /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
@@ -364,13 +390,30 @@ final class ButtonBar: UIView {
         if button.isHidden != removed { button.isHidden = removed }
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
+        // A button that gives up its slot is hidden, and so is a bar whose row is hidden: Core
+        // Animation never runs, and so never ends, an animation on a hidden layer, and UIKit's
+        // animation state stayed open until the button came back. XCUITest then waited 60 s
+        // before every step (iPad, the launch search beside the side pane, -PlainIdleProbe
+        // 2026-12-16). Hidden or off screen, the alpha is set at once, outside any caller's
+        // animation too, and a fade still running ends.
+        if window == nil || Self.isHiddenInHierarchy(button) {
+            button.layer.removeAnimation(forKey: Self.fadeKey)
+            if button.alpha != alpha { UIView.performWithoutAnimation { button.alpha = alpha } }
+            return
+        }
         guard button.alpha != alpha else { return }
-        if window == nil || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+        if UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+            // The caller's animation carries the fade; a fade of ours still running gives way.
+            button.layer.removeAnimation(forKey: Self.fadeKey)
             button.alpha = alpha
         } else {
-            // A Core Animation spring, cut cleanly by the next change: as a SwiftUI animation UIKit
-            // stepped it and kept its state open when a tab change cut it (ci-green-2 idle probe).
-            Motion.animate(spring: Motion.quickSpring) { button.alpha = alpha }
+            // A plain Core Animation spring on the layer, outside UIKit's animation blocks: as a
+            // SwiftUI animation UIKit stepped it and kept its state open when a tab change cut it
+            // (ci-green-2), and as a UIView spring its state still stayed open on the iPad with
+            // the launch search beside the side pane, holding XCUITest 60 s before each step
+            // (-PlainIdleProbe, 2026-12-16). A layer animation keeps no UIKit state, so nothing
+            // waits on it; the next change starts from what is on screen.
+            Self.fade(button, to: alpha)
         }
     }
 

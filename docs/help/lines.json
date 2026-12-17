@@ -25,7 +25,8 @@
   "personAuto": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
   "botAuto": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
   "privacy": "That's in the Privacy Policy: Settings › About.",
-  "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight."
+  "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
+  "othersChats": "I can't see other people's chats, only what you write to me here."
  },
  "es": {
   "welcome": "Hola, soy Abe. Hice Plain. Pregunta lo que quieras y te llega una respuesta automática al momento, con IA si te parece bien. Yo también leo este chat y puede que conteste.",
@@ -53,6 +54,7 @@
   "personAuto": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
   "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
   "privacy": "Está en la Privacy Policy: Settings › About.",
-  "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight."
+  "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
+  "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí."
  }
 }

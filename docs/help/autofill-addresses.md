@@ -13,6 +13,8 @@ Open Settings › AutoFill and tap Add Address. Fill in the fields and save.
 
 On a page, tap an address field. A bar above the keyboard shows your saved address: tap it to fill the form. You can also tap Save when Plain offers after you fill a form by hand.
 
-To remove one, open it in Settings › AutoFill and tap Delete Address. Addresses sync through your iCloud Keychain.
+To remove one, swipe it left in Settings › AutoFill and tap Delete, or open it and tap Delete Address. Addresses sync through your iCloud Keychain.
 <!-- es -->
-Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar. Para quitarla, ábrela en Settings › AutoFill y toca Delete Address.
+Abre Settings › AutoFill y toca Add Address. Llena los campos y guarda. En una página, toca un campo de dirección: una barra sobre el teclado muestra tu dirección guardada; tócala para llenar.
+
+Para quitarla, deslízala a la izquierda en Settings › AutoFill y toca Delete.

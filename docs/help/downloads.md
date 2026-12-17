@@ -9,9 +9,9 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Downloaded files go to the Files app: On My iPhone › Plain › Downloads. While a download is listed, More shows Downloads.
+Downloaded files go to the Files app: On My iPhone › Plain › Downloads. The Show in Files row at the top of the list opens that folder. While a download is listed, More shows Downloads.
 
-Clear empties the list and keeps the files. Swipe a row for Delete File.
+Clear empties the list and keeps the files. When a file finishes, a note offers Show. Swipe a row for Delete File.
 
 To start one, touch and hold a link and tap Download File. Tap a finished row to open it; touch and hold it for Open, Show in Files, Share or Delete File.
 

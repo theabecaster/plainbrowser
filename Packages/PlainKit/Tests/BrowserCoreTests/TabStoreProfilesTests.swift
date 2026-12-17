@@ -337,4 +337,23 @@ import Testing
         #expect(!GalleryRules(state).profileSwitcher)
         #expect(!GalleryRules(state).newProfile)
     }
+
+    /// Two profiles, one card, nothing closed or archived: More's only item is On Other Devices,
+    /// and More shows for it (docs/state-rules.md: "Shown when its menu has at least one item").
+    @Test func galleryMoreShowsForOnOtherDevicesAlone() {
+        var state = GalleryState()
+        state.listCount = 1
+        state.closableCount = 1
+        state.profileCount = 2
+        state.canSearch = true
+        #expect(!GalleryRules(state).more, "nothing in the menu")
+        state.hasOtherDevices = true
+        #expect(GalleryRules(state).otherDevices)
+        #expect(GalleryRules(state).more, "On Other Devices is an item")
+        state.isPrivateList = true
+        #expect(!GalleryRules(state).otherDevices, "never over private tabs")
+        #expect(GalleryRules(state).more, "Close All Private Tabs")
+        state.closableCount = 0
+        #expect(!GalleryRules(state).more)
+    }
 }

@@ -797,6 +797,7 @@ public final class TabGalleryViewController: UIViewController {
         state.hasArchived = dataSource.canShowArchive
         state.profileCount = dataSource.profileCount
         state.canSearch = dataSource.canSearchTabs
+        state.hasOtherDevices = dataSource.hasOtherDevices
         return state
     }
 

@@ -15,10 +15,10 @@
         }
       },
       "k": 3,
-      "help_hash": "f60fd3e77d860fbcb018a5524109fd68095ce61add7bf8060b4999765138823e",
-      "answer_hash": "f5fe8960c11af19b11e27be7ca6e779374a9c3ad3383d00ede83a64d5e0abe09",
-      "bot_hash": "191030136126c836f8907b2946d90459c99fb9c4ba7542bca179f9ea0588c6bc",
-      "run": "retrieval-20261217-213721",
+      "help_hash": "d3f7419a7535a3c0f806c619a2dc120f6994d846a07b9e884347f54182b3ca19",
+      "answer_hash": "9843ce1aa627c6b82998fd27b3ff133d7884a43a25369ea98fbeaa91d772f0e4",
+      "bot_hash": "20cd43a7ea1aed89dfca02f3c652fd1b9b69c40c9ea969b1ea7bc0ebdfe6de8b",
+      "run": "retrieval-20261217-225413",
       "date": "2026-12-17"
     }
   }

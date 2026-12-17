@@ -14,3 +14,5 @@ At the top of Messages is a Search field. Type a name, a username or a word from
 It looks through your chats' names, people and the last message of each. It doesn't search inside older messages. No match shows "No conversations match."
 <!-- es -->
 Arriba en Messages hay un campo Search. Escribe un nombre, un username o una palabra del último mensaje y la lista se reduce a los chats que coinciden.
+
+Busca en los nombres de tus chats, en las personas y en el último mensaje de cada uno. No busca dentro de mensajes más antiguos. Si no hay coincidencias, dice No conversations match.

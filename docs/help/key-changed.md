@@ -14,3 +14,7 @@ A friend's key changes when they set up Messages fresh on a new phone. If you ha
 Otherwise their new key is taken by itself, with a quiet line in your chat. If a friend who checked your code doesn't get your messages since your new phone, ask them to tap Accept in your chat. Check Code scans their code in person. If it says This code doesn't match, the code doesn't fit the key Plain has for them: tap Scan Again.
 <!-- es -->
 La clave de un amigo cambia cuando configura Messages de cero en un teléfono nuevo. Si habías comprobado su código, el chat muestra el cambio con Accept y tus mensajes esperan hasta que toques Accept; si no, la clave nueva se acepta sola.
+
+Mientras esperan, tus mensajes dicen Not delivered, con Review. Cuando la clave se acepta sola, sale una línea discreta en tu chat. Si un amigo que comprobó tu código no recibe tus mensajes desde tu teléfono nuevo, pídele que toque Accept en vuestro chat.
+
+Check Code escanea su código en persona. Si dice This code doesn't match, el código no coincide con la clave que Plain tiene de esa persona: toca Scan Again.

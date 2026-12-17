@@ -14,3 +14,5 @@ In a group chat, type @ in the message field. The group's people show above it: 
 A muted group still notifies you of mentions and replies to you. Mentions work only in groups.
 <!-- es -->
 En un chat de grupo, escribe @ en el campo de mensaje. Aparecen las personas del grupo: toca una. Un grupo silenciado igual te avisa si te mencionan.
+
+Sigue escribiendo para filtrar la lista; al elegir a alguien, su nombre se añade a tu mensaje. Aunque silencies el grupo, también te avisa cuando te responden. Las menciones solo funcionan en grupos.

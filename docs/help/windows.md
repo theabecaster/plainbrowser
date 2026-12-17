@@ -18,3 +18,5 @@ On a keyboard, press Command-N.
 A new window can't open on a phone, or in a small iPad window.
 <!-- es -->
 En un iPad, mantén pulsado Tabs y toca New Window: se abre otra ventana de Plain con sus propias pestañas. Para volver a otra ventana, toca More › Windows. No se pueden abrir ventanas nuevas en un iPhone.
+
+También puedes mantener pulsado Tabs. Cada ventana muestra su página, o Start Page si no tiene, y cuántas pestañas tiene. Con un teclado, pulsa Command-N. Tampoco se abren en una ventana pequeña de iPad.

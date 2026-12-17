@@ -18,3 +18,5 @@ To search every open tab by title or address, open Tabs, then More › Search Ta
 It lists Open Tabs, then Archived ones; touch and hold one for Copy Link.
 <!-- es -->
 Toca la barra de direcciones y escribe parte del nombre o la dirección. Si una pestaña ya tiene esa página, verás una fila con Switch to Tab. Tócala para ir ahí en vez de abrir otra copia. Si está en otra ventana, dice Switch to Window.
+
+Para buscar en todas las pestañas abiertas por título o dirección, abre Tabs y luego More › Search Tabs. Lista Open Tabs y luego Archived; mantén pulsada una para Copy Link.

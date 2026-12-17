@@ -19,4 +19,8 @@ The last button is Let’s Go (Done after an update). The Block Ads and Trackers
 <!-- es -->
 La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.
 
-El último botón es Let’s Go. El interruptor Block Ads and Trackers solo muestra la diferencia: el bloqueo siempre está activado.
+Hablan del bloqueo, las pestañas, el icono de la app, los resúmenes y Messages. Una puede ofrecer Turn On Apple Intelligence o Not Now. Set as Default Browser abre Settings.
+
+Yo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.
+
+El último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado.

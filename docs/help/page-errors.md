@@ -16,3 +16,5 @@ You're offline means your iPhone has no internet. Can't find this site usually m
 If the page says Wi-Fi or Cellular data is off for Plain, tap Open Settings and turn it on. If it says the connection isn't private, see the warning's own help.
 <!-- es -->
 Cuando una página no abre, Plain te dice en una línea por qué y te da Try Again. Tócalo cuando vuelva la conexión. Offline: tu iPhone no tiene internet. No encuentra el sitio: revisa la dirección. Si dice que Wi-Fi o Cellular data está apagado para Plain, toca Open Settings.
+
+Si el sitio no responde o tarda demasiado, suele estar caído; inténtalo más tarde. Si dice que la conexión no es privada, mira la ayuda de ese aviso.

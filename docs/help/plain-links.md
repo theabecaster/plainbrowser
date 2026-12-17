@@ -20,3 +20,7 @@ Any app or shortcut that opens a link can open Plain with a plainbrowser link. E
 For ready-made actions, see Use Plain with Siri and Shortcuts.
 <!-- es -->
 Cualquier app o atajo que abra un enlace puede abrir Plain con plainbrowser://search, plainbrowser://open?url= y una dirección, plainbrowser://new-tab, plainbrowser://private-tab, plainbrowser://tabs o plainbrowser://messages.
+
+Cada uno hace solo lo que haría un toque en Plain. plainbrowser://search abre el campo de búsqueda; añade ?q= y palabras para buscarlas. plainbrowser://open?url= con una dirección web abre esa página. plainbrowser://new-tab y plainbrowser://private-tab abren una pestaña nueva, plainbrowser://tabs muestra tus pestañas y plainbrowser://messages abre Messages.
+
+Para acciones ya hechas, mira Use Plain with Siri and Shortcuts.

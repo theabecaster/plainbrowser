@@ -14,3 +14,5 @@ Plain doesn't keep passwords itself. Your iPhone's Passwords app, or the passwor
 To see or change a saved password, open the Passwords app.
 <!-- es -->
 Plain no guarda contraseñas. La app Passwords de tu iPhone, o tu gestor, las rellena sobre el teclado.
+
+Las llaves de acceso (passkeys) también funcionan. Para ver o cambiar una contraseña guardada, abre la app Passwords.

@@ -21,4 +21,10 @@ A swipe in from the pane's side of the screen opens it, and swiping the pane awa
 <!-- es -->
 El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.
 
-Arrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel.
+Arrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.
+
+Elige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.
+
+Con un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.
+
+Deslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra.

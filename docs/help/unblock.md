@@ -14,3 +14,5 @@ In your Passport, tap Blocked, then Unblock next to them. They can message you a
 Or swipe their row left and tap Unblock.
 <!-- es -->
 En tu Passport, toca Blocked y luego Unblock junto a esa persona. Puede volver a escribirte.
+
+Nunca se le avisó del bloqueo. También puedes deslizar su fila a la izquierda y tocar Unblock.

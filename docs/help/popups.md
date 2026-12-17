@@ -14,3 +14,5 @@ When a page tries to open a window by itself, Plain stops it and shows Pop-up bl
 You can change it later in More › Site Settings › Pop-ups. It says Allowed or Blocked; tap it to switch. A window you open with a tap always opens.
 <!-- es -->
 Cuando una página intenta abrir una ventana sola, Plain la detiene y muestra Pop-up blocked con Open. Mantén pulsado Open y elige Allow Pop-ups para ese sitio.
+
+Puedes cambiarlo después en More › Site Settings › Pop-ups. Dice Allowed o Blocked; tócalo para cambiarlo. Una ventana que abres tú con un toque siempre se abre.

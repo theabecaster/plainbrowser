@@ -833,6 +833,9 @@ actor MessagesEngine: MessagesBackend {
     /// A snapshot write is under way; another asked meanwhile runs once it ends, so an older
     /// read never lands after a newer one.
     var snapshotWriting = false
+    /// Plain Team's picture for the extensions: the app icon in use, as a PNG the app hands over
+    /// (`setPlainTeamPicture`). Nil: Plain Team shows whatever its account has, as anyone.
+    var plainTeamPicture: Data?
     var snapshotAgain = false
     /// A forced write is owed: the write after the one under way writes whatever it holds.
     var snapshotForced = false

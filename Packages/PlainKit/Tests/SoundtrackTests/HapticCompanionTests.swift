@@ -247,6 +247,7 @@ import Testing
         companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
         await companion.settle()
         #expect(plays.isEmpty, "\(recording.entries)")
+        #expect(!recording.entries.contains(.startEngine(1)), "an engine for nothing heard")
     }
 
     /// Headphones pulled or the audio engine failed: the clock runs on with no sound, so the

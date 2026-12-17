@@ -12,5 +12,7 @@ changed: {}
 Under New in Plain, Plain 1.0 brings Listen to Page, a simpler More menu with Zoom and Hide Distracting Items in Site Settings, and Allow Pop-ups for a site.
 
 Also new: Read Later and Add to Favorites from other apps' share sheet, group photos and names, Hide for messages, and this chat. Your version is in Settings › About.
+
+After an update, a New in Plain screen may show once, with what's new. Skip or Not Now closes it; Done ends it.
 <!-- es -->
 Plain 1.0 trae Listen to Page, un menú More más simple, Allow Pop-ups por sitio, Read Later desde otras apps, fotos de grupo, Hide para mensajes y este chat.

@@ -9,14 +9,14 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link.
+In Messages, tap Add Friends. Type their username in Username and tap Add, or tap Show My Code, Scan Code, or Share My Link. Show My Code has Scan Their Code, and the scanner has My Code, to switch between them.
 
 After Add, their name shows Requested until they accept, then Friends. Someone you blocked shows Unblock. If they asked you first, tap Accept.
 
 When a friend scans your code, a row says so. Tap Accept, or Message. The × closes it.
 
-Nearby, once you tap Turn On (Turn Off stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.
+Nearby, once you tap Turn On (Turn Off, in the ••• beside Nearby, stops it), finds people who have Add Friends open, on the same Wi-Fi or close by. If it says Local Network is off for Plain, tap Open Settings and allow Local Network.
 
-Requests show under Friend Requests. Tap Accept, or the more button for Delete, Report… or Block.
+Requests show under Friend Requests; Show All lists the rest of a long list. Tap Accept, or the ••• for Delete, Report… or Block. Requested lists the people you asked, with Message.
 <!-- es -->
 En Messages, toca Add Friends. Escribe su username y toca Add, o muestra tu código, escanea el suyo o usa Share My Link.

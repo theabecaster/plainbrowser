@@ -13,6 +13,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   from the server's accepted friendships (kept in the store and refreshed with the account), and
   a tap on a friend with no chat opens a new DM with them. Found in the Plain Team live run
   (plain-team-new-message lists Plain Team itself; ordinary friends are this item's).
+  With it, the same lane takes a delete case Codex found (2026-12-16): a chat deleted here and
+  started again (it comes back active), then deleted on another phone of the account at the same
+  point (no message since): `applyClear` acts only when the delete's `through` is past the chat's
+  `cleared_seq`, so this phone ignores the second delete and the chat stays listed here. A new
+  delete cannot be told from a replayed old one by `through` alone. Fix idea: keep the delete's
+  id per chat (the `clearedBy` settings value and the `sync` message's `deleteID`) and act on a
+  delete whose id this phone has not applied, whatever its `through`.
 
 - **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
   on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar

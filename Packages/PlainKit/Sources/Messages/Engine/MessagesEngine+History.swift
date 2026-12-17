@@ -229,8 +229,16 @@ extension MessagesEngine {
                     retryHistoryAfterWriteFailure(flush: true, error: error)
                     return
                 }
+                if historyStoreFileGone(writeStore) {
+                    retryHistoryAfterWriteFailure(flush: true, error: StoreRetired())
+                    return
+                }
             }
             if !broken.isEmpty { break }
+        }
+        if historyStoreFileGone(scope?.store) {
+            retryHistoryAfterWriteFailure(flush: true, error: StoreRetired())
+            return
         }
         if forgetsOK { scope?.historyRetry.succeeded(.flush) }
     }
@@ -1184,8 +1192,11 @@ extension MessagesEngine {
                                 // stays at what actually committed — never past a rolled-back batch.
                                 let e = error as NSError
                                 Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
-                                if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
-                                if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
+                                let reported = error is DatabaseError
+                                if reported { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                                if committedThrough > savedCursor, let cursorError = await saveHistoryCursor(committedThrough), !reported {
+                                    retryHistoryAfterWriteFailure(flush: false, error: cursorError)
+                                }
                                 await publishHistory(touched)
                                 return false
                             }
@@ -1210,11 +1221,18 @@ extension MessagesEngine {
                     touched.formUnion(try await flushBatch(ops, upTo: stagedThrough))
                     committedThrough = stagedThrough
                     savedCursor = stagedThrough
+                    if historyStoreFileGone(store) {
+                        retryHistoryAfterWriteFailure(flush: false, error: StoreRetired())
+                        return false
+                    }
                 } catch {
                     let e = error as NSError
                     Self.log.error("history record waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
-                    if error is DatabaseError { retryHistoryAfterWriteFailure(flush: false, error: error) }
-                    if committedThrough > savedCursor { await saveHistoryCursor(committedThrough) }
+                    let reported = error is DatabaseError
+                    if reported { retryHistoryAfterWriteFailure(flush: false, error: error) }
+                    if committedThrough > savedCursor, let cursorError = await saveHistoryCursor(committedThrough), !reported {
+                        retryHistoryAfterWriteFailure(flush: false, error: cursorError)
+                    }
                     await publishHistory(touched)
                     return false
                 }
@@ -1240,14 +1258,18 @@ extension MessagesEngine {
         if case .failure(let error) = await store.attemptReporting("messages.historyCursor", { db -> Void in
             try db.setEngineValue("history.cursor", Data(String(pos).utf8))
         }) { return error }
-        // The store's file removed under the engine: SQLite may still take the write, into the
-        // unlinked file, before it notices (it did on a loaded simulator, ci-green-3). Nothing
-        // written there is kept, so it counts as the failure it is, and history stops until the
-        // next start instead of reading on into a store that is gone.
-        if let directory = store.directory, case .absent = FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
-            return StoreRetired()
-        }
+        if historyStoreFileGone(store) { return StoreRetired() }
         return nil
+    }
+
+    /// The store's file was removed under the engine. SQLite may still take writes into the
+    /// unlinked file before it notices (it did on a loaded simulator, ci-green-3): nothing written
+    /// there is kept, so a history write that "succeeded" there counts as the failure it is, and
+    /// history stops until the next start instead of going on into a store that is gone. Checked
+    /// after history's writes only (a cursor, a batch, a flush's deletes), on the engine.
+    func historyStoreFileGone(_ store: SessionStore?) -> Bool {
+        guard let directory = store?.directory, case .absent = FileRead.stat(at: directory.appending(path: "messages.sqlite")) else { return false }
+        return true
     }
 
     /// A history write failed: waits follow `messagesHistoryRetryBackoff` per pass kind (with at

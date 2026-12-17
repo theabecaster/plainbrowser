@@ -82,6 +82,12 @@ import Testing
         try await Task.sleep(for: .milliseconds(500))
         let later = await ana.engine.historyRetryDelaysRecorded().count
 
+        if await !ana.engine.historyRetryStoppedForTest() {
+            // What the passes after the removal came to, for a miss under load (ci-green-3, 2026-12-17).
+            let passes = await ana.engine.historyReadPassesForTest()
+            let delays = await ana.engine.historyRetryDelaysRecorded()
+            print("DUMP history after removal: passes \(passes - passesAtRemoval), retries \(delays.count - before) \(delays.suffix(5)), files \(((try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []).sorted())")
+        }
         #expect(later == settled, "history retries kept going after the store's file was removed")
         #expect(settled - before <= 1, "a removed store file is retried as if it could heal")
         #expect(await ana.engine.historyRetryStoppedForTest(), "history never failed and stopped after the file was removed")

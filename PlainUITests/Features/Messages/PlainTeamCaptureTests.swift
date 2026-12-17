@@ -35,6 +35,85 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Plain Team's picture is the icon iOS draws on the Home Screen: for Dawn, then Night after
+    /// Settings > App Icon changed it, the Home Screen's icon and the list's Plain Team row, side
+    /// by side for review. It changes the real Home Screen icon (`-PlainRealAppIcon`, simulator
+    /// only), and leaves Dawn. Not on the Duo: its Home press does not reach the Home Screen.
+    func testCapture0AvatarMatchesHomeScreenIcon() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("never on a device: it changes the owner's Home Screen icon")
+        #else
+        try XCTSkipIf(isDuoDevice, "Duo simulator Home press does not reach the Home Screen")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for choice in ["Dawn", "Night"] {
+            pickIcon(choice)
+            XCUIDevice.shared.press(.home)
+            pause(1.5)
+            let icon = springboard.icons["Plain"]
+            for _ in 0..<4 where !(icon.exists && icon.isHittable) {
+                springboard.swipeLeft()
+                pause(0.8)
+            }
+            XCTAssertTrue(icon.waitFor(timeout: 5), "Plain is on the Home Screen")
+            attach("team-icon-\(choice)-home", icon.screenshot())
+            let app = launch("team", extra: [Self.realIcon])
+            let list = app.descendants(matching: .any)["messages.list"].firstMatch
+            XCTAssertTrue(list.waitFor(timeout: 30), "the list shows")
+            pause(1.5)
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Plain Team'"))
+                .firstMatch
+            XCTAssertTrue(row.waitFor(timeout: 5), "Plain Team is in the list")
+            attach("team-icon-\(choice)-row", row.screenshot())
+            app.terminate()
+        }
+        pickIcon("Dawn")
+        #endif
+    }
+
+    /// `AppIcons.realIconArgument`.
+    private static let realIcon = "-PlainRealAppIcon"
+
+    /// Settings > App Icon picks `choice`, as a person would, and the system's alert is answered.
+    private func pickIcon(_ choice: String) {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [Self.realIcon, "-PlainOpen", "http://" + server.address("/article")]
+        app.launch()
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitFor(timeout: 5), cancel.isHittable { cancel.tap(); pause(1) }
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 5))
+        app.buttons["more"].tap()
+        let settings = app.buttons["menu.settings"]
+        XCTAssertTrue(settings.waitFor(timeout: 3))
+        settings.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "App Icon")).firstMatch
+        XCTAssertTrue(entry.waitFor(timeout: 3))
+        entry.tap()
+        pause(1.2)
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(choice):")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 3), "\(choice) is a choice")
+        if !row.isSelected {
+            row.tap()
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            for source in [app, springboard] {
+                let ok = source.alerts.firstMatch.buttons.firstMatch
+                if ok.waitFor(timeout: 3) {
+                    ok.tap()
+                    break
+                }
+            }
+            pause(1)
+        }
+        app.terminate()
+    }
+
+    private func attach(_ name: String, _ screenshot: XCUIScreenshot) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     /// The chat at its newest, its top (the welcome), and the report editor.
     func testCapture1Chat() throws {
         let app = launch("team")

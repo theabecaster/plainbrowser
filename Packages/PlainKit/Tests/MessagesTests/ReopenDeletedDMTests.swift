@@ -65,17 +65,17 @@ import Testing
         // Started again: the same DM, listed, with nothing from before.
         let again = try await ana.engine.openConversation(withAccount: benID)
         #expect(again.lowercased() == chat.lowercased(), "the same DM")
-        func nothingFromBefore(_ device: TestDevice, _ when: String) async {
+        func nothingFromBefore(_ device: TestDevice, _ when: String, unreadAfter: Int = 0) async {
             let summary = await device.probe.conversations.first { $0.id == chat }
             #expect(summary != nil, "listed (\(when))")
-            #expect(await !device.texts(in: chat).contains { $0.contains("before") }, "no message from before (\(when))")
+            #expect(await !device.texts(in: chat).contains { $0.range(of: "before") != nil }, "no message from before (\(when))")
             let shown = await device.texts(in: chat)
-            #expect(summary?.unreadCount == 0, "no unread count from before (\(when)): \(summary?.unreadCount ?? -1), messages \(shown)")
+            #expect(summary?.unreadCount == unreadAfter, "no unread count from before (\(when)): \(summary?.unreadCount ?? -1), messages \(shown)")
             #expect(summary?.isMarkedUnread == false, "no mark unread (\(when))")
             #expect(summary?.isPinned == false, "no pin (\(when))")
             #expect(summary?.draft == nil, "no draft (\(when))")
             #expect(summary?.hiddenMessageIDs.isEmpty != false, "no Hide mark (\(when))")
-            #expect(!(summary?.preview ?? "").contains("before"), "no preview from before (\(when)): \(summary?.preview ?? "-"), messages \(shown)")
+            #expect((summary?.preview ?? "").range(of: "before") == nil, "no preview from before (\(when)): \(summary?.preview ?? "-"), messages \(shown)")
             for tab in GalleryTab.allCases {
                 #expect(await device.engine.galleryPage(tab, conversationID: chat, after: nil, includeHidden: true).items.isEmpty,
                         "nothing in the gallery's \(tab) (\(when))")
@@ -95,7 +95,7 @@ import Testing
         await anaAgain.engine.setActive(true)
         _ = await ben.send("after", in: chat)
         try await eventually("what came after shows") { await anaAgain.said(in: chat).contains("after") }
-        await nothingFromBefore(anaAgain, "after a relaunch")
+        await nothingFromBefore(anaAgain, "after a relaunch", unreadAfter: 1)
         #expect(await anaAgain.said(in: chat) == ["after"], "only what came after")
 
         await anaAgain.engine.setActive(false)

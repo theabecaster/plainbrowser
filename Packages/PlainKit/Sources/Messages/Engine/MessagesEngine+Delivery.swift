@@ -49,7 +49,7 @@ extension MessagesEngine {
 
     /// The account's data, read again and written where a write failed: the settings record (a
     /// change made offline, a write that failed, a `settings` event missed while away), the
-    /// profile (a rename on another phone, N9), and the history log's uploads.
+    /// friends list, the profile (a rename on another phone, N9), and the history log's uploads.
     func syncAccountData() {
         guard let s = scope else { return }
         let key = s.key
@@ -57,6 +57,9 @@ extension MessagesEngine {
         _ = Self.$bound.withValue(key) {
             Task {
                 await self.syncSettings()
+                // The account's friends (api §8 "Friends"): a friend whose chat was deleted, here
+                // or on another phone, is still one.
+                await self.syncFriends()
                 await self.syncProfile()
                 await self.flushHistory()
                 await self.endAccountDataSync()

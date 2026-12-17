@@ -519,6 +519,9 @@ final class AccountSession {
     var blockChanges = 0
     /// Block or Unblock calls under way: a list read during one may be older than its change.
     var blocksInFlight = 0
+    /// Blocks of Plain Team under way on this phone: a body to it the server answers meanwhile
+    /// may have been dropped by the block, so it is settled as refused (`settle`).
+    var teamBlocksInFlight = 0
     /// A block list sync is running (`syncBlocks`): one at a time, because an older list applied
     /// after a newer sync saved the restore mark would delete a block that went back up. A sync
     /// asked for meanwhile (`blocksSyncAgain`) runs when it ends.

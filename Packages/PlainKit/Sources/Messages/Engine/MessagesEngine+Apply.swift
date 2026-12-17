@@ -963,7 +963,7 @@ extension MessagesEngine {
                         ) {
                             result.teamHelpErase = true
                         }
-                        let cleared = try Self.applyClear(id, server: target, through: throughSeq, in: db)
+                        let cleared = try Self.applyClear(id, server: target, through: throughSeq, deleteID: deleteID?.uuidString, in: db)
                         result.forget += cleared
                         let removed = cleared.filter { $0.seq != nil }.map(\.client)
                         if !removed.isEmpty { result.removed[target, default: []] += removed }
@@ -1454,10 +1454,16 @@ extension MessagesEngine {
     /// go, and the chat leaves the list when nothing past them is left (`last_seq <= cleared_seq`,
     /// `hideCleared`: unless a message of this phone is still on its way there). Whichever of the two comes first, the
     /// other then changes nothing. The words to forget in the history log come back.
-    nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, in db: Database) throws -> [ForgetTarget] {
-        guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]),
-              UInt64(row["cleared_seq"] as Int64) < through
-        else { return [] }
+    ///
+    /// `deleteID`: the delete's own id (`noteChatDelete`). One this phone has not seen is a new
+    /// delete, applied though its cutoff is the one already applied: a chat started again here,
+    /// then deleted on another phone at the same point, goes here too (Codex, 2026-12-16). One
+    /// seen before changes nothing again (the record read again after the chat was started again).
+    nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, deleteID: String? = nil, in db: Database) throws -> [ForgetTarget] {
+        let fresh = try noteChatDelete(server, deleteID, through: through, in: db)
+        guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]) else { return [] }
+        let applied = UInt64(max(0, row["cleared_seq"] as Int64))
+        guard applied < through || (fresh && applied == through) else { return [] }
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
         // The deleted messages' Hide marks go with them (a chat started again carries none).
@@ -1477,7 +1483,13 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
-        if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
+        if UInt64(row["last_seq"] as Int64) <= through {
+            // A friend stays one with no chat (api §8 "Friends").
+            // Proved accepts only (the strictest wait, whatever the date): one the server's word
+            // alone made comes from the server's list instead.
+            try MessagesEngine.keepFriend(of: id, waits: "(c.outgoing_request = 1 OR \(unprovenSQL))", in: db)
+            try hideCleared(id, in: db)
+        }
         // The delete left the chat deleted here too: a deleted chat keeps no name or photo,
         // whatever their order (one given after the delete would stay with no screen to
         // remove it from), as when it is deleted on this phone. Their lines' records leave

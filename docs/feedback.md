@@ -4,7 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **A friend whose chat was deleted shows as "Add @x" in New Message (open, lead 2026-12-16):**
+- **A friend whose chat was deleted shows as "Add @x" in New Message (fixed on lane friends-from-server,
+  2026-12-17; ships with the server's `GET /v1/friends` deployed first):** all four parts below are
+  fixed there: friends come from the server's friendships; each delete keeps its id per chat; a
+  block of Plain Team withdraws its queued bodies ("Couldn't send"); a phone knows the account
+  deleted a chat from the record (no welcome dots). Old text:
   delete a one-to-one chat, then New Message and type the friend's username: the picker offers
   "Add @x", a friend request, though the server still holds the accepted friendship, so a person
   sends a pointless request and the friend is never listed to message. Cause: the app's friends

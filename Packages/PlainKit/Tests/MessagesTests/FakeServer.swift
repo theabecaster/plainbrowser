@@ -373,6 +373,9 @@ actor FakeServer: MessagesTransport {
     /// requests.go). Off by default: the tests of a phone's own block filtering need them to arrive.
     private(set) var modelsBlocks = false
     func modelBlocks(_ on: Bool) { modelsBlocks = on }
+    /// Off: a server from before `GET /v1/friends`, which answers 404.
+    private(set) var servesFriends = true
+    func setServesFriends(_ on: Bool) { servesFriends = on }
     /// With `modelsBlocks`: each account's envelopes, by name, as (device, q, client id), the voided
     /// ones removed. What reached it, read or not.
     private var envelopesTo: [String: [(device: ID16, q: UInt64, client: String)]] = [:]
@@ -1322,6 +1325,21 @@ actor FakeServer: MessagesTransport {
         case ("GET", "blocks"):
             guard session.device != nil else { return error(403, "device_required") }
             return (200, ["accounts": (blocks[session.name] ?? []).map(\.uuidString).sorted(), "restores": restores])
+        case ("GET", "friends") where parts.count == 2:
+            // The account's friends (api §8 "Friends"): a DM whose two members accepted each other
+            // and neither of whom is still asked; an account with no handle (deleted) is left out.
+            guard session.device != nil else { return error(403, "device_required") }
+            guard servesFriends else { return error(404, "not_found") }
+            guard let me = accounts[session.name]?.id else { return error(401, "session_invalid") }
+            var friends: [[String: Any]] = []
+            for c in conversations.values where !c.isGroup && c.members.contains(me) && c.requests.isEmpty {
+                guard let other = c.members.first(where: { $0 != me }), hasAccepted(me, other), hasAccepted(other, me),
+                      let name = byID[other], let handle = accounts[name]?.handle
+                else { continue }
+                friends.append(["account_id": other.uuidString, "handle": handle])
+            }
+            friends.sort { ($0["account_id"] as? String ?? "") < ($1["account_id"] as? String ?? "") }
+            return (200, ["friends": friends])
         case ("PUT", "blocks") where parts.count == 3, ("DELETE", "blocks") where parts.count == 3:
             guard let other = ID16(uuidString: parts[2]), byID[other] != nil else { return error(404, "not_found") }
             let blocked = method == "PUT"

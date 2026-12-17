@@ -28,6 +28,13 @@ import Testing
 
     /// Every table's rows, as text, by table (the migrations' own table aside): what the upgrade
     /// must leave alone, apart from the columns named in `skip` ("table.column").
+    /// Left out of the before-and-after comparison: the time the repair moves, and what
+    /// m26.friends-and-deletes adds (new, and empty here).
+    private static let notCompared: Set<String> = [
+        "conversation.last_activity_at", "team_send.server_at", "friend.account_id", "friend.handle",
+        "chat_delete.conversation", "chat_delete.delete_id", "chat_delete.through",
+    ]
+
     private static func contents(_ db: Database, skip: Set<String> = []) throws -> [String: [String]] {
         var out: [String: [String]] = [:]
         let tables = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'grdb_migrations' ORDER BY name")
@@ -78,7 +85,7 @@ import Testing
         let before = try await old.read { db in
             (
                 applied: try MessagesStore.migrator.appliedMigrations(db),
-                contents: try Self.contents(db, skip: ["conversation.last_activity_at"]),
+                contents: try Self.contents(db, skip: Self.notCompared),
                 times: try Self.times(db),
                 expected: try Self.expectedTimes(db),
                 messages: try Int64.fetchAll(db, sql: "SELECT conversation_id FROM message WHERE kind != ?", arguments: [StoredMessageKind.system.rawValue])
@@ -106,7 +113,7 @@ import Testing
         let after = try await store.read { db in
             (
                 applied: try MessagesStore.migrator.appliedMigrations(db),
-                contents: try Self.contents(db, skip: ["conversation.last_activity_at"]),
+                contents: try Self.contents(db, skip: Self.notCompared),
                 all: try Self.contents(db),
                 times: try Self.times(db),
                 expected: try Self.expectedTimes(db),
@@ -117,7 +124,7 @@ import Testing
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
         // Ran once, after the old ones.
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes"])
         // Every chat by the rule: Cat's and Dan's back to when they were made; the others as
         // they were (Ben's by its last message, Eve's and the group's when they were made).
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }

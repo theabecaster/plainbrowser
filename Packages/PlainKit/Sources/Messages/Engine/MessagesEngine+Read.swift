@@ -172,6 +172,7 @@ extension MessagesEngine {
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, \(waits) AS outgoing_request,
                       c.cleared_seq AS cleared,
+                      EXISTS (SELECT 1 FROM chat_delete x WHERE x.conversation = c.server_id) AS deleted_before,
                       c.pin_order, c.marked_unread, c.hides_media,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
@@ -239,6 +240,8 @@ extension MessagesEngine {
                 hiddenMarks[r["conversation"], default: []].insert(r["message"])
             }
             var seenFriends = Set<String>()
+            // The other members of DMs that are requests, either way: not friends yet.
+            var asking = Set<String>()
             for r in rows {
                 let id: String = r["server_id"]
                 let state = StoredConversationState(rawValue: r["state"]) ?? .active
@@ -301,6 +304,7 @@ extension MessagesEngine {
                         request.text = r["m_body"]
                     }
                     out.requests.append(request)
+                    if !isGroup { asking.insert(from.id) }
                     continue
                 }
                 let title: String
@@ -324,7 +328,9 @@ extension MessagesEngine {
                 summary.hidesMedia = hidesMedia
                 summary.previewMessageID = lastClient
                 summary.previewIsHidden = previewIsHidden
-                summary.wasCleared = (r["cleared"] as Int64? ?? 0) > 0
+                // Deleted before, here or by another phone of the account (the account's record of
+                // the delete reaches a phone that never held the chat: lead, 2026-12-16).
+                summary.wasCleared = (r["cleared"] as Int64? ?? 0) > 0 || (r["deleted_before"] as Int64? ?? 0) == 1
                 // Plain Team's mark on the last message (stored for its account only): its kind.
                 if hasMessage, !own, !lastUnsent, !previewIsHidden, let team = r["m_team"] as String? {
                     summary.previewTeamKind = (try? JSONDecoder().decode(TeamMark.self, from: Data(team.utf8)))?.kind
@@ -356,6 +362,7 @@ extension MessagesEngine {
                 }
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
+                    asking.insert(peer.id)
                     out.requests.append(FriendRequest(
                         id: id, direction: .outgoing, from: peer, preview: own ? preview : nil, receivedAt: Self.date(r["last_activity_at"])
                     ))
@@ -365,6 +372,24 @@ extension MessagesEngine {
             }
             out.requests.sort { a, b in
                 a.direction != b.direction ? a.direction == .incoming : a.receivedAt > b.receivedAt
+            }
+            // The account's friends with no active DM here (a chat deleted, here or on another
+            // phone; a new phone): still friends (api §8 "Friends"), with no chat to open.
+            for f in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT f.account_id, f.handle, k.handle AS known_handle, k.display_name FROM friend f
+                    LEFT JOIN contact k ON k.account_id = f.account_id
+                    WHERE k.state IS NULL OR k.state != 3
+                    """
+            ) {
+                let account: String = f["account_id"]
+                guard account != me, !asking.contains(account), seenFriends.insert(account).inserted else { continue }
+                let known: String? = f["known_handle"]
+                out.friends.append(Friend(
+                    id: account, handle: known.flatMap { $0.isEmpty ? nil : $0 } ?? f["handle"], name: f["display_name"],
+                    isBlocked: out.blocked.contains(account)
+                ))
             }
             out.friends.sort { $0.handle < $1.handle }
             return out

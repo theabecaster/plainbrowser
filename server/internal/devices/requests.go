@@ -593,6 +593,47 @@ func (s *Service) blockRow(ctx context.Context, tx pgx.Tx, sess *auth.Session, o
 	return s.Enqueue(ctx, tx, to, Row{Kind: "block", At: now, Body: map[string]any{"account_id": other, "blocked": blocked}})
 }
 
+// HandleFriends is GET /v1/friends: the accounts this account is friends with
+// (wire §8 "Friends"). A friend is the other member of a DM in which both
+// members' state is accepted and each accepted the other (accepted(a, b) and
+// accepted(b, a)), with an active handle and a key not deleted. A chat
+// deleted on a phone changes none of that, so a friend stays one on every
+// phone of the account. Blocks are left in: the app's own list hides them.
+func (s *Service) HandleFriends(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT o.account_id, h.handle
+		FROM conversation_members me
+		JOIN conversations c ON c.id = me.conversation_id AND c.kind = 'dm'
+		JOIN conversation_members o ON o.conversation_id = c.id AND o.account_id <> me.account_id
+		JOIN handles h ON h.account_id = o.account_id AND h.active
+		WHERE me.account_id = $1 AND me.state = 'accepted' AND o.state = 'accepted'
+		AND EXISTS (SELECT 1 FROM accepted WHERE a = $1 AND b = o.account_id)
+		AND EXISTS (SELECT 1 FROM accepted WHERE a = o.account_id AND b = $1)
+		AND NOT EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = o.account_id AND i.deleted_at IS NOT NULL)
+		ORDER BY o.account_id`, sess.Account)
+	if err != nil {
+		return err
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (map[string]any, error) {
+		var account ids.ID
+		var handle string
+		err := r.Scan(&account, &handle)
+		return map[string]any{"account_id": account, "handle": handle}, err
+	})
+	if err != nil {
+		return err
+	}
+	if list == nil {
+		list = []map[string]any{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"friends": list})
+	return nil
+}
+
 // HandleBlocks is GET /v1/blocks.
 func (s *Service) HandleBlocks(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()

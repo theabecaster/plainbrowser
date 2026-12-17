@@ -175,6 +175,31 @@ extension MessagesEngine {
         try db.setEngineValue(teamForgetKey, try JSONEncoder().encode(owed))
     }
 
+    /// In the transaction that records a block of Plain Team (here, from another phone, or from
+    /// the account's list): every body to Plain Team still on its way (a Send to Abe queued
+    /// offline, one still sealing or posted) is withdrawn, its outbox item gone and its send
+    /// refused, so its card says it did not go: the server drops it between blocked accounts and
+    /// may still answer that it took it (Codex, 2026-12-16). `serverSince`: a block made on
+    /// another phone, by the server's clock: a body the server took from then on was dropped too.
+    /// (This phone's own block settles what is answered meanwhile as refused: `settle`.) The
+    /// notice owed for a deleted chat is `teamForgetBlocked`'s, run first.
+    nonisolated static func withdrawTeamBodies(team: ID16, serverSince: UInt64?, nowMs: UInt64, in db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: "SELECT client_id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue])
+        for row in rows {
+            guard let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data), content.audience == .account,
+                  content.toAccount.flatMap(ID16.init(uuidString:)) == team
+            else { continue }
+            let client: Data = row["client_id"]
+            try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [client])
+            try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 2, ?)", arguments: [client, Int64(nowMs)])
+        }
+        if let serverSince {
+            try db.execute(
+                sql: "UPDATE team_send SET state = 2, at = ? WHERE state = 1 AND server_at >= ?", arguments: [Int64(nowMs), Int64(clamping: serverSince)]
+            )
+        }
+    }
+
     /// The notice owed goes, or waits. Refused (a key that is not the one the app ships), it is no
     /// longer owed; taken, it is no longer owed once `teamForgetUnsureAfter` has passed (a block
     /// before then sends it again, `teamForgetBlocked`). Plain Team blocked: it leaves the outbox

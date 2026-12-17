@@ -781,6 +781,7 @@ Client rules **[app]**:
 | `PUT /v1/blocks/{account_id}` | 204 |
 | `DELETE /v1/blocks/{account_id}` | 204 |
 | `GET /v1/blocks` | `{"accounts": [...], "restores": k}` |
+| `GET /v1/friends` | `{"friends": [{"account_id", "handle"}]}`, by account id |
 
 A block takes both accounts' `account_guard` and `account_identity` rows `FOR UPDATE` (orders 1
 and 3); every bundle holds the members' `account_identity` `FOR SHARE` and reads blocks under it,
@@ -802,6 +803,16 @@ is above the value this device saved at its last read (or above 0 on a device th
 one), the device instead `PUT`s every account it holds as blocked that the answer lacks: the
 restore lost them, and the device's database is the second copy of its blocks (operations 7.5).
 An answer without `restores` (an older server) is also taken as a restore: the union, as before.
+
+**Friends (2026-12-17, lane friends-from-server).** `GET /v1/friends` (bound) lists the account's
+friends: the other member of each DM in which both members' state is `accepted` and each accepted
+the other (`accepted(a, b)` and `accepted(b, a)`), with an active handle and an account key not
+deleted. A request not answered, a deleted request and a group make nobody a friend; deleting a
+chat on a phone changes nothing here, so a friend stays one on every phone of the account. Blocks
+are left in (the app's own list hides them). **[app]** Read with the account's data (each connect)
+and kept in the store; the friends the app offers are this list joined with the active DMs of the
+phone, so a friend whose chat was deleted is still offered (New Message), and a tap starts the DM
+again. A 404 (a server from before) leaves the stored list as it was.
 
 ## 8A. People Nearby
 

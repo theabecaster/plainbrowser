@@ -806,6 +806,8 @@ extension MessagesEngine {
         // A body to Plain Team (design §18): how it ended, for the help chat's "Sent".
         let toPlainTeam = item.kind == .control && item.content.audience == .account
             && config.plainTeam.map { item.content.toAccount == $0.uuidString } == true
+        // This phone is blocking Plain Team: what the server answers meanwhile may be dropped.
+        let teamBlocking = (scope?.teamBlocksInFlight ?? 0) > 0
         var changed = true
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
@@ -957,8 +959,19 @@ extension MessagesEngine {
                     )
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                // A body a block withdrew while it was on its way (`withdrawTeamBodies`) stays
+                // refused: the server drops it between blocked accounts, whatever it answered.
+                // So is one answered while Plain Team is blocked, or being blocked here: the server
+                // drops it and may still say it took it (Codex, 2026-12-17).
                 if toPlainTeam {
-                    try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 1, ?)", arguments: [item.clientID.bytes, Int64(now)])
+                    let removed = db.changesCount > 0
+                    let blockedNow = try db.int("SELECT 1 FROM block WHERE account_id = ?", [item.content.toAccount ?? ""]) != nil
+                    let state: Int64 = teamBlocking || blockedNow ? 2 : 1
+                    let verb = removed ? "INSERT OR REPLACE" : "INSERT OR IGNORE"
+                    try db.execute(
+                        sql: "\(verb) INTO team_send (client_id, state, at, server_at) VALUES (?, ?, ?, ?)",
+                        arguments: [item.clientID.bytes, state, Int64(now), known ? Int64(serverAt) : nil]
+                    )
                 }
                 return removedLinkClient
             }) else { return false }
@@ -1715,6 +1728,9 @@ extension MessagesEngine {
         // (the server answers `exists` and its commit is adopted).
         do { try await writeStore.write("messages.createDM") { db -> Void in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
+            // One the account deleted (on another phone, before this one held it) starts past
+            // the delete, as it would there: the record read again keeps the chat just started.
+            try Self.startPastDeletes(conversation, in: db)
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])

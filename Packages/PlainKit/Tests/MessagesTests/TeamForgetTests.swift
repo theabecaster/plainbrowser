@@ -298,7 +298,8 @@ import Testing
         try await eventually("the notice is on its way") { await p.server.waitingBundles(to: "team") == 1 }
         try await p.ana.engine.setBlocked(true, accountID: team)
         await p.server.releaseBundles(to: "team")
-        try await eventually("the server answered it") { await teamSend(p.ana, first) == 1 }
+        // Answered while Plain Team is blocked: settled as refused (the server dropped it).
+        try await eventually("the server answered it") { await teamSend(p.ana, first) == 2 }
         #expect(await p.server.deliveredClients(to: "team").isEmpty, "the block let it through")
         try await p.ana.engine.setBlocked(false, accountID: team)
         try await eventually("Plain Team got the notice", seconds: 15) { await !p.server.deliveredClients(to: "team").isEmpty }
@@ -350,6 +351,64 @@ import Testing
         #expect(await notices(p.ana).isEmpty)
         // The block voided the one it took; nothing new reached Plain Team.
         #expect(await p.server.deliveredClients(to: "team").isEmpty)
+        await stop(p, p.ana)
+    }
+
+    // MARK: A Send to Abe queued before a block (Codex, 2026-12-16)
+
+    /// A body to Plain Team as the help chat queues one (a report, its device card): the card says
+    /// Sent only once the server took it.
+    private func queueTeamBody(_ p: Phones) async throws -> String {
+        try await p.ana.engine.sendTeamBody(TeamBodies.deviceDeclined(inReplyTo: "r1"), conversationID: p.teamChat)
+    }
+
+    /// On its way when Plain Team is blocked: the server takes the post and drops it between
+    /// blocked accounts, so the phone must not call it sent. It is withdrawn: "Couldn't send".
+    @Test func aTeamBodyOnItsWayWhenPlainTeamIsBlockedIsNotSent() async throws {
+        let p = try await phones()
+        await p.server.modelBlocks(true)
+        let team = await p.team.accountID
+        await p.server.holdBundles(to: "team")
+        let client = try await queueTeamBody(p)
+        try await eventually("it is on its way") { await p.server.waitingBundles(to: "team") == 1 }
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        let taken = await p.server.acceptedBundles
+        await p.server.releaseBundles(to: "team")
+        // The server took the held post (and dropped it): its answer reached the phone, whose
+        // late "taken" must not turn the withdrawn body into Sent.
+        try await eventually("the server took it") { await p.server.acceptedBundles > taken }
+        // A later body goes after it in the same outbox: once that one settled, so had the first.
+        let later = try await p.ana.engine.sendTeamBody(TeamBodies.deviceDeclined(inReplyTo: "r2"), conversationID: p.teamChat)
+        try await eventually("the later body settled") { await p.ana.engine.teamSendStates([later])[later] != .pending }
+        #expect(await p.ana.engine.teamSendStates([later])[later] == .refused, "a body answered while Plain Team is blocked showed Sent")
+        try await eventually("it is settled") { await p.ana.engine.teamSendStates([client])[client] != .pending }
+        #expect(await p.ana.engine.teamSendStates([client])[client] == .refused, "Sent for a body Plain Team never got")
+        #expect(await p.server.deliveredClients(to: "team").isEmpty)
+        await stop(p, p.ana)
+    }
+
+    /// Queued offline, then Plain Team is blocked: it never goes (the server would drop it and say
+    /// it took it), not after the connection is back, not after the unblock.
+    @Test func aTeamBodyQueuedOfflineIsWithdrawnByABlock() async throws {
+        let p = try await phones()
+        await p.server.modelBlocks(true)
+        let team = await p.team.accountID
+        await p.server.fail("/v1/bundles", times: Int.max, of: "ana")
+        let client = try await queueTeamBody(p)
+        try await eventually("a try failed") { await count(p.ana, "SELECT count(*) FROM outbox WHERE kind = 5 AND attempts > 0") > 0 }
+        try await p.ana.engine.setBlocked(true, accountID: team)
+        try await eventually("it is withdrawn") { await p.ana.engine.teamSendStates([client])[client] == .refused }
+        await p.server.fail("/v1/bundles", times: 0, of: "ana")
+        await p.ana.engine.setActive(false)
+        await p.ana.engine.setActive(true)
+        try await eventually("connected") { await p.ana.probe.connection == .connected }
+        try await p.ana.engine.setBlocked(false, accountID: team)
+        // Something after it goes, so the outbox had its turn.
+        let after = try await queueTeamBody(p)
+        try await eventually("the later body went") { await p.ana.engine.teamSendStates([after])[after] == .taken }
+        #expect(await p.ana.engine.teamSendStates([client])[client] == .refused)
+        let delivered = await p.server.deliveredClients(to: "team")
+        #expect(delivered.contains(after) && !delivered.contains(client), "the withdrawn body went after all: \(delivered)")
         await stop(p, p.ana)
     }
 

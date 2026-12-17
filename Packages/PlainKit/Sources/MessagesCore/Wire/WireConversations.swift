@@ -284,6 +284,18 @@ extension Wire {
         public init(until: UInt64?) { self.until = until }
     }
 
+    /// `GET /v1/friends` (wire §8 "Friends"): the account's friends, from the server's friendships.
+    public struct FriendsResponse: Wire.Model {
+        public struct Entry: Wire.Model {
+            public let accountID: ID16
+            public let handle: String
+
+            enum CodingKeys: String, CodingKey { case accountID = "account_id", handle }
+        }
+
+        public let friends: [Entry]
+    }
+
     /// `GET /v1/blocks` (wire §8).
     public struct BlocksResponse: Wire.Model {
         public let accounts: [ID16]

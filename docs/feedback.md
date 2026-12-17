@@ -4,6 +4,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A card's picture on a slow link (part fixed, lead 2026-12-16):** a card waits at most a
+  minute for its picture's upload (`FixedChoices.messagesCardUploadWait`), then goes without it, so
+  nobody waits on a slow link. Before this fix, when the upload then ended, the sender's own bubble
+  showed the picture while the friend's card had none, and the picture never followed. Now both
+  sides show the same card, without the picture (`PendingRequestSendTests`,
+  `aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike`). Still open, as its own lane: the
+  picture follows as an edit once the upload ends (a protocol and server change: today `editCard`
+  takes only a card with nothing but its address).
 - **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
   on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
   and launch opens the address field's search with its keyboard beside it. That search has no

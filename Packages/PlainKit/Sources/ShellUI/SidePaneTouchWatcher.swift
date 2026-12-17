@@ -22,9 +22,10 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     /// The editable text input this gesture is currently tracking until lift, if any.
     private(set) weak var trackedTextInput: UIView?
     /// A touch on a control (a button, a segment) is tracked to its lift too, and the sheet closes
-    /// then, just before the control acts: closing at touch-down took the keyboard away under the
-    /// finger, the pane laid out again, and a control that moved with it (Start Fresh, centred in
-    /// the empty list) saw its touch end outside and did nothing (ship-gaps-2, 2026-12-16).
+    /// just after the control acts: closing at touch-down (or at the lift, before the control)
+    /// took the keyboard away under the finger, the pane laid out again, and a control that moved
+    /// with it (Start Fresh, centred in the empty list) saw its touch end outside and did nothing
+    /// (ship-gaps-2, 2026-12-16).
     var onControlLift: () -> Void = {}
     private var trackingControl = false
     private var isTracking = false
@@ -133,11 +134,17 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         touchCount = max(0, touchCount - touches.count)
         guard isTracking, touchCount == 0 else { return }
         if trackingControl {
-            // Gesture recognizers see the lift before the control does: the sheet closes now and
-            // the control acts on the same lift, laid out where the finger left it.
+            // Gesture recognizers see the lift before the control does, so the sheet closes just
+            // after it, on the next turn of the main loop: closed here, the keyboard left at once,
+            // the pane laid out again under the finger, and a control that moved with it (Start
+            // Fresh, centred above the keyboard) saw its touch end outside and did nothing
+            // (ship-gaps-2, 2026-12-16). The control acts first, where the finger left it.
             trackingControl = false
             isTracking = false
-            if shouldTrack() { onControlLift() }
+            if shouldTrack() {
+                let lift = onControlLift
+                DispatchQueue.main.async { lift() }
+            }
             state = .failed
             return
         }

@@ -266,6 +266,42 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(log[release.upperBound...].contains("haptics:"), "something after the release: \(log)")
     }
 
+    /// The device's volume at zero (owner, 2026-12-17): the music is not heard, so the glyph shows
+    /// Off and nothing of the haptic music is felt. Its tap opens the volume slider beside it
+    /// (a stand-in here: a simulator draws no system slider); sliding up turns the glyph On, the
+    /// music is felt again, and the slider tucks away. The user's own choice is never changed.
+    func testVolumeAtZeroShowsOffAndTheSliderBringsTheMusicBack() throws {
+        let app = launch(Self.hapticMusic + ["-PlainSystemVolume", "0"])
+        let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 8), "the intro did not show")
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph: \(soundtrackLog(app))")
+        waitForSoundtrack(app, "started:audio")
+        XCTAssertEqual(glyph.value as? String, "Off", "the volume is at zero")
+        let felt = UIDevice.current.userInterfaceIdiom == .phone
+        // Long enough for the promise's scene to have been felt, were it allowed.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertFalse(soundtrackLog(app).contains("haptics:scene"), "felt at zero volume: \(soundtrackLog(app))")
+        XCTAssertFalse(soundtrackLog(app).contains("music:muted"), "the user's choice changed: \(soundtrackLog(app))")
+
+        glyph.tap()
+        let slider = app.sliders["introVolumeSlider"]
+        XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
+        // Beside the glyph, on its row, ending where it begins.
+        XCTAssertEqual(slider.frame.midY, glyph.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(slider.frame.maxX, glyph.frame.minX + 1)
+        XCTAssertEqual(glyph.value as? String, "Off", "the tap alone sets no volume")
+
+        slider.adjust(toNormalizedSliderPosition: 0.5)
+        for _ in 0..<20 where glyph.value as? String != "On" { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(glyph.value as? String, "On", "the volume is up")
+        if felt { waitForSoundtrack(app, "haptics:scene:promise:") }
+        // It tucks away once the volume has settled.
+        let gone = Date().addingTimeInterval(4)
+        while slider.exists, Date() < gone { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertFalse(slider.exists, "the slider stayed")
+        XCTAssertFalse(soundtrackLog(app).contains("music:muted"), "the user's choice changed: \(soundtrackLog(app))")
+    }
+
     /// Never saved (owner, 2026-12-05): Off on one launch's intro is On again on the next, heard
     /// and felt from the start.
     func testMusicChoiceIsNotSaved() throws {

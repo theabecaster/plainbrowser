@@ -54,8 +54,10 @@ public final class HapticCompanion {
     @ObservationIgnored private var injected: Set<String> = []
     /// The soundtrack's audibility: the user's own audio or a page's sound keeps the run still.
     @ObservationIgnored var audibility = SoundtrackAudibility.off {
-        didSet { refresh() }
+        didSet { followHearing() }
     }
+    /// The volume is followed (once, at the first run).
+    @ObservationIgnored private var tracksVolume = false
 
     /// The app's companion: its mode read from the launch, following `Soundtrack.shared`.
     public convenience init() {
@@ -133,6 +135,8 @@ public final class HapticCompanion {
         isLive = true
         observeApp()
         readConditions()
+        trackVolume()
+        conditions.heard = isHeard
         send(.event(.begin))
         if profile != .intro { send(.event(.profile(profile))) }
         sendConditions()
@@ -242,6 +246,46 @@ public final class HapticCompanion {
             trackMusic(of: soundtrack)
         }
         return continuation
+    }
+
+    // MARK: Heard
+
+    /// The music can be heard: the device's volume is above zero and the sound is not lost.
+    /// (The user's own audio and a page's sound stop the run itself.)
+    private var isHeard: Bool {
+        if volume?.isSilent == true { return false }
+        return audibility != .silent(.routeLost) && audibility != .silent(.failed)
+    }
+
+    private func followHearing() {
+        let heard = isHeard
+        if heard != conditions.heard {
+            conditions.heard = heard
+            if messages != nil {
+                sendConditions()
+                return
+            }
+        }
+        refresh()
+    }
+
+    private func trackVolume() {
+        guard let volume, !tracksVolume else { return }
+        tracksVolume = true
+        volume.start()
+        followVolume(volume)
+    }
+
+    private func followVolume(_ volume: SystemVolume) {
+        withObservationTracking {
+            _ = volume.isSilent
+        } onChange: { [weak self, weak volume] in
+            Task { @MainActor in
+                guard let self, let volume else { return }
+                self.followVolume(volume)
+            }
+        }
+        followHearing()
     }
 
     private func trackMusic(of soundtrack: Soundtrack) {

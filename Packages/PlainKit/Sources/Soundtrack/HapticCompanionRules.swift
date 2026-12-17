@@ -65,6 +65,13 @@ struct HapticCompanionRules: Sendable {
     struct Conditions: Sendable, Equatable {
         /// The glyph.
         var on = true
+        /// The music is heard: the device's volume is above zero and the sound is not lost
+        /// (headphones pulled, a failed engine). With nothing heard the haptic music follows
+        /// nothing, so it stops at once and comes back on the fade-in (owner, 2026-12-17).
+        var heard = true
+
+        /// The haptic music may play: the glyph on and the music heard.
+        var felt: Bool { on && heard }
         var lowPower = false
         /// Thermal state serious or critical.
         var hot = false
@@ -170,7 +177,7 @@ struct HapticCompanionRules: Sendable {
     var isAvailable: Bool { capable && !failed && score != nil }
 
     private var allowed: Bool {
-        isAvailable && conditions.on
+        isAvailable && conditions.felt
             && !(FixedChoices.introHapticsOffInLowPower && conditions.lowPower)
             && !(FixedChoices.introHapticsOffAtSeriousThermal && conditions.hot)
     }
@@ -237,13 +244,24 @@ struct HapticCompanionRules: Sendable {
             return reconcile()
 
         case let .conditions(new):
-            let turnedOn = new.on && !conditions.on
-            let turnedOff = !new.on && conditions.on
+            let turnedOn = new.felt && !conditions.felt
+            let turnedOff = !new.felt && conditions.felt
+            // The volume at zero (or the sound lost): nothing is heard to fade with, so what was
+            // handed over stops now. The glyph turned off fades with the music instead.
+            let unheard = turnedOff && !new.heard
             conditions = new
             // An ending's pluck does not outlive the glyph turned off, Low Power or heat.
             if phase == .resolving, !allowed { return finish() }
             var commands = reconcile()
-            if turnedOff, phase == .live, hasPlayer {
+            if unheard, phase == .live {
+                // Any glyph fade under way is over too.
+                glyphToken += 1
+                envelope = envelope.moving(to: 0, at: now, over: 0)
+                guard hasPlayer else { return commands }
+                hasPlayer = false
+                handedOver.removeAll { $0.host > now }
+                return commands + [.stopPlayer]
+            } else if turnedOff, phase == .live, hasPlayer {
                 // Out on the mute's fade, the last hits softer; then the pattern stops.
                 envelope = envelope.moving(to: 0, at: now, over: FixedChoices.soundtrackMuteFade)
                 glyphToken += 1
@@ -312,7 +330,7 @@ struct HapticCompanionRules: Sendable {
                 guard token == fadeToken, timeline == nil || phase == .ended else { return [] }
                 return stopEngine()
             case let .glyphFadedOut(token):
-                guard token == glyphToken, !conditions.on, phase == .live, hasPlayer else { return [] }
+                guard token == glyphToken, !conditions.felt, phase == .live, hasPlayer else { return [] }
                 hasPlayer = false
                 handedOver.removeAll { $0.host > now }
                 return [.stopPlayer]
@@ -398,7 +416,7 @@ struct HapticCompanionRules: Sendable {
             inactive = value
             // Out with the sound when Plain resigns, back on the fade-in, never above what the
             // glyph allows (off stays off; its pending stop still comes).
-            let target: Double = value || !conditions.on || heldBySound ? 0 : 1
+            let target: Double = value || !conditions.felt || heldBySound ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
             return hasPlayer ? [.level(envelope)] : []
 
@@ -406,7 +424,7 @@ struct HapticCompanionRules: Sendable {
             guard let timeline, timeline.generation == generation else { return [] }
             heldBySound = value
             // Out and back with the sound, never above what the glyph or Plain resigning allows.
-            let target: Double = value || inactive || !conditions.on ? 0 : 1
+            let target: Double = value || inactive || !conditions.felt ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: fade)
             return hasPlayer ? [.level(envelope)] : []
 
@@ -543,7 +561,9 @@ struct HapticCompanionRules: Sendable {
             engine = .starting(engineGeneration)
             return [.startEngine(generation: engineGeneration)]
         }
-        let offByTheGlyphOnly = !conditions.on && timeline != nil && isAvailable
+        // Off by the glyph or by the volume only: the engine idles, so the volume buttons pressed
+        // up and down never start and stop engines.
+        let offByTheGlyphOnly = !conditions.felt && timeline != nil && isAvailable
             && !(FixedChoices.introHapticsOffInLowPower && conditions.lowPower)
             && !(FixedChoices.introHapticsOffAtSeriousThermal && conditions.hot)
         return offByTheGlyphOnly ? [] : stopEngine()

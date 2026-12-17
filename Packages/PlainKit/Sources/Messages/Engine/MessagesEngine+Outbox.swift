@@ -1589,10 +1589,13 @@ extension MessagesEngine {
             // A DM deleted here and started again (New Message, a friend's or Plain Team's) comes
             // back, empty of what was deleted, as the full path below brings it back: kept deleted,
             // it never listed and the chat never opened (Plain Team live run, 2026-12-16).
-            let revived = await startStore.attempt("messages.reopenDM") { db -> Bool in
-                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [row])
-                return db.changesCount > 0
-            } ?? false
+            let revived: Bool
+            do {
+                revived = try await startStore.write("messages.reopenDM") { db -> Bool in
+                    try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [row])
+                    return db.changesCount > 0
+                }
+            } catch { throw surfaced(error) }
             if revived { await publishAll() }
             return conversation
         }

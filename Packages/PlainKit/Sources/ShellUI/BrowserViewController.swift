@@ -732,10 +732,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Shows the page buttons in the system's vertical bar where it has one, otherwise in the
     /// glass bar under the pill. Layout follows the traits, never the device.
-    private func updateBarMode() {
-        // `verticalBarEdge` keeps the system's edge while the vertical bar is disabled (a wide
-        // screen's top bar, `+TopBar`): it is in use only where Plain leaves it on.
-        let vertical = traitCollection.verticalBarEdge != .unspecified && preferredVerticalBarBehavior == .automatic
+    func updateBarMode() {
+        let vertical = wantsVerticalBar
         let changed = vertical != usesVerticalBar || pillOnBar.isActive == pillOnEdge.isActive
         usesVerticalBar = vertical
         if changed { updateStatusBarForStart() }
@@ -755,6 +753,21 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         view.setNeedsLayout()
         // The rules depend on the bar (the vertical bar dims instead of hiding).
         if changed { updateButtons() }
+    }
+
+    /// The system's vertical bar is in use by the traits as they are now. `verticalBarEdge` keeps
+    /// the system's edge while the vertical bar is disabled (a wide screen's top bar, `+TopBar`):
+    /// it is in use only where Plain leaves it on.
+    var wantsVerticalBar: Bool {
+        traitCollection.verticalBarEdge != .unspecified && preferredVerticalBarBehavior == .automatic
+    }
+
+    /// The bar's mode as applied differs from the traits now: the vertical bar's buttons, the
+    /// glass bar and the pill's place are from another moment.
+    var barModeIsStale: Bool {
+        wantsVerticalBar != usesVerticalBar
+            || (navigationController.map { $0.isToolbarHidden == usesVerticalBar } ?? false)
+            || (buttonBar.superview == nil) != usesVerticalBar
     }
 
     /// The phone bar (`ControlRules.usesPhoneBar`): one bottom row on every iPhone without the
@@ -872,6 +885,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if sidePaneUI.slideLane != nil, view.bounds.size != sidePaneUI.slideBoundsSize {
             settleSidePane()
         }
+        // The bar's mode and the layout come from the same traits and bounds, in the same pass:
+        // the vertical bar never shows beside a pill laid out for another moment.
+        if barModeIsStale { updateBarMode() }
         if sidePaneUI.slideLane == nil {
             // Every Duo state comes from the bounds, size classes and the fold's regions here.
             updateDuoLayout()

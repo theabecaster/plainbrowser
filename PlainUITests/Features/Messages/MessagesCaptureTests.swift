@@ -224,6 +224,11 @@ final class MessagesCaptureTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Ana")), timeout: 30)
         XCTAssertTrue(row.waitFor(timeout: 30), "Ana's conversation shows")
         row.tap()
+        // The menu shows whole only with the keyboard down.
+        if app.keyboards.firstMatch.waitFor(timeout: 2) {
+            onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation")).swipeDown()
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        }
         let bubble = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
             .matching(NSPredicate(format: "label CONTAINS %@", "olive oil")))
         XCTAssertTrue(bubble.waitFor(timeout: 10), "Ana's last message")

@@ -73,6 +73,71 @@ struct MessagesAdapterTests {
         }
     }
 
+    #if DEBUG
+    /// A first chat with a friend opens: the start answers only once the list has the new DM
+    /// (live run, 2026-12-16: the engine's id came before the list's publish, and the screen,
+    /// which opens what the list knows, opened nothing). The preview holds that publish until
+    /// the test lets it go, so the race is forced, not hoped for: the test lets it go only once
+    /// the start says it waits for the list, or has answered (the old code, early).
+    @Test func aFirstChatOpensOnceTheListHasIt() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let account = try #require(await service.debugPreviewFriendWithoutChat())
+        let friend = try #require(UUID(uuidString: account))
+        await until { model.friends.contains { $0.id == friend } }
+        await service.debugPreviewHoldNewDMList(true)
+        var answered = false
+        // What the screen sees the moment the start answers: whether the list has that chat.
+        let start = Task { () -> (UUID?, Bool) in
+            let id = await model.startConversation(with: [friend], name: nil)
+            answered = true
+            return (id, id.map { model.summary($0) != nil } ?? false)
+        }
+        await until { answered || model.debugWaitsForList == 1 }
+        #expect(await service.debugPreviewHoldsNewDM(), "the DM was made and its list held")
+        await service.debugPreviewHoldNewDMList(false)
+        let (id, listedThen) = await start.value
+        #expect(id != nil, "the start answered with the chat")
+        #expect(listedThen, "the list had the chat when the start answered, so the screen opens it")
+        #expect(model.failure == nil)
+    }
+
+    /// The list never gets the new DM in time: the sheet says it did not go through (the usual
+    /// failure line), never a silent nothing.
+    @Test func aFirstChatTheListNeverGetsSaysSo() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        model.newChatListWait = .milliseconds(300)
+        await until { !model.conversations.isEmpty }
+        let account = try #require(await service.debugPreviewFriendWithoutChat())
+        let friend = try #require(UUID(uuidString: account))
+        await until { model.friends.contains { $0.id == friend } }
+        await service.debugPreviewHoldNewDMList(true)
+        let began = ContinuousClock.now
+        let id = await model.startConversation(with: [friend], name: nil)
+        #expect(await service.debugPreviewHoldsNewDM(), "the DM was made and its list held: the wait, not the making, failed")
+        #expect(ContinuousClock.now - began >= .milliseconds(300), "it waited for the list")
+        #expect(id == nil, "no chat to open")
+        #expect(model.failure == .other, "the failure line")
+        await service.debugPreviewHoldNewDMList(false)
+    }
+    #endif
+
+    /// Plain Team's welcome is remembered per account on this phone: a chat started again after
+    /// a delete (which may leave nothing of itself behind) waits for no welcome; another account
+    /// still does (live run 2125: the dots showed in the reopened chat).
+    @Test func theWelcomeIsRememberedPerAccount() {
+        let defaults = UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!
+        let model = MessagesServiceModel(service: .preview(), defaults: defaults)
+        #expect(!model.teamWelcomed(account: "a"))
+        model.noteTeamWelcomed(account: "a")
+        #expect(model.teamWelcomed(account: "a"))
+        #expect(!model.teamWelcomed(account: "b"), "another account has had none")
+        let again = MessagesServiceModel(service: .preview(), defaults: defaults)
+        #expect(again.teamWelcomed(account: "a"), "after a relaunch too")
+    }
+
     /// Send in Plain to 5 or more chats: each message is seen leaving, not "Waiting to send"
     /// because its thread was let go and read again before it loaded.
     @Test func sendsToFiveChatsAreAllSeenLeaving() async throws {

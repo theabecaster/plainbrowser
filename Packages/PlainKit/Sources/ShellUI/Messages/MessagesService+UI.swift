@@ -56,7 +56,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// Revisions count across every conversation, so a chat reopened never repeats one.
     @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
@@ -132,6 +132,8 @@ final class MessagesServiceModel: MessagesUIModel {
         // account (design §10.1), not only when a chat is next opened.
         service.onAccountChange = { [weak self] state in
             guard let self else { return }
+            // Another account's Plain Team trust is read again when New Message asks.
+            self.lastTeamTrustAsk = nil
             if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
@@ -259,6 +261,29 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
+
+    /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not
+    /// while it is blocked (a block is undone from its chat or Settings, not by a new chat).
+    var plainTeamPerson: ChatPerson? {
+        // Not read yet this run (its chat was deleted before, so no list asked): read off the
+        // main thread, again at most every few seconds while it stays unknown (a store that could
+        // not be read); New Message offers it when the answer comes.
+        if service.plainTeamAnchor != nil, service.plainTeamTrust == nil,
+           lastTeamTrustAsk.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
+            lastTeamTrustAsk = Date()
+            Task { [service] in _ = await service.plainTeamTrusted() }
+        }
+        return Self.plainTeamPerson(anchor: service.plainTeamAnchor, trust: service.plainTeamTrust, blocked: service.blockedAccountIDs)
+    }
+    @ObservationIgnored private var lastTeamTrustAsk: Date?
+
+    var plainTeamID: UUID? { service.plainTeamAnchor.flatMap { UUID(uuidString: $0.accountID) } }
+
+    nonisolated static func plainTeamPerson(anchor: FixedChoices.PlainTeamAnchor?, trust: Bool?, blocked: Set<String>) -> ChatPerson? {
+        guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID),
+              !blocked.contains(where: { $0.lowercased() == anchor.accountID.lowercased() }) else { return nil }
+        return ChatPerson(id: id, name: "Plain Team", handle: "plain.team")
+    }
     var requested: [ChatPerson] {
         service.requests.filter { $0.direction == .outgoing && !$0.isGroup && !$0.from.isBlocked }.map { Self.person($0.from) }
     }
@@ -1142,18 +1167,64 @@ final class MessagesServiceModel: MessagesUIModel {
                 let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
                 return UUID(uuidString: id)
             }
+            // Plain Team, offered by New Message while it can be reached: its DM, made again after a
+            // delete (the server keeps the sign-up friendship).
+            if people.count == 1, people[0] == plainTeamID {
+                // Only while it can still be reached when the tap lands (Codex, 2026-12-16).
+                guard let team = plainTeamPerson else {
+                    failure = .other
+                    return nil
+                }
+                if let existing = conversations.first(where: { $0.isHelpChat })?.id { return existing }
+                let friend = Friend(id: Self.string(team.id), handle: team.handle, name: team.name)
+                return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
+            }
             guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
                 // Never silent: the sheet that asked says it did not go through.
                 failure = .other
                 return nil
             }
             if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
-            return UUID(uuidString: try await service.openConversation(with: friend))
+            return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
         } catch {
             failure = (error as? MessagesError) == .offline ? .offline : .other
             return nil
         }
     }
+
+    /// How long a DM just made may take to reach the list before the start says it did not go
+    /// through (tests shorten it).
+    @ObservationIgnored var newChatListWait: Duration = .seconds(5)
+
+    /// A DM just made is opened only once the list has it (the screen opens what the list knows):
+    /// the engine answers with its id before the list's next publish. Waits for that publish; if
+    /// it never comes, the sheet says it did not go through (the usual failure line), never a
+    /// silent nothing (live run, 2026-12-16: Plain Team's chat made again did not open).
+    private func listed(_ id: UUID?) async -> UUID? {
+        guard let id else { return nil }
+        // The service's own list, not the model's rows: a look costs a scan of ids, nothing made.
+        let key = Self.string(id)
+        func has() -> Bool { service.conversations.contains { $0.id.lowercased() == key } }
+        let deadline = ContinuousClock.now + newChatListWait
+        #if DEBUG
+        if !has() { debugWaitsForList += 1 }
+        #endif
+        while !has(), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
+        }
+        // The sheet closed meanwhile: nothing to open, and no line over another screen.
+        if Task.isCancelled { return nil }
+        guard has() else {
+            failure = .other
+            return nil
+        }
+        return id
+    }
+
+    #if DEBUG
+    /// How many starts waited for the list (tests: the start is waiting, not answered early).
+    @ObservationIgnored private(set) var debugWaitsForList = 0
+    #endif
 
     func rename(_ conversation: UUID, to name: String) {
         run { try await self.service.renameGroup(Self.string(conversation), name: name) }

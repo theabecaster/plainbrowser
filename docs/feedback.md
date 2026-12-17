@@ -4,6 +4,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A friend whose chat was deleted shows as "Add @x" in New Message (open, lead 2026-12-16):**
+  delete a one-to-one chat, then New Message and type the friend's username: the picker offers
+  "Add @x", a friend request, though the server still holds the accepted friendship, so a person
+  sends a pointless request and the friend is never listed to message. Cause: the app's friends
+  list is the peers of active DM conversations (`MessagesEngine+Read`, `out.friends`), not the
+  server's friendships, so a friend leaves it with their chat. Fix idea: the friends list comes
+  from the server's accepted friendships (kept in the store and refreshed with the account), and
+  a tap on a friend with no chat opens a new DM with them. Found in the Plain Team live run
+  (plain-team-new-message lists Plain Team itself; ordinary friends are this item's).
+  With it, the same lane takes a delete case Codex found (2026-12-16): a chat deleted here and
+  started again (it comes back active), then deleted on another phone of the account at the same
+  point (no message since): `applyClear` acts only when the delete's `through` is past the chat's
+  `cleared_seq`, so this phone ignores the second delete and the chat stays listed here. A new
+  delete cannot be told from a replayed old one by `through` alone. Fix idea: keep the delete's
+  id per chat (the `clearedBy` settings value and the `sync` message's `deleteID`) and act on a
+  delete whose id this phone has not applied, whatever its `through`.
+  And a third (Codex, 2026-12-16): a Send to Abe already queued when the person blocks Plain
+  Team (an offline report, or one still sealing) may be taken by the server and then dropped
+  between blocked accounts, and the card could say Sent for a report Abe never gets. New sends
+  are refused at the block (one gate for every body to Plain Team); the queued one is not. Fix
+  idea: a block withdraws Plain Team's queued bodies (the outbox rows to its account) and the
+  cards they belong to show "Couldn't send".
+  And a fourth (lead, 2026-12-16): whether this account has seen Plain Team's welcome is
+  remembered per phone (plain-team-new-message), so on a new phone, after the help chat was
+  deleted, its empty chat can show the welcome's dots for up to 15 s. Account data follows the
+  account: the lasting fix is a delete marker the account carries (in its settings record, like
+  `cleared`), read by every phone, with the friends-from-server work above.
+
 - **A card's picture on a slow link (part fixed, lead 2026-12-16):** a card waits at most a
   minute for its picture's upload (`FixedChoices.messagesCardUploadWait`), then goes without it, so
   nobody waits on a slow link. Before this fix, when the upload then ended, the sender's own bubble

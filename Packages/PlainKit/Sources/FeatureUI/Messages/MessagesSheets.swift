@@ -298,6 +298,7 @@ struct PeoplePickerView: View {
     @State private var groupName = ""
     /// The conversation being made: the row tapped (one person), or the group.
     @State private var starting: Starting?
+    @State private var startTask: Task<Void, Never>?
     @FocusState private var searchFocused: Bool
 
     private enum Starting: Equatable { case person(UUID), group }
@@ -317,13 +318,34 @@ struct PeoplePickerView: View {
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
+    /// Who the picker offers: for a group or Add Members, friends and the people asked who have
+    /// not answered yet; for a new conversation with one person, friends and Plain Team while it
+    /// can be reached, so its chat comes back after a delete (lead, 2026-12-16: never
+    /// "Add @plain.team"). Plain Team is never offered for a group.
+    nonisolated static func offered(
+        friends: [ChatPerson], requested: [ChatPerson], plainTeam: ChatPerson?, plainTeamID: UUID?, picksSeveral: Bool
+    ) -> [ChatPerson] {
+        // Plain Team is a friend while its chat exists: taken out of every list, then offered
+        // only as itself, for a chat with one person, while it can be reached (Codex, 2026-12-16).
+        let teamID = plainTeamID ?? plainTeam?.id
+        let people = friends.filter { $0.id != teamID }
+        if picksSeveral { return people + requested.filter { asked in asked.id != teamID && !people.contains { $0.id == asked.id } } }
+        return people + (plainTeam.map { [$0] } ?? [])
+    }
+
     /// Friends, and for a group the people asked who have not answered yet: a group invite
     /// reaches them as a request (api §8; docs/research/add-friends-redesign.md §3.5).
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
-        let people = picking.picksSeveral ? model.friends + model.requested.filter { asked in !model.friends.contains { $0.id == asked.id } } : model.friends
+        let people = Self.offered(
+            friends: model.friends, requested: model.requested, plainTeam: model.plainTeamPerson, plainTeamID: model.plainTeamID,
+            picksSeveral: picking.picksSeveral
+        )
+        // A typed "@plain.team" finds it as "plain.team" does.
+        let handleQuery = HandleRules.normalize(query)
         return people.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
+                || (!handleQuery.isEmpty && person.handle.localizedCaseInsensitiveContains(handleQuery))
                 || person.handle.localizedCaseInsensitiveContains(query))
         }
     }
@@ -432,6 +454,8 @@ struct PeoplePickerView: View {
             }
         }
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesNew, "open") }
+        // Closed while a chat is being made: its wait ends, and nothing shows over another screen.
+        .onDisappear { startTask?.cancel() }
     }
 
     private var title: String {
@@ -453,7 +477,8 @@ struct PeoplePickerView: View {
         guard case .new = mode, !picking.isGroup else { return nil }
         let handle = HandleRules.normalize(query)
         guard !handle.isEmpty, HandleRules.problem(handle) == nil || HandleRules.problem(handle) == .digitsOnly else { return nil }
-        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle else { return nil }
+        guard !model.friends.contains(where: { $0.handle == handle }), handle != model.me.handle,
+              model.plainTeamPerson?.handle != handle else { return nil }
         return handle
     }
 
@@ -474,7 +499,8 @@ struct PeoplePickerView: View {
                 ChatAvatar(person: person).frame(width: 40, height: 40).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(person.name).foregroundStyle(Style.ink)
-                    Text(model.friends.contains { $0.id == person.id } ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
+                    Text(model.friends.contains { $0.id == person.id } || person.id == model.plainTeamPerson?.id
+                         ? "@\(person.handle)" : AddFriendsWording.stateLine(person.handle, AddFriendsWording.requested))
                         .font(.footnote).foregroundStyle(Style.inkSecondary)
                 }
                 Spacer(minLength: Spacing.s)
@@ -523,7 +549,7 @@ struct PeoplePickerView: View {
     private func start(_ people: [UUID], name: String?, as kind: Starting) {
         guard let onStart else { return onPick(people, name) }
         starting = kind
-        Task {
+        startTask = Task {
             let started = await onStart(people, name)
             if !started { starting = nil }
         }

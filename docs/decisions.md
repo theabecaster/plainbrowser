@@ -18642,3 +18642,23 @@ plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
   until its own lane (ci-green-3-share-close) moves it to a Core Animation spring.
 - **Not fixed here:** an animation state the bridge leaves open still holds XCUITest's idle wait;
   the fallback only makes sure the app's own work is done.
+
+## Plain Team: the AI answers every question; no consent card, no AI Answers switch (owner, 2026-12-17)
+
+The owner: "no need to have automated responses, just have it be AI, and no need to approve anything
+in the chat; just have AI reply, marked as AI is fine, but the accepting thing I don't like." He
+accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy policy says it.
+
+- **Every question goes to Plain Team** as `team_q` with `"provider": "auto"` and the chat's stored
+  consent epoch (0 when none); the bot records the implied yes for its own provider. New builds send
+  no `team_consent`; the bot still takes one from older builds (their No Thanks and Off still delete).
+- **The phone answers nothing of its own** but the danger line and "tell the team" (its card). Small
+  talk, identity and the privacy question are the AI's. No network, blocked, a late or failing AI: the
+  `unavailable` line ("Can't answer right now, sorry. You can still send it to the team:") with Send
+  to the Team; blocked shows the blocked line, an untrusted key the cantReach line, neither with a card.
+- **Removed:** the consent card (view, metrics, Privacy Policy link, its signpost), the AI Answers
+  switch in Info, the held-question machinery. An older log's cards are dropped at load; the questions
+  they held are owed and get the unavailable line. `teamConsentCardVersion` stays 2: new builds send
+  no card version.
+- **No help answer from the phone** means the chat needs the network to help; the trade is the
+  owner's (one voice, always the AI).

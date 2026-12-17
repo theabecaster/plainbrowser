@@ -149,8 +149,11 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
 public enum HelpLine: String, Sendable, CaseIterable {
     case safety, offTopic, notSure, mightBe, sorry, stillWrong, thanks, hello, who, person, bot, rough, passOn, sent, tooMany, tooManyAll
     case cantReach, welcome
-    /// "Tell Abe" while this account blocked Plain Team (owner, 2026-12-16).
+    /// "Tell the team" while this account blocked Plain Team (owner, 2026-12-16).
     case blocked
+    /// Plain Team's AI cannot answer now (no network, down, late): the phone gives no help answers
+    /// of its own, only this, with Send to the Team (owner's words, 2026-12-17).
+    case unavailable
     /// The identity lines with AI answers off: the phone answers, so it never says it is the AI
     /// (lead's ruling, 2026-12-10).
     case whoAuto, personAuto, botAuto
@@ -195,8 +198,9 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .personAuto: "Nope, I'm Plain Team's auto-helper. Want something shared with the team? Just say so."
         case .botAuto: "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so."
         case .privacy: "That's in the Privacy Policy: Settings › About."
+        case .unavailable: "Can't answer right now, sorry. You can still send it to the team:"
         case .welcome:
-            "Hey, this is Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that."
+            "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
         }
     }
 }

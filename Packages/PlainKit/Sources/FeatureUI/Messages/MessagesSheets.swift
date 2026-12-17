@@ -42,8 +42,6 @@ struct ChatInfoView: View {
     /// Where the first row of the gallery ends, in the window: the sheet opens to there
     /// (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
-    /// AI Answers turned on: this sheet closes and its chat shows the consent card to answer.
-    var onShowCard: ((UUID) -> Void)?
     /// The chat behind the sheet: its visit to hidden messages, Show in Chat, a link's tap.
     var host: (any ChatGalleryHost)?
 
@@ -78,7 +76,6 @@ struct ChatInfoView: View {
             }
             .navigationDestination(isPresented: $state.showsMembers) { ChatMembersView(state: state) }
             .onAppear {
-                state.onShowCard = onShowCard
                 Signposts.signposter.emitEvent(Signposts.messagesInfo, "open")
             }
             // A swipe down closes the sheet without Done: the new name still counts.

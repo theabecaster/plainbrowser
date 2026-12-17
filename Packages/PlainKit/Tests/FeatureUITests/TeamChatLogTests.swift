@@ -111,10 +111,9 @@ import Testing
         #expect(log["t"] as? String == "team_log" && log["v"] as? Int == 1)
         #expect(log["id"] as? String == asked.id.uuidString.lowercased())
         #expect(log["q"] as? String == "can I save my credit card")
-        #expect(log["a"] as? String == "Yes, in Settings › AutoFill.")
-        #expect(log["place"] as? String == "settings.autofill")
+        #expect(log["a"] as? String == HelpLine.unavailable.fallback)
         #expect(abs((log["at"] as? Int ?? 0) - Int(asked.date.timeIntervalSince1970)) <= 1)
-        #expect(Set(log.keys) == ["t", "v", "id", "q", "a", "place", "at"])
+        #expect(Set(log.keys) == ["t", "v", "id", "q", "a", "at"])
     }
 
     @Test func anExistingChatKeepsOnlyWhatIsAskedAfterTheNoticeShowed() async {
@@ -167,25 +166,23 @@ import Testing
         let chat = await make(recorder)
         chat.noticeShown(TeamChat.readingNotice)
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the consent and the question sent") { recorder.sent.count == 2 }
-        let question = recorder.sent[1]
+        await until("the question sent") { recorder.sent.count == 1 }
+        let question = recorder.sent[0]
         #expect(question["t"] as? String == "team_q" && question["log"] as? Bool == true)
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
         #expect(chat.entries.last?.text == "That's AutoFill.")
         // The same answer again (a repeat delivery) is no answer: nothing more goes.
         recorder.onAnswer?(TeamAnswer(inReplyTo: question["id"] as! String, kind: "answer", text: "That's AutoFill.", ai: true))
-        await until("the shown answer sent") { recorder.kinds() == ["team_consent", "team_q", "team_log"] }
+        await until("the shown answer sent") { recorder.kinds() == ["team_q", "team_log"] }
         await settle()
-        #expect(recorder.kinds() == ["team_consent", "team_q", "team_log"], "one log for one answer shown")
+        #expect(recorder.kinds() == ["team_q", "team_log"], "one log for one answer shown")
         let log = try #require(recorder.sent.last)
         #expect(log["id"] as? String == question["id"] as? String)
         #expect(log["q"] as? String == "can I save my credit card" && log["a"] as? String == "That's AutoFill." && log["ai"] as? Bool == true)
     }
 
-    /// After Share or Not Now on a device card, the phone's answer (no answer in time, or cloud
-    /// answers stopped) goes to Abe's reading log with the question it answers, under the cloud
+    /// After Share or Not Now on a device card, the phone's line (no answer in time, or no network
+    /// since) goes to Abe's reading log with the question it answers, under the cloud
     /// question's id, so he reads what the person saw (Codex r20, A-swift 3).
     @Test func aDeviceCardsFallbackAnswerReachesTheReadingLog() async throws {
         for stopped in [false, true] {
@@ -205,15 +202,15 @@ import Testing
             #expect(recorder.sent[0]["log"] as? Bool == true)
             recorder.onAnswer?(TeamAnswer(inReplyTo: qid, kind: "device", text: "Send me everything", reason: .version))
             let card = try #require(chat.entries.last { $0.device != nil })
-            if stopped { chat.setAIAnswers(false) }
+            if stopped { recorder.offline = true }
             chat.answerDevice(false, entry: card.id)
             // No answer comes (or none may): the phone answers, and Abe's log gets it.
-            await until("the phone's answer") { chat.entries.last?.text == "Yes, in Settings › AutoFill." }
+            await until("the unavailable line") { chat.entries.last?.text == HelpLine.unavailable.fallback }
             await until("the log sent") { recorder.kinds().contains("team_log") }
             let log = try #require(recorder.sent.first { $0["t"] as? String == "team_log" })
             #expect(log["id"] as? String == qid, "stopped: \(stopped)")
             #expect(log["q"] as? String == "can I save my credit card")
-            #expect(log["a"] as? String == "Yes, in Settings › AutoFill.")
+            #expect(log["a"] as? String == HelpLine.unavailable.fallback)
         }
     }
 
@@ -222,10 +219,8 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
-        #expect(recorder.sent[1]["log"] == nil)
+        await until("the question sent") { recorder.sent.count == 1 }
+        #expect(recorder.sent[0]["log"] == nil)
     }
 
     // MARK: Bylines come from the bot's mark only
@@ -260,10 +255,8 @@ import Testing
         recorder.provider = "openai"
         let chat = await make(recorder)
         chat.ask("can I save my credit card")
-        await until("the consent card") { chat.entries.last?.consent != nil }
-        chat.answerConsent(true, entry: chat.entries.last!.id)
-        await until("the question sent") { recorder.sent.count == 2 }
-        let id = recorder.sent[1]["id"] as! String
+        await until("the question sent") { recorder.sent.count == 1 }
+        let id = recorder.sent[0]["id"] as! String
         recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: "chat", text: "Abe here.", ai: true))
         let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
         let me = ChatPerson(id: UUID(), name: "Me", handle: "me")

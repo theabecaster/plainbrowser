@@ -506,8 +506,6 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var reportFailed = false
     /// What the report card says goes besides the words: "Plain 1.0 (…) · iOS 27.2 · …".
     public var reportLine: String?
-    /// The consent card under it.
-    public var consent: TeamConsentCard?
     /// The device card under it (docs/research/team-assistant-next.md §2).
     public var device: TeamDeviceCard?
     /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
@@ -517,7 +515,7 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportFailed: Bool = false, reportLine: String? = nil, consent: TeamConsentCard? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportFailed: Bool = false, reportLine: String? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
@@ -525,12 +523,11 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
         self.reportState = reportState
         self.reportFailed = reportFailed
         self.reportLine = reportLine
-        self.consent = consent
         self.device = device
         self.isLocal = isLocal
     }
 
-    public var hasCard: Bool { !places.isEmpty || report != nil || consent != nil || device != nil }
+    public var hasCard: Bool { !places.isEmpty || report != nil || device != nil }
 }
 
 /// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):

@@ -351,8 +351,8 @@ func TestRecordSmokeAndHashes(t *testing.T) {
 	var h Hashes
 	json.Unmarshal(so.Bytes(), &h)
 	tr := o.results["t-fav"].Trace
-	if h.PromptHash != ls.PromptHash || h.HelpHash != ls.HelpHash || h.Model != ls.Model ||
-		tr.PromptHash != h.PromptHash || tr.HelpHash != h.HelpHash || tr.Model != h.Model {
+	if h.PromptHash != ls.PromptHash || h.HelpHash != ls.HelpHash || h.AnswerHash != ls.AnswerHash || ls.AnswerHash == "" || h.Model != ls.Model ||
+		tr.PromptHash != h.PromptHash || tr.HelpHash != h.HelpHash || tr.AnswerHash != h.AnswerHash || tr.Model != h.Model {
 		t.Fatalf("hashes %+v, last-smoke %+v, trace %s %s %s", h, ls, tr.PromptHash, tr.HelpHash, tr.Model)
 	}
 	if ls.Run == "" || ls.Passed != ls.Rows || ls.Rows == 0 {

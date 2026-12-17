@@ -219,7 +219,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var pullHapticPrepared = false
     private var suggestionTask: Task<Void, Never>?
     /// Runs when the presented feature sheet closes, by Done or by a swipe.
-    private var sheetClosed: (() -> Void)?
+    private var sheetClosed = SheetCloseAction()
 
     /// - Parameters:
     ///   - session: the web view pool, tabs, content blocking and reader mode.
@@ -271,6 +271,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             view.addSubview(subview)
         }
         tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
+        // A pane control acting on VoiceOver's own activation (no touch): as focus moving in.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(paneControlActivatesWithoutTouch(_:)), name: .plainActivatesWithoutTouch, object: nil
+        )
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
         barRow.frame = chromeGlass.contentView.bounds
@@ -351,7 +355,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
         installSearchSheetGestures()
-        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true) }
+        sheet.onEditFavorites = { [weak self] in self?.showFavoritesEditor(editing: true, fromField: true) }
         // A favorite shows its site's icon, from the window's profile's stored ones.
         sheet.favoriteIcons = FavoriteIcons(
             cached: { [weak self] url, pixelSize in
@@ -844,6 +848,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Motion.animate(spring: Motion.reflowSpring) { self.view.layoutIfNeeded() }
     }
 
+    /// Full Keyboard Access moving into the side pane with the search sheet up closes the sheet,
+    /// as a touch there does (`SidePaneTouchWatcher`): a control acted on without a touch never
+    /// acts under a sheet left open over the page.
+    override public func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+        super.didUpdateFocus(in: context, with: coordinator)
+        // Only a move the keyboard made (Tab, arrows: a heading): focus that follows a touch or
+        // the field closing is the touch path's own (`SidePaneTouchWatcher`), and acting on it
+        // could close a sheet the same moment opens.
+        guard !context.focusHeading.isEmpty else { return }
+        sidePaneTookFocus(context.nextFocusedItem)
+    }
+
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         // A pane's width follows the safe area: say so before the web views hear of it.
@@ -1215,10 +1231,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // search is the engine's own address and stays as it is.
         let destination = typed == nil ? url : LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
         // A post beside the chat sits in the page area under the bar: a new address for the
-        // page replaces it, as another tab does (`show`; Codex round 38). Full Width stays: the
-        // bar acts on the page the pane serves (state rules).
+        // page replaces it, as another tab does (`show`; Codex round 38). The page comes into
+        // view under Full Width (owner, 2026-12-10, "Show the page").
         dismissPostViewer()
         load(destination, kind: .typed, typed: typed)
+        givePageItsRoom(for: .requestedTab, cause: .user)
         signposter.endInterval(Signposts.addressSubmit, state, "loaded")
         return false
     }
@@ -1399,6 +1416,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         dismissPostViewer()
         load(completion.url, kind: .typed)
+        givePageItsRoom(for: .requestedTab, cause: .user)
     }
 
     private func open(_ pick: SearchPick) {
@@ -1419,6 +1437,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
         dismissPostViewer()
         load(url, kind: .typed)
+        // The page asked for comes into view: under Full Width, or in a split's half under the
+        // pane (owner, 2026-12-10, "Show the page").
+        givePageItsRoom(for: .requestedTab, cause: .user)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }
 
@@ -2628,7 +2649,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// - Parameter mark: a Plain Team card's mark on a row (`+HelpPlaces`), sent once the sheet
     ///   has settled.
     func showSettings(mark: PlaceMarkRequest? = nil) {
-        // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
+        // Tab Layout applies only where a tab list fits; elsewhere Settings has no such row.
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
         // AutoFill's first address starts with the name the user already gave Plain (the Passport's).
         sheets.autoFillModel?.suggestedName = autoFillSuggestedName
@@ -2666,7 +2687,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// From the favorites strip's Edit Favorites (the search field is open: it closes for the
     /// sheet, which opens editing, and opens again after, showing the edited favorites) or from
     /// the page sheet's Favorites chip. A favorite tapped there opens in the tab, as History's do.
-    func showFavoritesEditor(editing: Bool = false) {
+    /// - Parameter fromField: opened from the search field's favorites (their tile's menu): the
+    ///   field comes back after the sheet even when the menu already ended the editing (a covering
+    ///   presentation does, fix-hold-keyboard).
+    func showFavoritesEditor(editing: Bool = false, fromField: Bool = false) {
         var opened = false
         let editor = sheets.favoritesEditor(
             startsEditing: editing,
@@ -2682,13 +2706,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             onDone: { [weak self] in self?.closeSheet() }
         )
         guard let editor else { return }
-        let wasEditing = isEditingAddress
+        let wasEditing = fromField || isEditingAddress
         if wasEditing { endEditing() }
-        present(editor, signpost: Signposts.favoritesEditorOpen) { [weak self] in
-            guard let self, !opened else { return }
-            // Focusing reloads the favorites (textFieldDidBeginEditing).
-            if !(wasEditing && self.pill.beginEditing()) { self.loadFavorites() }
+        // Opened from the field: the field comes back once the sheet has gone, never under it or
+        // under what took its place (a field out of sight keeps no keyboard, fix-hold-keyboard).
+        // The favorites are read again when the sheet closes (`sheetDidClose`).
+        let reopen: () -> Void = { [weak self] in
+            guard let self, wasEditing, !opened, self.presentedViewController == nil, !self.addressBarIsCovered, !self.isPrivateLocked
+            else { return }
+            _ = self.pill.beginEditing()
         }
+        present(editor, signpost: Signposts.favoritesEditorOpen, onClose: reopen)
     }
 
     /// - Parameter shown: runs once the sheet is on screen and settled.
@@ -2698,20 +2726,23 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard let controller, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(signpost)
         controller.presentationController?.delegate = self
-        sheetClosed = onClose
+        sheetClosed.set(onClose, for: controller)
         present(controller, animated: true, completion: shown)
     }
 
     /// Dismisses the feature sheet, then runs `completion` and the sheet's close action.
     func closeSheet(then completion: (() -> Void)? = nil) {
         guard presentedViewController != nil else { return }
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentedViewController)
         dismiss(animated: true) { [weak self] in
             completion?()
             closed?()
             self?.sheetDidClose()
         }
+    }
+
+    private func takeSheetClosed(for sheet: UIViewController?) -> (() -> Void)? {
+        sheetClosed.take(for: sheet)
     }
 
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have
@@ -2731,8 +2762,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The sheet was swiped down.
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        let closed = sheetClosed
-        sheetClosed = nil
+        let closed = takeSheetClosed(for: presentationController.presentedViewController)
         closed?()
         sheetDidClose()
     }

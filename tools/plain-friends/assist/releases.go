@@ -104,10 +104,58 @@ func SelectReleases(notes []Release, build int64, retrieved []string, dev bool) 
 	return SelectReleasesAsked(notes, build, retrieved, "", dev)
 }
 
+// reQuestionParts splits a question into its parts: "and", "y", commas,
+// semicolons and question marks.
+var reQuestionParts = regexp.MustCompile(`(?i)[,;?¿]|\s(and|y|e|also|también)\s`)
+
+// QuestionParts is the question's parts of at least two words, then the
+// whole question.
+func QuestionParts(q string) []string {
+	var out []string
+	for _, p := range reQuestionParts.Split(q, -1) {
+		if p = strings.TrimSpace(p); len(strings.Fields(p)) >= 2 {
+			out = append(out, p)
+		}
+	}
+	return append(out, strings.TrimSpace(q))
+}
+
+// askedArticles is the newest help's best article for each part of the
+// question (QuestionParts), once each.
+func askedArticles(newest *Help, question string) []string {
+	var asked []string
+	if newest == nil || strings.TrimSpace(question) == "" {
+		return nil
+	}
+	for _, part := range QuestionParts(question) {
+		if best := newest.Search(part, 1); len(best) == 1 && !contains(asked, best[0].ID) {
+			asked = append(asked, best[0].ID)
+		}
+	}
+	return asked
+}
+
 // SelectReleasesAsked is SelectReleases with the article that best matches
 // the question itself (asked, "" for none): its lines are marked Asked and go
 // first, before the budget is counted.
 func SelectReleasesAsked(notes []Release, build int64, retrieved []string, asked string, dev bool) Releases {
+	var set []string
+	if asked != "" {
+		set = []string{asked}
+	}
+	return SelectReleasesAskedAll(notes, build, retrieved, set, dev)
+}
+
+// SelectReleasesAskedAll is SelectReleasesAsked with every article a part of
+// the question matches best (askedParts): a two-part question ("can it
+// translate, and where is the search engine") marks the lines of both.
+func SelectReleasesAskedAll(notes []Release, build int64, retrieved []string, asked []string, dev bool) Releases {
+	isAsked := map[string]bool{}
+	for _, a := range asked {
+		if a != "" {
+			isAsked[a] = true
+		}
+	}
 	var shipped []Release
 	var pending *Release
 	for i := range notes {
@@ -158,12 +206,12 @@ func SelectReleasesAsked(notes []Release, build int64, retrieved []string, asked
 			if !newer && l.Kind != LineRemoved {
 				continue
 			}
-			cands = append(cands, cand{NoteLine{ReleaseLine: l, Version: r.Version, Yours: !newer, Asked: asked != "" && l.Article == asked}, r.order(), hit[l.Article]})
+			cands = append(cands, cand{NoteLine{ReleaseLine: l, Version: r.Version, Yours: !newer, Asked: isAsked[l.Article]}, r.order(), hit[l.Article]})
 		}
 	}
 	if pending != nil {
 		for _, l := range pending.Lines {
-			cands = append(cands, cand{NoteLine{ReleaseLine: l, Unreleased: true, Asked: asked != "" && l.Article == asked}, 1 << 62, hit[l.Article]})
+			cands = append(cands, cand{NoteLine{ReleaseLine: l, Unreleased: true, Asked: isAsked[l.Article]}, 1 << 62, hit[l.Article]})
 		}
 	}
 	// The question's own match first, then those of the retrieved articles, then the newest;
@@ -281,6 +329,9 @@ func (d *DirSource) Notes() []Release {
 	notes := []Release{}
 	for _, r := range h.Releases {
 		if r.Build == 0 && !d.DevFallback {
+			continue
+		}
+		if d.NoteAllowed != nil && !d.NoteAllowed(r.Build, r.Hash()) {
 			continue
 		}
 		notes = append(notes, r)

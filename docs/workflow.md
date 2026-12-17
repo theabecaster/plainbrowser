@@ -18,13 +18,13 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 - **Code and performance:**
 
   ```
-  codex exec -s read-only -o build/reviews/code-<round>.md "Review the changes in \`git diff dev...HEAD\` (run it) as an adversarial reviewer: find what breaks, leaks, regresses or confuses a user; default to broken unless the code proves otherwise. <brief + AGENTS.md rules + perf numbers; tag each finding blocking or polish with file:line>"
+  codex exec -m gpt-6.3-astra -s read-only -o build/reviews/code-<round>.md "Review the changes in \`git diff dev...HEAD\` (run it) as an adversarial reviewer: find what breaks, leaks, regresses or confuses a user; default to broken unless the code proves otherwise. <brief + AGENTS.md rules + perf numbers; tag each finding blocking or polish with file:line>"
   ```
 
 - **Design:**
 
   ```
-  codex exec -s read-only -i <screenshot>... -i <frame>... -o build/reviews/design-<round>.md "<brief + docs/ui-reference.md + motion rows; tag each finding blocking or polish>"
+  codex exec -m gpt-6.3-astra -s read-only -i <screenshot>... -i <frame>... -o build/reviews/design-<round>.md "<brief + docs/ui-reference.md + motion rows; tag each finding blocking or polish>"
   ```
 
 ## The loop

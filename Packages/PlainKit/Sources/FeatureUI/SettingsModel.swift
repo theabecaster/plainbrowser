@@ -294,9 +294,6 @@ enum Wording {
     static let readingListReadFailed = "Plain couldn't load your reading list."
     static let readingListEditFailed = "Plain couldn't change your reading list. Try again."
 
-    /// Shown only where a tab list fits, which has a top bar and no swipe up from the address bar:
-    /// the Tabs button shows them all.
-    static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list."
     static let customEngineFooter = "Paste a search results address with %s where the search words go."
     static let clearConfirmTitle = "Clear History and Data?"
     static let clearConfirmMessage = "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay."

@@ -160,8 +160,8 @@ public final class FeatureSheets {
 
     #if os(iOS)
     /// Settings, with a single Done button.
-    /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise the Tab Layout row is
-    ///   disabled and its footer says why.
+    /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise Settings has no Tab
+    ///   Layout row.
     ///   - passport: the account and the way to the Passport, for Settings' first row; nil where
     ///     Messages isn't wired.
     func settings(

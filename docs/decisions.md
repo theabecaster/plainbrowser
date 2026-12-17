@@ -14740,6 +14740,12 @@ stays on the Messages sheet; it should dismiss then and just show me the link I 
     (gallery exits, mode switches, drag to split, Browse for Me): a browser-wide rule, not this
     lane's. Whether Full Width (or a split half under the pane) should end when the user picks
     a tab or types an address is an owner question, filed with the lead (2026-12-10).
+    The owner's answer, the same day: "Show the page". Built 2026-12-16 (lane ui-followups,
+    branch `ui-show-the-page`): every pick the user makes goes through `showPicked` (show, then
+    `givePageItsRoom(.requestedTab)`), and the address field's submit asks the same, so the page
+    comes into view under Full Width and a split's half under the pane closes the pane. What
+    changes by itself (a tab closed, the switcher's Close All, a sync, the gallery leaving on its
+    own) keeps `show` alone.
 - **Coming back.** Messages keeps its place: the surface's controller stays, so opening Messages
   again is the same chat where it was.
 - **Tests.** `MessagesButtonTapsTests/testALinkFromAChatGivesThePageBack` (at rest, while
@@ -14889,7 +14895,9 @@ removed with Clear History and Data." and "Known trackers Plain stopped from loa
 page. Private tabs are never added to Last 30 Days."; Import's "Safari's export, or a bookmarks
 or history file from another browser." and "Pages you already have aren't added twice.". **Kept:**
 Tab Layout's blocked state, cut to "This screen is too narrow for a tab list." (the row is
-dimmed and must say why); the custom engine's "%s" line (needed to fill the field); Import's
+dimmed and must say why; superseded 2026-12-16 by the lead's design read: on a screen too narrow
+for a tab list the row is left out and the line goes, since a control that cannot act there does
+not earn its place, docs/state-rules.md); the custom engine's "%s" line (needed to fill the field); Import's
 "Save it in Files, then choose it below." (a step); Import's destination line when the pages go
 somewhere other than this window's list ("Into Work."); About's license line.
 
@@ -18511,3 +18519,20 @@ What stays final: a block either way, a ban, Delete Account, and a chat the pers
 ## No code reaches Plain Team's account (lead, 2026-12-16, fix-review-team-signin)
 
 `plain-server review setup` makes `@plain.team` with a review address that takes the fixed six-digit `PLAIN_REVIEW_TEAM_CODE`. Once that account is Plain Team, anyone with the code could sign in as it on a new device, which every person would see as a key change and could use to write as Plain Team. Now, while `PLAIN_TEAM_ACCOUNT` names the account, no email code (review or random) signs in to it or re-checks it, and the answers are those of an address nobody reads, so nothing can be learned from outside. Only the bot's 256-bit secret (`POST /v1/auth/team`) reaches it. The reviewer's account is untouched.
+
+## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
+
+Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
+- The smoke and retrieval records name the **answer hash**: `help-dev.json` without its `releases`. A changed article, place, control, phrase, fixed line, prompt, model or retrieval mode shuts the gate as before; a test proves each, and that a release line alone does not.
+- The notes get `last-notes.json` from `plain-team-eval -suite notes -record-notes`: the release rows only, written only when all pass, the bot's trace shows this checkout's answer hash and notes, and every note line passes the checks' place test against its own build's help. It holds each build's note hash.
+- Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
+- Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
+- The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
+
+## The gate's records name the bot's answer code too (lead, 2026-12-16, team-friend-fix3)
+
+The records named the prompt, the help (answer hash), the model and the retrieval mode, but not the code that changes an answer after the model: the checks, the newer line, the fixed lines and their order, the eval fixtures. Smoke 16 to the notes run showed such code changing between records. Now each record also names `assist.BotHash()`, over the assist files that decide or change an answer (`assist/bothash.go`); a change there shuts the gate until the records are made on that code. Every file of the package is named as answer code or as harmless (counters, the faithfulness grader, the flag log), and a test fails on a file that is in neither list, or embedded but not listed. The bot's own files that shape a question or an answer (team.go, team_work.go, team_assist_real.go, team_oldbuild.go) are hashed with it (`team_botcode.go`): the traces report that combined hash, and the gate compares it. Boundary: the gate reads help-dev.json; a build's own bundle, help-<build>.json, is written at its cut from the same sources and not changed after, so it is not hashed separately.
+
+## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
+
+Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).

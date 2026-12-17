@@ -13,6 +13,8 @@ import Testing
 @MainActor
 struct MessagesAdapterTests {
     private final class Flag { var value = false }
+
+    init() { MainHeartbeat.start() }
     /// A flag set from a main-actor task (main-actor isolated, so a `@Sendable` closure may hold it).
     @MainActor private final class MainFlag { var value = false }
 
@@ -20,9 +22,20 @@ struct MessagesAdapterTests {
     /// pipeline: 30 s, docs/testing.md; a 3 s guard ran out on a loaded Mac), and a wait that
     /// runs out says where it was.
     private func until(fileID: String = #fileID, line: Int = #line, _ condition: @MainActor () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-        if !condition() { Issue.record("the wait at \(fileID):\(line) ran out after 30 s") }
+        let start = ContinuousClock.now, deadline = start + .seconds(30)
+        // How long the main actor went without coming back to this wait: a wait that runs out
+        // says whether it was starved (other suites' main-thread work) or saw nothing change.
+        var polls = 0, last = start, longestGap = Duration.zero
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+            let now = ContinuousClock.now
+            longestGap = max(longestGap, now - last)
+            last = now
+            polls += 1
+        }
+        if !condition() {
+            Issue.record("the wait at \(fileID):\(line) ran out after 30 s (\(polls) poll intervals, the longest poll gap \(longestGap))")
+        }
     }
 
     /// The countdown state's clock, moved by the test: its timer's waits end when it passes them,
@@ -79,7 +92,7 @@ struct MessagesAdapterTests {
         // The way Send in Plain's confirmation reads them: every chat, again and again.
         func states() -> [ChatDelivery?] { sent.map { chat, id in model.messages(in: chat).first { $0.id == id }?.delivery } }
         await until { states().allSatisfy { $0 != nil && $0 != .sending } }
-        #expect(states().allSatisfy { $0 == .sent })
+        #expect(states().allSatisfy { $0 == .sent }, "deliveries \(states())")
     }
 
     /// A Hide still on its way in one chat leaves every other chat's read as it is: found in a
@@ -160,6 +173,53 @@ struct MessagesAdapterTests {
         #expect(afterBothClosed.contains { !$0.visible }, "closing the last screen did not tell the backend the chat is invisible")
         let typingAfterBothClosed = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
+    }
+
+    /// A send changes a few rows, never the history (send-changed-rows). Read as the screen reads
+    /// (every turn, asking what changed since the revision it saw): each answer names the new
+    /// message when it comes, and every message it does not name is the same as before. A
+    /// revision two windows back is not known (Codex on 60d2b9d46: the reuse by place does not
+    /// add up across windows the caller never saw).
+    @Test func aSendNamesOnlyTheRowsItChanged() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let service = MessagesService(backend: backend)
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        model.setVisible(true, conversation: chat)
+        await until { !model.messages(in: chat).isEmpty }
+        var rows = model.messages(in: chat)
+        var seen = try #require(model.messageChanges(in: chat, since: nil).revision)
+        let first = seen
+        #expect(model.messageChanges(in: chat, since: seen) == MessageChanges(revision: seen, changed: []), "nothing since its own revision")
+        let sent = model.send(text: "Coming", mentions: [], card: nil, replyingTo: nil, in: chat)
+        var named = false, windows = 0, known = 0
+        // Each poll reads as the screen does: the history, then what changed since its revision.
+        await until {
+            let now = model.messages(in: chat)
+            let changes = model.messageChanges(in: chat, since: seen)
+            if let revision = changes.revision, revision != seen {
+                windows += 1
+                if let changed = changes.changed {
+                    known += 1
+                    if changed.contains(sent) { named = true }
+                    let was = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+                    for message in now where !changed.contains(message.id) {
+                        #expect(was[message.id] == message, "\(message.text) changed without being named")
+                    }
+                    #expect(changed.count < now.count, "only what changed, not the history")
+                }
+                seen = revision
+            }
+            rows = now
+            return named && now.last?.delivery != .sending
+        }
+        #expect(named, "the new message is named (windows \(windows), known \(known))")
+        #expect(known > 0)
+        if windows >= 2 {
+            #expect(model.messageChanges(in: chat, since: first).changed == nil, "two or more windows back is not known")
+        }
+        model.setVisible(false, conversation: chat)
     }
 
     /// A send the server refused never started a countdown: its bubble's provisional ring does

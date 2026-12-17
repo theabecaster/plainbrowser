@@ -14,5 +14,9 @@ Open Settings › Import from Another Browser. If you see Choose Browser or File
 If you see Export from Safari instead, tap it, export there, and save the file in Files. Then tap Choose File… and pick it.
 
 Plain shows what it found. If the file has history from more than one profile, pick one under History From. Then tap Import. It can take a moment.
+
+To pick a different file first, tap Choose Another File…. While it imports, Cancel stops it. When it's done, Plain says what it Added, and Import Another File… starts again.
 <!-- es -->
 Abre Settings › Import from Another Browser. Si ves Choose Browser or File…, tócalo y elige tu navegador o el archivo. Si ves Export from Safari, tócalo, exporta y guarda el archivo en Files; luego toca Choose File…. Plain muestra lo que encontró; toca Import.
+
+Para elegir otro archivo antes, toca Choose Another File…. Mientras importa, Cancel lo detiene. Al terminar, Import Another File… empieza otra vez.

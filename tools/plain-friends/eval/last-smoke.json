@@ -1,8 +1,10 @@
 {
-  "prompt_hash": "08d20724b60f8635d77f82c298ac1d5dec2f3af87a397baeb0174b8823259e13",
+  "prompt_hash": "dd31297288ef812cf439397c68ec97fc2c36c5ec27179518fcd21ebbd50837be",
   "model": "gpt-6-luna",
-  "help_hash": "aaa6879021c08be516da0fd313ab2f90b07cdabaac91f33027dce672b82a1160",
-  "run": "20261216-101327",
+  "help_hash": "85c51e11bbb2fd002893a61160782ae832a874e622cb080f61feda9ee99e06c6",
+  "answer_hash": "52a3338b81e114e7b86412c6d969eb8d75f08d71d428a189701a6da24d58342d",
+  "bot_hash": "b48e14285a0dc9ea458f6aa4cee2be592c61cfcedac7a73bccf6b33e8171d1a4",
+  "run": "20261216-234301",
   "date": "2026-12-16",
   "passed": 110,
   "rows": 110

@@ -54,6 +54,7 @@
         "DownloadsTests/testAttachmentsAndUnshowableTypesDownload()",
         "BlockedPageCaptureTests/testCaptureBlockedPage()",
         "ImportCaptureTests/testImportFromSettingsShowsInFavoritesAndHistory()",
+        "FeatureSheetTests/testAddedFavoriteShowsAboveTheKeyboardAndOpensTheEditor()",
         "FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens()",
         "AppearanceTests/testAppearanceIsSystemByDefaultAndSurvivesRelaunch()",
         "GestureTests/testLeadingEdgeSwipeReturnsToTheOpener()",

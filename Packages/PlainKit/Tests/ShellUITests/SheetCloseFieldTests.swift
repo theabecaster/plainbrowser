@@ -8,7 +8,7 @@ import UIKit
 /// fix-hold-keyboard-guard the field never takes the keyboard under a covering sheet, so the
 /// Favorites sheet opened from the field brings the field back once it has closed, never under it
 /// or under a sheet that took its place; and a sheet's close action runs only for that sheet.
-@MainActor
+@MainActor @Suite(.timeLimit(.minutes(1)))
 struct SheetCloseFieldTests {
     private static func makeBrowser() throws -> (BrowserViewController, UIWindow) {
         let database = try AppDatabase.inMemory()
@@ -16,6 +16,7 @@ struct SheetCloseFieldTests {
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
         let data = LiveAddressBarData()
         let sheets = FeatureSheets(addressBar: data)
+        sheets.attach(database)
         let browser = BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = browser
@@ -57,6 +58,7 @@ struct SheetCloseFieldTests {
         try #require(browser.pill.textField.isFirstResponder)
         browser.showFavoritesEditor(editing: true)
         let editor = try #require(browser.presentedViewController, "no Favorites sheet")
+        try await Self.until("the sheet on screen") { !editor.isBeingPresented && editor.view.window != nil }
         #expect(!browser.pill.textField.isFirstResponder, "a field under the sheet holds the keyboard")
         browser.closeSheet()
         try await Self.until("the sheet to close") { browser.presentedViewController == nil && editor.view.window == nil }
@@ -74,6 +76,7 @@ struct SheetCloseFieldTests {
         browser.endAddressEditing()
         browser.showFavoritesEditor(editing: true, fromField: true)
         let editor = try #require(browser.presentedViewController, "no Favorites sheet")
+        try await Self.until("the sheet on screen") { !editor.isBeingPresented && editor.view.window != nil }
         browser.closeSheet()
         try await Self.until("the sheet to close") { browser.presentedViewController == nil && editor.view.window == nil }
         try await Self.until("the field to come back") { browser.pill.textField.isFirstResponder }
@@ -88,7 +91,8 @@ struct SheetCloseFieldTests {
         browser.beginAddressEditing()
         try #require(browser.pill.textField.isFirstResponder)
         browser.showFavoritesEditor(editing: true)
-        try #require(browser.presentedViewController != nil, "no Favorites sheet")
+        let editor = try #require(browser.presentedViewController, "no Favorites sheet")
+        try await Self.until("the sheet on screen") { !editor.isBeingPresented && editor.view.window != nil }
         let next = UIViewController()
         browser.closeSheet { browser.present(next, animated: false) }
         try await Self.until("the next sheet") { browser.presentedViewController === next }
@@ -101,10 +105,14 @@ struct SheetCloseFieldTests {
         let (browser, window) = try Self.makeBrowser()
         defer { Self.close(window, browser) }
         var ran = false
-        browser.present(UIViewController(), signpost: "test.sheet", onClose: { ran = true })
-        await withCheckedContinuation { done in browser.dismiss(animated: false) { done.resume() } }
+        let first = UIViewController()
+        browser.present(first, signpost: "test.sheet", onClose: { ran = true })
+        try await Self.until("the first sheet") { browser.presentedViewController === first && !first.isBeingPresented }
+        browser.dismiss(animated: false)
+        try await Self.until("the first sheet to go") { browser.presentedViewController == nil }
         let other = UIViewController()
-        await withCheckedContinuation { done in browser.present(other, animated: false) { done.resume() } }
+        browser.present(other, animated: false)
+        try await Self.until("the other sheet") { browser.presentedViewController === other && !other.isBeingPresented }
         let presentation = try #require(other.presentationController)
         presentation.delegate = browser
         browser.presentationControllerDidDismiss(presentation)

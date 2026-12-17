@@ -58,7 +58,7 @@ func ids(arts []HelpArticle) []string {
 // not a question back.
 func TestNoSecondQuestionBack(t *testing.T) {
 	h := devHelp(t)
-	clarify := Reply{Kind: KindClarify, Text: "Do you mean Reader or Listen to Page?", Place: "none", Offer: "none"}
+	clarify := Reply{Kind: KindClarify, Text: "Do you mean Reader or Listen to Page?", Place: "none"}
 	notSure := h.Line("notSure", "en")
 	broad := BuildRequest(h, "Nice what can you do?", "en", nil)
 	if c := Check(clarify, broad, h); !c.Send || c.Text != notSure {

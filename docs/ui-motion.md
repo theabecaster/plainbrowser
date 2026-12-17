@@ -227,6 +227,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - A reverse mid-flight keeps the velocity it had (`UIView.animate(_:changes:)` with a SwiftUI
   spring, or `SpringDriver`), never restarts from rest.
 - Completion handlers check state before acting: a finished close never undoes a newer open.
+- A completion that does required work on a SwiftUI-bridged animation is `Motion.ensured(<spring>)`:
+  the bridge has lost completions (docs/decisions.md, "Bridged completions"). Cosmetic ones are
+  marked `// cosmetic completion: <reason>`; `scripts/lib/bridged_completion_lint.py` checks both.
 
 ### 4.4 Reduce Motion
 

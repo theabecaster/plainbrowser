@@ -1011,7 +1011,7 @@ final class ChatMediaView: UIView {
         }
         bringSubviewToFront(collapseButton)
         collapseButton.alpha = 0
-        Motion.animate(Motion.content) {
+        Motion.animate(Motion.content, changes: {
             for (index, tile) in self.tiles.prefix(count).enumerated() {
                 tile.transform = .identity
                 tile.frame = targets[index]
@@ -1019,9 +1019,9 @@ final class ChatMediaView: UIView {
                 tile.alpha = 1
             }
             self.collapseButton.alpha = 1
-        } completion: {
+        }, completion: Motion.ensured(Motion.contentSpring) {
             self.clipsToBounds = self.layout?.style == .grid
-        }
+        })
     }
 
     /// The grid closing back into its pile: every tile, with its own crop, moves to its card's
@@ -1039,7 +1039,7 @@ final class ChatMediaView: UIView {
             insertSubview(tiles[index], belowSubview: countBadge)
         }
         countBadge.alpha = 0
-        Motion.animate(Motion.content) {
+        Motion.animate(Motion.content, changes: {
             for (index, tile) in self.tiles.prefix(count).enumerated() {
                 let slot = (index - self.stackTop + count) % count
                 tile.transform = .identity
@@ -1048,14 +1048,14 @@ final class ChatMediaView: UIView {
                 tile.layer.cornerRadius = MessagesDesign.bubbleRadius
             }
             self.countBadge.alpha = 1
-        } completion: {
+        }, completion: Motion.ensured(Motion.contentSpring) {
             guard self.layout?.style == .stack else { return }
             for view in shown { view.alpha = 1 }
             for tile in self.tiles {
                 tile.isHidden = true
                 tile.transform = .identity
             }
-        }
+        })
     }
 
     nonisolated static func stackTransform(slot: Int) -> CGAffineTransform {
@@ -1111,9 +1111,9 @@ final class ChatMediaView: UIView {
         }
         // Thrown aside on `quick`, a spring that keeps going from where it is if another swipe
         // comes (it was a 0.16 s ease: docs/ui-motion.md §3).
-        Motion.animate(Motion.quick) {
+        Motion.animate(Motion.quick, changes: {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
-        } completion: {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             self.stackTop = next
             onChange(next)
             self.showStack(message, layout: layout, pictures: pictures, animated: true)
@@ -1127,7 +1127,7 @@ final class ChatMediaView: UIView {
                 for (slot, card) in self.cards.prefix(3).enumerated() { card.transform = landing[slot] }
                 self.countBadge.alpha = 1
             }
-        }
+        })
     }
 
     // MARK: File

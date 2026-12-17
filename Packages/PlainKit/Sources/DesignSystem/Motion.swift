@@ -11,7 +11,8 @@ import UIKit
 public enum Motion {
     /// URL bar grows into the search sheet. The table's `.snappy(duration: 0.3)` with bounce 0:
     /// `.snappy` carries 0.15 bounce of its own, so this is the same duration with none.
-    public static let urlFocus = Animation.spring(duration: 0.3, bounce: 0)
+    public static let urlFocusSpring = Spring(duration: 0.3, bounce: 0)
+    public static let urlFocus = Animation.spring(urlFocusSpring)
     /// The pill growing into the search sheet and shrinking back, run frame by frame so a finger
     /// can take the sheet mid-flight. Arc Search's move, measured: no overshoot, 90% of the way
     /// in about 170 ms, at rest by 300 ms (docs/research/arc-address-expand.md).
@@ -24,7 +25,8 @@ public enum Motion {
     public static let quickSpring = Spring(duration: 0.15, bounce: 0.15)
     /// The private cover and the locked screen leaving once the private tabs may show: a short
     /// fade, no movement, so the page appears where it was (Safari's blur clears the same way).
-    public static let privateUncover = Animation.easeOut(duration: 0.25)
+    public static let privateUncoverDuration: TimeInterval = 0.25
+    public static let privateUncover = Animation.easeOut(duration: privateUncoverDuration)
     /// Address-bar suggestions changing while typing: new rows fade in, old ones fade out where
     /// they stand, and a row that changes place crossfades there; nothing slides. A short linear
     /// crossfade, not a spring or an ease: the two opacities always add up to one, so a place
@@ -65,7 +67,8 @@ public enum Motion {
     /// page pops, uncovering its opener. A button drives it, so no bounce. 0.3 s (was 0.35,
     /// 2026-11-28, motion audit): 90% of the way in ~0.19 s (was ~0.23), the opener at rest
     /// ~0.1 s sooner; still a pop's pace, not a cut (docs/research/motion-audit.md).
-    public static let backToOpener = Animation.spring(duration: 0.3, bounce: 0)
+    public static let backToOpenerSpring = Spring(duration: 0.3, bounce: 0)
+    public static let backToOpener = Animation.spring(backToOpenerSpring)
     /// How far behind the leaving page the opener starts, as a share of the pane's width: the
     /// parallax of a navigation pop, so the opener reads as the page underneath.
     public static let backToOpenerParallax: CGFloat = 0.3
@@ -98,8 +101,11 @@ public enum Motion {
     /// and both bars read at once for ~100 ms (design review, 2026-11-28,
     /// docs/research/motion-audit.md). A swipe keeps its own mapping (the page's bar gone by a
     /// third of the way, the switcher's from half way), already apart.
-    public static let galleryChromeLeave = Animation.spring(duration: 0.1, bounce: 0)
-    public static let galleryChromeArrive = Animation.spring(duration: 0.2, bounce: 0).delay(0.12)
+    public static let galleryChromeLeaveSpring = Spring(duration: 0.1, bounce: 0)
+    public static let galleryChromeLeave = Animation.spring(galleryChromeLeaveSpring)
+    public static let galleryChromeArriveSpring = Spring(duration: 0.2, bounce: 0)
+    public static let galleryChromeArriveDelay: TimeInterval = 0.12
+    public static let galleryChromeArrive = Animation.spring(galleryChromeArriveSpring).delay(galleryChromeArriveDelay)
     /// A pick in a sheet over the switcher (Search Tabs): the sheet slides away at once and the
     /// card's zoom starts this long after the tap, when the sheet is mostly gone (~0.37 s to
     /// clear on an iPhone 17): the page's bar then arrives (`galleryChromeArrive`, +0.12 s) only
@@ -136,7 +142,8 @@ public enum Motion {
     public static let cardReflow = Spring(duration: 0.3, bounce: 0.1)
     /// A card that was swiped up but not far or fast enough springs back, with the release
     /// velocity. Slight bounce: momentum drives it (WWDC18, "Designing Fluid Interfaces").
-    public static let cardReturn = Animation.spring(duration: 0.32, bounce: 0.12)
+    public static let cardReturnSpring = Spring(duration: 0.32, bounce: 0.12)
+    public static let cardReturn = Animation.spring(cardReturnSpring)
     /// The sidebar springing to Hidden, Rail or Expanded (M3): the tab switch's spring, with bounce
     /// only when a flick released it.
     public static func sidebarSettle(flicked: Bool) -> Animation {
@@ -244,6 +251,7 @@ public enum Motion {
             // rise was over 1.5 s after the tap at a tenth of the speed, at 9cefa5801).
             let animation = SpringDriver.debugTimeScale == 1 ? animation : animation.speed(SpringDriver.debugTimeScale)
             #endif
+            // cosmetic completion: the bridge itself forwards its caller's completion; each caller is checked.
             UIView.animate(animation, changes: changes, completion: completion)
         }
     }

@@ -73,7 +73,7 @@ public enum PlaceMark {
         }
         Motion.animate(Motion.content, changes: {
             scroll.contentOffset = offset
-        }, completion: {
+        }, completion: Motion.ensured(Motion.contentSpring) {
             done(target.window != nil && wanted() && isVisible(target))
         })
     }
@@ -154,8 +154,8 @@ public enum PlaceMark {
             noteRest(beside: target, look: look, rested: target.transform == rest && wash.superview == nil)
         }
         // Opacity rides its own curves under Reduce Motion too (it moves nothing).
-        UIView.animate(Motion.quick, changes: { wash.alpha = 1 }, completion: {
-            UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: {
+        UIView.animate(Motion.quick, changes: { wash.alpha = 1 }, completion: Motion.ensured(Motion.quickSpring) {
+            UIView.animate(Motion.content, changes: { wash.alpha = 0 }, completion: Motion.ensured(Motion.contentSpring) {
                 wash.removeFromSuperview()
                 if isCurrent() { playing[key] = nil }
                 settled()
@@ -164,10 +164,10 @@ public enum PlaceMark {
         if grows {
             UIView.animate(Motion.quick, changes: {
                 target.transform = rest.scaledBy(x: Motion.pulseScale, y: Motion.pulseScale)
-            }, completion: {
+            }, completion: Motion.ensured(Motion.quickSpring) {
                 // A later pulse owns the target now: it returns it to the same rest itself.
                 guard isCurrent() || playing[key] == nil else { return }
-                UIView.animate(Motion.zoomReturn, changes: { target.transform = rest }, completion: { settled() })
+                UIView.animate(Motion.zoomReturn, changes: { target.transform = rest }, completion: Motion.ensured(Motion.zoomReturnSpring) { settled() })
             })
         } else if earlier != nil {
             // An earlier pulse's growth stops where it is: back to rest.

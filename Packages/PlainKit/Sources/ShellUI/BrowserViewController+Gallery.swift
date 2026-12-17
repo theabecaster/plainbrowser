@@ -231,6 +231,7 @@ extension BrowserViewController: GalleryHost {
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0
+            // cosmetic completion: ends a signpost interval only; nothing the user sees or waits on depends on it.
             Motion.animate(Motion.quick, changes: { gallery.view.alpha = 1 }) {
                 Signposts.signposter.endInterval(Signposts.galleryShow, showInterval)
             }
@@ -391,7 +392,7 @@ extension BrowserViewController: GalleryHost {
         let target: CGFloat = hidden ? 1 : 0
         Motion.animate(Motion.galleryZoom, changes: {
             self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.galleryZoomSpring, finish))
         let fade = !staggered ? Motion.galleryZoom : (hidden ? Motion.galleryChromeLeave : Motion.galleryChromeArrive)
         Motion.animate(fade) {
             self.chromeGlass.alpha = 1 - target
@@ -470,9 +471,9 @@ extension BrowserViewController: GalleryHost {
         // back may have gone with the last private card).
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
-        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
+        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             self?.removeGallery()
-        }
+        })
     }
 
     // MARK: GalleryHost

@@ -165,11 +165,11 @@ final class PostFrameView: UIView, PostFrameSurface {
         // `zoomReturn`, once. Under Reduce Motion the haptic alone.
         guard !Motion.prefersCrossfade, !openButton.isHidden else { return }
         let button = openButton
-        Motion.animate(Motion.quick) {
+        Motion.animate(Motion.quick, changes: {
             button.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
-        } completion: {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             Motion.animate(Motion.zoomReturn) { button.transform = .identity }
-        }
+        })
     }
 
     var embedSize: CGSize {

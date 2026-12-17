@@ -18562,3 +18562,33 @@ The records named the prompt, the help (answer hash), the model and the retrieva
 ## Plain text from a build without Plain Team's anchor gets one line a day (lead, 2026-12-16)
 
 Such a build shows the welcome as an ordinary chat, and what a person writes there reaches the bot as plain text, filed for the owner. So nobody waits in silence: the first such message of a UTC day gets "Update Plain and I can answer you right here." (Spanish only when the words surely are: "Actualiza Plain y te respondo aquí mismo."). Fixed, no AI, names nobody, promises nothing; never for a device that ever sent a team_* body (a build with the anchor).
+
+## Bridged completions: required work never waits on the bridge (2026-12-17, motion-completions)
+
+UIKit's SwiftUI-animation bridge (`UIView.animate(<Animation>, changes:completion:)`, and
+`Motion.animate` with an `Animation`) has four times failed to call a completion or left its
+animation state open: the load bar, a hidden button's endless fade, the start screen's fade at a
+return after a long time ("UI test idle stalls"), and the Share extension's card, whose leave never
+closed the extension. A completion that does required work (closes, removes a view, ends a session
+or an extension, saves, calls back, resets state, gives input back) is now `Motion.ensured(<spring>)`
+(DesignSystem/MotionEnsured.swift): it runs at the bridge's call, or at the curve's settling time
+plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
+
+- **Why a fallback, not a move to Core Animation springs:** the motion stays the bridge's to the
+  frame. Several of these moves hand a finger's velocity on (the sidebar, the opener swipe, the
+  gallery's zoom) or chain a second step on the completion (the pulses, the media stack), and
+  `UIView.animate(springDuration:)` calls back at the spring's full settle, later than the bridge,
+  which would have held each chained step back. `MotionEnsuredTests` measures that the bridge calls
+  back for every curve used before the deadline, so a working bridge always decides.
+- **50 call sites** across ShellUI, FeatureUI, TabGalleryUI and DesignSystem take it. Each token used
+  has a `Spring` twin the deadline reads (`urlFocusSpring`, `backToOpenerSpring`, `cardReturnSpring`,
+  `zoomReturnSpring`, `galleryChromeLeaveSpring`, `galleryChromeArriveSpring` with
+  `galleryChromeArriveDelay`, `privateUncoverDuration`); a test proves each token is its twin's curve.
+- **Cosmetic completions stay as they were**, marked `// cosmetic completion: <reason>`: the ends of
+  signpost intervals (the gallery's fade-in, the side pane picker) and a hidden line's words.
+- **The lint:** `scripts/lib/bridged_completion_lint.py` (in `scripts/check.sh`, with a self-test)
+  fails on a bridged animation whose completion is neither `Motion.ensured(...)` nor marked
+  cosmetic. `scripts/lib/bridged_completion_allow.txt` lets through the Share extension's leave
+  until its own lane (ci-green-3-share-close) moves it to a Core Animation spring.
+- **Not fixed here:** an animation state the bridge leaves open still holds XCUITest's idle wait;
+  the fallback only makes sure the app's own work is done.

@@ -10640,6 +10640,18 @@
      "text": "The article starts with what to do when your account was closed."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "intro-music",
+     "text": "The intro's music vibration plays only while the music can be heard; at zero volume the sound button shows Off and opens the volume control."
+    }
+   ]
   }
  ]
 }

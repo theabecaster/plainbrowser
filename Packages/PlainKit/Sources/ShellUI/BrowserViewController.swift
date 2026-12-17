@@ -218,11 +218,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
     private var suggestionTask: Task<Void, Never>?
-    /// Runs when the presented feature sheet closes, by Done or by a swipe: only for the sheet it
-    /// was set with (`sheetClosedOwner`). A sheet dismissed another way (a notification's sheet in
-    /// its place) leaves nothing behind for the next one to run.
-    private var sheetClosed: (() -> Void)?
-    private weak var sheetClosedOwner: UIViewController?
+    /// Runs when the presented feature sheet closes, by Done or by a swipe.
+    private var sheetClosed = SheetCloseAction()
 
     /// - Parameters:
     ///   - session: the web view pool, tabs, content blocking and reader mode.
@@ -2729,8 +2726,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard let controller, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(signpost)
         controller.presentationController?.delegate = self
-        sheetClosed = onClose
-        sheetClosedOwner = controller
+        sheetClosed.set(onClose, for: controller)
         present(controller, animated: true, completion: shown)
     }
 
@@ -2745,14 +2741,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
-    /// The close action of `sheet`, once: none for a sheet it was not set with.
     private func takeSheetClosed(for sheet: UIViewController?) -> (() -> Void)? {
-        defer {
-            sheetClosed = nil
-            sheetClosedOwner = nil
-        }
-        guard let sheet, sheet === sheetClosedOwner else { return nil }
-        return sheetClosed
+        sheetClosed.take(for: sheet)
     }
 
     /// A sheet is gone: a toast that waited shows, the tabs tip may show, the archive may have

@@ -17,18 +17,20 @@ var broadPhrases = map[string][][]string{
 	"always": {
 		{"what", "can", "you", "do"}, {"what", "do", "you", "do"}, {"what", "can", "you", "help", "with"},
 		{"what", "can", "plain", "do"}, {"what", "does", "plain", "do"}, {"what", "is", "plain"}, {"whats", "plain"},
-		{"what", "is", "this", "app"}, {"what", "can", "it", "do"}, {"what", "can", "it", "be", "used", "for"},
-		{"what", "is", "it", "for"}, {"whats", "it", "for"}, {"what", "is", "plain", "for"}, {"what", "can", "i", "do"},
-		{"what", "can", "i", "use", "it", "for"}, {"what", "can", "i", "use", "plain", "for"}, {"what", "features"},
+		{"what", "is", "this", "app"}, {"what", "does", "this", "app", "do"}, {"what", "is", "plain", "for"},
+		{"what", "can", "i", "do"}, {"what", "can", "i", "use", "plain", "for"}, {"features"},
 		{"how", "do", "i", "use", "plain"}, {"show", "me", "around"}, {"getting", "started"},
 		{"que", "puedes", "hacer"}, {"que", "sabes", "hacer"}, {"que", "puede", "hacer", "plain"}, {"que", "hace", "plain"},
-		{"que", "es", "plain"}, {"para", "que", "sirve"}, {"para", "que", "se", "puede", "usar"}, {"que", "funciones"},
+		{"que", "es", "plain"}, {"para", "que", "sirve", "plain"}, {"funciones"},
 		{"como", "uso", "plain"}, {"que", "puedo", "hacer"},
 	},
-	// Only as the first question: after a specific one, "it" is that thing.
+	// Only as the first question, or after a broad one: after a specific
+	// question, "it" is that thing.
 	"first": {
-		{"how", "do", "i", "use", "it"}, {"how", "does", "it", "work"}, {"como", "se", "usa"}, {"como", "funciona"},
-		{"como", "lo", "uso"},
+		{"how", "do", "i", "use", "it"}, {"how", "does", "it", "work"}, {"what", "can", "it", "do"}, {"what", "does", "it", "do"},
+		{"what", "can", "it", "be", "used", "for"}, {"what", "is", "it", "for"}, {"whats", "it", "for"},
+		{"what", "can", "i", "use", "it", "for"}, {"como", "se", "usa"}, {"como", "funciona"}, {"como", "lo", "uso"},
+		{"para", "que", "sirve"}, {"para", "que", "se", "puede", "usar"}, {"que", "hace"},
 	},
 }
 
@@ -37,8 +39,8 @@ var broadPhrases = map[string][][]string{
 var broadFiller = func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields(`nice cool ok okay so um hmm hey hi hello and but well idk i dont don't know really even exactly actually just
-		are there is does have has the a an this app in here for with plain all of exactly then oh wow great
-		y pues bueno vale ok hola oye ni idea no se sé la el esta este app aqui aquí en de todo hay tiene tienes entonces`) {
+		are there is does have has the a an this app in here for with plain all of exactly then oh wow great what me
+		y pues bueno vale ok hola oye ni idea no se sé la el esta este app aqui aquí en de todo hay tiene tienes entonces con que cuales cuáles son me`) {
 		m[fold(w)] = true
 	}
 	return m
@@ -52,7 +54,7 @@ func BroadQuestion(question, previousQuestion string) bool {
 		words[i] = strings.ReplaceAll(w, "'", "")
 	}
 	try := broadPhrases["always"]
-	if strings.TrimSpace(previousQuestion) == "" {
+	if strings.TrimSpace(previousQuestion) == "" || BroadQuestion(previousQuestion, "") {
 		try = append(append([][]string{}, try...), broadPhrases["first"]...)
 	}
 	for _, p := range try {

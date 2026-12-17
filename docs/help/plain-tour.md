@@ -11,7 +11,7 @@ changed: {}
 ---
 Plain is a fast, simple web browser. A few things people love:
 
-Tabs: More › All Tabs shows them all, and swiping the address bar sideways hops between them.
+Tabs: swiping the address bar sideways hops between them, and More › All Tabs shows them all (Tabs on iPad).
 
 Reader and Listen to Page: on an article, open More and tap Reader for just the text, or Listen to Page to hear it read aloud.
 
@@ -19,13 +19,13 @@ Messages and Site Comments: tap Messages in the bar to chat with friends, or the
 
 Favorites and Read Later: your sites are in More › Favorites. On an article, More › Read Later saves it to read offline.
 
-Privacy: ads and trackers are blocked everywhere, and private tabs lock when you leave Plain.
+Privacy: ads and trackers are blocked by default, and private tabs lock when you leave Plain.
 
 And me: ask me how to do anything in Plain, tell me something for the person who made it, or ask what's new. Ask me about any of them.
 <!-- es -->
 Plain es un navegador rápido y sencillo. Algunas cosas que a la gente le encantan:
 
-Pestañas: More › All Tabs te las muestra todas, y deslizando la barra de lado pasas de una a otra.
+Pestañas: deslizando la barra de lado pasas de una a otra, y More › All Tabs te las muestra todas (Tabs en iPad).
 
 Reader y Listen to Page: en un artículo, abre More y toca Reader para ver solo el texto, o Listen to Page para que te lo lea en voz alta.
 
@@ -33,6 +33,6 @@ Messages y Site Comments: toca Messages en la barra para hablar con amigos, o la
 
 Favorites y Read Later: tus sitios están en More › Favorites. En un artículo, More › Read Later lo guarda para después.
 
-Privacidad: los anuncios y rastreadores se bloquean en todas partes, y las pestañas privadas se bloquean cuando sales de Plain.
+Privacidad: los anuncios y rastreadores se bloquean de entrada, y las pestañas privadas se bloquean cuando sales de Plain.
 
 Y yo: pregúntame cómo hacer cualquier cosa en Plain, cuéntame algo para quien lo hizo, o pregúntame qué hay de nuevo. Pregúntame por cualquiera de ellas.

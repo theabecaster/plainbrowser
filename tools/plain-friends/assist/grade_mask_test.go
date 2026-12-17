@@ -42,7 +42,7 @@ func TestGradingIsMasked(t *testing.T) {
 			t.Fatalf("prompt %d lacks the masked words:\n%s", i, p)
 		}
 	}
-	if !strings.Contains(g.prompts[1], "Abe: I wrote to [email] and [phone].") {
+	if !strings.Contains(g.prompts[1], "Team: I wrote to [email] and [phone].") {
 		t.Fatalf("faith prompt lacks Abe's masked words:\n%s", g.prompts[1])
 	}
 }

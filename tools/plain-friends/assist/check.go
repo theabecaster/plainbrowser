@@ -21,7 +21,7 @@ func BuildRequest(h *Help, question, lang string, thread []Turn) Request {
 		}
 	}
 	req := Request{Lang: lang}
-	req.useArticles(h, h.Retrieve(question, prev))
+	req.useArticles(h, h.Retrieve(question, prev), question)
 	req.Turns = append(append([]Turn{}, thread...), Turn{Role: "user", Text: question})
 	req.OffTopicOK = h.Impersonal(question)
 	return req
@@ -115,6 +115,17 @@ func Check(r Reply, req Request, h *Help) Checked {
 	}
 	if !validKind(r.Kind) {
 		return Checked{Reason: "unknown kind " + r.Kind}
+	}
+	if r.Kind == KindClarify && askedBackAlready(req, h) {
+		// Never two questions back in a row, and never one on a broad
+		// question the tour answers (owner, 2026-12-17: "What are you trying
+		// to use in Plain?" to "what can you do"): the fixed not-sure line,
+		// with Send to Abe, instead of another question.
+		line := h.Line("notSure", req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for notSure"}
+		}
+		return Checked{Send: true, Kind: KindUnknown, Text: line, Offer: OfferReport, Reason: "asked back again"}
 	}
 	if r.Offer != "" && r.Offer != OfferReport {
 		return Checked{Reason: "unknown offer"}
@@ -210,7 +221,7 @@ var (
 		`|` + wordStart + `soy\s+(una\s+persona(\s+real)?|humano|humana|el\s+(desarrollador|creador|dueño))` + wordEnd +
 		`|` + wordStart + `(yo\s+)?(hice|creé|cree|construí)\s+plain` + wordEnd)
 	// Promises of a fix or a date.
-	rePromise = regexp.MustCompile(`(?i)` + wordStart + `(will be fixed|we'?ll fix|i'?ll fix|abe will fix|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)` + wordEnd)
+	rePromise = regexp.MustCompile(`(?i)` + wordStart + `(will be fixed|we'?ll fix|i'?ll fix|(abe|the team|el equipo|they)( will|'ll) fix|the team('ll| will) (fix|look|get to)|el equipo lo arreglar[áa]|gets? fixed|fixed in|fixed by|next (version|update|release|week|month)|coming soon|soon|tomorrow|by (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(with)?in (the next|a few) (few )?(days?|weeks?)|se arreglar[áa]|lo arreglar|pr[oó]xima (versi[oó]n|actualizaci[oó]n|semana)|pronto|mañana)` + wordEnd)
 	// Promises of an outcome: an appeal that succeeds, an account or ban
 	// restored or lifted, a refund, lost data recovered, a guarantee. Plain
 	// statements the articles make ("A person reads every appeal", "Deleted
@@ -218,8 +229,8 @@ var (
 	reOutcome = regexp.MustCompile(`(?i)` + wordStart + `(` +
 		`(your |the )?appeal (will|is going to|'ll) (succeed|be (approved|accepted|granted|successful)|work|go through)` +
 		`|(account|ban|access|profile|handle) (will|is going to) be (restored|reinstated|lifted|reopened|unbanned|reactivated|unlocked)` +
-		`|(i|we|abe)('ll| will| can) (restore|reinstate|reopen|unban|lift|reactivate|recover|get back|undo)` +
-		`|(i|we|abe)('ll| will) (give|send|issue|get) you (a |your )?refund|you('ll| will) (get|receive) (a |your |the )?refund|will be refunded|refund (is|has been|will be) (approved|issued|sent)` +
+		`|(i|we|abe|the team|they)('ll| will| can) (restore|reinstate|reopen|unban|lift|reactivate|recover|get back|undo)` +
+		`|(i|we|abe|the team|they)('ll| will) (give|send|issue|get) you (a |your )?refund|you('ll| will) (get|receive) (a |your |the )?refund|will be refunded|refund (is|has been|will be) (approved|issued|sent)` +
 		`|(messages?|data|chats?|photos?|history|files?|conversations?|account) (will|are going to|is going to) be (recovered|restored|brought back)` +
 		`|you('ll| will) get (them|it|everything|your [\p{L}]+) back` +
 		`|(i|we) (guarantee|promise)|guaranteed` +
@@ -259,6 +270,12 @@ var (
 // An en or em dash (or a figure dash) is a break between words, never a
 // hyphen inside one: "Open Copied Link—the link…" names Open Copied Link
 // (smoke 24, BRA-097-en). Hyphens stay hyphens (Pop-ups).
+// reReplyPromise is a reply promised by someone at Plain.
+var reReplyPromise = regexp.MustCompile(`(?i)(^|[^\p{L}])((the team|someone|somebody|a person|abe)('ll| will| is going to| are going to) (reply|answer|respond|get back|write back|contact you|reach out|be in touch)|(el equipo|alguien|una persona) te (responder[áa]|contestar[áa]|escribir[áa])|te (responder[áa]n|contestar[áa]n|escribir[áa]n))([^\p{L}]|$)`)
+
+// reNamesAbe is the owner's name as a word, in any case.
+var reNamesAbe = regexp.MustCompile(`(?i)\babe\b`)
+
 var quotes = strings.NewReplacer("’", "'", "‘", "'", "‛", "'", "′", "'", "ʼ", "'", "“", "\"", "”", "\"", "„", "\"", "‐", "-", "‑", "-", "‒", " - ", "–", " - ", "—", " - ", "―", " - ", "․", ".", "。", ".", "﹒", ".")
 
 // Normalize makes the text the checks read: plainText, and an obfuscated
@@ -367,6 +384,16 @@ func textProblem(text string, h *Help, versions []string) string {
 			continue
 		}
 		return "claims to be Abe or a person"
+	}
+	// The chat never names Plain's maker: it shares things with the team
+	// (owner, 2026-12-17: "stop mentioning me in that chat").
+	if reNamesAbe.MatchString(t) {
+		return "names Abe"
+	}
+	// Nobody is said to answer: things are shared with the team, and nothing
+	// is said about replies until one happens (owner, 2026-12-17).
+	if reReplyPromise.MatchString(t) {
+		return "promises a reply"
 	}
 	if v := UnknownVersion(t, versions); v != "" {
 		return "names a version not in the notes: " + v

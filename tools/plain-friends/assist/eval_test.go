@@ -695,7 +695,7 @@ func TestEvalGradeFaith(t *testing.T) {
 		t.Fatalf("%+v %v", res, ok)
 	}
 	p := g.prompts[0]
-	for _, want := range []string{"<sources>", "Favorites are Plain's bookmarks.", "Abe: I'll add folders next month.",
+	for _, want := range []string{"<sources>", "Favorites are Plain's bookmarks.", "Team: I'll add folders next month.",
 		"<reply>\nOpen More, then Favorite.\n</reply>"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the faith prompt lacks %q:\n%s", want, p)

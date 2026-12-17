@@ -27,6 +27,8 @@ type Help struct {
 	// Releases are the release notes the bundle holds (releases.go): only
 	// the bot's copies have them, never the app's bundle.
 	Releases []Release
+	// Map is the app map's rows (map.go): only the bot's copies have them.
+	Map []MapRow
 	// Hash is the sha256 of the bundle's bytes (hex), set once when a bundle
 	// is read (ParseHelpJSON); the eval trace reports it as help_hash.
 	Hash string
@@ -93,6 +95,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 		Lines    map[string]json.RawMessage `json:"lines"`
 		Strings  []string                   `json:"strings"`
 		Releases []Release                  `json:"releases"`
+		Map      []MapRow                   `json:"map"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("help bundle: %w", err)
@@ -100,7 +103,7 @@ func ParseHelpJSON(data []byte) (*Help, error) {
 	if raw.Build < 0 || len(raw.Articles) == 0 {
 		return nil, fmt.Errorf("help bundle: bad build or no articles")
 	}
-	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases,
+	h := &Help{Build: raw.Build, Articles: raw.Articles, Places: raw.Places, Strings: raw.Strings, Releases: raw.Releases, Map: raw.Map,
 		Phrases: map[string]map[string][]string{}, Lines: map[string]map[string]string{}, Hash: HashBytes(data), AnswerHash: AnswerHashOf(data)}
 	// The shipped bundle (scripts/help-build.sh) is language first: phrases[lang][group] with
 	// small talk nested one level (phrases[lang]["smalltalk"][group]) and lines[lang][key]. Older
@@ -256,8 +259,9 @@ func firstSentences(text string, n, max int) string {
 // prepare builds the search index and the set of control names: the
 // build's string table when the bundle has one, every article title, every
 // step of a › path and every **bolded** name the articles write (the help
-// lint checks those against the app's strings), and every run of capitalised
-// words inside a sentence (not its first word, where any word is capitalised).
+// lint checks those against the app's strings), every run of capitalised
+// words inside a sentence (not its first word, where any word is capitalised),
+// and the app map's names and paths (map.go).
 func (h *Help) prepare() {
 	h.index = newBM25(h.Articles, false)
 	h.names = map[string]bool{}
@@ -277,6 +281,7 @@ func (h *Help) prepare() {
 			}
 		}
 	}
+	h.addMapNames(add)
 }
 
 var reBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
@@ -385,8 +390,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
 	},
 	"provider": {
-		"en": "I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "Soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "Soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"safety": {
 		"en": "I'm sorry you're going through this. If you're in danger, call your local emergency number now, or a crisis line near you. If someone in a chat is hurting you, tap their name at the top to Report or Block them.",
@@ -401,28 +406,28 @@ var defaultLines = map[string]map[string]string{
 		"es": "Solo sé de Plain, perdona. ¿Algo de Plain?",
 	},
 	"passOn": {
-		"en": "Sure. Check this and tap Send to Abe.",
-		"es": "Claro. Revisa esto y toca Send to Abe.",
+		"en": "Sure. Check this and tap Send to the Team.",
+		"es": "Claro. Revisa esto y toca Send to the Team.",
 	},
 	"thanks": {
 		"en": "Anytime.",
 		"es": "Cuando quieras.",
 	},
 	"hello": {
-		"en": "Hey. What can I help with in Plain?",
-		"es": "Hola. ¿En qué te ayudo con Plain?",
+		"en": "Hey! Ask me anything about Plain, like how to reopen a closed tab or what Reader does.",
+		"es": "¡Hola! Pregúntame lo que sea de Plain, como reabrir una pestaña cerrada o qué hace Reader.",
 	},
 	"who": {
 		"en": "I'm the Plain Team AI. Ask me anything about Plain, and I can open things for you.",
 		"es": "Soy la IA de Plain Team. Pregúntame lo que sea de Plain y te abro lo que haga falta.",
 	},
 	"person": {
-		"en": "Nope, I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "No, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Nope, I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "No, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"bot": {
-		"en": "Yep, I'm the Plain Team AI. Need a person? Just say so.",
-		"es": "Sí, soy la IA de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Yep, I'm the Plain Team AI. Want something shared with the team? Just say so.",
+		"es": "Sí, soy la IA de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	// The identity lines with AI answers off (lead's ruling, 2026-12-10). The
 	// bot answers only under a current yes, so it never sends them; they are
@@ -432,12 +437,12 @@ var defaultLines = map[string]map[string]string{
 		"es": "Soy el ayudante automático de Plain Team. Pregúntame lo que sea de Plain y te lo abro.",
 	},
 	"personAuto": {
-		"en": "Nope, I'm Plain Team's auto-helper. Need a person? Just say so.",
-		"es": "No, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Nope, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
+		"es": "No, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	"botAuto": {
-		"en": "Yep, I'm Plain Team's auto-helper. Need a person? Just say so.",
-		"es": "Sí, soy el ayudante automático de Plain Team. ¿Necesitas a una persona? Solo dilo.",
+		"en": "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
+		"es": "Sí, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
 	},
 	// "Which company gets my questions?" (owner, 2026-12-10): where the policy
 	// is, and nothing more. The only fixed line that names the policy.
@@ -450,8 +455,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "Perdona que te esté dando problemas. ¿Qué intentabas hacer?",
 	},
 	"notSure": {
-		"en": "Not sure on that one. Want me to pass it to Abe?",
-		"es": "No lo tengo claro. ¿Se lo paso a Abe?",
+		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",
+		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O lo comparto con el equipo.",
 	},
 }
 

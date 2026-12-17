@@ -525,6 +525,10 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
   are not graded and not counted. A grade that does not come back counts as not faithful. The
   verdict is `faithful` and `faith` in `results.jsonl`. The dry grader's verdict is a word check
   (every word of 4 letters or more is in the sources): it tests the runner, not a model.
+- Map rows (`eval/cases/map.jsonl`, `check_cases.py --map`): "where did X go" and "why can't I
+  see X" questions that the app map (`docs/help/map.tsv`, the `<map>` block) should answer with
+  the real condition; a by-design hide is an answer, not a report. They name a map `row` and no
+  article, so the retrieval gate does not count them.
 - Release rows (`eval/cases/releases.jsonl`, gate `release_pass`) carry a `build`: one of the
   fixture builds in `tools/plain-friends/assist/evalfixtures.json` (month 00, which no real
   build has; the dev bot makes them from `help-dev.json` only for an eval question). They check

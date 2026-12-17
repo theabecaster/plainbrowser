@@ -132,7 +132,7 @@ func TestDeviceAskIsAFixedLineAndCapped(t *testing.T) {
 	// The next question, with the card unanswered: never two asks in a row.
 	// The model asking anyway gets the fixed "not sure" line.
 	out, _ = s.Handle(ctx, deviceQ(c, "q2", "and on the iPad?"))
-	if f.lastRequest().DeviceAsk || out.Kind != KindUnknown || out.Text != "Not sure on that one. Want me to pass it to Abe?" || out.AI {
+	if f.lastRequest().DeviceAsk || out.Kind != KindUnknown || out.Text != defaultLines["notSure"]["en"] || out.AI {
 		t.Fatalf("over the cap: offered %v, %+v", f.lastRequest().DeviceAsk, out)
 	}
 	if s.countOf(t, CountDeviceCapped) != 1 {
@@ -244,7 +244,7 @@ func TestFollowUpAnswersTheQuestionWithTheBlock(t *testing.T) {
 	}
 	// The follow-up asks again (a device reply now gets the "not sure" line):
 	// never two asks in a row.
-	*reply = Reply{Kind: KindAnswer, Text: "Sorry about that. I can pass it to Abe."}
+	*reply = Reply{Kind: KindAnswer, Text: "Sorry about that. I can share it with the team."}
 	fq := deviceQ(c, "device-q1", "")
 	fq.FollowUp = "q1"
 	out, err := s.Handle(ctx, fq)

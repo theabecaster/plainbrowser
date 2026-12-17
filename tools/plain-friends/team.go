@@ -71,14 +71,14 @@ type TeamConfig struct {
 // The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
 // welcome and the limits are the same words as docs/help/lines.json.
 const (
-	teamWelcome   = "Hey, I'm Abe. I made Plain. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that. I read this chat too, and I might jump in."
+	teamWelcome   = "Hey, this is Plain Team. Ask anything here and you'll get a quick automatic answer, by AI if you're OK with that."
 	linePerPerson = "That's a lot for today. Try again tomorrow?"
-	lineTotal     = "Abe's got a lot to read today. Try again tomorrow?"
+	lineTotal     = "The team's got a lot to read today. Try again tomorrow?"
 	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
 	// The same in Spanish, for a report whose app was in Spanish (lead,
 	// 2026-12-16); the limits are docs/help/lines.json's es words.
 	linePerPersonES = "Eso es mucho por hoy. ¿Lo intentas mañana?"
-	lineTotalES     = "Abe tiene mucho que leer hoy. ¿Lo intentas mañana?"
+	lineTotalES     = "El equipo tiene mucho que leer hoy. ¿Lo intentas mañana?"
 	lineFixedES     = "Ese error ya está arreglado en Plain %s. Gracias por avisar."
 )
 

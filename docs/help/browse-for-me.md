@@ -11,7 +11,7 @@ changed: {}
 ---
 Tap the address bar, tap the binoculars (Browse for Me), and type a question. Plain reads a few sites and writes an answer with its sources, on your iPhone.
 
-It's there only where Apple Intelligence is on. Every point links to the page it came from.
+It's there only where Apple Intelligence is on. Every point links to the page it came from. Under the answer, Sources lists those pages: touch and hold one for Open in New Tab, Open in Background, Copy Link or Share.
 
 While you type a question, the Browse for Me row (Read the top results and summarize them) does the same. If it can't answer, Search Instead runs a normal search, or tap Try Again.
 <!-- es -->

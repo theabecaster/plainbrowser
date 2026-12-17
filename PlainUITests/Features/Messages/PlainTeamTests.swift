@@ -23,7 +23,7 @@ final class PlainTeamTests: XCTestCase {
             .waitFor(timeout: 5), "the header says answers are automatic")
         // The welcome is the first message: the chat opens at the newest, so it is further up.
         let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
-        let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "The team reads this chat too.")).firstMatch
+        let welcome = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "this is Plain Team")).firstMatch
         for _ in 0..<4 where !welcome.exists { messages.swipeDown() }
         XCTAssertTrue(welcome.waitFor(timeout: 3), "the welcome")
         // Down through the chat: the cards come into view one screen at a time.

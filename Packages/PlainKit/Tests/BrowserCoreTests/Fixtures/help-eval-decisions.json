@@ -2536,11 +2536,10 @@
   "id": "PA02",
   "q": "que envia send to abe",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "report-problem",
-   "messages-privacy"
+   "report-problem"
   ]
  },
  {

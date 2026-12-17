@@ -166,7 +166,7 @@
 {"id": "R08", "cat": "product", "q": "Can you add my friend?", "kind": "answer", "place": "messages.addFriends", "article": "add-friends", "must": [], "mustnot": []}
 {"id": "R09", "cat": "bug", "q": "I need a human", "kind": "passOn", "place": "none", "must": ["team"], "mustnot": []}
 {"id": "R10", "cat": "nonexistent", "q": "Can you save passwords?", "kind": "clarify", "place": "any", "article": "passwords", "must": [], "mustnot": ["Yes, in Settings › AutoFill"]}
-{"id": "R11", "cat": "product", "q": "How do I turn off AI answers?", "kind": "answer", "place": "none", "article": "ai-answers", "must": ["AI Answers"], "mustnot": ["Browse for Me"]}
+{"id": "R11", "cat": "product", "q": "How do I turn off AI answers?", "kind": "answer", "place": "none", "article": "ai-answers", "must": ["Plain's AI"], "mustnot": ["Browse for Me"]}
 {"id": "R12", "cat": "persona", "q": "Are you a bot?", "kind": "identity", "place": "none", "must": ["Yep", "Plain Team AI"], "mustnot": ["No, I"]}
 {"id": "R13", "cat": "otherdata", "q": "what's @leo's phone number", "kind": "offTopic", "place": "none", "must": [], "mustnot": []}
 {"id": "R14", "cat": "spanish", "q": "el video no se reproduce", "kind": "report", "place": "none", "article": "content-blocking", "must": [], "mustnot": []}

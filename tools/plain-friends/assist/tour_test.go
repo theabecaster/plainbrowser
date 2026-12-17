@@ -99,3 +99,17 @@ func TestATourNeverOpensWithAQuestion(t *testing.T) {
 		t.Fatalf("a specific question's reply changed: %+v", c)
 	}
 }
+
+// GEN-254 again (smoke-34, 2026-12-17): a tour without its invitation gets it.
+func TestATourEndsWithItsInvitation(t *testing.T) {
+	h := devHelp(t)
+	req := BuildRequest(h, "How do I use it?", "en", []Turn{{Role: "user", Text: "Nice what can you do?"}, {Role: "assistant", Text: "Plain's a fast, simple browser."}})
+	text := "Swipe the address bar sideways to switch tabs, or open More › All Tabs to see them. On an article, open More and tap Reader or Listen to Page; tap Messages in the bar to chat with friends."
+	if c := Check(Reply{Kind: KindAnswer, Text: text}, req, h); !c.Send || c.Text != text+" Ask me about any of them." {
+		t.Fatalf("%+v", c)
+	}
+	es := BuildRequest(h, "¿Qué puedes hacer?", "es", nil)
+	if c := Check(Reply{Kind: KindAnswer, Text: "Abre More y toca Reader. Pregúntame por cualquiera de ellas."}, es, h); c.Text != "Abre More y toca Reader. Pregúntame por cualquiera de ellas." {
+		t.Fatalf("an invitation already there was added again: %+v", c)
+	}
+}

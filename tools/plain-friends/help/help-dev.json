@@ -12549,7 +12549,7 @@
    "name": "Add Friends / New Message",
    "where": "Messages, top",
    "does": "Add Friends finds people to chat with; New Message starts a chat",
-   "shows": "always at the top of the Messages list; Add Friends only while the Passport can open from the list",
+   "shows": "always at the top of the Messages list, Add Friends beside New Message",
    "article": "new-message"
   },
   {
@@ -12787,7 +12787,7 @@
    "name": "Report…",
    "where": "Chat, touch and hold a message, Report…",
    "does": "sends someone else's message to Plain for review",
-   "shows": "touch and hold someone else's message with text or a link, under 30 days old; never on your own (by design) or on hidden messages",
+   "shows": "touch and hold someone else's message with text, a link, a photo, a video or a file, under 30 days old; never on your own (by design) or on hidden messages",
    "article": "block-report"
   },
   {

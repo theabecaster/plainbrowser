@@ -92,6 +92,7 @@ ROWS=(
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
   "ipad-mini-land|iPad-mini-A20-Pro|landscape|large|light|normal|"
   "ipad-mini-motion|iPad-mini-A20-Pro|portrait|large|light|reduce|"
+  "ipad-mini-dark|iPad-mini-A20-Pro|portrait|large|dark|normal|"
   "ipad-air|iPad-Air-11-inch-M4|portrait|large|light|normal|"
   "ipad-air-land|iPad-Air-11-inch-M4|landscape|large|light|normal|"
   "ipad-pro|iPad-Pro-13-inch-M5-12GB|portrait|large|light|normal|"

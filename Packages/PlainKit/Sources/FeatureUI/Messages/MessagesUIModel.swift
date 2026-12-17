@@ -764,6 +764,11 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// not, and the screen looks itself.
     func holdsHidden(in conversation: UUID) -> Bool?
 
+    /// The revision of the history `messages(in:)` returned last and, for a caller that saw
+    /// revision `since`, the ids of messages that may differ since then (rows added or gone are
+    /// the caller's to see; nil: not known, so compare every row).
+    func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges
+
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
     func members(of conversation: UUID) -> [ChatMember]
@@ -940,10 +945,23 @@ extension MessagesUIModel {
 @MainActor
 public extension MessagesUIModel {
     func holdsHidden(in conversation: UUID) -> Bool? { nil }
+    func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges { MessageChanges(revision: nil, changed: nil) }
 }
 
 /// Whether two arrays are the same storage: a step, where `==` walks them when they hold the
 /// same values (chat-send-scroll lane: a history that is the same array has not changed).
+/// What a model can tell of its history since a revision (`MessagesUIModel.messageChanges`).
+public nonisolated struct MessageChanges: Sendable, Equatable {
+    /// The revision of what `messages(in:)` returned last; nil when the model keeps none.
+    public let revision: Int?
+    /// The messages that may have changed since the revision asked about; nil: not known.
+    public let changed: Set<UUID>?
+    public init(revision: Int?, changed: Set<UUID>?) {
+        self.revision = revision
+        self.changed = changed
+    }
+}
+
 public nonisolated func sameStorage<T>(_ a: [T], _ b: [T]) -> Bool {
     guard a.count == b.count else { return false }
     guard !a.isEmpty else { return true }

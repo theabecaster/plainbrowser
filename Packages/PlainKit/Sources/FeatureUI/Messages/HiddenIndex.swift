@@ -96,6 +96,16 @@ nonisolated struct HiddenIndex {
     private var kept: [ChatMessage] = []
     private var place: [UUID: Int] = [:]
     private var base = 0
+    /// The model's revision of `kept` (`MessagesUIModel.messageChanges`), when it keeps one: the
+    /// next update asks what changed since it.
+    private(set) var revision: Int?
+    #if DEBUG
+    /// Tests: every step told its changed rows is checked against the full comparison.
+    var checksToldChanges = false
+    /// How many steps took their changed rows from the model, and how many compared every row.
+    private(set) var stepsToldForTest = 0
+    private(set) var stepsComparedForTest = 0
+    #endif
     /// How the rows that show otherwise than the model has them show (`HiddenVisit.patch`).
     private var patches: [UUID: HiddenPatch] = [:]
     /// Loaded messages that are hidden; hidden and shown in this visit; covered (the visit's
@@ -126,15 +136,21 @@ nonisolated struct HiddenIndex {
     ///   - lastCoveredQuotes: the messages the screen's rows quote as "Hidden message" now.
     ///   - whole: judge the history whole whatever changed (the conversation changed its covered
     ///     sets itself since the last update, so the index's own changes no longer add up to them).
+    ///   - changes: what the model says changed since `revision` (`messageChanges(in:since:)`
+    ///     asked with this index's `revision`): its rows alone are compared; nil, or not known,
+    ///     every row is.
     mutating func update(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>,
-        lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], whole forced: Bool = false
+        lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], whole forced: Bool = false, changes: MessageChanges? = nil
     ) -> Outcome {
         quotesTouched = []
+        // Told only when this index saw a revision the model still names.
+        let told = revision != nil ? changes?.changed : nil
+        defer { revision = changes?.revision }
         let now = Key(visit, hidesMedia: hidesMedia)
         // An own send in a visit changes only how that message is judged: its row and its quoters.
         let sends: Set<UUID>? = if forced { nil } else if key == now { [] } else { key.flatMap { now.sendsAdded(since: $0) } }
-        let step = sends != nil ? self.step(to: raw) : nil
+        let step = sends != nil ? self.step(to: raw, told: told) : nil
         if let step { move(step, to: raw) } else { start(raw) }
         var changedIDs = step.map { $0.changed.map { raw[$0].id } }
         if let sends, !sends.isEmpty, var ids = changedIDs {
@@ -214,7 +230,7 @@ nonisolated struct HiddenIndex {
 
     /// The history moved from `kept` to `raw` by dropping rows at either end, adding rows at
     /// the bottom and changing rows in place; nil for anything else.
-    private func step(to raw: [ChatMessage]) -> Step? {
+    private mutating func step(to raw: [ChatMessage], told: Set<UUID>? = nil) -> Step? {
         let old = kept
         guard !old.isEmpty, let first = raw.first, let at = place[first.id] else { return nil }
         let start = at - base
@@ -223,7 +239,28 @@ nonisolated struct HiddenIndex {
         guard old[start + overlap - 1].id == raw[overlap - 1].id else { return nil }
         var step = Step(dropped: start, overlap: overlap)
         step.removed = old[..<start].map(\.id) + old[(start + overlap)...].map(\.id)
-        guard let changed = Self.changedRows(old, from: start, raw, overlap: overlap) else { return nil }
+        let changed: [Int]
+        if let told, let fromTold = Self.toldRows(told, place: place, base: base, start: start, raw, overlap: overlap) {
+            changed = fromTold
+            #if DEBUG
+            stepsToldForTest += 1
+            if checksToldChanges {
+                // The full comparison must agree that the rows stand where they stood, and find
+                // nothing the model did not name.
+                let compared = Self.changedRows(old, from: start, raw, overlap: overlap)
+                assert(compared != nil, "the told rows passed where the full comparison finds the rows moved")
+                if let compared {
+                    assert(Set(compared).isSubset(of: Set(fromTold)), "the model's changed rows miss \(Set(compared).subtracting(fromTold))")
+                }
+            }
+            #endif
+        } else {
+            guard let compared = Self.changedRows(old, from: start, raw, overlap: overlap) else { return nil }
+            changed = compared
+            #if DEBUG
+            stepsComparedForTest += 1
+            #endif
+        }
         step.changed = changed
         let removed = Set(step.removed)
         var added = Set<UUID>()
@@ -234,6 +271,31 @@ nonisolated struct HiddenIndex {
             step.changed.append(index)
         }
         return step
+    }
+
+    /// The rows of `raw[..<overlap]` the model says may have changed (`told`), each checked to
+    /// stand where it stood (the same id at its place, shifted by `start`). Nil, so every row is
+    /// compared instead, when one does not, when a known message is told outside the overlap (it
+    /// moved), or when a new one is not among the rows added at the bottom (a message replaced
+    /// another in place). Every row not told is the model's same message in the same place
+    /// (`convertNoting` reuses by place), so this costs what changed, not what is loaded.
+    private static func toldRows(
+        _ told: Set<UUID>, place: [UUID: Int], base: Int, start: Int, _ raw: [ChatMessage], overlap: Int
+    ) -> [Int]? {
+        var rows: [Int] = []
+        rows.reserveCapacity(told.count)
+        var added: Set<UUID>?
+        for id in told {
+            if let at = place[id] {
+                let index = at - base - start
+                guard index >= 0, index < overlap, raw[index].id == id else { return nil }
+                rows.append(index)
+            } else {
+                if added == nil { added = Set(raw[overlap...].map(\.id)) }
+                guard added?.contains(id) == true else { return nil }
+            }
+        }
+        return rows.sorted()
     }
 
     /// The rows of `raw[..<overlap]` that changed from `old[start...]`, the same messages in the

@@ -146,16 +146,20 @@ func TestAgentE2E(t *testing.T) {
 			t.Fatalf("%s: exit %d, want %d", what, got, code)
 		}
 	}
-	// The owner's view: every text from @plain.dev, in order.
+	// The owner's view: every text from @plain.dev, in order. Only its
+	// account counts: a new dev account also gets other DMs (the Plain Team
+	// welcome).
+	agentID, err := owner.c.LookupHandle(ctx, "plain.dev")
+	if err != nil {
+		t.Fatalf("@plain.dev: %v", err)
+	}
 	type seen struct {
 		client proto.ID
 		text   string
 	}
 	var fromAgents []seen
-	var agentID proto.ID
 	owner.observe = func(in *Incoming) {
-		if in.Body.T == "text" && in.Body.Text != nil && in.Header.SenderAccount != owner.st.AccountID {
-			agentID = in.Header.SenderAccount
+		if in.Body.T == "text" && in.Body.Text != nil && in.Header.SenderAccount == agentID {
 			fromAgents = append(fromAgents, seen{in.Header.ClientID, *in.Body.Text})
 		}
 	}
@@ -173,34 +177,63 @@ func TestAgentE2E(t *testing.T) {
 	}
 	const lane = "plain-dev-cli"
 
+	statusJSON := func() map[string]any {
+		t.Helper()
+		code, out, _ := cli(nil, "", "status", "--json")
+		want(code, 0, "status")
+		var st map[string]any
+		json.Unmarshal([]byte(out), &st)
+		return st
+	}
 	code, out, _ := cli(nil, "", "enroll")
 	want(code, 0, "enroll")
-	code, out, _ = cli(nil, "", "send", "--from", "lead", "Dry run: the first message, which is the request.")
-	want(code, 0, "first send")
-	if !strings.Contains(out, "a request") {
-		t.Fatalf("first send: %q", out)
+	// The request is one per item (a fresh one needs a new provision), so a
+	// rerun goes on from where an earlier run stopped: the earlier run's log
+	// proves the steps it skips. The state is read before the owner reads
+	// anything. A rerun starts 10 minutes after lead's last send (the limits
+	// below).
+	dm := proto.DMConversationID(owner.st.AccountID, agentID)
+	// Before the accept a send waits; then the stand-in taps Accept (the
+	// test's observer replaces a test friend's own accept).
+	acceptRequest := func() {
+		t.Helper()
+		code, _, _ := cli(nil, "", "send", "--from", "lead", "Dry run: before the owner accepts.")
+		want(code, exitPending, "send before the accept")
+		drain(owner)
+		if err := owner.c.Accept(ctx, dm); err != nil {
+			t.Fatalf("the owner's accept: %v", err)
+		}
 	}
-	code, _, _ = cli(nil, "", "send", "--from", "lead", "Dry run: before the owner accepts.")
-	want(code, exitPending, "send before the accept")
-	drain(owner) // a friend accepts the request as it reads it
-	if len(fromAgents) != 1 || fromAgents[0].text != "[lead] Dry run: the first message, which is the request." {
-		t.Fatalf("the owner got %+v", fromAgents)
+	switch state := statusJSON()["owner"]; state {
+	case "accepted", "request":
+		t.Logf("an earlier run sent the request (owner %v): its send is skipped", state)
+		drain(owner)
+		fromAgents = nil
+		if state == "request" {
+			acceptRequest()
+		}
+	default:
+		code, out, _ = cli(nil, "", "send", "--from", "lead", "Dry run: the first message, which is the request.")
+		want(code, 0, "first send")
+		if !strings.Contains(out, "a request") {
+			t.Fatalf("first send: %q", out)
+		}
+		acceptRequest()
+		if len(fromAgents) != 1 || fromAgents[0].text != "[lead] Dry run: the first message, which is the request." {
+			t.Fatalf("the owner got %+v", fromAgents)
+		}
 	}
-	code, out, _ = cli(nil, "", "status", "--json")
-	want(code, 0, "status")
-	var st map[string]any
-	json.Unmarshal([]byte(out), &st)
-	if st["owner"] != "accepted" || st["enrolled"] != true || len(strings.Fields(st["safety_number"].(string))) != 12 {
+	if st := statusJSON(); st["owner"] != "accepted" || st["enrolled"] != true || len(strings.Fields(st["safety_number"].(string))) != 12 {
 		t.Fatalf("status %v", st)
 	}
+	n := len(fromAgents) // 1, or 0 on a rerun
 	code, _, _ = cli(nil, "", "send", "--from", lane, "Dry run: a question from the lane.")
 	want(code, 0, "lane send")
 	drain(owner)
-	if len(fromAgents) != 2 || fromAgents[1].text != "[plain-dev-cli] Dry run: a question from the lane." {
+	if len(fromAgents) != n+1 || fromAgents[n].text != "[plain-dev-cli] Dry run: a question from the lane." {
 		t.Fatalf("the owner got %+v", fromAgents)
 	}
-	dm := proto.DMConversationID(owner.st.AccountID, agentID)
-	if _, _, err := owner.sayText(ctx, dm, "Dry run: the answer for the lane.", &proto.Reply{ClientID: fromAgents[1].client, SenderAccount: agentID}); err != nil {
+	if _, _, err := owner.sayText(ctx, dm, "Dry run: the answer for the lane.", &proto.Reply{ClientID: fromAgents[n].client, SenderAccount: agentID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := owner.sayText(ctx, dm, "Dry run: a note for every agent.", nil); err != nil {
@@ -209,7 +242,11 @@ func TestAgentE2E(t *testing.T) {
 	// A stranger writes to @plain.dev: never shown, never accepted.
 	sdm, err := stranger.createDM(ctx, agentID)
 	if err != nil {
-		t.Fatalf("stranger's DM: %v", err)
+		// A rerun: the DM is there from the earlier run.
+		sdm = proto.DMConversationID(stranger.st.AccountID, agentID)
+		if _, cerr := stranger.c.Conversation(ctx, sdm); cerr != nil {
+			t.Fatalf("stranger's DM: %v", err)
+		}
 	}
 	if _, _, err := stranger.sayText(ctx, sdm, "Dry run: a stranger writes.", nil); err != nil {
 		t.Fatalf("stranger's message: %v", err)
@@ -259,7 +296,13 @@ func TestAgentE2E(t *testing.T) {
 	if agentState != "request" {
 		t.Fatalf("@plain.dev's state in the stranger's DM is %q, not an unanswered request", agentState)
 	}
-	// The limits: lead has 1 message in 10 minutes; the 2nd goes, the 3rd waits.
+	// The limits: 2 in 10 minutes per agent. On a first run lead has sent
+	// the request; on a rerun it sends one more first. Then the 2nd goes and
+	// the 3rd waits.
+	if n == 0 {
+		code, _, _ = cli(nil, "", "send", "--from", "lead", "Dry run: the first from lead.")
+		want(code, 0, "first lead send")
+	}
 	code, _, _ = cli(nil, "", "send", "--from", "lead", "Dry run: the second from lead.")
 	want(code, 0, "second lead send")
 	code, _, errs := cli(nil, "", "send", "--from", "lead", "Dry run: the third from lead.")
@@ -274,8 +317,18 @@ func TestAgentE2E(t *testing.T) {
 	code, _, _ = cli(nil, "", "send", "--from", "someone", "Dry run: a made-up agent.")
 	want(code, exitScope, "an unknown agent")
 	drain(owner)
-	if len(fromAgents) != 3 || fromAgents[2].text != "[lead] Dry run: the second from lead." {
+	// Three either way: request, lane, second; or lane, first, second.
+	wantTexts := []string{"[lead] Dry run: the first message, which is the request.", "[plain-dev-cli] Dry run: a question from the lane.", "[lead] Dry run: the second from lead."}
+	if n == 0 {
+		wantTexts = []string{wantTexts[1], "[lead] Dry run: the first from lead.", wantTexts[2]}
+	}
+	if len(fromAgents) != 3 {
 		t.Fatalf("the owner got %+v", fromAgents)
+	}
+	for i, w := range wantTexts {
+		if fromAgents[i].text != w {
+			t.Fatalf("the owner got %+v", fromAgents)
+		}
 	}
 	t.Logf("dry run passed: %d messages reached the owner stand-in, none from a refused send", len(fromAgents))
 }

@@ -15,6 +15,14 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 - **Chat header in the narrow side pane truncates the title to a few letters (open; lead 2026-12-16):**
   the back button and the trailing space take the room ("Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane). Picture: build/team-avatar-proof/matrix-duo/sheets/team-avatar-chat.png (duo-inner).
+
+- **WebKit: a crash in the first cookie fetch at launch (open, WebKit's, test runs only; ci-green-3,
+  2026-12-17):** Plain ends 4 to 5 s after a launch with SIGSEGV in WebKit's
+  `HTTPCookieStore::fetchCookies` via `WebsiteDataStore::ensureAppBoundDomains`, on the main thread,
+  under `SessionCookieKeeper.check()`. Six reports on the test Macs (2026-12-10 to 12-16), all in UI
+  test runs (isolated stores); none among TestFlight's crash reports. Not reproduced in 600
+  package rounds or 20 relaunches, so no change in Plain yet. A gate's "crashed" with this stack is
+  this. Details and a bug report for Apple, not sent: docs/research/webkit-cookie-fetch-crash.md.
 - **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
   on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
   and launch opens the address field's search with its keyboard beside it. That search has no

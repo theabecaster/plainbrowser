@@ -84,6 +84,49 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertEqual(bubbles.count, 0, "empty: no message, the welcome included")
     }
 
+    /// Blocked, Plain Team is as offline (lead, 2026-12-16): a question gets the phone's answer
+    /// at once with its card, never the consent card (cloud answers are on offer here), and
+    /// "tell Abe" offers no Send to Abe.
+    func testABlockedPlainTeamAnswersOnThePhone() throws {
+        let app = launch("team-ai", extra: ["-PlainFixtureTeamBlocked"])
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("how do I change my search engine to duckduckgo", in: app)
+        let card = app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 3), "the phone's answer with its card, at once")
+        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card while blocked")
+        ask("tell Abe the share sheet is slow", in: app)
+        XCTAssertFalse(app.buttons["team.report.send"].firstMatch.waitFor(timeout: 3), "no Send to Abe while blocked")
+        shot("team-blocked")
+    }
+
+    /// A chat started again after a delete shows no welcome dots: its welcome came once.
+    func testAChatStartedAgainHasNoWelcomeDots() throws {
+        let app = launch("team")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch.tap()
+        let more = app.buttons["chat.info.more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 10), "Info's More")
+        more.tap()
+        let delete = app.buttons["Delete Conversation"].firstMatch
+        XCTAssertTrue(delete.waitFor(timeout: 5), "Delete Conversation")
+        delete.tap()
+        let confirm = app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch
+        if confirm.waitFor(timeout: 5) { confirm.tap() } else {
+            app.sheets.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).firstMatch.tap()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 10), "back on the list")
+        app.buttons["messages.new"].firstMatch.tap()
+        let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+        XCTAssertTrue(search.waitFor(timeout: 10), "New Message's search")
+        search.tap()
+        search.typeText("plain.team")
+        let person = app.buttons.matching(identifier: "messages.people.row").matching(NSPredicate(format: "label CONTAINS 'Plain Team'")).firstMatch
+        XCTAssertTrue(person.waitFor(timeout: 5), "Plain Team, to message")
+        person.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "its chat again")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots")
+    }
+
     /// Plain Team is never offered for a group (New Group in New Message).
     func testANewGroupNeverOffersPlainTeam() throws {
         let app = launch("team")

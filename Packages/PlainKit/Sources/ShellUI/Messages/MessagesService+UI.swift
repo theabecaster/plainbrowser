@@ -265,7 +265,8 @@ final class MessagesServiceModel: MessagesUIModel {
     var plainTeamID: UUID? { service.plainTeamAnchor.flatMap { UUID(uuidString: $0.accountID) } }
 
     nonisolated static func plainTeamPerson(anchor: FixedChoices.PlainTeamAnchor?, trust: Bool?, blocked: Set<String>) -> ChatPerson? {
-        guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID), !blocked.contains(anchor.accountID.lowercased()) else { return nil }
+        guard let anchor, trust == true, let id = UUID(uuidString: anchor.accountID),
+              !blocked.contains(where: { $0.lowercased() == anchor.accountID.lowercased() }) else { return nil }
         return ChatPerson(id: id, name: "Plain Team", handle: "plain.team")
     }
     var requested: [ChatPerson] {

@@ -1041,7 +1041,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let team {
             // An empty Plain Team chat (got into before its welcome came): the welcome's place
             // shows as loading, the typing dots, for a while (lead, 2026-12-16).
-            typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome) ? summary.people : [])
+            typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome && !team.isBlockedNow) ? summary.people : [])
         }
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)

@@ -37,6 +37,8 @@ final class FixtureTeamTransport: TeamChatTransport {
     func trustNow() -> Bool? { knownAtOpen ? trusted : nil }
     func cachedOffer() -> TeamAssistOffer?? { knownAtOpen ? .some(offer) : nil }
     func isOffline() -> Bool { offline }
+    /// `-PlainFixtureTeamBlocked`: this account blocked Plain Team.
+    func isBlocked() -> Bool { ProcessInfo.processInfo.arguments.contains("-PlainFixtureTeamBlocked") }
 
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
         guard stillWanted() else { throw CancellationError() }

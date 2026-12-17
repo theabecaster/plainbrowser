@@ -203,12 +203,16 @@ public protocol TeamChatTransport: AnyObject {
     func cachedOffer() -> TeamAssistOffer??
     /// No network now: an AI question would only wait, so the phone answers.
     func isOffline() -> Bool
+    /// This account blocked Plain Team: nothing goes to it, so the phone answers, as offline,
+    /// and offers nothing that would send (lead, 2026-12-16).
+    func isBlocked() -> Bool
 }
 
 extension TeamChatTransport {
     public func trustNow() -> Bool? { nil }
     public func cachedOffer() -> TeamAssistOffer?? { nil }
     public func isOffline() -> Bool { false }
+    public func isBlocked() -> Bool { false }
 }
 
 /// Facts about this build and device that a report and a question carry (§9.2). A report carries
@@ -276,6 +280,11 @@ public final class TeamChat {
     /// loading for `teamWelcomeWait` (a chat got back from New Message after a delete gets no
     /// welcome: then the wait ends and the chat is simply empty).
     public private(set) var awaitsWelcome = false
+    /// Whether this chat may still get its welcome: false for one started again after a delete
+    /// (set by its owner before the chat loads).
+    public var expectsWelcome = true
+    /// Blocked now (read live: a block made while the chat is open counts at once).
+    public var isBlockedNow: Bool { transport.isBlocked() }
     /// Plain Team's key is the shipped one; false: "Plain Team can't be reached safely."
     public private(set) var isTrusted = false
     /// Whether `isTrusted` is known yet. Known at the first frame from what the phone stored
@@ -419,7 +428,9 @@ public final class TeamChat {
             mergeNotice(log)
         }
         isLoaded = true
-        if entries.isEmpty {
+        // The welcome's dots only for a chat that has not had its welcome: never one started
+        // again after a delete (its welcome came once) and never while blocked (nothing comes).
+        if entries.isEmpty, expectsWelcome, !transport.isBlocked() {
             awaitsWelcome = true
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(FixedChoices.teamWelcomeWait))
@@ -546,7 +557,8 @@ public final class TeamChat {
             // No network: the phone answers at once, before any wait or card (lead, 2026-12-16).
             // Otherwise, asked before the trust and the offer are known: it waits for them (with
             // the typing dots), then goes the normal way, consent card and reading notice included.
-            let offline = transport.isOffline()
+            // Blocked counts as offline: the phone answers at once, no card, no cloud.
+            let offline = transport.isOffline() || transport.isBlocked()
             if !offline { await waitForFirstRefresh() }
             markLoggable(asker)
             let decision = await decide(text)
@@ -666,7 +678,8 @@ public final class TeamChat {
         let entry = offeredEntry(for: text, decision: decision, lang: lang)
         // Not trusted: nothing that cannot work is offered, no Send to Abe card and no line that
         // offers one; the chat's changed-key notice says why (lead, 2026-12-16).
-        guard !isTrusted, entry.report != nil else { return entry }
+        // Blocked: the same, nothing that would send is offered.
+        guard !isTrusted || transport.isBlocked(), entry.report != nil else { return entry }
         func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
         switch decision {
         case .problemArticle(let i):
@@ -1300,7 +1313,7 @@ public final class TeamChat {
                 places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)),
                 // Not trusted: a report not sent yet is not offered; it stays in the log as it was
                 // written, and shows again once Plain Team can be reached safely. One sent shows.
-                report: isTrusted || entry.reportState == .sent ? entry.report : nil,
+                report: (isTrusted && !transport.isBlocked()) || entry.reportState == .sent ? entry.report : nil,
                 reportState: entry.reportState, reportFailed: entry.reportFailed == true, reportLine: entry.report.map { ($0.facts ?? facts).line }, consent: entry.consent,
                 device: entry.device, isLocal: true
             )

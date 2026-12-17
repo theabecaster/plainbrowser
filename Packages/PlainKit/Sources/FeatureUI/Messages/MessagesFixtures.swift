@@ -1913,8 +1913,11 @@ extension MessagesFixtureModel {
         // Deleting the chat erases its help log here, as the app's service does: a chat made again
         // is empty.
         emptyTeamChat = { [deviceFacts, deviceModel] in
-            TeamChat(conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts, logURL: nil, entries: [],
-                     consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() })
+            let chat = TeamChat(conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts, logURL: nil, entries: [],
+                                consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() })
+            // Started again after a delete: its welcome came once.
+            chat.expectsWelcome = false
+            return chat
         }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

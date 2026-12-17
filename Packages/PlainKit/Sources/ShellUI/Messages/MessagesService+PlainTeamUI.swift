@@ -34,6 +34,8 @@ extension MessagesServiceModel {
             conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
             logAfter: service.teamLogQueued, cloudHealth: teamCloudHealth, helpData: { TeamHelpResource.data() }
         )
+        // Started again after a delete: its welcome came once and is gone, so no dots wait for it.
+        chat.expectsWelcome = !row.wasCleared
         teamChats[conversation] = (account, chat)
         return chat
     }
@@ -132,5 +134,9 @@ final class ServiceTeamTransport: TeamChatTransport {
     func trustNow() -> Bool? { service.plainTeamTrust }
     func cachedOffer() -> TeamAssistOffer?? { service.lastTeamAssist }
     func isOffline() -> Bool { service.connection == .offline }
+    func isBlocked() -> Bool {
+        guard let id = service.plainTeamAnchor?.accountID.lowercased() else { return false }
+        return service.blockedAccountIDs.contains { $0.lowercased() == id }
+    }
 }
 #endif

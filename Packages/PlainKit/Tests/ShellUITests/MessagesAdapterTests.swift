@@ -238,8 +238,12 @@ struct MessagesAdapterTests {
         }
         let read = (0..<6).map { item("line \($0)", $0 % 2 == 0 ? ana : me, nil) }
         let sentID = UUID().uuidString
-        let bubble = read + [item("Coming", me, .sending, id: sentID)]
-        let answer = read + [item("Coming", me, .sent, id: sentID)]
+        // The window the screen never reads also changes another message (an edit), which the
+        // store's answer keeps: both are named.
+        var edited = read
+        edited[2] = item("line 2, edited", ana, nil, id: read[2].id)
+        let bubble = edited + [item("Coming", me, .sending, id: sentID)]
+        let answer = edited + [item("Coming", me, .sent, id: sentID)]
         func derive(_ items: [MessageItem], from last: MessagesThread.Derived?) throws -> MessagesThread.Derived {
             let made = try #require(MessagesServiceModel.derive(items, last: last) as? MessagesServiceModel.Converted)
             return MessagesThread.Derived(items: items, output: made)
@@ -247,17 +251,22 @@ struct MessagesAdapterTests {
         let seen = try derive(read, from: nil)
         let withBubble = try derive(bubble, from: seen)
         let answered = try derive(answer, from: withBubble)
-        let made = try #require(answered.output as? MessagesServiceModel.Converted)
-        let sent = try #require(UUID(uuidString: sentID))
-        #expect(made.changed(since: read).map(Set.init) == [sent], "only the sent message, named through the window never read")
-        #expect(made.changed(since: bubble).map(Set.init) == [sent])
-        #expect(made.changed(since: read.map(\.self)) == nil, "a window not made from (another array) is not known")
+        func window(_ derived: MessagesThread.Derived) throws -> MessagesServiceModel.Converted {
+            try #require(derived.output as? MessagesServiceModel.Converted)
+        }
+        let made = try window(answered)
+        let sent = try #require(UUID(uuidString: sentID)), line2 = try #require(UUID(uuidString: read[2].id))
+        let seenWindow = try window(seen).window, bubbleWindow = try window(withBubble).window
+        let unrelated = try window(derive(read, from: nil)).window
+        #expect(made.changed(since: seenWindow).map(Set.init) == [sent, line2], "both, named through the window never read")
+        #expect(made.changed(since: bubbleWindow).map(Set.init) == [sent], "since the bubble's window: the send's answer only")
+        #expect(made.changed(since: unrelated) == nil, "a conversion it was not made from is not known")
         // Further back than the steps kept is not known.
         var last = answered
         for n in 0..<MessagesServiceModel.Converted.stepsKept {
             last = try derive(answer + [item("more \(n)", ana, nil)], from: last)
         }
-        #expect((last.output as? MessagesServiceModel.Converted)?.changed(since: read) == nil)
+        #expect(try window(last).changed(since: seenWindow) == nil)
     }
 
     /// A send the server refused never started a countdown: its bubble's provisional ring does

@@ -816,7 +816,9 @@ import Testing
                 + "(\(few.times.count) in a chat of 12 rounds: \(heaviestSmall)M), median page \(pageMedian)M"
         )
         #expect(heaviestItem < 1.5 * heaviestSmall, "one item: \(heaviestItem)M instructions in the large chat against \(heaviestSmall)M in a small one")
-        #expect(heaviestItem < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
+        // And a fixed cost: one item stays well under a page (about a tenth on the simulator, a
+        // twelfth on macOS); a fifth leaves room for the counts' few percent.
+        #expect(heaviestItem * 5 < pageMedian, "one item: \(heaviestItem)M instructions against \(pageMedian)M for a page of the tab")
         #expect(try await world.all(.links).count == 400)
         #expect(try await world.all(.files).count == 200)
     }

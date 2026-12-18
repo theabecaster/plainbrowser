@@ -18867,3 +18867,59 @@ Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser a
 - **Cause 2, a gone window's empty tabs.** A window whose scene is gone for good joins the first scene's window (`AppTabs.adoptOrphans`, "Open in New Window" above): on the Duo's inner screen, a New Window opened empty brought its empty tab into the first window. `mergeWindow` now leaves the window's fallbacks out; every other tab comes along, an empty one the user opened too, and a split's empty half stays with its split. Fallbacks are memory only, so a window merged at a later launch brings its empty tab along; cause 3's pass takes it after the archive interval. `mergingAWindowLeavesItsEmptyTabsBehind`, guard `mergingAWindowKeepsTheUsersOwnEmptyTabs`.
 - **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
 - **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
+
+## Package status: AfterShip, through Plain's server (owner, 2026-12-18; package-status-server)
+
+Owner: saved packages show live status in v1 (in transit, out for delivery, delivered, exception)
+through Plain's server, using one tracking aggregator of the AfterShip or 17TRACK class; status may
+need a signed-in Plain account. Contract: `docs/messages-api.md` §16b. Code: `server/internal/packages`.
+
+- **AfterShip, not 17TRACK.** Both were checked against their current API docs on 2026-12-18:
+  AfterShip's Tracking API version 2026-07 (from its official Go SDK,
+  [`AfterShip/tracking-sdk-go`, branch 2026-07](https://github.com/AfterShip/tracking-sdk-go/tree/2026-07);
+  its web docs answer 403 to scripts) and 17TRACK's Tracking API v2.4
+  ([developer docs](https://plus.17track.net/docs), [quotas and lifecycle](https://plus.17track.net/docs/guides/authentication.md),
+  [statuses](https://plus.17track.net/docs/guides/reference-data.md)).
+  - *Privacy:* AfterShip acts as a GDPR processor under a published
+    [Data Processing Agreement](https://www.aftership.com/legal/dpa), lists its
+    [subprocessors](https://www.aftership.com/legal/subprocessors) and has an EU Art. 27
+    representative ([trust centre](https://www.aftership.com/legal/gdpr)). 17TRACK publishes no DPA
+    or API privacy terms that could be found; its consumer policy covers its own site and apps, whose
+    pages carry ad trackers (`docs/research/tracking-codes.md` §3). Codes are sent to AfterShip under
+    Plain's account with no person attached; the DPA governs them.
+  - *US, Mexico, Spain:* both cover UPS, FedEx, USPS, DHL, Amazon, Correos (ES), Correos de México
+    and Estafeta (17TRACK's [carrier list](https://res.17track.net/asset/carrier/info/apicarrier.all.json):
+    3,658 carriers, with Correos Express, SEUR, MRW, GLS Spain and Paquetexpress too; AfterShip
+    about 1,300, with `spain-correos-es` and `correos-de-mexico` in its docs; its `estafeta` slug
+    is UNVERIFIED in AfterShip's own docs and is checked on the first real call). But 17TRACK
+    bills USPS as a "special channel": 5 quota a code, after a separate activation; for a browser
+    whose first market is the US that is the most common carrier at five times the price. 17TRACK's
+    wider long tail is mostly Asian posts and marketplaces.
+  - *Shape:* AfterShip answers `courier_tracking_link`, the carrier's own page for the code, which
+    the app wants instead of a neutral tracker; 17TRACK gives only the carrier's homepage. Stopping
+    an AfterShip tracking needs only AfterShip's id (`DELETE /trackings/{id}`), so the server never
+    keeps the code; 17TRACK's stop and delete take the number itself.
+  - *Cost:* AfterShip bills per tracking created; its plan prices for API access are UNVERIFIED
+    (sources conflict, brief §4). The service's daily budget caps spend either way.
+- **Normalization** (AfterShip tag to Plain status): `Pending`, `InfoReceived` → `pending`;
+  `InTransit` → `in_transit`; `OutForDelivery` → `out_for_delivery`; `Delivered`,
+  `AvailableForPickup` → `delivered` (the parcel waits for the person: Plain marks it Received);
+  `AttemptFail`, `Exception` → `exception`; `Expired` → `exception` with events (stuck on the
+  way), `not_found` with none (the carrier never knew the code); an unknown tag → `pending` (no
+  word shown). Codes AfterShip refuses (4005, 4012, 4017) → `not_found` with nothing registered.
+- **Behind an interface** (`packages.Provider`: Register, Get, Stop). A deterministic `Fake`
+  answers in dev without a key and in Go tests; prod without a key answers `unavailable`. The
+  provider is chosen by `PLAIN_PACKAGES_PROVIDER` (`aftership` or `fake`), the key is
+  `PLAIN_PACKAGES_API_KEY`, the daily budget `PLAIN_PACKAGES_DAILY_BUDGET` (default 500).
+- **Any signed-in session** (unbound too), not a Messages device: the account is the abuse
+  control (600 codes an hour, 50 new codes a day each), and packages are browser data a person
+  may save without Messages. Banned accounts are refused.
+- **No list of who tracks what.** The cache row has the code's keyed hash and the aggregator's
+  id, no account. So `forget` stops a code for everyone; someone else still asking registers it
+  again (one more tracking). Rejected: a per-account interest table, which would let unregistering
+  wait for the last person but would link accounts to codes.
+- **No push in v1.** A status push needs the aggregator's webhook and each package's device
+  tokens kept on the server: the per-person list above. The app refreshes when opened and in a
+  background refresh, at the pace `refresh_after_s` gives.
+- **No new dependency:** plain `net/http` against AfterShip's REST API; the SDK was read for
+  field names only.

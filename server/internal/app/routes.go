@@ -138,6 +138,9 @@ func (a *App) routes() http.Handler {
 	app("GET /v1/comments/mentions", cm.HandleNames)
 	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
+	// Package status (wire §16b): codes only in bodies, never in a path.
+	app("POST /v1/packages/status", a.Pkgs.HandleStatus)
+	app("POST /v1/packages/forget", a.Pkgs.HandleForget)
 	// AI summary reports: anonymous, no session read (docs/privacy.md).
 	app("POST /v1/ai-reports", a.AIRep.Handle)
 	// Apple calls this one: no Plain-Client header.

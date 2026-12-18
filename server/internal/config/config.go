@@ -164,6 +164,19 @@ type Config struct {
 	// dev, and prod refuses to start. A malformed value is refused in
 	// every environment. Load always fills it.
 	BlockedWords wordlist.List
+	// Packages is Package status's aggregator (docs/messages-api.md §16b).
+	Packages Packages
+}
+
+// Packages is the tracking aggregator's settings. Provider is
+// PLAIN_PACKAGES_PROVIDER: "aftership" (with PLAIN_PACKAGES_API_KEY), "fake"
+// (dev only), or unset: the fake in dev, none in prod (every entry answers
+// unavailable). DailyBudget is PLAIN_PACKAGES_DAILY_BUDGET, new codes a UTC
+// day for everyone; 0 is the default.
+type Packages struct {
+	Provider    string
+	APIKey      string
+	DailyBudget int
 }
 
 // Team is Plain Team's settings. Account zero: no Plain Team (nothing
@@ -545,6 +558,9 @@ func Load(get Getenv) (Config, error) {
 	agent, agentErrs := loadAgent(get, team.Account)
 	c.Agent = agent
 	errs = append(errs, agentErrs...)
+	pk, pkErrs := loadPackages(get, c.Env)
+	c.Packages = pk
+	errs = append(errs, pkErrs...)
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -564,6 +580,41 @@ func Load(get Getenv) (Config, error) {
 		return Config{}, errors.New("config: " + strings.Join(errs, "; "))
 	}
 	return c, nil
+}
+
+// loadPackages reads the aggregator's settings. Errors name the variable,
+// never its value.
+func loadPackages(get Getenv, env string) (Packages, []string) {
+	p := Packages{Provider: get("PLAIN_PACKAGES_PROVIDER"), APIKey: get("PLAIN_PACKAGES_API_KEY")}
+	var errs []string
+	switch p.Provider {
+	case "aftership":
+		if p.APIKey == "" {
+			errs = append(errs, "PLAIN_PACKAGES_PROVIDER=aftership needs PLAIN_PACKAGES_API_KEY")
+		}
+	case "fake":
+		if env != "dev" {
+			errs = append(errs, "PLAIN_PACKAGES_PROVIDER=fake is for the dev environment only")
+		}
+		if p.APIKey != "" {
+			errs = append(errs, "PLAIN_PACKAGES_API_KEY is set but PLAIN_PACKAGES_PROVIDER is fake")
+		}
+	case "":
+		if p.APIKey != "" {
+			errs = append(errs, "PLAIN_PACKAGES_API_KEY needs PLAIN_PACKAGES_PROVIDER")
+		}
+	default:
+		errs = append(errs, "PLAIN_PACKAGES_PROVIDER must be aftership or fake")
+	}
+	if v := get("PLAIN_PACKAGES_DAILY_BUDGET"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1_000_000 {
+			errs = append(errs, "PLAIN_PACKAGES_DAILY_BUDGET must be 1 to 1000000")
+		} else {
+			p.DailyBudget = n
+		}
+	}
+	return p, errs
 }
 
 // requireProd names every setting production needs that is missing (M32):

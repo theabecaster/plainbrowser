@@ -631,6 +631,45 @@ tried again at the next run with the same text and the same Resend idempotency k
 place, and is recorded done only once a send answered. No
 address: nothing is mailed; `team status` shows the state.
 
+### 9.8 Package status
+
+Saved packages' live status (wire `messages-api.md` §16b; `decisions.md`, "Package status:
+AfterShip"). The server asks AfterShip on the app's behalf and keeps only a cache keyed by code
+hashes (migration 0050, `package_status`). Its variables, on the `plain-server` service (names
+only; values live in Railway):
+
+| Variable | Meaning |
+|---|---|
+| `PLAIN_PACKAGES_PROVIDER` | `aftership`, or `fake` (dev only: the deterministic fake, no network). Unset: the fake in dev; in prod every entry answers `unavailable` and nothing leaves the server |
+| `PLAIN_PACKAGES_API_KEY` | AfterShip's API key (its admin, Settings, API keys). Required with `aftership`; refused without it. The start's errors name the variable, never the value. Rotation: a new key in AfterShip, set it here, redeploy, then delete the old key in AfterShip |
+| `PLAIN_PACKAGES_DAILY_BUDGET` | New codes a UTC day for everyone, 1 to 1,000,000 (default 500). Over it, new codes answer `quota` until the UTC day ends; cached ones still answer. Set it at or under what the AfterShip plan allows a day |
+
+The derived keys come from `PLAIN_RATE_KEY`: changing that key orphans every cache row (they are
+asked again under the new hash; the old rows age out in 14 days and their AfterShip trackings are
+stopped by the sweep, which needs no code).
+
+The `packages_sweep` job runs hourly: rows 7 days after delivery, 14 days unasked, or 60 days
+old have their AfterShip tracking deleted, then the row; a delete AfterShip doesn't confirm is
+tried again each hour, and the row goes anyway at 90 days. No log line holds a code: requests log
+the route only (9.4), and the provider's errors carry no detail (`TestPackagesNoLogs`).
+
+**Rollout** (the lead; never by a lane):
+
+1. Merge to `dev`; deploy the dev service. With no variables it runs the fake: the app lane tests
+   against it (status by the code's last character, wire §16b).
+2. Create the AfterShip account for Plain (owner), on a plan with API access; sign its DPA. Put
+   the API key in the dev service as `PLAIN_PACKAGES_API_KEY` with
+   `PLAIN_PACKAGES_PROVIDER=aftership` and a small `PLAIN_PACKAGES_DAILY_BUDGET` (50). Check one
+   real code per carrier the app knows (UPS, USPS, FedEx, DHL, Amazon, Correos, Correos de
+   México, Estafeta): the entry's status, `carrier` and `tracking_url`. Estafeta's slug is
+   UNVERIFIED until this check.
+3. Owner approves the privacy policy change (proposal in `docs/research/tracking-codes.md`
+   §13); `docs/privacy.md` and the server's copy change together, before prod gets a key.
+4. Promote to `server-prod` by §9.6. Prod starts without the variables and answers
+   `unavailable`, so the app may ship first. Then set the three variables on prod and redeploy.
+5. Watch the first days: AfterShip's usage page against the budget, and `SELECT status,
+   count(*) FROM package_status GROUP BY 1` for the mix (no code is there to see).
+
 ## 10. Failure handling
 
 | Failure | Behavior |

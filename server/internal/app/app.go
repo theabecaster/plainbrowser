@@ -36,6 +36,7 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/nearby"
 	"plainbrowser.com/server/internal/notices"
+	"plainbrowser.com/server/internal/packages"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/reportalerts"
 	"plainbrowser.com/server/internal/web"
@@ -65,6 +66,9 @@ type Deps struct {
 	// Mail sends email sign-in codes. Nil: from the config (Resend, the
 	// log, or off). Tests pass a mail.Recorder.
 	Mail mail.Sender
+	// Packages is Package status's aggregator. Nil: from the config
+	// (AfterShip with its key, the fake in dev, none in prod).
+	Packages packages.Provider
 }
 
 // App is a running server.
@@ -80,6 +84,7 @@ type App struct {
 	Cmts   *comments.Service
 	Near   *nearby.Service
 	AIRep  *aireports.Service
+	Pkgs   *packages.Service
 	Notes  *notices.Service
 	Jobs   *jobs.Runner
 	// Patterns are the API routes' patterns, in the order routes() made
@@ -526,6 +531,11 @@ func (a *App) buildAuth() error {
 	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}
 	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})
 	// AI summary reports (docs/privacy.md, "Reporting a summary"): anonymous, 90 days.
+	// Package status (wire §16b): a cache keyed by code hashes; the sweep
+	// stops the aggregator's trackings nobody needs any more.
+	a.Pkgs = &packages.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, Provider: packageProvider(cfg, deps),
+		RateKey: cfg.RateKey, DailyBudget: cfg.Packages.DailyBudget}
+	a.Jobs.Add(jobs.Job{Name: "packages_sweep", Interval: time.Hour, Run: a.Pkgs.Sweep})
 	a.AIRep = &aireports.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, RateKey: cfg.RateKey, OwnerPush: a.Devs.OwnerReportPush}
 	a.Health.Register(a.AIRep.CapCheck())
 	a.Jobs.Add(jobs.Job{Name: "expire_ai_reports", Interval: 24 * time.Hour, Run: a.AIRep.Expire})
@@ -665,4 +675,17 @@ func mailDomain(cfg config.Config) string {
 		return "dev.plainbrowser.com"
 	}
 	return "plainbrowser.com"
+}
+
+// packageProvider picks Package status's aggregator (config.Packages).
+func packageProvider(cfg config.Config, deps Deps) packages.Provider {
+	switch {
+	case deps.Packages != nil:
+		return deps.Packages
+	case cfg.Packages.Provider == "aftership":
+		return &packages.AfterShip{Key: cfg.Packages.APIKey}
+	case cfg.Packages.Provider == "fake" || cfg.Env == "dev":
+		return &packages.Fake{Now: deps.Clock.Now}
+	}
+	return packages.Unconfigured{}
 }

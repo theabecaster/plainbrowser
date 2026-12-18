@@ -697,3 +697,43 @@ func TestCountdownPublishConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestPackagesSettings(t *testing.T) {
+	base := map[string]string{
+		"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
+	}
+	load := func(over map[string]string) (Config, error) {
+		return Load(func(k string) string {
+			if v, ok := over[k]; ok {
+				return v
+			}
+			return base[k]
+		})
+	}
+	secret := "as_key_never_echoed_0123456789"
+	c, err := load(map[string]string{"PLAIN_PACKAGES_PROVIDER": "aftership", "PLAIN_PACKAGES_API_KEY": secret, "PLAIN_PACKAGES_DAILY_BUDGET": "900"})
+	if err != nil || c.Packages.Provider != "aftership" || c.Packages.APIKey != secret || c.Packages.DailyBudget != 900 {
+		t.Fatalf("aftership: %+v %v", c.Packages.Provider, err)
+	}
+	if c, err := load(nil); err != nil || c.Packages.Provider != "" || c.Packages.DailyBudget != 0 {
+		t.Fatalf("unset: %v", err)
+	}
+	if _, err := load(map[string]string{"PLAIN_PACKAGES_PROVIDER": "fake"}); err != nil {
+		t.Fatalf("fake in dev: %v", err)
+	}
+	for name, over := range map[string]map[string]string{
+		"aftership without a key": {"PLAIN_PACKAGES_PROVIDER": "aftership"},
+		"a key without provider":  {"PLAIN_PACKAGES_API_KEY": secret},
+		"fake with a key":         {"PLAIN_PACKAGES_PROVIDER": "fake", "PLAIN_PACKAGES_API_KEY": secret},
+		"fake in prod":            {"PLAIN_ENV": "prod", "PLAIN_PACKAGES_PROVIDER": "fake"},
+		"unknown provider":        {"PLAIN_PACKAGES_PROVIDER": "17track", "PLAIN_PACKAGES_API_KEY": secret},
+		"bad budget":              {"PLAIN_PACKAGES_DAILY_BUDGET": "0"},
+	} {
+		_, err := load(over)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: the error echoes the key", name)
+		}
+	}
+}

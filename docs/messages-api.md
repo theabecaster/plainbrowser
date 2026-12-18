@@ -1410,7 +1410,10 @@ Codes travel only in request bodies, never in a path or query, so no access log 
   `usps`, `fedex`, `dhl`, `amazon`, `correos`, `correosMX`, `estafeta`, `canadaPost`, or `post(XX)`
   with a two-letter country (S10 codes). An unknown id is ignored, not refused, so the app can
   learn carriers before the server does. The hint is used only the first time the server sees a
-  code; later answers keep the carrier found then.
+  code; later answers keep the carrier found then. With AfterShip (the aggregator chosen,
+`docs/decisions.md`), the hint becomes AfterShip's courier slug for the ids it maps; `post(XX)` and
+unknown ids are left to AfterShip's own detection, and its answer's `carrier` is then `null` unless
+the carrier it found maps back to a Plain id.
 
 ### A package entry
 
@@ -1448,8 +1451,8 @@ Codes travel only in request bodies, never in a path or query, so no access log 
   milliseconds when the carrier gives one, else `null`.
 - `updated_at`: when the status last changed, as far as the server saw (ms). `checked_at`: when
   the server last asked the aggregator (ms).
-- `refresh_after_s`: how long the app waits before asking about this code again; `0` means never
-  (delivered). Values are in the table below.
+- `refresh_after_s`: how long the app waits before asking about this code again: what is left of
+  the cached entry's freshness (table below), at least 60; `0` means never (delivered).
 
 An entry the server can't answer carries `error` instead of the members above:
 `{"code", "error": "quota" | "unavailable", "retry_after_s"}`. `quota`: the service's daily
@@ -1461,7 +1464,9 @@ rest of the batch still answers.
 
 The server keeps one cache row per code and asks the aggregator only when the row is older than
 the status's freshness below; otherwise it answers from the row. Many people asking about one code
-cost one aggregator call per freshness window.
+cost one aggregator call per freshness window. When the aggregator fails on a code the server has
+an entry for, that entry is answered as it is (its `checked_at` shows its age) with
+`refresh_after_s` 300; a code with no entry gets `unavailable`.
 
 | Status | Server freshness and `refresh_after_s` |
 |---|---|
@@ -1497,19 +1502,20 @@ Over an account limit the whole request is 429 `rate_limited` with `retry_after_
 
 ### What the server keeps, and for how long
 
-One row per code (`package_status`): HMAC-SHA256 of the code under a key derived from the
-service's rate key (never the plain code as a key), the code sealed with AES-GCM under another
-derived key (used only to tell the aggregator to stop tracking it), the carrier, the aggregator's
-own id for the tracking, the last normalized entry and three times (registered, last asked, last
-checked). No account id, no device id, no address. The row and the aggregator's tracking end at
-the first of:
+One row per code (`package_status`, migration 0050): HMAC-SHA256 of the code under a key derived
+from the service's rate key (never the code itself), the aggregator's name and its own id for the
+tracking (all the server needs to stop it), the last normalized entry and four times (registered,
+last asked, last checked, last changed). No account id, no device id, no address. The row and
+the aggregator's tracking end at the first of:
 
 - `forget` for the code;
 - 7 days after `delivered`;
 - 14 days with nobody asking;
 - 60 days after the server first registered it.
 
-A daily job (`packages_sweep`) stops the aggregator's tracking and deletes those rows. The request
+An hourly job (`packages_sweep`) stops the aggregator's tracking and deletes those rows. A stop
+the aggregator doesn't confirm keeps the row (entry cleared) and is tried again each hour; 90 days
+after registration the row goes anyway (the aggregator ends idle trackings by itself). The request
 log has the route, status and duration only (operations 9.4), never a body.
 
 ### Without an aggregator key

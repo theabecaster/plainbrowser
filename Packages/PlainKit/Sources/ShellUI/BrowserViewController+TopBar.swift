@@ -842,7 +842,7 @@ extension BrowserViewController {
         let top = duo.top
         guard tracking else {
             // The finger is off (a drag whose end never came): the strip goes on with the field.
-            if top.fingerBandBottom != nil { endFingerStrip(expanding: collapse.rest == .expanded) }
+            if top.fingerBandBottom != nil { endFingerStrip(expanding: chromeRestProgress == 0) }
             top.dragUpTravel = 0
             return false
         }
@@ -850,7 +850,7 @@ extension BrowserViewController {
             // Another page under the finger than the one that joined (a lost drag's end), or the
             // field arrived collapsed and latched the strip again: the finger's part is over.
             if top.fingerScrollView !== scrollView || top.tuck.isLatched || top.tuck.fingerStrip == nil {
-                if top.fingerScrollView !== scrollView { endFingerStrip(expanding: collapse.rest == .expanded) }
+                if top.fingerScrollView !== scrollView { endFingerStrip(expanding: chromeRestProgress == 0) }
                 top.fingerBandBottom = nil
                 top.fingerScrollView = nil
                 top.dragUpTravel = 0

@@ -485,3 +485,48 @@ failed it too. The other runs, and test Mac 1's (2 runs), stay at 5.7-6.0 ms for
 Not named yet: which pin move (its section and what the snapshot apply did; a whole-list apply, a
 new month section, or a fallback from section steps are the first things to read from
 `listAppliesForTest` and the landing's steps), and what makes it come in some runs only.
+| 2026-12-18 02:17 | ba3dfd42 | sim-ab | 435.1 | 254.1 | n/a | 300 | 303.6 | 353.7 | 452.7 | 1.4 | 66 | 303.4 | — | — | 459.9 | 60.1 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for 403d5bbb (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.60-8.06) |
+| 2026-12-18 02:17 | 403d5bbb | sim-ab | 435.6 | 258 | n/a | 300.1 | 317.5 | 356 | 452.7 | 1.4 | 68 | 292 | — | — | 485.7 | 65.9 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 1.60-8.06; worse: swipeMs, newTabMs, memoryMB; inconclusive: launchMs) |
+
+## End-of-work perf pass, 2026-12-18 (lane `perf-pass-1217`)
+
+The A/B above: dev 403d5bbb3 against `perf-baseline` (ba3dfd42), test Mac 1, 8 rounds, load
+1.6-8.1, 11 simulator metrics (the two close metrics have no test at `perf-baseline`). Worse: bar
+swipe +20.9 ms (+6.9%), New Tab +23.4 ms (+5.1%), memory +4.5 MB (+7.4%). Inconclusive: launch
+(+0.3%, interval -34 to +37 ms). The other 7 are the same. These are the three that had drifted by
+2026-12-14 (lane `dev-perf-drift`, paused then).
+
+Bisect, dev's first-parent app-code merges (numbered as in that lane), `perf-ab.sh perf-baseline
+<sha> --tests testBarSwipe,testNewTabToSearchField,testMemoryWithTenTabs`, test Mac 1:
+
+| Step | Commit | Swipe | New Tab | Memory |
+|---|---|---|---|---|
+| #113 | 0f51e1a84 | +36.1 ms (+12.5%), worse | +23.6 ms (+5.1%), worse | +4.6 MB (+7.9%), worse |
+| #94 | b90fb80d4 | no data (the build's own test fails in setup, `menu.newTab`) | -5.6 ms (-1.2%), same | +1.1 MB (+1.8%), inconclusive |
+
+So New Tab and most of the memory went worse in #95-#113.
+
+Reactors read: not a regression. `ReactorsCostTests` run alone on test Mac 2, 5 times: 0.06-0.07 ms
+at both 60 and 3,000 messages (limit 16 ms). The 20-22 ms misses of 2026-12-16 were load only.
+
+Gallery parked holds: on test Mac 2 (3 runs) round 5's held Save reads 1.0-1.4 ms and Hide Media's
+worst hold 4.8-5.3 ms, both under 8.3 ms. The 15.5-19.6 ms readings came from one other Mac; the
+25 ms ceilings stay until they are measured there.
+
+Gallery page landing over a frame (fixed, branch `perf-pass-1217`): `ChatGalleryCostTests`' large
+gallery failed on dev in 3 of 11 runs (seed 8, worst landing 8.42-8.53 ms, limit 8.3). Named by a
+debug count of cells per landing (`build/perf-pass-1217-proof/diag-landing-cells.patch`): the slow
+landing is a page landing that finds no cell to reuse and makes 5-7 new tiles, each about 0.5 ms
+(the first in a run 3.2 ms), plus their first layout. Every `ChatMediaTile` built its play plate,
+glyph and two caption labels in init, though a photo shows none of them. They are now made the first
+time a tile shows them. Test Mac 2, instruction-counted main-thread work:
+
+| Landings whose cells were all new | dev (29 landings) | fix (31) |
+|---|---|---|
+| Cell configure and display, mean | 1.65 ms | 0.94 ms |
+| Layout, mean | 0.59 ms | 0.32 ms |
+| Runs with a page landing over 6 ms | 3 of 11 (diag runs) | 0 of 16 |
+
+Same host, alternating jobs, 6 runs a side (load 2-150): worst landing median 5.81 / 5.81 ms on dev
+(seed 7 / 8), 5.73 / 5.76 ms with the fix; max 6.15 ms on dev, 5.83 ms with the fix. The pin move
+whose total reads 8.27 ms (cover 2.58 ms) is a sum over its turns; its busiest turn is about 6 ms.

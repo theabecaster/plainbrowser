@@ -18,6 +18,7 @@ extension BrowserViewController {
     func wireProfiles() {
         session.tabs.onProfileChange = { [weak self] profile in self?.profileDidChange(profile) }
         sheets.attachProfiles(session.profileData) { [weak session] in session?.tabs.profiles.map(\.id) ?? [] }
+        wirePackages()
     }
 
     /// The window moved to another profile: history, favorites, typed-input learning and the

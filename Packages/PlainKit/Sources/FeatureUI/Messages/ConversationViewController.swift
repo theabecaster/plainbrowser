@@ -40,11 +40,14 @@ protocol ConversationHost: AnyObject {
     /// A mention in a bubble was tapped (group mentions): that person's card, or the user's own
     /// Passport.
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention)
+    /// A saved package's glyph tapped, or Show Package: its detail (Packages).
+    func conversation(_ conversation: ConversationViewController, showPackage key: String)
 }
 
 extension ConversationHost {
     func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {}
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {}
+    func conversation(_ conversation: ConversationViewController, showPackage key: String) {}
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -394,7 +397,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// holds the focus and the field no longer reads as first responder, though the keys stay up.
     private var focusedAtPress = false
     /// The menu's action took the user away from the composer (a card opened in the page).
-    private var menuLeftConversation = false
+    var menuLeftConversation = false
     /// Behind a lifted message the conversation blurs, as in Messages: the system moves the lifted
     /// message to make room for its menu, often over its neighbours (a photo's caption over the
     /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
@@ -447,7 +450,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         didSet { if retrying != oldValue { inputsVersion &+= 1 } }
     }
     /// A tap on a message that did not go offers what can be done about it, on the message.
-    private lazy var failedMenu = UIEditMenuInteraction(delegate: self)
+    lazy var failedMenu = UIEditMenuInteraction(delegate: self)
     private var retrySawSending: Set<UUID> = []
     private var failedAgain: Set<UUID> = [] {
         didSet { if failedAgain != oldValue { inputsVersion &+= 1 } }
@@ -569,6 +572,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Where a help card opens its place, and what it shows: the window's shell, handed down by
     /// `MessagesViewController` (design §6).
     weak var helpPlaces: (any HelpPlaceOpening)?
+    /// The profile's saved packages (tracking-codes §7.2): the strips' glyphs and the naming card's
+    /// save. Handed down by `MessagesViewController`; nil shows strips that cannot save.
+    weak var packages: PackagesModel? {
+        didSet { observePackages() }
+    }
+    var packagesObserved = false
+    /// Apple's word asked for rows measured without it (`PackageAgreements`), one ask at a time.
+    var packageAgreementsInFlight = false
+    /// What a menu item asked to show once the message has landed (Save Package…'s card hangs
+    /// on the strip, which the lifted message covers until then).
+    var afterMenuLanded: (() -> Void)?
     /// Counts Plain Team card actions and departures: an Open still checking its key goes only
     /// if nothing came after it (`teamAction`).
     var teamActions = 0
@@ -1676,6 +1690,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #endif
         defer {
             updateLease()
+            askPackageAgreements()
             Signposts.signposter.endInterval(Signposts.messagesApply, interval)
             #if DEBUG
             lastApply = ContinuousClock.now - started
@@ -2552,6 +2567,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cell.teamPlaces = teamCardPlaces
                 cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
             }
+            cell.packageState = { [weak self] key in self?.packageState(key) ?? (false, nil) }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }
@@ -4463,6 +4479,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Haptic.success.play(in: self?.view)
             })
         }
+        actions += packageMenuItems(for: message)
         if message.kind == .message, !failed {
             let reply = UIAction(title: MessagesWording.reply, image: UIImage(glyph: .reply)) { [weak self] _ in
                 self?.startReply(to: message, by: "menu")
@@ -4684,6 +4701,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The rows' fallback below may have released them before the message was back: what
             // it applied meanwhile reaches the landed cell now.
             self.reconcileLandedCells()
+            if let after = self.afterMenuLanded {
+                self.afterMenuLanded = nil
+                after()
+            }
             #if DEBUG
             self.menuLandings += 1
             self.publishHiddenState()
@@ -4897,6 +4918,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             showReactions(for: message, pill: pill.convert(pill.bounds, to: view), focus: cell.convert(focus, to: view))
         case .mention(let mention):
             openPerson(mention)
+        case .packageTrack(let code):
+            trackPackage(code, from: "tap")
+        case .packageSave(let code):
+            savePackage(code, of: message, from: cell)
+        case .packageMore:
+            showMenuForMore(of: message, cell: cell)
         case .bubble, .cover, .none:
             break
         }
@@ -5482,6 +5509,7 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
     func editMenuInteraction(
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
+        if let key = configuration.identifier as? String, let menu = packageMoreMenu(key) { return menu }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
@@ -5506,6 +5534,7 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
 
     /// The menu points at the message itself (its bubble, card or photos), not at the finger.
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        if let key = configuration.identifier as? String, let rect = packageMoreRect(key) { return rect }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let index = indexByMessage[id],
               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let focus = cell.focusFrame

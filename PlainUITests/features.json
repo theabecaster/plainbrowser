@@ -724,7 +724,8 @@
         "SheetDragTests",
         "PassportDeleteAccountTests",
         "NewPhoneStartFreshTests",
-        "PassportDialogAnchorTests", "PassportFlipTests",
+        "PassportDialogAnchorTests",
+        "PassportFlipTests",
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
@@ -875,6 +876,21 @@
       "classes": [
         "NoticesTests",
         "NoticesCaptureTests"
+      ]
+    },
+    "packages": {
+      "about": "Package tracking codes: recognition in chats, the strip, saving with a name, the Packages place, the page row, live status (docs/research/tracking-codes.md).",
+      "paths": [
+        "Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Packages.swift",
+        "Packages/PlainKit/Sources/Storage/Packages.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Packages/**",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ChatPackageStrip.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Packages.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Packages.swift"
+      ],
+      "classes": [
+        "PackageStripTests"
       ]
     }
   }

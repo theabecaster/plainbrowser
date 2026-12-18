@@ -287,6 +287,22 @@ final class ChatMessageCell: UICollectionViewCell {
         return label
     }()
     private var hasBylineLabel = false
+    /// The package strips under the bubble (tracking-codes §7.2), reused; "+1 more" past them.
+    private var packageStripViews: [ChatPackageStripView] = []
+    private lazy var packageMoreLabel: UILabel = {
+        let label = UILabel()
+        label.textColor = Palette.accentOnPaper
+        label.accessibilityIdentifier = "chat.package.more"
+        body.addSubview(label)
+        return label
+    }()
+    private var hasPackageMore = false
+    /// Whether a package key is saved, and its name: the strips' glyphs (set by the conversation).
+    var packageState: ((String) -> (saved: Bool, name: String?))?
+    /// The strips shown, for VoiceOver and the conversation's updates.
+    var packageStrips: [ChatPackageStripView] { packageStripViews.filter { !$0.isHidden } }
+    /// "+1 more" in the cell's coordinates, when it shows.
+    var packageMoreFrame: CGRect? { hasPackageMore && !packageMoreLabel.isHidden ? body.convert(packageMoreLabel.frame, to: self) : nil }
     /// Where a place card reads its value and whether it opens now; what a card's tap asks for.
     weak var teamPlaces: (any TeamCardPlaces)?
     var onTeamAction: ((ChatMessage, TeamCardAction) -> Void)?
@@ -684,6 +700,7 @@ final class ChatMessageCell: UICollectionViewCell {
             // A wrapped pill (the largest text) keeps the one-line pill's corners.
             reactions.layer.cornerRadius = min(frame.height, ceil(fonts.reaction.lineHeight) + 8) / 2
         }
+        showPackages(layout, fonts: fonts)
         footerLabel.numberOfLines = 0
         footerLabel.isHidden = layout.footer == nil
         if let frame = layout.footer {
@@ -836,7 +853,15 @@ final class ChatMessageCell: UICollectionViewCell {
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
         // A message with Plain Team's cards: the message is read first, then each card's
         // controls, each its own element (VoiceOver can reach Open, Send to Abe, Continue).
-        if let cards = teamCardViewIfLoaded {
+        if !packageStrips.isEmpty {
+            // The message, then each strip's Track and Save (and "+1 more").
+            spokenMessage.accessibilityLabel = accessibilityLabel
+            spokenMessage.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
+            spokenMessage.accessibilityTraits = accessibilityTraits
+            spokenMessage.accessibilityIdentifier = accessibilityIdentifier
+            isAccessibilityElement = false
+            accessibilityElements = [spokenMessage] + packageStrips + (hasPackageMore && !packageMoreLabel.isHidden ? [packageMoreLabel] : [])
+        } else if let cards = teamCardViewIfLoaded {
             spokenMessage.accessibilityLabel = accessibilityLabel
             spokenMessage.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
             spokenMessage.accessibilityTraits = .staticText
@@ -1406,7 +1431,15 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), reactions, none }
+    enum Part {
+        case card, bubble, quote, footer, link(URL), mention(ChatMention), media(ChatMediaView.Part), cover, countdownAnswer(CountdownAnswer), reactions, none
+        /// A code in the text, or a strip's words: track it.
+        case packageTrack(PackageCode)
+        /// A strip's glyph: save it (or show it, saved).
+        case packageSave(PackageCode)
+        /// "+1 more": the message's menu.
+        case packageMore
+    }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
     /// what a menu about the message points at.
@@ -1432,6 +1465,13 @@ final class ChatMessageCell: UICollectionViewCell {
             if reactions.frame.insetBy(dx: -4, dy: -extra).contains(inBody) { return .reactions }
         }
         if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
+        for strip in packageStrips {
+            guard let code = strip.code else { continue }
+            let local = body.convert(inBody, to: strip)
+            if strip.saveTarget.contains(local) { return .packageSave(code) }
+            if strip.bounds.insetBy(dx: 0, dy: -max(0, (44 - strip.bounds.height) / 2)).contains(local) { return .packageTrack(code) }
+        }
+        if hasPackageMore, !packageMoreLabel.isHidden, packageMoreLabel.frame.insetBy(dx: -12, dy: -12).contains(inBody) { return .packageMore }
         if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
         if hasMediaView, !mediaView.isHidden, mediaView.frame.insetBy(dx: -4, dy: -4).contains(inBody) {
             let part = mediaView.part(at: body.convert(inBody, to: mediaView))
@@ -1447,6 +1487,7 @@ final class ChatMessageCell: UICollectionViewCell {
             let inText = body.convert(inBody, to: textLabel)
             if let mention = mention(at: inText) { return .mention(mention) }
             if let url = link(at: inText) { return .link(url) }
+            if let code = packageCode(at: inText) { return .packageTrack(code) }
             return .bubble
         }
         // The countdown's ring, time and record are the bubble too (Neon review B #11).
@@ -1474,6 +1515,57 @@ final class ChatMessageCell: UICollectionViewCell {
     private func link(at point: CGPoint) -> URL? {
         guard let layout, !layout.links.isEmpty, let character = character(at: point) else { return nil }
         return layout.links.first { NSLocationInRange(character, $0.range) }?.url
+    }
+
+    /// The tracking code under a point in the text.
+    private func packageCode(at point: CGPoint) -> PackageCode? {
+        guard let layout, !layout.packageCodes.isEmpty, let character = character(at: point) else { return nil }
+        return layout.packageCodes.first { NSLocationInRange(character, $0.range) }
+    }
+
+    /// The strip for `key`, as placed (a naming card hangs on its glyph).
+    func packageStrip(for key: String) -> ChatPackageStripView? {
+        packageStrips.first { $0.code?.key == key }
+    }
+
+    /// The saved state changed (a save here, or anywhere): each strip's glyph follows, filling with
+    /// its motion when `animated`.
+    func refreshPackages(animated: Bool) {
+        for strip in packageStrips {
+            guard let key = strip.code?.key else { continue }
+            let state = packageState?(key) ?? (false, nil)
+            strip.setSaved(state.saved, name: state.name, animated: animated && window != nil)
+        }
+    }
+
+    private func showPackages(_ layout: ChatRowLayout, fonts: ChatFonts) {
+        while packageStripViews.count < layout.packageStrips.count {
+            let strip = ChatPackageStripView()
+            body.addSubview(strip)
+            packageStripViews.append(strip)
+        }
+        for (index, strip) in packageStripViews.enumerated() {
+            guard index < layout.packageStrips.count else {
+                strip.isHidden = true
+                continue
+            }
+            let item = layout.packageStrips[index]
+            strip.isHidden = false
+            strip.frame = placed(item.frame)
+            let state = packageState?(item.code.key) ?? (false, nil)
+            strip.configure(item.code, saved: state.saved, savedName: state.name, fonts: fonts)
+        }
+        if let frame = layout.packageMore {
+            hasPackageMore = true
+            packageMoreLabel.isHidden = false
+            packageMoreLabel.font = fonts.footerStrong
+            packageMoreLabel.text = layout.packageMoreText
+            packageMoreLabel.frame = placed(frame)
+            packageMoreLabel.isAccessibilityElement = true
+            packageMoreLabel.accessibilityTraits = .button
+        } else if hasPackageMore {
+            packageMoreLabel.isHidden = true
+        }
     }
 
     /// The mention under a point in the text (group mentions): only on the name's own glyphs.

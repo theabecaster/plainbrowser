@@ -131,6 +131,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// The same long group with all 3,000 messages read, as after reading to the top: every
         /// message that comes in slides the whole window. The scroll perf test's worst case.
         case scrollDeep
+        /// Package tracking codes (tracking-codes lane): the standard world, and Leo's chat with a
+        /// UPS code from Leo, the user's own message with three codes (two strips and "+1 more"),
+        /// and a FedEx number that is only a number (no cue word: plain text).
+        case packages
     }
 
     public private(set) var me: ChatPerson
@@ -331,6 +335,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
         if scenario == .mentions { buildMentions() }
+        if scenario == .packages { buildPackages() }
         loadPictures()
     }
 
@@ -408,6 +413,23 @@ public final class MessagesFixtureModel: MessagesUIModel {
             #endif
             if !visible { scrollPlay?.cancel(); scrollPlay = nil }
         }
+    }
+
+    // MARK: Packages (the `packages` scenario)
+
+    private func buildPackages() {
+        guard let leo = friends.first(where: { $0.handle == "leo" }) else { return }
+        let date = now.addingTimeInterval(-900)
+        let messages = [
+            ChatMessage(id: Self.id(9500), sender: leo, isOwn: false, text: "The speakers shipped! Tracking: 1Z999AA10123456784", date: date),
+            ChatMessage(
+                id: Self.id(9501), sender: me, isOwn: true, text: "Nice. Mine are coming too: RB123456785US, TBA123456789012 and PQ4F6P0703673180128001A",
+                date: date.addingTimeInterval(60), delivery: .read
+            ),
+            ChatMessage(id: Self.id(9502), sender: leo, isOwn: false, text: "Call me on 986578788855 when they land", date: date.addingTimeInterval(120)),
+        ]
+        for message in messages { appendMessage(message, to: Conversation.leo) }
+        refreshSummary(Conversation.leo)
     }
 
     // MARK: Mentions (the `mentions` scenario)

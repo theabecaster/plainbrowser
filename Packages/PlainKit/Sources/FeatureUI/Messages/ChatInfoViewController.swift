@@ -4181,21 +4181,27 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .leftToRight: .leftToRight
         default: nil
         }
-        return UIHostingConfiguration {
+        return Self.rowMargins(UIHostingConfiguration {
             Self.rowContentView(for: item, state: state)
                 .transformEnvironment(\.dynamicTypeSize) { if let dynamicTypeSize { $0 = dynamicTypeSize } }
                 .transformEnvironment(\.horizontalSizeClass) { if let horizontalSizeClass { $0 = horizontalSizeClass } }
                 .transformEnvironment(\.verticalSizeClass) { if let verticalSizeClass { $0 = verticalSizeClass } }
                 .transformEnvironment(\.legibilityWeight) { if let legibilityWeight { $0 = legibilityWeight } }
                 .transformEnvironment(\.layoutDirection) { if let layoutDirection { $0 = layoutDirection } }
-        }
-        .margins(.horizontal, Self.rowMargin(item))
+        }, item)
     }
 
     /// Words in a card sit 16 pt inside it; the header and the tiles have no card around them, so
-    /// their edges are the cards' own edges.
-    private static func rowMargin(_ item: Item) -> CGFloat {
-        item == .header || item == .actions ? 0 : Spacing.l
+    /// their edges are the cards' own edges. The tiles are their own cards: no air above or below
+    /// them but the sections' 12 pt.
+    private static func rowMargins<Content: View>(
+        _ configuration: UIHostingConfiguration<Content, EmptyView>, _ item: Item
+    ) -> UIHostingConfiguration<Content, EmptyView> {
+        switch item {
+        case .actions: configuration.margins(.all, 0)
+        case .header: configuration.margins(.horizontal, 0)
+        default: configuration.margins(.horizontal, Spacing.l)
+        }
     }
 
     private func rowHorizontalInsets() -> (leading: CGFloat, trailing: CGFloat) {
@@ -4286,10 +4292,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return }
             let state = self.state
             self.configureRowBackground(cell, item: item)
-            cell.contentConfiguration = UIHostingConfiguration {
+            cell.contentConfiguration = Self.rowMargins(UIHostingConfiguration {
                 Self.rowContentView(for: item, state: state)
-            }
-            .margins(.horizontal, Self.rowMargin(item))
+            }, item)
         }
         let spacer = UICollectionView.CellRegistration<UICollectionViewCell, Item> { cell, _, _ in
             cell.isAccessibilityElement = false

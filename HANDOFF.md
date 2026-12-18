@@ -1,6 +1,8 @@
-# fix-team-thread-hidden (hotfix lane)
-Bug: Plain Team chat deleted, started again from New Message; open Messages list never shows it until background/foreground.
-Cause: MessagesServiceModel.conversations read teamChats[id].chat.entries; teamChats is @ObservationIgnored and the chat is made after the list read, so the list never tracked entries. After relaunch no chat existed: row hidden until opened.
-Fix: observed teamAsked (watchTeamEntries), startTeamChatForList for cleared empty team DMs. Commits 8ef6da92c (red test), 09d4d0255 (fix), bb52d57a3 (state rules), 02ff87746 (Codex r1).
-Run worktree: .claude/worktrees/fix-team-thread-hidden-run (detached at 02ff87746, lane-fix.patch untracked). Remote lane folders: fix-team-thread-hidden-build, -rg, -run.
-Proof: ~/plainbrowser/build/fix-team-thread-hidden-proof/
+# chat-details-design (lane, 2026-12-18)
+
+Head: 3d6b94f62 (branch chat-details-design, from origin/dev 614f7e919). Frozen run worktree: ../chat-details-design-run (branch chat-details-design-run; delete when done).
+Proof: ~/plainbrowser/build/chat-details-design-proof/ (before/, after1/ = 658cdf55f, after2/ = 3d6b94f62; runs/ logs).
+Design + research + audit: docs/research/chat-details-design.md.
+
+Done: thread title leading after Back (ChatHeaderView.setTitleView, HeaderButton hit reach); Info: no "Info" word (name in bar on scroll), photo badge, pencil on name field, Mute/Hide Media tiles, compact header decided in viewIsAppearing, header/tiles flush margins. Tests: ChatHeaderTitleTests updated, ChatInfoLayoutTests new, ChatDetailsCaptureTests new.
+Owed: after2 sheets read, tier 1 (t2.log), lint, Codex round, side-by-side sheets, report to lead with words.

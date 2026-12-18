@@ -52,8 +52,8 @@ extension MessagesServiceModel {
     /// its log read at the open, a question asked, its close.
     private func watchTeamEntries(_ chat: TeamChat, in conversation: UUID) {
         guard teamChats[conversation]?.chat === chat else { return }
-        let asked = withObservationTracking {
-            !chat.isClosed && !chat.entries.isEmpty
+        withObservationTracking {
+            _ = chat.entries
         } onChange: {
             Task { @MainActor [weak self, weak chat] in
                 guard let self, let chat else { return }
@@ -61,9 +61,10 @@ extension MessagesServiceModel {
             }
         }
         // Never inside the caller's read (the list's, a chat screen's): the list hears of it next.
+        // What the chat holds when this runs, never a value read before it (they may run late).
         Task { @MainActor [weak self, weak chat] in
             guard let self, let chat, self.teamChats[conversation]?.chat === chat else { return }
-            self.noteTeamAsked(asked, in: conversation)
+            self.noteTeamAsked(!chat.isClosed && !chat.entries.isEmpty, in: conversation)
         }
     }
 

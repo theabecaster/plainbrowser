@@ -473,14 +473,22 @@ struct MessagesAdapterTests {
         #expect(watch.shown == false, "opened, nothing asked: still not listed")
         team.ask("how do I change the search engine?")
         await until { watch.shown == true }
-        #expect(watch.shown == true, "the open list shows the chat with its first question")
+        #expect(watch.shown == true, """
+            the open list shows the chat with its first question (entries \(team.entries.count), closed \(team.isClosed), \
+            asked \(model.teamAsked.contains(chat)), held \(model.teamChats[chat]?.chat === team), trust \(String(describing: service.plainTeamTrust)), \
+            read now \(String(describing: model.conversations.first { $0.id == chat }.map { !$0.hidesFromList })))
+            """)
         let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
         await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
 
         // A relaunch: the list shows it again, the chat unopened.
-        let (_, _, relaunched) = await launch()
+        let (again, relaunchedModel, relaunched) = await launch()
         await until { relaunched.shown == true }
-        #expect(relaunched.shown == true, "after a relaunch the list shows it, unopened")
+        let held = relaunchedModel.teamChats[chat]?.chat
+        #expect(relaunched.shown == true, """
+            after a relaunch the list shows it, unopened (held \(held != nil), entries \(held?.entries.count ?? -1), \
+            asked \(relaunchedModel.teamAsked.contains(chat)), trust \(String(describing: again.plainTeamTrust)))
+            """)
     }
 
     /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held

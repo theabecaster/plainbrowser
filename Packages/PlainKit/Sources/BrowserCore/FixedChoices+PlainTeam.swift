@@ -162,7 +162,7 @@ extension FixedChoices {
     /// With a problem phrase, only these kinds of article may answer ("my password won't
     /// autofill" is the passwords article, never AutoFill's card steps); anything else gets the
     /// report card.
-    public static let helpProblemKinds: Set<HelpArticle.Kind> = [.problem, .absent]
+    public static let helpProblemKinds: Set<HelpArticle.Kind> = [.problem, .absent, .fix]
     /// A feature Plain lacks ("Plain doesn't …") scoring at least this share of a feature it has
     /// makes the chat ask which: "Can you save passwords?" must never read as yes.
     public static let helpAbsentRatio = 0.85

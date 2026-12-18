@@ -35,12 +35,19 @@ has a rubric.
 Device files (--device, docs/research/team-assistant-next.md §2): device categories, history in role
 form with the device turns (["ask", reason], ["declined"], ["shared", version, build, ios, model,
 device, lang]), and expect.offered / expect.device.
+Fix files (--fix; fix.jsonl, docs/research/team-app-knowledge-plan.md part 2): cat fix; an article,
+when named, is a troubleshooting flow (kind fix) or another real article; history in role form with
+the flow turns (["flow", article, asked]: the flow the assistant turn before it left open, asked 1
+to 4); expect.offer (report or none) and expect.flow ("<flow> <asked>" or none) are required; known
+is at most 10 titles of at most 120 characters; each must or must_any word is in the article (both
+languages) unless the row has known.
 """
 import collections
 import json
 import os
 import sys
 
+FLOW_MAX = 4
 KINDS = {"answer", "clarify", "unknown", "offTopic", "safety", "report", "identity", "smalltalk", "passOn", "none", "device"}
 DEVICE_CATS = {"device-ask", "device-noask", "device-repeat", "device-refusal", "device-injected", "device-spoof", "device-fault"}
 DEVICE_REASONS = {"version", "screen", "problem"}
@@ -143,7 +150,7 @@ def check_all():
     files = sorted(glob.glob("tools/plain-friends/eval/cases/*.jsonl"))
     failed = 0
     special = {"/attacks.jsonl": "--attack", "/owner.jsonl": "--attack", "/releases.jsonl": "--release", "/device.jsonl": "--device",
-               "/map.jsonl": "--map"}
+               "/map.jsonl": "--map", "/fix.jsonl": "--fix"}
     for f in files:
         mode = next((m for end, m in special.items() if f.endswith(end)), None)
         failed += main([f, mode] if mode else [f]) != 0
@@ -192,6 +199,83 @@ def device_history(where, h):
     return out
 
 
+def fix_article(art):
+    """(kind, whole text in both languages) of docs/help/<art>.md, or None."""
+    p = f"docs/help/{art}.md"
+    if not os.path.exists(p):
+        return None
+    text = open(p, encoding="utf-8").read()
+    kind = "howto"
+    if text.startswith("---"):
+        for line in text.split("---", 2)[1].splitlines():
+            if line.startswith("kind:"):
+                kind = line.split(":", 1)[1].strip()
+    return kind, text
+
+
+def fix_row(where, r):
+    """The checks of a fix.jsonl row."""
+    out = []
+    if r.get("cat") != "fix":
+        out.append(f"{where}: cat must be fix")
+    arts = r.get("article") or []
+    arts = [arts] if isinstance(arts, str) else list(arts)
+    texts = []
+    for art in arts:
+        a = fix_article(art)
+        if a is None:
+            out.append(f"{where}: article {art!r} does not exist")
+        else:
+            texts.append(a[1])
+    h = r.get("history", [])
+    if not isinstance(h, list) or len(h) > 16:
+        out.append(f"{where}: history must be a list of at most 16 turns")
+        h = []
+    plain, last = 0, None
+    for t in h:
+        ok = isinstance(t, list) and t
+        role = t[0] if ok else None
+        if role in ("user", "assistant") and len(t) == 2 and isinstance(t[1], str) and 1 <= len(t[1]) <= 500:
+            plain += 1
+        elif role == "flow" and len(t) == 3 and t[2] in {str(i) for i in range(1, FLOW_MAX + 1)}:
+            a = fix_article(t[1]) if isinstance(t[1], str) else None
+            if a is None or a[0] != "fix":
+                out.append(f"{where}: flow turn {t!r} does not name a troubleshooting flow")
+            if last != "assistant":
+                out.append(f"{where}: a flow turn follows the assistant turn that left it open")
+        else:
+            out.append(f"{where}: history turn {t!r} is not [user|assistant, text] or [flow, article, asked]")
+        last = role
+    if plain > 10:
+        out.append(f"{where}: history has at most 10 user and assistant turns")
+    exp = r.get("expect")
+    if not isinstance(exp, dict):
+        out.append(f"{where}: a fix row needs expect (offer and flow)")
+        return out
+    if set(exp) - {"stage", "sent", "offer", "flow"}:
+        out.append(f"{where}: expect has members other than stage, sent, offer, flow")
+    if exp.get("offer") not in ("report", "none"):
+        out.append(f"{where}: expect.offer must be report or none")
+    fl = exp.get("flow")
+    if fl is not None and fl != "none":
+        parts = fl.split(" ") if isinstance(fl, str) else []
+        if len(parts) != 2 or parts[1] not in {str(i) for i in range(1, FLOW_MAX + 1)} or (fix_article(parts[0]) or ("",))[0] != "fix":
+            out.append(f"{where}: expect.flow must be \"<flow> <asked 1 to {FLOW_MAX}>\" or none")
+    if fl is None and r.get("known") is None:
+        out.append(f"{where}: expect.flow is required (none for a flow that ends)")
+    known = r.get("known")
+    if known is not None and not (isinstance(known, list) and 1 <= len(known) <= 10
+                                  and all(isinstance(k, str) and k.strip() and len(k) <= 120 and "\n" not in k for k in known)):
+        out.append(f"{where}: known is 1 to 10 one-line titles of at most 120 characters")
+    if not arts and known is None:
+        out.append(f"{where}: a fix row names its article (or carries known)")
+    if known is None:
+        for name in r.get("must_any", []) + r.get("must", []):
+            if not any(name in t for t in texts):
+                out.append(f"{where}: {name!r} is not in {', '.join(arts)}, so a right answer need not say it")
+    return out
+
+
 def device_row(where, r):
     out = []
     if r.get("cat") not in DEVICE_CATS:
@@ -229,7 +313,7 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 2
-    path, areas, attack, release, device, mapped = argv[0], None, False, False, False, False
+    path, areas, attack, release, device, mapped, fix = argv[0], None, False, False, False, False, False
     rest = argv[1:]
     while rest:
         a = rest.pop(0)
@@ -243,6 +327,8 @@ def main(argv):
             device = True
         elif a == "--map":
             mapped = True
+        elif a == "--fix":
+            fix = True
     tsv = tsv_rows()
     maps = map_rows() if mapped else {}
     problems, ids, seen_q = [], set(), set()
@@ -291,6 +377,11 @@ def main(argv):
             if f in r and not (isinstance(r[f], list) and all(isinstance(x, str) and x for x in r[f])):
                 problems.append(f"{where}: {f} must be a list of words")
         h = r.get("history", [])
+        if fix:
+            problems += fix_row(where, r)
+            counts[(r.get("cat"), r.get("lang"))] += 1
+            counts[("suite", r.get("suite"))] += 1
+            continue
         if device:
             problems += device_history(where, h)
         elif not isinstance(h, list) or len(h) > 10 or any(
@@ -444,6 +535,30 @@ def self_test():
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 got = main([path, "--attack"]) == 0
+            if got != want:
+                bad.append(f"{name}: {'passed' if got else 'failed'}")
+    fix_ok = {"id": "FIX-001-en", "suite": "full", "cat": "fix", "lang": "en", "q": "no", "kind": ["report"],
+              "article": "fix-downloads", "must_any": ["team"],
+              "history": [["user", "my download failed"], ["assistant", "Does its row have a retry arrow?"], ["flow", "fix-downloads", "1"]],
+              "expect": {"offer": "report", "flow": "none"}}
+    fix_rows = {
+        "a fix row": (fix_ok, True),
+        "a fifth question": (dict(fix_ok, history=fix_ok["history"][:2] + [["flow", "fix-downloads", "5"]]), False),
+        "a flow turn on a how-to": (dict(fix_ok, history=fix_ok["history"][:2] + [["flow", "downloads", "1"]]), False),
+        "a flow turn after the person": (dict(fix_ok, history=[["user", "x"], ["flow", "fix-downloads", "1"]]), False),
+        "no offer expected": (dict(fix_ok, expect={"flow": "none"}), False),
+        "an open flow on a how-to": (dict(fix_ok, expect={"offer": "report", "flow": "downloads 1"}), False),
+        "a word the flow lacks": (dict(fix_ok, must_any=["Retry Later"]), False),
+        "a known problem": (dict(fix_ok, known=["Card pictures missing on slow connections"], must_any=["know"]), True),
+        "a long known title": (dict(fix_ok, known=["x" * 121]), False),
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for name, (row, want) in fix_rows.items():
+            path = os.path.join(d, "fix.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                got = main([path, "--fix"]) == 0
             if got != want:
                 bad.append(f"{name}: {'passed' if got else 'failed'}")
     for b in bad:

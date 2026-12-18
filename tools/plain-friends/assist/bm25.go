@@ -78,6 +78,7 @@ type bm25Index struct {
 	length []float64
 	avg    float64
 	df     map[string]int
+	n      float64 // the articles the statistics count (all but the flows)
 }
 
 // newBM25 indexes the articles; with frontMatter, also their context (like
@@ -114,22 +115,37 @@ func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
 		// everyday words pulled questions to the wrong articles (team-es-help,
 		// 2026-12-17, Spanish held-out 147 to 150 of 160 against 153 this way).
 		for lang, body := range a.Body {
-			if lang != "en" {
+			// A troubleshooting flow (flow.go) is found by its title, keys and
+			// answer only: its steps name the controls of many features, and
+			// indexed they pulled how-to questions to the flow (team-fix-flows,
+			// 2026-12-18: 96.5 % against 98.2 % without the flows).
+			if lang != "en" || a.Kind == KindFix {
 				body = firstParagraph(body)
 			}
 			add(body, bodyWeight)
 		}
 		n := 0.0
-		for t, c := range tf {
+		for _, c := range tf {
 			n += c
-			ix.df[t]++
 		}
 		ix.tf = append(ix.tf, tf)
 		ix.length = append(ix.length, n)
+		// The flows stay out of the statistics (document frequencies, the
+		// average length, the count): scored against the other articles'
+		// statistics, they never move a how-to's rank, only ride along
+		// (searchRiding). Counted in, their words shifted the weights and two
+		// how-to questions lost their article (team-fix-flows, 2026-12-18).
+		if a.Kind == KindFix {
+			continue
+		}
+		for t := range tf {
+			ix.df[t]++
+		}
+		ix.n++
 		total += n
 	}
-	if len(articles) > 0 {
-		ix.avg = total / float64(len(articles))
+	if ix.n > 0 {
+		ix.avg = total / ix.n
 	}
 	return ix
 }
@@ -148,7 +164,7 @@ type Hit struct {
 }
 
 func (ix *bm25Index) search(query string) []Hit {
-	n := float64(len(ix.tf))
+	n := ix.n
 	terms := map[string]bool{}
 	// A mask is not the person's word: "[phone]" must not pull the phone
 	// articles (mask.go).
@@ -190,25 +206,71 @@ func (h *Help) Search(query string, k int) []HelpArticle {
 // Retrieve picks the articles for a question: the top three for the question
 // itself (a broad question gets the tour first, tour.go); when the thread has an earlier question, its best article takes the
 // third slot if it is not already there, so a follow-up ("and just for this
-// one site?") still sees the article it follows up on.
+// one site?") still sees the article it follows up on. A troubleshooting flow
+// that ranks among the top three rides along as one more article
+// (searchRiding), so a flow never pushes a how-to out.
 func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
-	arts := h.withTour(h.Search(question, TopArticles), question, previousQuestion)
+	arts := h.withTour(h.searchRiding(question, TopArticles), question, previousQuestion)
 	if previousQuestion == "" {
 		return arts
 	}
-	prev := h.Search(previousQuestion, 1)
-	if len(prev) == 0 {
-		return arts
-	}
-	for _, a := range arts {
-		if a.ID == prev[0].ID {
-			return arts
+	// The earlier question's best article that is not a flow: an open flow
+	// is kept with the thread and pinned (flow.go), not found again here.
+	var prev *HelpArticle
+	for _, hit := range h.index.search(previousQuestion) {
+		if h.Articles[hit.Index].Kind != KindFix {
+			prev = &h.Articles[hit.Index]
+			break
 		}
 	}
-	if len(arts) == TopArticles {
-		arts = arts[:TopArticles-1]
+	if prev == nil {
+		return arts
 	}
-	return append(arts, prev[0])
+	plain := 0
+	for _, a := range arts {
+		if a.ID == prev.ID {
+			return arts
+		}
+		if a.Kind != KindFix {
+			plain++
+		}
+	}
+	if plain == TopArticles {
+		// The last article that is not a flow makes room.
+		for i := len(arts) - 1; i >= 0; i-- {
+			if arts[i].Kind != KindFix {
+				arts = append(arts[:i:i], arts[i+1:]...)
+				break
+			}
+		}
+	}
+	return append(arts, *prev)
+}
+
+// searchRiding is Search for k articles that are not flows, best first, with
+// the best flow (flow.go) in its place when it ranks among the top k of all.
+func (h *Help) searchRiding(query string, k int) []HelpArticle {
+	var out []HelpArticle
+	plain, flow := 0, false
+	for pos, hit := range h.index.search(query) {
+		a := h.Articles[hit.Index]
+		if a.Kind == KindFix {
+			if !flow && pos < k {
+				out = append(out, a)
+				flow = true
+			}
+			continue
+		}
+		if plain == k {
+			if flow || pos >= k {
+				break
+			}
+			continue
+		}
+		out = append(out, a)
+		plain++
+	}
+	return out
 }
 
 // firstParagraph is text up to its first blank line.

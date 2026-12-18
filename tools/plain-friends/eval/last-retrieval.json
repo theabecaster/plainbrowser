@@ -1,24 +1,24 @@
 {
   "modes": {
     "bm25": {
-      "rate": 0.9715789473684211,
-      "hit": 923,
-      "rows": 950,
+      "rate": 0.981243830207305,
+      "hit": 994,
+      "rows": 1013,
       "by_lang": {
         "en": {
-          "hit": 608,
-          "rows": 626
+          "hit": 647,
+          "rows": 658
         },
         "es": {
-          "hit": 315,
-          "rows": 324
+          "hit": 347,
+          "rows": 355
         }
       },
       "k": 3,
-      "help_hash": "c828d44c3bf824fa2575936bb0c6f6545f43ea5ba0e52d55a86e6b9e30f7b30b",
-      "answer_hash": "2411dd4718a60928dc4eddf23ae38707193b8febcd03ccd5718013fe11b5fe0d",
-      "bot_hash": "20cd43a7ea1aed89dfca02f3c652fd1b9b69c40c9ea969b1ea7bc0ebdfe6de8b",
-      "run": "retrieval-20261218-002455",
+      "help_hash": "a2cc156af3c9d6c17ba82fc1dcadb80f1aa4028ba3e86dc24cf7bf31d851ce26",
+      "answer_hash": "f5ec2b534e990fb903b8375770d1e5072dd1e9b5b33d87173aa5a91786f23e62",
+      "bot_hash": "bc44b408eebf556a411562dc1d7327cd94f590151db14ce8410b6c5fb7993d23",
+      "run": "retrieval-20261218-084905",
       "date": "2026-12-18"
     }
   }

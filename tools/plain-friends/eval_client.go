@@ -65,11 +65,15 @@ func evalSignIn(ctx context.Context, f *Friend) error {
 		f.c.Token = f.st.Session
 		return nil
 	}
+	name, _, err := evalwire.AccountNames(f.st.path)
+	if err != nil {
+		return err
+	}
 	secret, err := f.cfg.Secret()
 	if err != nil {
 		return err
 	}
-	out, err := f.c.DevSignIn(ctx, secret, evalwire.DevName)
+	out, err := f.c.DevSignIn(ctx, secret, name)
 	if err != nil {
 		return fmt.Errorf("dev sign-in: %w", err)
 	}
@@ -96,7 +100,11 @@ func evalEnroll(ctx context.Context, server, account string, out io.Writer) erro
 		return err
 	}
 	if me.Handle == nil {
-		if err := f.c.SetHandle(ctx, evalwire.Handle); err != nil {
+		_, handle, err := evalwire.AccountNames(f.st.path)
+		if err != nil {
+			return err
+		}
+		if err := f.c.SetHandle(ctx, handle); err != nil {
 			return fmt.Errorf("handle: %w", err)
 		}
 	}
@@ -115,6 +123,11 @@ func evalEnroll(ctx context.Context, server, account string, out io.Writer) erro
 // comes out as a "recv" line. It first sends a consent yes for OpenAI and
 // says its epoch in the "ready" line.
 func evalClient(ctx context.Context, server, account string, in io.Reader, out io.Writer) error {
+	release, err := evalwire.LockAccount(account)
+	if err != nil {
+		return err
+	}
+	defer release()
 	f, err := evalFriend(server, account, true)
 	if err != nil {
 		return err

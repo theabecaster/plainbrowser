@@ -1,7 +1,7 @@
 ---
 title: Reopen a closed tab
 title_es: Reabrir una pestaña cerrada
-keys: { en: [shake to undo, shaking the phone, undo close tab, reopen, closed tab, closed by mistake, undo close, recover tab, bring back tab, recently closed, reopening, closed tabs, lost a tab, tab disappeared, tab is gone, closed it by accident, accidentally closed], es: [deshacer cerrar pestaña, agitar para deshacer, reabrir pestaña, cerré una pestaña, recuperar pestaña, pestaña perdida] }
+keys: { en: [shake to undo, shaking the phone, undo close tab, reopen, closed tab, closed by mistake, undo close, recover tab, bring back tab, recently closed, reopening, closed tabs, lost a tab, tab disappeared, tab is gone, closed it by accident, accidentally closed, where did my closed tab go, closed tab went], es: [deshacer cerrar pestaña, agitar para deshacer, reabrir pestaña, cerré una pestaña, recuperar pestaña, pestaña perdida] }
 context: { en: "Tab closed by accident: bring it right back.", es: "Cerraste una pestaña por error: recupérala al instante." }
 asks: { en: ["i closed a tab by mistake", "bring back the page i just closed", "undo closing a tab", "recover a closed website", "the notice disappeared too fast", "restore my last tab", "get back the page i closed an hour ago", "can i reopen a private tab"], es: ["cerre una pestaña por error", "recuperar la pagina que acabo de cerrar", "deshacer el cierre de una pestaña", "recuperar un sitio cerrado", "el aviso desaparecio muy rapido", "restaurar mi ultima pestaña"] }
 place: tabs.menu

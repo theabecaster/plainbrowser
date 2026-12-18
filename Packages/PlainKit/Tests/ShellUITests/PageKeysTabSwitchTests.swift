@@ -26,7 +26,16 @@ struct PageKeysTabSwitchTests {
         let data = LiveAddressBarData()
         let sheets = FeatureSheets(addressBar: data)
         let browser = BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
-        let window = BrowserWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        // In the host's scene: UIKit finds the first responder (`KeyFocusProbe`) through the
+        // scene's key window, so a window outside every scene never reports one.
+        let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let window: BrowserWindow
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = BrowserWindow(windowScene: scene)
+            window.frame = frame
+        } else {
+            window = BrowserWindow(frame: frame)
+        }
         window.rootViewController = browser
         window.makeKeyAndVisible()
         browser.view.layoutIfNeeded()

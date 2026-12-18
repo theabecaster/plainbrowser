@@ -503,8 +503,39 @@ Bisect, dev's first-parent app-code merges (numbered as in that lane), `perf-ab.
 |---|---|---|---|---|
 | #113 | 0f51e1a84 | +36.1 ms (+12.5%), worse | +23.6 ms (+5.1%), worse | +4.6 MB (+7.9%), worse |
 | #94 | b90fb80d4 | no data (the build's own test fails in setup, `menu.newTab`) | -5.6 ms (-1.2%), same | +1.1 MB (+1.8%), inconclusive |
+| #104 | 6f6635143 | no data (same) | -0.7 ms, same | +1.0 MB, inconclusive |
+| #107 | bff177518 | no data (same) | +1.8 ms (+0.4%), same | +1.7 MB (+2.9%), inconclusive |
+| #108 | 86fc3842b | +29.9 ms (+9.8%), worse | +26.2 ms (+5.7%), worse | +3.3 MB (+5.6%), worse |
+| #110 | 7a8b7b1eb | +25.0 ms (+8.3%), worse | +27.4 ms (+6.0%), worse | +6.0 MB (+11.3%), worse |
 
-So New Tab and most of the memory went worse in #95-#113.
+So New Tab and most of the memory went worse at #108, msg-button-taps. Swipe can't be timed before
+#108 (each build runs its own test), and is worse from #108 on.
+
+Cause, named with diagnostic signposts (diag commits only, never merged; perf-baseline and dev
+0f59b9eff with the same regions, test Mac 1). Everything in the swipe's hand-off and in New Tab
+cost the same on both, except taking the old page off screen in `show(_:)`:
+
+| Step, ms | perf-baseline swipe | dev swipe | perf-baseline New Tab | dev New Tab |
+|---|---|---|---|---|
+| Old web view detached | 10-13 | 41-44 | 5-6 | 15-16 |
+| The claim's `page.becomeFirstResponder()` (next turn) | never runs | 23 | never runs | 12-14 |
+| Hand-off / New Tab to keyboard start | 17-22 | 50-51 | 65-66 | 82-88 |
+
+With a hardware keyboard the page holds the keys (decisions, "Safari's gestures and keys"). The
+simulator counts the Mac's keyboard as attached. #108 let the claim give the keys to the page when
+the browser held them (Codex r63). At perf-baseline the browser kept them after launch and the page
+never took them, so baseline paid neither cost. Now each tab switch took the old web view out of
+the window while it held the keys: it gave them up on the spot, a WebKit and keyboard round trip
+inside the hand-off. The claim then made the new page take them from nothing. Phones without a
+keyboard never paid this.
+
+Fix (branch `perf-pass-1217`): the keys pass straight from page to page inside the switch. The pool
+only hides a detached web view that holds the keys (`detach(_:keepingKeys:)`). The switch gives the
+keys to the new page (the claim's own conditions), or to the field New Tab opens next, and then the
+hidden view leaves the window. No turn passes between, so a key typed right after a switch can only
+land on the page on screen. A first try ran the claim on the next turn and settled it in
+`BrowserWindow.sendEvent` before a key. Codex blocked it: `UIPress.responder` is fixed when
+UIApplication dispatches the event, so a key in that gap could still reach the hidden old page.
 
 Reactors read: not a regression. `ReactorsCostTests` run alone on test Mac 2, 5 times: 0.06-0.07 ms
 at both 60 and 3,000 messages (limit 16 ms). The 20-22 ms misses of 2026-12-16 were load only.

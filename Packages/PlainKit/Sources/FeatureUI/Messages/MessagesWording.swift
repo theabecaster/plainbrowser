@@ -160,6 +160,9 @@ nonisolated enum MessagesWording {
     static let open = String(localized: "Open")
     static let pin = String(localized: "Pin")
     static let unpin = String(localized: "Unpin")
+    /// VoiceOver's actions on a pinned chat: its place among the pinned, by its neighbour's name.
+    static func movePinBefore(_ name: String) -> String { String(localized: "Move Before \(name)") }
+    static func movePinAfter(_ name: String) -> String { String(localized: "Move After \(name)") }
     static let mute = String(localized: "Mute")
     static let unmute = String(localized: "Unmute")
 

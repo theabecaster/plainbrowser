@@ -109,6 +109,11 @@ extension FixedChoices {
     public static let messagesReorderRecheck: TimeInterval = 0.33
     /// How many conversations may be pinned (`messages.md` §5).
     public static let messagesMaxPinned = 9
+    /// How long the pinned grid keeps the order a drop made over a model that still shows the old
+    /// one (seconds). The move reaches the store and comes back within a frame or two; a list
+    /// published in between must not put the tiles back and forth. Past this the model's order is
+    /// the truth again (a move the account refused, such as one made while signed out).
+    public static let messagesPinMoveHold: Double = 2
     /// The most a conversation's window holds, in stored rows, however far up its screens read
     /// (lead, 2026-12-11, class C of chat-send-scroll). Screens on one chat share one window, so
     /// this bounds the chat whatever the number of windows: 6,000 messages are about 10-25 MB with

@@ -207,6 +207,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            row.pinOrder = summary.pinOrder
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
             row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
             // Plain Team's row waits for its trust and its first message; the chat itself stays
@@ -1142,6 +1143,10 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func setPinned(_ isPinned: Bool, for conversation: UUID) {
         service.setPinned(isPinned, conversationID: Self.string(conversation))
+    }
+
+    func setPinOrder(_ conversations: [UUID]) {
+        service.setPinOrder(conversations.map(Self.string))
     }
 
     func setHidesMedia(_ on: Bool, for conversation: UUID) {

@@ -64,7 +64,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | Member | Meaning | Merge |
 |---|---|---|
 | `read_receipts` | bool | last writer |
-| `pins` | ordered conversation ids, at most 9 | per op: pin moves to the front, unpin removes |
+| `pins` | ordered conversation ids, at most 9, in the order the grid shows them | per op: a pin goes to the end (one already pinned keeps its place), unpin removes, a reorder (`pinOrder`: the pinned ids in the order the person left them) puts the chats it names that are still pinned in its order, in the places they hold; a chat it does not name keeps its place, and it pins nothing. Two phones reordering at once: the order written last wins for the chats it named. Every op is idempotent alone and in sequence (a pass may apply the pending list twice) |
 | `unread_marks` | conversation ids | per op: add or remove |
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
 | `cleared_by` | conversation id → the id of its latest delete (the `sync` message's `delete_id`) | last writer |

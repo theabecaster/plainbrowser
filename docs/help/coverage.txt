@@ -258,6 +258,7 @@ control Messages: the interface | Search row - a chat works as in any messaging 
 control Messages: the interface | Connection line = message-not-sent
 control Messages: the interface | Requests row = add-friends
 control Messages: the interface | Pinned avatars = chat-list
+control Messages: the interface | Pinned: hold and drag = chat-list
 control Messages: the interface | Row swipes and menu: Pin, Mark Unread = chat-list
 control Messages: the interface | Row swipes and menu: Mute, Delete = chat-list
 control Messages: the interface | Back - a chat works as in any messaging app; no question of its own

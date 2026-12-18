@@ -18799,3 +18799,44 @@ Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decision
 - **The dev bot's eval cap is $10 a month** (owner, 2026-12-18; `DefaultEvalMonthlyUSD`, was
   $5, spent this month): the record set at the new hashes (smoke, retrieval, notes) has to run
   before January. The per-run cap stays $1.50. The variable can only lower it.
+
+## The tabs come back on a move up (owner, 2026-12-18, bar-reveal-scroll-up)
+
+The owner: "sometimes I'm in a website that's long and when I scroll up at some point I expect to
+see the tabs but it requires me to go all the way up ... smooth motion, no stutters or frame
+drops, and it does exactly what I expect it to do." Research: docs/research/notes.md, "Safari: the
+bar on a move up".
+
+- **What was wrong:** phones and the Duo's outer screen already brought the bar back on a move up
+  (1:1 from the pill, 24 pt from hidden). Under the top bar (the Duo's inner screen, iPad, Tab
+  Layout Above) the strip was latched tucked mid-page (`StripTuck`, "The tab strip collapses with
+  the address", 2026-11-28) so it would not cover a fixed header; a move up brought the address
+  row back alone and the tabs waited for the page's top. Safari brings its tab bar back with the
+  toolbar on a small move up anywhere. The latch's reason went on 2026-12-02: the page's obscured
+  top follows the band every frame, so a fixed header moves down with the strip.
+- **Chosen:** a move up of the finger mid-page brings the strip back with the bar. The address
+  follows the finger from its first point, as before. The strip joins once the drag has come
+  8 pt up (`FixedChoices.stripRevealDragTravel`: below that a jitter or a nudge to reread a line
+  never pulls the tabs over the page; the same 8 pt as `chromeRevealMinimumTravel`; Chrome's dead
+  zone is 10, Firefox's commit 20). From the join the finger drives it: the band's bottom (the
+  address's part and the strip's together) moves exactly with the page under the finger
+  (`TopChromeGeometry.strip(forBandBottom:reading:)`), so the band never runs ahead of the finger
+  and no line it brings down slides under the bar. Joined where it is drawn: no jump. Moving back
+  down takes the strip back under at the finger's pace; the field and strip both back under
+  latch it again, as reading always did.
+- **Release:** toward an expanded bar the rest comes out with the bar's snap (`StripTuck.release`
+  rides the field) or, with the field already out, the strip's own spring (`Motion.stripRelease`);
+  toward a collapsed bar the strip goes under in that spring beside the field's snap
+  (`tuckFingerStrip`). A drag that starts meanwhile takes the strip from where it is drawn. An
+  upward flick brings the strip too, however short the drag before it. When the bar's spring
+  grows the band over pages no finger holds, the pages are pushed by the strip's part too
+  (`stripGrowth`), as by the row's: the reader's first line stays under the bar.
+- **Unchanged:** the page moving on its own (a coast, Back to a scrolled page, a page's own
+  scroll) keeps a tucked strip tucked mid-page; it comes out with the page's top. Tap on the slim
+  band, pointer, drag arriving: as before. The phone bar's rules are unchanged (they already match
+  Safari's). Find (the side pane) and the keyboard: the same rule. Short pages never collapse.
+  Reduce Motion: nothing slides with the finger; the join brings the strip in the bar's crossfade.
+- **Cost:** per scroll callback a comparison while reading; while the finger drives the strip,
+  one division and the band's transforms the collapse already sets, drawn once a frame (no
+  layout). `Signposts.stripScrollReveal` marks each reveal ("drag", "flick", "spring").
+- **No setting**, no new words.

@@ -991,9 +991,11 @@ Rules: docs/research/chat-gallery-design.md. Code: `ChatInfoViewController`, `Ch
 | What | Shows when | Never |
 |---|---|---|
 | Info (a tap on the header's picture or name) | Every chat, DM or group, every state | |
+| The chat's header: Back, then the picture and name (the button to Info) right after it, leading | Every chat, every width (owner, 2026-12-18; docs/research/chat-details-design.md): Back draws its chevron's width and its tap target reaches into the margin before it (44 pt) | Centred between the sides |
 | The bar's ••• (opposite Done) | A chat: Report…, Block (a DM), then Leave Group (a group, where groups can change) or Delete Conversation (a DM), red and last, with their confirmations | |
 | A group's Group Name row and Members row | A group (the name: any current member); Members opens every member, Add People (admins) and Remove (admins, by a swipe or a hold) | A DM |
-| Mute, Hide Media | Mute in every chat (Unmute while muted; a group's Mute menu says, above its choices, that mentions still come through); Hide Media in every chat but Plain Team's help chat, which has nothing to hide. No line under them | A footer explaining Hide Media |
+| Mute, Hide Media (one row of tiles under the header, filling the width: symbol over word, a lifted card) | Mute in every chat ("Muted" on the accent's wash with the filled bell while muted, a tap unmutes; a group's Mute menu says, above its choices, that mentions still come through); Hide Media in every chat but Plain Team's help chat, which has nothing to hide (the accent's wash and the filled eye while on; a switch to VoiceOver). No line under them (chat-details-design, 2026-12-18) | A footer explaining Hide Media; a dimmed tile |
+| The bar's title | Nothing at rest; the chat's name once the header's name has scrolled under the bar (crossfade) (chat-details-design, 2026-12-18) | "Info" |
 | The tabs (Media, Links, Files) | Every chat but Plain Team's help chat; under the sheet's bar once the list scrolls past them. In the help chat Links alone (and Media or Files only while it holds something), shown as that tab's heading, not a switcher (lead, 2026-12-15) | A count or a badge |
 | A tab's items | Everything of its kind the chat would show: pinned first ("Pinned"), then by month, newest first; a page at a time | Unsent, deleted or cleared messages; notices |
 | Empty tab | Its symbol and one line: "No photos or videos", "No links", "No files" | In a Hide Media chat before Show All; in a gallery of one tab (the help chat): nothing at all, no heading, line or spinner (design lead, 2026-12-15) |
@@ -1021,7 +1023,7 @@ Rules: docs/decisions.md, "Messages: group photos". Code: `GroupPhotoControl`,
 |---|---|---|
 | A group's photo in an avatar (list row, pinned tile, search, the header, Info, Send in Plain, the Share sheet, a notification) | The group has one, this phone has fetched it, and this account accepted the group | In a request (the glyph until Accept); for a DM (the person's own photo) |
 | The group glyph on its wash | A group with no photo, as before | |
-| The picture as a button, and "Add Photo" / "Change Photo" under it (Info) | A group, to any current member (admin or not), while the group takes changes. In Info's compact header (a short list) the picture alone, without the words | A DM; a group this account left or was removed from; a group that can't be verified |
+| The picture as a button with a camera badge on its corner (Info; VoiceOver "Add Photo" / "Change Photo") | A group, to any current member (admin or not), while the group takes changes; the badge hides while a change is on its way (chat-details-design, 2026-12-18: the words under the picture split it from the name) | A DM; a group this account left or was removed from; a group that can't be verified; the words printed |
 | Choose Photo, Take Photo | The menu, always (Take Photo only with a camera) | |
 | Remove Photo | The menu, while the group has a photo | With none |
 | The picked photo (for Remove Photo, the photo that goes), dimmed, with a spinner | From Choose in the crop circle (or Remove Photo) until the group has the change or it failed | Afterwards |

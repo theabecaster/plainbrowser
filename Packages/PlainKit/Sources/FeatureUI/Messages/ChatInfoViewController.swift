@@ -399,19 +399,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Decided before the first rows are measured, from the window it opens in: a header first
+        // measured tall kept the tall row around the short one (chat-details-design audit).
+        updateCompactHeader()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The window's height, never the device: the sheet's own changes with its detent, and the
-        // header would change shape while the sheet is dragged.
-        let height = view.window?.bounds.height ?? 0
-        let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
-        if state.compactHeader != compact {
-            state.compactHeader = compact
-            if collectionView.collectionViewLayout === gridLayout {
-                gridLayout.clearUpdateHint()
-                gridLayout.invalidateLayout()
-            }
-        }
+        updateCompactHeader()
         let margins = rowHorizontalInsets()
         if lastRowMargins?.leading != margins.leading || lastRowMargins?.trailing != margins.trailing {
             let hadMargins = lastRowMargins != nil
@@ -424,6 +421,21 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         if warmUpObserver != nil { syncWarmUpTouchObserver() }
         placeTabs()
         reportFold()
+    }
+
+    /// The window's height, never the device: the sheet's own changes with its detent, and the
+    /// header would change shape while the sheet is dragged.
+    private func updateCompactHeader() {
+        let height = view.window?.bounds.height ?? 0
+        let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
+        guard state.compactHeader != compact else { return }
+        state.compactHeader = compact
+        if collectionView.collectionViewLayout === gridLayout {
+            gridLayout.clearUpdateHint()
+            gridLayout.invalidateLayout()
+        } else {
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
@@ -4177,7 +4189,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
                 .transformEnvironment(\.legibilityWeight) { if let legibilityWeight { $0 = legibilityWeight } }
                 .transformEnvironment(\.layoutDirection) { if let layoutDirection { $0 = layoutDirection } }
         }
-        .margins(.horizontal, Spacing.l)
+        .margins(.horizontal, Self.rowMargin(item))
+    }
+
+    /// Words in a card sit 16 pt inside it; the header and the tiles have no card around them, so
+    /// their edges are the cards' own edges.
+    private static func rowMargin(_ item: Item) -> CGFloat {
+        item == .header || item == .actions ? 0 : Spacing.l
     }
 
     private func rowHorizontalInsets() -> (leading: CGFloat, trailing: CGFloat) {
@@ -4271,7 +4289,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             cell.contentConfiguration = UIHostingConfiguration {
                 Self.rowContentView(for: item, state: state)
             }
-            .margins(.horizontal, Spacing.l)
+            .margins(.horizontal, Self.rowMargin(item))
         }
         let spacer = UICollectionView.CellRegistration<UICollectionViewCell, Item> { cell, _, _ in
             cell.isAccessibilityElement = false

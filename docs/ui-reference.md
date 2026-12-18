@@ -683,8 +683,10 @@ Rules: docs/state-rules.md, "Messages: hidden messages"; docs/decisions.md, "Hid
 Rules: docs/state-rules.md, "Messages: a chat's Info and its gallery"; design and the iMessage
 comparison: docs/research/chat-gallery-design.md.
 
-- **Info is one list:** the picture and name, a group's name and Members row, Mute and Hide Media,
-  then the gallery. Report, Block and Leave Group or Delete Conversation are the bar's ••• menu,
+- **Info is one list:** the picture and name (centred: the screen is about them), a group's name
+  and Members row, Mute and Hide Media as one row of tiles filling the width, then the gallery.
+  The bar has no word at rest and takes the chat's name once it scrolls away; a group's picture
+  carries a camera badge instead of "Change Photo" under it (chat-details-design, 2026-12-18). Report, Block and Leave Group or Delete Conversation are the bar's ••• menu,
   opposite Done (options live on the thing they act on). Its first height ends one row of tiles
   under the tabs.
 - **Three tabs, Media, Links, Files**, the system's segmented control on the paper (as the side

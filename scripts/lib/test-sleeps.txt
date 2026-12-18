@@ -69,6 +69,7 @@
 4 Packages/PlainKit/Tests/MessagesTests/NotificationDelegateTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NotificationPictureTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/PendingRequestSendTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/PinOrderTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ProfilePhotoTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ProfileSyncTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/PublishOrderTests.swift

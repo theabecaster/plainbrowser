@@ -305,6 +305,9 @@ protocol MessagesBackend: Sendable {
     func deleteConversation(conversationID: String) async throws
     /// Pins and "marked unread" belong to the account (its settings record): every device follows.
     func setPinned(_ pinned: Bool, conversationID: String) async
+    /// A pinned chat dragged to a new place among the pinned: right after `after` (nil: first),
+    /// else right before `before`. Every device of the account follows.
+    func movePin(conversationID: String, after: String?, before: String?) async
     func setMarkedUnread(_ unread: Bool, conversationID: String) async
     /// Hide Media for a chat, and a message's hidden mark (docs/decisions.md, "Hidden messages").
     /// True when this device's store took the change: until then a hide is not proof of anything.

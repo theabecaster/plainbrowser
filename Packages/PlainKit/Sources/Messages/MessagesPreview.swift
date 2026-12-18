@@ -935,7 +935,18 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) {
+        guard byID[conversationID]?.summary.isPinned != pinned else { return }
+        let next = (byID.values.compactMap(\.summary.pinOrder).max() ?? -1) + 1
         byID[conversationID]?.summary.isPinned = pinned
+        byID[conversationID]?.summary.pinOrder = pinned ? next : nil
+        publishLists()
+    }
+
+    func movePin(conversationID: String, after: String?, before: String?) {
+        let pins = byID.values.filter { $0.summary.pinOrder != nil }.sorted { $0.summary.pinOrder! < $1.summary.pinOrder! }.map(\.summary.id)
+        for (i, id) in MessagesEngine.movedPins(pins, moving: conversationID, after: after, before: before).enumerated() {
+            byID[id]?.summary.pinOrder = i
+        }
         publishLists()
     }
 

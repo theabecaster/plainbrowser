@@ -14,6 +14,11 @@ extension MessagesEngine {
     enum SettingsOp: Codable, Sendable, Equatable {
         case readReceipts(Bool)
         case pin(String, Bool)
+        /// A pinned chat dragged to a new place among the pinned (owner, 2026-12-18): it goes right
+        /// after `after` (nil: first), else right before `before` (nil: last), the neighbours it
+        /// had where it was dropped. Rebased on another device's order, the first neighbour still
+        /// pinned decides; with neither, it stays where it is. An unpinned chat is never pinned by it.
+        case pinMove(String, after: String?, before: String?)
         case mark(String, Bool)
         case clear(String, UInt64)
         /// The id of the conversation's latest delete (`cleared_by`, review r28).
@@ -99,6 +104,9 @@ extension MessagesEngine {
             pins.removeAll { $0 == conversation }
             if on { pins.append(conversation) }
             record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+        case .pinMove(let conversation, let after, let before):
+            let pins = (record["pins"] as? [String]) ?? []
+            record["pins"] = Self.movedPins(pins, moving: conversation, after: after, before: before)
         case .mark(let conversation, let on):
             var marks = (record["unread_marks"] as? [String]) ?? []
             marks.removeAll { $0 == conversation }
@@ -161,6 +169,30 @@ extension MessagesEngine {
                 record["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
             }
         }
+    }
+
+    /// `pins` with `conversation` moved next to the neighbours it was dropped between: right after
+    /// `after` while that is still pinned (nil: first), else right before `before` while that is
+    /// (nil: last); with neither neighbour still pinned it keeps its place. Not pinned: unchanged.
+    nonisolated static func movedPins(_ pins: [String], moving conversation: String, after: String?, before: String?) -> [String] {
+        guard let from = pins.firstIndex(of: conversation) else { return pins }
+        var rest = pins
+        rest.remove(at: from)
+        let to: Int
+        if let after {
+            if let anchor = rest.firstIndex(of: after) {
+                to = anchor + 1
+            } else if let before {
+                guard let anchor = rest.firstIndex(of: before) else { return pins }
+                to = anchor
+            } else {
+                to = rest.count
+            }
+        } else {
+            to = 0
+        }
+        rest.insert(conversation, at: min(to, rest.count))
+        return rest
     }
 
     /// How many hidden marks a record holds, every chat's.
@@ -332,6 +364,15 @@ extension MessagesEngine {
                 } else {
                     try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
                 }
+            case .pinMove(let conversation, let after, let before):
+                let pins = try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
+                let moved = movedPins(pins, moving: conversation, after: after, before: before)
+                guard moved != pins else { break }
+                // `pin_order` is unique: every pin leaves its place before any takes a new one.
+                try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
+                for (i, c) in moved.enumerated() {
+                    try db.execute(sql: "UPDATE conversation SET pin_order = ? WHERE server_id = ?", arguments: [i, c])
+                }
             case .mark(let conversation, let on):
                 try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
             case .hideMedia(let conversation, let on):
@@ -475,6 +516,19 @@ extension MessagesEngine {
         await withSession(orElse: ()) {
             guard ID16(uuidString: conversationID) != nil else { return }
             await noteSettings([.pin(conversationID, pinned)])
+        }
+    }
+
+    /// Moves a pinned chat among the pinned, on every device of the account: right after `after`
+    /// (nil: first), else before `before` (`SettingsOp.pinMove`). Nothing when it is not pinned here.
+    func movePin(conversationID: String, after: String?, before: String?) async {
+        await withSession(orElse: ()) {
+            guard ID16(uuidString: conversationID) != nil, conversationID != after, conversationID != before else { return }
+            let pins = (try? await store?.read { db in
+                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
+            }) ?? []
+            guard pins.contains(conversationID), Self.movedPins(pins, moving: conversationID, after: after, before: before) != pins else { return }
+            await noteSettings([.pinMove(conversationID, after: after, before: before)])
         }
     }
 

@@ -75,6 +75,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Nil: not muted. `.distantFuture`: always.
     public var mutedUntil: Date?
     public var isPinned: Bool
+    /// Its place among the pinned, first 0: the account's order, the same on every device. Nil
+    /// when not pinned, or when the model keeps no order (the pinned then follow the list's).
+    public var pinOrder: Int?
     /// The last message is the user's and has not left yet.
     public var isWaitingToSend: Bool
     /// The last message is the user's and failed.
@@ -833,6 +836,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func markUnread(_ conversation: UUID)
     func setMute(_ mute: ChatMute?, for conversation: UUID)
     func setPinned(_ pinned: Bool, for conversation: UUID)
+    /// A pinned chat dragged among the pinned: right after `after` (nil: first), else right
+    /// before `before` (nil: last). The account keeps the order on every device.
+    func movePin(_ conversation: UUID, after: UUID?, before: UUID?)
     /// Hide Media for a chat (docs/state-rules.md, "Messages: hidden messages").
     func setHidesMedia(_ on: Bool, for conversation: UUID)
     /// Marks a message hidden on every device of the account, or takes the mark away.
@@ -914,6 +920,8 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    /// A model with no pin order (tests' counting models) moves nothing.
+    public func movePin(_ conversation: UUID, after: UUID?, before: UUID?) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
     }

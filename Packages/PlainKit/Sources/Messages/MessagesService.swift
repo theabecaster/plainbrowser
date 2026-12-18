@@ -932,6 +932,12 @@ public final class MessagesService {
         Task { await backend.setPinned(pinned, conversationID: conversationID) }
     }
 
+    /// Moves a pinned conversation among the pinned, on every device of the account: right after
+    /// `after` (nil: first), else right before `before`.
+    public func movePin(conversationID: String, after: String?, before: String?) {
+        Task { await backend.movePin(conversationID: conversationID, after: after, before: before) }
+    }
+
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
     /// One-time moments this account has had (`MessagesBackend.isTaught`).
     public func isTaught(_ topic: String) async -> Bool { await backend.isTaught(topic) }

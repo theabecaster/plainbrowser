@@ -276,7 +276,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
             : scenario == .setupMissing || scenario == .setupFresh || scenario == .setupJoin ? .keyMissing : nil
         joinAvailable = scenario == .setupJoin
         if scenario == .joinRow { pendingJoinIsPad = false }
-        defer { pageHistories() }
+        defer {
+            pageHistories()
+            #if DEBUG
+            restoreKeptPinOrderForTest()
+            #endif
+        }
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
         if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
@@ -1259,8 +1264,63 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func setPinned(_ pinned: Bool, for conversation: UUID) {
-        update(conversation) { $0.isPinned = pinned }
+        guard summary(conversation)?.isPinned != pinned else { return }
+        var order = pinnedInOrder()
+        if pinned { order.append(conversation) } else { order.removeAll { $0 == conversation } }
+        update(conversation) {
+            $0.isPinned = pinned
+            $0.pinOrder = nil
+        }
+        keepPinOrder(order)
     }
+
+    public func movePin(_ conversation: UUID, after: UUID?, before: UUID?) {
+        var order = pinnedInOrder()
+        guard let from = order.firstIndex(of: conversation) else { return }
+        order.remove(at: from)
+        let to: Int
+        if let after {
+            if let anchor = order.firstIndex(of: after) { to = anchor + 1 } else if let before, let anchor = order.firstIndex(of: before) { to = anchor } else { to = order.count }
+        } else {
+            to = 0
+        }
+        order.insert(conversation, at: min(to, order.count))
+        keepPinOrder(order)
+    }
+
+    /// The pinned chats in the grid's order: the kept order, then the rest in the list's order
+    /// (made-up chats start with none, so the grid shows them as it always did).
+    private func pinnedInOrder() -> [UUID] {
+        let pinned = conversations.enumerated().filter { $0.element.isPinned }
+        return pinned.sorted { ($0.element.pinOrder ?? .max, $0.offset) < ($1.element.pinOrder ?? .max, $1.offset) }.map(\.element.id)
+    }
+
+    private func keepPinOrder(_ order: [UUID]) {
+        for (i, id) in order.enumerated() { update(id) { $0.pinOrder = i } }
+        #if DEBUG
+        if Self.keepsPinOrderForTest {
+            TestIsolation.defaults.set(order.map(\.uuidString), forKey: Self.pinOrderKeyForTest)
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// `-PlainMessagesKeepPinOrder` (UI tests): the made-up pins and their order outlive a
+    /// relaunch, as the account's do, so a test can drag, relaunch and read the order back.
+    static let keepsPinOrderForTest = TestIsolation.mode == .testStore && ProcessInfo.processInfo.arguments.contains("-PlainMessagesKeepPinOrder")
+    static let pinOrderKeyForTest = "PlainMessagesFixturePinOrder"
+
+    /// Puts back the pins a test run kept (`keepsPinOrderForTest`), once the scenario is built.
+    func restoreKeptPinOrderForTest() {
+        guard Self.keepsPinOrderForTest, let kept = TestIsolation.defaults.stringArray(forKey: Self.pinOrderKeyForTest) else { return }
+        let order = kept.compactMap(UUID.init(uuidString:)).filter { summary($0) != nil }
+        for index in conversations.indices {
+            conversations[index].isPinned = order.contains(conversations[index].id)
+            conversations[index].pinOrder = nil
+        }
+        keepPinOrder(order)
+    }
+    #endif
 
     public func setHidesMedia(_ on: Bool, for conversation: UUID) {
         update(conversation) { $0.hidesMedia = on }

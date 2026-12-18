@@ -1,0 +1,163 @@
+#if canImport(UIKit)
+import Foundation
+import Testing
+import UIKit
+@testable import FeatureUI
+
+/// The pinned chats in the account's order, and moving one (owner, 2026-12-18: "Pinned chats
+/// should be draggable when held for a while"): the grid's places, the order it shows, and
+/// VoiceOver's Move Before and Move After.
+@MainActor
+@Suite struct PinnedReorderTests {
+    private static let noon = Date(timeIntervalSince1970: 1_796_472_000)
+
+    private static func row(_ number: Int, at minutes: Double, pinned: Bool = false, order: Int? = nil) -> ChatSummary {
+        var row = ChatSummary(
+            id: MessagesFixtureModel.id(900 + number), title: "c\(number) Person", isGroup: false, people: [], preview: "",
+            date: noon.addingTimeInterval(minutes * 60), isPinned: pinned
+        )
+        row.pinOrder = order
+        return row
+    }
+
+    private static func ids(_ rows: [ChatSummary]) -> [Int] {
+        rows.map { row in Int(row.title.dropFirst().prefix { $0.isNumber })! }
+    }
+
+    /// The pinned follow the account's order, not their activity; a model with no order keeps the
+    /// list's (the made-up chats before any move).
+    @Test func thePinnedFollowTheirOrder() {
+        let rows = [Self.row(1, at: 50, pinned: true, order: 2), Self.row(2, at: 40, pinned: true, order: 0), Self.row(3, at: 30),
+                    Self.row(4, at: 20, pinned: true, order: 1)]
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(rows)) == [2, 4, 1])
+        let unordered = [Self.row(1, at: 50, pinned: true), Self.row(2, at: 40), Self.row(3, at: 30, pinned: true)]
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(unordered)) == [1, 3])
+        // As rows (the accessibility sizes), the pinned lead in their order, then newest first.
+        #expect(Self.ids(ConversationListViewController.ordered(rows, engineOrder: rows.map(\.id))) == [2, 4, 1, 3])
+    }
+
+    /// Three to a row; a short last row sits centered; the place nearest a point is the one under it.
+    @Test func theGridsPlaces() {
+        let grid = PinnedGrid(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let count = 5
+        let first = grid.frame(at: 0, count: count), third = grid.frame(at: 2, count: count)
+        let fourth = grid.frame(at: 3, count: count), fifth = grid.frame(at: 4, count: count)
+        #expect(first.minX == 0 && third.maxX == 300)
+        #expect(fourth.minY > first.maxY - 0.5, "the fourth starts the second row")
+        #expect(abs(fourth.minX - 50) < 0.5 && abs(fifth.maxX - 250) < 0.5, "a short row is centered")
+        grid.order = (0..<count).map { MessagesFixtureModel.id(800 + $0) }
+        #expect(grid.slot(nearest: CGPoint(x: fifth.midX, y: fifth.midY)) == 4)
+        #expect(grid.slot(nearest: CGPoint(x: 299, y: 0)) == 2)
+    }
+
+    /// A move from the model (another phone's, or this one's drop) puts the tiles in the new
+    /// order, and they stay the same views, so a finger on one keeps its target.
+    @Test func aMoveReordersTheSameTiles() async {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let before = controller.pinnedTilesForTest
+        #expect(before.compactMap(\.chatID) == [Self.row(10, at: 0).id, Self.row(11, at: 0).id, Self.row(12, at: 0).id])
+
+        model.movePin(Self.row(12, at: 0).id, after: nil, before: Self.row(10, at: 0).id)
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+
+        let after = controller.pinnedTilesForTest
+        #expect(after.compactMap(\.chatID) == [Self.row(12, at: 0).id, Self.row(10, at: 0).id, Self.row(11, at: 0).id])
+        #expect(Set(after.map(ObjectIdentifier.init)) == Set(before.map(ObjectIdentifier.init)), "the same tile views")
+        // The first place is the leftmost.
+        let xs = after.map { $0.convert($0.bounds, to: window).minX }
+        #expect(xs == xs.sorted())
+    }
+
+    /// VoiceOver: each tile can move before or after its neighbours, named; the first has no
+    /// Move Before, the last no Move After. The action moves the chat on the model.
+    @Test func voiceOverMovesAPinnedChat() async throws {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let tiles = controller.pinnedTilesForTest
+        #expect(tiles[0].accessibilityCustomActions?.map(\.name) == [MessagesWording.movePinAfter("c11")])
+        #expect(tiles[1].accessibilityCustomActions?.map(\.name) == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c12")])
+        #expect(tiles[2].accessibilityCustomActions?.map(\.name) == [MessagesWording.movePinBefore("c11")])
+
+        let action = try #require(tiles[2].accessibilityCustomActions?.first)
+        #expect(action.actionHandler?(action) == true)
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+        #expect(ConversationListViewController.pinnedInOrder(model.conversations).map(\.id)
+            == [Self.row(10, at: 0).id, Self.row(12, at: 0).id, Self.row(11, at: 0).id])
+        #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == [Self.row(10, at: 0).id, Self.row(12, at: 0).id, Self.row(11, at: 0).id])
+        #expect(controller.pinnedTilesForTest[1].accessibilityCustomActions?.map(\.name)
+            == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
+    }
+
+    /// A pin made after a move lands last; an unpin closes its gap.
+    @Test func aNewPinLandsLast() {
+        let model = MessagesFixtureModel(.standard)
+        model.conversations = [Self.row(10, at: 50, pinned: true), Self.row(11, at: 40, pinned: true), Self.row(1, at: 30)]
+        model.movePin(Self.row(11, at: 0).id, after: nil, before: Self.row(10, at: 0).id)
+        model.setPinned(true, for: Self.row(1, at: 0).id)
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 1])
+        model.setPinned(false, for: Self.row(10, at: 0).id)
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 1])
+        #expect(model.conversations.compactMap(\.pinOrder).sorted() == [0, 1])
+    }
+
+    // MARK: Helpers
+
+    #if DEBUG
+    private static func showPinnedList() async -> (MessagesFixtureModel, ConversationListViewController, UIWindow) {
+        let model = MessagesFixtureModel(.standard)
+        model.conversations = [
+            Self.row(10, at: 50, pinned: true),
+            Self.row(11, at: 40, pinned: true),
+            Self.row(12, at: 35, pinned: true),
+            Self.row(1, at: 30),
+        ]
+        let controller = ConversationListViewController(model: model, host: StubPinnedHost())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.isHidden = false
+        window.layoutIfNeeded()
+        CATransaction.flush()
+        await Self.flushMain()
+        if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
+        controller.view.layoutIfNeeded()
+        return (model, controller, window)
+    }
+    #endif
+
+    private static func flushMain() async {
+        await Task.yield()
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        await Task.yield()
+    }
+
+    private static func tearDownWindow(_ window: UIWindow) {
+        window.isHidden = true
+        window.rootViewController = nil
+        CATransaction.flush()
+    }
+}
+
+#if DEBUG
+@MainActor
+private final class StubPinnedHost: ConversationListHost {
+    func listOpen(_ conversation: UUID) {}
+    func listNewMessage() {}
+    func listDone() {}
+    func listAddFriend() {}
+    func listShowPassport() {}
+    func listStartFresh() {}
+    func listUseAnotherDevice() {}
+    func listScanJoinCode() {}
+    func listShowRequests() {}
+    func listMenuItems(for conversation: UUID) -> [UIMenuElement] { [] }
+    var listShowsDone: Bool { false }
+    var listCanAddFriend: Bool { true }
+    var listCanShowPassport: Bool { false }
+}
+#endif
+#endif

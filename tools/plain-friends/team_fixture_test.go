@@ -32,12 +32,15 @@ type sentBundle struct {
 }
 
 type teamFake struct {
-	t        *testing.T
-	mu       sync.Mutex
-	srv      *httptest.Server
-	lists    map[proto.ID]proto.SignedList
-	devs     map[proto.ID][]api.DeviceEntry
-	deleted  map[proto.ID]bool
+	t       *testing.T
+	mu      sync.Mutex
+	srv     *httptest.Server
+	lists   map[proto.ID]proto.SignedList
+	devs    map[proto.ID][]api.DeviceEntry
+	deleted map[proto.ID]bool
+	handles map[proto.ID]string // the handle a devices answer names
+	// tokens are the bearer tokens each devices read came with.
+	tokens   []string
 	commits  map[proto.ID][]api.CommitEntry
 	bundles  map[proto.ID]*sentBundle // by client id: the accepted one
 	posts    []api.Bundle             // every POST /v1/bundles
@@ -59,7 +62,7 @@ type teamFake struct {
 
 func newTeamFake(t *testing.T) *teamFake {
 	fs := &teamFake{t: t, lists: map[proto.ID]proto.SignedList{}, devs: map[proto.ID][]api.DeviceEntry{},
-		deleted: map[proto.ID]bool{}, commits: map[proto.ID][]api.CommitEntry{}, bundles: map[proto.ID]*sentBundle{}}
+		deleted: map[proto.ID]bool{}, handles: map[proto.ID]string{}, commits: map[proto.ID][]api.CommitEntry{}, bundles: map[proto.ID]*sentBundle{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/account/identity", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -132,7 +135,8 @@ func newTeamFake(t *testing.T) *teamFake {
 			fmt.Fprint(w, `{"error":"not_found"}`)
 			return
 		}
-		json.NewEncoder(w).Encode(api.Devices{AccountID: id, List: &l, Devices: fs.devs[id]})
+		fs.tokens = append(fs.tokens, r.Header.Get("Authorization"))
+		json.NewEncoder(w).Encode(api.Devices{AccountID: id, Handle: fs.handles[id], List: &l, Devices: fs.devs[id]})
 	})
 	mux.HandleFunc("GET /v1/accounts/{id}/devices/history", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"lists":[]}`)

@@ -2,25 +2,10 @@ package assist
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
-
-// devHelp is the committed dev bundle, which has the flows (docs/help/fix-*.md).
-func devHelp(t testing.TB) *Help {
-	t.Helper()
-	data, err := os.ReadFile("../help/help-dev.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := ParseHelpJSON(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
 
 func flowIDs(arts []HelpArticle) (flows, others []string) {
 	for _, a := range arts {

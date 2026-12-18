@@ -36,6 +36,27 @@ final class GestureTests: XCTestCase {
 
     // MARK: Keys
 
+    /// A hardware key typed right after a bar swipe lands on the page now on screen: the switch
+    /// passes the keys straight from the page that left to the new one (perf pass 2026-12-18;
+    /// docs/decisions.md, "Safari's gestures and keys"). Space scrolls the long page.
+    func testSpaceRightAfterABarSwipeScrollsThePageOnScreen() throws {
+        let app = try launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        app.openTabsMenu()
+        let newTab = app.buttons["menu.newTab"]
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
+        newTab.tap()
+        app.go(to: server.address("/a"), heading: "Page A")
+        let pill = app.buttons["addressPill"].firstMatch
+        pill.swipeRight(velocity: .fast)
+        let heading = app.webViews.staticTexts["Long Read"].firstMatch
+        XCTAssertTrue(heading.waitFor(timeout: 5), "the swipe did not bring the long page back")
+        let top = heading.frame.minY
+        // At once: no tap on the page first, nothing that would hand it the keys itself.
+        try app.typeKeyReachingPlain(" ", modifierFlags: [])
+        wait({ !heading.exists || heading.frame.minY < top - 100 }, "Space did not scroll the page on screen")
+    }
+
     func testKeyboardShortcutsMoveThroughHistoryAndTabs() throws {
         let app = try launch()
         openAThenB(app)

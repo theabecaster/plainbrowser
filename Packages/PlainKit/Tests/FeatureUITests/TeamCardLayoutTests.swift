@@ -21,27 +21,53 @@ import UIKit
                     let height = TeamCardMetrics.placeHeight(place, width: width, fonts: fonts)
                     for answer in place.possibleAvailabilities {
                         let detail = TeamCardMetrics.placeDetail(place, value: nil)
-                        let frames = TeamCardMetrics.place(
-                            title: place.title, detail: detail, open: TeamCardMetrics.placeOpen(answer.line), width: width, fonts: fonts
-                        )
+                        let line = TeamCardMetrics.placeLine(detail: detail, unavailable: answer.line)
+                        let frames = TeamCardMetrics.place(title: place.title, line: line, width: width, fonts: fonts)
                         // Its words in full: each label as tall as its text wrapped to its width.
                         let title = ChatMeasurer.height(of: place.title, font: TeamCardMetrics.titleFont(fonts), width: frames.title.width)
+                        let second = ChatMeasurer.height(of: line, font: fonts.cardMeta, width: frames.detail.width)
                         #expect(frames.title.height >= title, "\(place.id) at \(category.rawValue), \(width)")
+                        #expect(frames.detail.height >= second, "\(place.id) \(answer) at \(category.rawValue), \(width)")
                         #expect(frames.height <= height + 0.5, "\(place.id) \(answer) at \(category.rawValue), \(width)")
-                        #expect(frames.open.maxX <= width - TeamCardMetrics.rowPad + 0.5)
-                        #expect(frames.detail.maxX <= frames.open.minX || TeamCardMetrics.placeStacksOpen(fonts))
+                        // The chevron keeps the trailing edge, clear of the words.
+                        #expect(frames.chevron.maxX <= width - TeamCardMetrics.rowPad + 0.5)
+                        #expect(frames.title.maxX <= frames.chevron.minX && frames.detail.maxX <= frames.chevron.minX)
                     }
                 }
             }
         }
     }
 
+    /// A place's row keeps no room it never uses: one that can only say where it is, in one line,
+    /// is its name and that line tall (the old card kept room for a wrapped Open corner).
+    @Test func aPlaceRowHasNoDeadSpace() {
+        let fonts = ChatFonts(category: .large)
+        let place = HelpPlace.history
+        let frames = TeamCardMetrics.place(title: place.title, line: TeamCardMetrics.placeDetail(place, value: nil), width: 300, fonts: fonts)
+        #expect(TeamCardMetrics.placeHeight(place, width: 300, fonts: fonts) == frames.height)
+        let oneLine = ceil(fonts.cardMeta.lineHeight) + 1
+        #expect(frames.detail.height <= oneLine)
+    }
+
     @Test func aLongNameWrapsOnANarrowCard() {
         let fonts = ChatFonts(category: .accessibilityExtraExtraExtraLarge)
-        let frames = TeamCardMetrics.place(
-            title: HelpPlace.settingsClearHistory.title, detail: "Settings", open: TeamCardMetrics.placeOpen(nil), width: 240, fonts: fonts
-        )
+        let frames = TeamCardMetrics.place(title: HelpPlace.settingsClearHistory.title, line: "Settings", width: 240, fonts: fonts)
         #expect(frames.title.height > ceil(TeamCardMetrics.titleFont(fonts).lineHeight) * 1.5)
+    }
+
+    /// On its way and sent, the report card folds to its words and a capsule ("Sending…", then a
+    /// check and "Sent"), shorter than the open card, the capsule inside it.
+    @Test func aReportOnItsWayFoldsToACapsule() {
+        let fonts = ChatFonts(category: .large)
+        let draft = TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank.")
+        let ready = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts)
+        for state in [TeamEntry.ReportState.sending, .sent] {
+            let folded = TeamCardMetrics.report(draft, line: "Plain 1.0 (7) · iOS 27.2 · iPhone", width: 300, fonts: fonts, state: state)
+            #expect(folded.height < ready.height, "\(state)")
+            #expect(folded.capsule.frame.minY >= folded.words.maxY && folded.capsule.frame.maxY <= folded.height - TeamCardMetrics.pad + 0.5)
+            #expect((folded.capsule.glyph.width > 0) == (state == .sent))
+            #expect(folded.buttons.height == 0)
+        }
     }
 
     /// The report card promises nothing about replies (owner, 2026-12-17): ready, it has no footer
@@ -55,7 +81,7 @@ import UIKit
         #expect(failed.footer.height > 0)
         #expect(ready.buttons.minY < failed.buttons.minY)
         #expect(ready.buttons.minY - ready.device.maxY == failed.buttons.minY - failed.footer.maxY)
-        #expect(TeamWording.reportTitle == "Send to the Team" && TeamWording.sendToTeam == "Send to the Team")
+        #expect(TeamWording.sendToTeam == "Send to the Team")
     }
 
     /// The card as drawn: every label and button of a place, a report and a device card, at
@@ -179,7 +205,7 @@ import UIKit
         }
     }
 
-    /// Right to left, a place's row mirrors: its glyph on the right of its name, Open on the left.
+    /// Right to left, a place's row mirrors: its glyph on the right of its name, the chevron on the left.
     @Test func aPlaceRowMirrorsRightToLeft() {
         let fonts = ChatFonts(category: .large)
         for rtl in [false, true] {
@@ -197,13 +223,13 @@ import UIKit
             guard let row = Self.all(card).compactMap({ $0 as? TeamPlaceRow }).first,
                   let glyph = row.subviews.compactMap({ $0 as? UIImageView }).first,
                   let title = row.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text == HelpPlace.settingsSearchEngine.title }),
-                  let open = row.subviews.compactMap({ $0 as? UILabel }).first(where: { $0.text == TeamCardMetrics.placeOpen(nil) })
+                  let open = row.subviews.compactMap({ $0 as? UIImageView }).last
             else {
                 Issue.record("no place row")
                 continue
             }
             #expect((glyph.frame.midX > title.frame.midX) == rtl, "glyph side, rtl \(rtl)")
-            #expect((open.frame.midX < title.frame.midX) == rtl, "Open side, rtl \(rtl)")
+            #expect((open.frame.midX < title.frame.midX) == rtl, "chevron side, rtl \(rtl)")
             #expect(row.bounds.contains(glyph.frame) && row.bounds.contains(open.frame))
         }
     }

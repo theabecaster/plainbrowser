@@ -577,6 +577,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var teamContextCheckPending = false
     /// What this screen's Plain Team cards read their places from (`teamCardPlaces`).
     var teamPlacesBridge: TeamPlacesBridge?
+    /// Plain Team's picture in its chat while the chat holds nothing (`showTeamEmpty`).
+    var teamEmptyView: ChatAvatarView?
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
     var team: TeamChat? {
@@ -898,6 +900,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        placeTeamEmpty()
         let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(shownMessages(), width: width)
@@ -1048,6 +1051,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DebugTouchLog.note("team dots writing=\(team.isWriting) awaits=\(team.awaitsWelcome) empty=\(messages.isEmpty) blocked=\(team.isBlockedNow)")
             #endif
             typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome && !team.isBlockedNow) ? summary.people : [])
+            showTeamEmpty(messages.isEmpty ? summary.people.first : nil)
         }
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)

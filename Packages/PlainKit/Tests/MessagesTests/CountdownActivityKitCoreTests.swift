@@ -971,6 +971,51 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.state.k == "key-B")
     }
 
+    // An answer tapped on a card (owner, 2026-12-18: In on a locked phone was taken, the card
+    // never showed it): the card's record changes, and the redraw at the card's own stamp must send
+    // a content state that differs from the one the card shows, each time the answer changes.
+    @Test func aRedrawAfterAnAnswerSendsANewContentState() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
+        let records = FakeRecordStore()
+        let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: records)
+        let endMs = Self.nowMs + 600_000
+        let pushed = CountdownActivityAttributes.ContentState(e: CountdownActivityMapping.unixSeconds(fromMilliseconds: endMs), z: 0, w: 700)
+        let handle = LaggingActivityHandle(
+            id: "friends-card",
+            attributes: CountdownActivityAttributes(c: "key-A", a: Self.account, o: CountdownActivityAttributes.originPushed),
+            state: pushed,
+            staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs),
+            lagUpdates: false
+        )
+        await core.adopt(handle)
+        func write(_ answer: CountdownAnswer?) async throws {
+            try await records.update { rev, all in
+                rev += 1
+                all["key-A"] = CountdownRecordContent(
+                    rev: rev, accountTag: Self.account, key: "key-A", conversationID: "c", messageID: "m",
+                    words: .full, label: "Dinner", senderName: "Ana", startServerMs: Self.nowMs,
+                    selection: answer, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+                )
+            }
+        }
+        let content = try #require(await core.liveActivities().first?.content)
+        var shown = [handle.state]
+        for answer in [nil, CountdownAnswer.going, .late, .going] as [CountdownAnswer?] {
+            try await write(answer)
+            let drawn = try await core.update(cardID: "friends-card", content: content, staleWallMs: endMs, timestampSeconds: content.stamp)
+            #expect(drawn?.drawn?.selection == answer)
+            // Same stamp and fields as the server's: only the drawn record's revision differs.
+            #expect(handle.state.w == 700 && handle.state.e == pushed.e && handle.state.z == pushed.z)
+            #expect(!shown.contains(handle.state))
+            shown.append(handle.state)
+        }
+        // A server push at a newer stamp carries no mark; the card still draws from the record.
+        #expect(pushed.d == nil)
+        // The snapshot the runner reads is the server's content, the mark left out.
+        #expect(try #require(await core.liveActivities().first).content == content)
+    }
+
     // Old builds (b68 to b76) decode the content state with no `k`: their decoder must read a
     // state that carries one, and this build must read theirs.
     @Test func theContentStatePointerIsSafeAcrossBuilds() throws {
@@ -1003,5 +1048,12 @@ struct CountdownActivityKitCoreTests {
         let plain = CountdownActivityMapping.contentState(for: CountdownCardContent(endServerMs: 1_000, zero: false, stamp: 1))
         let json = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
         #expect(!json.contains("\"k\""))
+        #expect(!json.contains("\"d\""))
+        // The draw mark: read when it is a number, ignored otherwise; old builds read past it.
+        let marked = Data(#"{"e":1796401200,"z":0,"w":1796400000,"d":7}"#.utf8)
+        #expect(try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: marked).d == 7)
+        #expect(try JSONDecoder().decode(OldContentState.self, from: marked).w == 1796400000)
+        let wrong = Data(#"{"e":1,"d":"x"}"#.utf8)
+        #expect(try JSONDecoder().decode(CountdownActivityAttributes.ContentState.self, from: wrong).d == nil)
     }
 }

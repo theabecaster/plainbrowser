@@ -42,6 +42,7 @@ control The phone bar | Gestures, haptics = tab-switcher
 control The phone bar | VoiceOver - VoiceOver and layout detail; no question of its own
 control The phone bar | Start - how it looks or moves, not something a person asks about
 control 4. The page sheet | Reload - Reload needs no help article
+control 4. The page sheet | New Tab = new-tab
 control 4. The page sheet | Show All Tabs = tab-switcher
 control 4. The page sheet | Find on Page = find-on-page
 control 4. The page sheet | Show / Hide Reader = reader
@@ -55,6 +56,7 @@ control 4. The page sheet | Hide Distracting Items = hide-distracting
 control 4. The page sheet | Full Page - the system screenshot editor's Full Page, not Plain's control
 control 4. The page sheet | Share, Copy Link = share
 control 4. The page sheet | Zoom = zoom
+control 4. The page sheet | Site Settings = site-settings
 control 4. The page sheet | Desktop Site = desktop-site
 control 4. The page sheet | Content Blocking = content-blocking
 control 4. The page sheet | Open Blocked Pages = blocked-page
@@ -69,6 +71,7 @@ control 4. The page sheet | Saved copy = read-later
 control 4. The page sheet | Open in Other Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
 control 4. The page sheet | Swap Panes, Close Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
 control 4. The page sheet | Show / Hide Side Pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control 4. The page sheet | Other Windows = windows
 control 4. The page sheet | Leave Private = private-tabs
 control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
 control 4. The page sheet | Downloads = downloads
@@ -188,12 +191,10 @@ control Passport | "No email? Check your spam folder." = messages
 control Passport | Name, username, Continue = messages
 control Passport | Test Sign-In - not in a build people get
 control Passport | Music glyphs in the Passport's header - how it looks or moves, not something a person asks about
-control Passport | Invite field's Continue - invites are no longer needed to sign up
 control Passport | Username's Continue = messages
 control Passport | Add Friends row = add-friends
 control Passport | Notifications row = notifications
 control Passport | Turn On card = notifications
-control Passport | Invite a Friend - invites are no longer needed to sign up
 control Passport | "Ana scanned your code" row = add-friends
 control Passport | Person card's button = add-friends
 control Add Friends | Messages header's Add Friends = add-friends
@@ -246,7 +247,7 @@ control Messages: the interface | Send in Plain = send-page
 control Messages: the interface | Done - a chat works as in any messaging app; no question of its own
 control Messages: the interface | New Message = new-message
 control Messages: the interface | New Group = groups
-control Messages: the interface | Add a Friend = add-friends
+control Messages: the interface | Add Friends = add-friends
 control Messages: the interface | Setup line and the empty list's setup = new-phone
 control Messages: the interface | Search row - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Connection line = message-not-sent

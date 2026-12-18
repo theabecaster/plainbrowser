@@ -41,6 +41,14 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             _ = XCUIDevice.shared.perform(lockButton)
             settle(3)
         } else {
+            // A phone left on its Lock Screen (no passcode: the test iPhone) is opened first, so
+            // the island and Notification Center are reached from the Home Screen. On the Home
+            // Screen the swipe up does nothing.
+            XCUIDevice.shared.press(.home)
+            settle(1)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+            settle(1.5)
             XCUIDevice.shared.press(.home)
             settle(2)
         }
@@ -68,7 +76,23 @@ final class CountdownCardDeviceTapTests: XCTestCase {
                 _ = XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
                 settle(3)
             }
+            if title == "card" {
+                // The card's body (its name row), found from its first answer: a label search
+                // also matches the sender's notification below it.
+                let first = springboard.buttons["I'm in"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10), "no card on the \(place)")
+                XCTAssertTrue(first.isHittable, "the card on the \(place) is not hittable")
+                let f = first.frame, screen = springboard.frame
+                springboard.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.midX - screen.minX, dy: f.minY - 70 - screen.minY)).tap()
+                settle(3)
+                shot("\(place)-after")
+                continue
+            }
             XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(title) on the \(place) card")
+            // A dimmed Lock Screen keeps the card in the tree but not hittable: a tap there lands
+            // nowhere ({-1, -1}) and must fail, not pass.
+            XCTAssertTrue(target.isHittable, "\(title) on the \(place) card is not hittable")
             target.tap()
             settle(lockedSeconds > 0 ? 5 : 3)
             shot(titles.count > 1 ? "\(place)-after-\(n + 1)" : "\(place)-after")

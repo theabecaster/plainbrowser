@@ -70,7 +70,7 @@ struct ChatInfoView: View {
             .paperSheet()
             // No word for the screen: the header below names the chat, and the bar takes the
             // name once it scrolls away (chat-details-design §4).
-            .sheetTitle(state.barShowsName ? (state.summary?.title ?? "") : "", onDone: {
+            .sheetTitle(state.summary?.title ?? "", shows: state.barShowsName, onDone: {
                 state.rename()
                 onDone()
             }) {

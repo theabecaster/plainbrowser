@@ -58,6 +58,13 @@ extension View {
         modifier(SheetHeaderModifier(title: title, leading: leading(), trailing: SheetDone(onDone: onDone)))
     }
 
+    /// The same, with the title drawn only while `shows`: a screen whose own header names it
+    /// (Info) keeps the bar empty until that name scrolls away. The title stays the screen's
+    /// name for navigation and VoiceOver.
+    func sheetTitle(_ title: String, shows: Bool, onDone: (() -> Void)?, @ViewBuilder leading: () -> some View) -> some View {
+        modifier(SheetHeaderModifier(title: title, titleShows: shows, leading: leading(), trailing: SheetDone(onDone: onDone)))
+    }
+
     /// The pinned header with both sides given: a sheet whose trailing button changes with its
     /// state (Favorites while editing: Done ends the editing, not the sheet).
     func sheetTitle(_ title: String, @ViewBuilder leading: () -> some View, @ViewBuilder trailing: () -> some View) -> some View {
@@ -114,6 +121,7 @@ private struct PaperRowsModifier: ViewModifier {
 
 private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier {
     let title: String
+    var titleShows = true
     let leading: Leading
     let trailing: Trailing
 
@@ -124,7 +132,7 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
             // The hidden bar took the swipe back with it: pushed screens keep it (`SwipeBack`).
             .keepsSwipeBack()
             .safeAreaInset(edge: .top, spacing: 0) {
-                SheetHeader(title: title, leading: leading, trailing: trailing)
+                SheetHeader(title: title, titleShows: titleShows, leading: leading, trailing: trailing)
             }
     }
 }
@@ -134,6 +142,7 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
 /// the system title does. Opaque paper, so rows scroll under it out of sight.
 struct SheetHeader<Leading: View, Trailing: View>: View {
     let title: String
+    var titleShows = true
     let leading: Leading
     let trailing: Trailing
     /// The header's safe area insets at its sides (the system's vertical bar, a landscape notch).
@@ -162,6 +171,7 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(Self.titleScaleFloor)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .opacity(titleShows ? 1 : 0)
                 .accessibilityAddTraits(.isHeader)
             side(trailing)
         }

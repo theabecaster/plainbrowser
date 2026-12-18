@@ -296,7 +296,7 @@ struct ChatInfoTile: View {
             Image(systemName: symbol)
                 .font(.title3.weight(.medium))
                 .foregroundStyle(Style.accent)
-                .frame(height: 26)
+                .frame(minHeight: 26)
                 .contentTransition(.symbolEffect(.replace))
                 .accessibilityHidden(true)
             Text(title)

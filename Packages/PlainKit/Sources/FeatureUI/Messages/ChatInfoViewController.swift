@@ -420,6 +420,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         if warmUpObserver != nil { syncWarmUpTouchObserver() }
         placeTabs()
+        // A resize or a new text size moves the header without a scroll.
+        placeBarTitle()
         reportFold()
     }
 
@@ -4684,15 +4686,12 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
               let header = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))
         else { return }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        // The name's line: the header's bottom less the line under it.
-        let shows = header.frame.maxY - Self.barTitleLine < top
+        // Once the whole header (its name and the line under it, at any text size) is under the
+        // bar: never two names on screen.
+        let shows = header.frame.maxY < top
         guard state.barShowsName != shows else { return }
         withAnimation(.linear(duration: Motion.crossfadeDuration)) { state.barShowsName = shows }
     }
-
-    /// The header's last line (the username or member count) and a little: once the name above
-    /// it is under the bar, the bar takes the name.
-    private static let barTitleLine: CGFloat = 28
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryScroll) }

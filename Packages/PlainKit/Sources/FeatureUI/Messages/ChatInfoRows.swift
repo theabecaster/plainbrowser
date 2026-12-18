@@ -98,6 +98,7 @@ struct ChatInfoHeaderRow: View {
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.vertical, Spacing.s)
             .accessibilityElement(children: state.canEdit ? .contain : .combine)
         } else if let summary = state.summary {
             VStack(spacing: Spacing.m) {

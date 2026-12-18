@@ -4211,7 +4211,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     ) -> UIHostingConfiguration<Content, EmptyView> {
         switch item {
         case .actions: configuration.margins(.all, 0)
-        case .header: configuration.margins(.horizontal, 0)
+        // The header draws its own air (`ChatInfoHeaderRow`): the cell's default 15 pt above and
+        // below it was empty paper on top of it (chat-details-design audit).
+        case .header: configuration.margins(.all, 0)
         default: configuration.margins(.horizontal, Spacing.l)
         }
     }

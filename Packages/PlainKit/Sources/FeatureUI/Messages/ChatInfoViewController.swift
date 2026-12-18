@@ -4714,7 +4714,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // bar: never two names on screen.
         let shows = headerBottom.map { $0 < top } ?? (top > 0)
         guard state.barShowsName != shows else { return }
-        withAnimation(.linear(duration: Motion.crossfadeDuration)) { state.barShowsName = shows }
+        var fade = Animation.linear(duration: Motion.crossfadeDuration)
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`): the window layer's speed does not slow a SwiftUI
+        // animation, so the fade takes the same share of its speed (as `Motion.animate`).
+        if SpringDriver.debugTimeScale != 1 { fade = fade.speed(SpringDriver.debugTimeScale) }
+        #endif
+        withAnimation(fade) { state.barShowsName = shows }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

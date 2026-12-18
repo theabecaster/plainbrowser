@@ -1551,10 +1551,17 @@ extension MessagesEngine {
             if try Self.isDeletedForMe(u.conversation, u.author, u.client, in: db) { return (false, false, [], []) }
             let author = try db.contactID(u.author, nowMs: now)
             if let message = try Row.fetchOne(
-                db, sql: "SELECT id, state, seq, author_device FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                db, sql: "SELECT id, state, seq, author_device, server_at FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
                 arguments: [conversationID, author, u.client.bytes]
             ) {
-                guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return (false, false, [], []) }
+                guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else {
+                    // Its place came first from the log's copy of the unsend, whose target this
+                    // log had forgotten: that place has no server time (`apply`'s `.unsend`).
+                    // This record has it, and the chat is dated by it, not by the sender's clock.
+                    guard (message["server_at"] as Int64?) == nil else { return (false, false, [], []) }
+                    try Self.fillServerTime(message["id"], at: Int64(u.at), conversation: conversationID, in: db)
+                    return (true, false, [], [])
+                }
                 let target = ForgetTarget(
                     conversation: u.conversation, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: u.author,
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: u.client

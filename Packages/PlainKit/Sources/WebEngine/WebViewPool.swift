@@ -916,6 +916,12 @@ public final class WebViewPool {
         }
     }
 
+    /// `view` is inside a web view `detach(_:keepingKeys:)` left hidden in the window: the page
+    /// that left still holds the keys.
+    public func isHiddenKeyHolder(_ view: UIView) -> Bool {
+        slots.values.contains { $0.holdsKeysHidden && view.isDescendant(of: $0.webView) }
+    }
+
     /// `tab`'s web view moved to another parent of the same size (two panes trading places):
     /// WebKit tells accessibility where the page is only when the web view's own geometry
     /// changes, which such a move never does, so VoiceOver would find the page where it was.
@@ -933,7 +939,7 @@ public final class WebViewPool {
     /// newer tabs push it down.
     /// - Parameter keepingKeys: the page holds the keys (a hardware keyboard). Its web view only
     ///   hides, still in the window, until the shell has passed the keys straight to their next
-    ///   holder in the same turn (the next page, the address field), then `releaseKeyHolders`.
+    ///   holder (the next page, the address field), then `releaseKeyHolders`.
     ///   Taken out of the window it would give them up on the spot, a WebKit and keyboard round
     ///   trip (about 30 ms of the main thread on the simulator), and the next page would pay as
     ///   much again to take them (perf pass, 2026-12-18).

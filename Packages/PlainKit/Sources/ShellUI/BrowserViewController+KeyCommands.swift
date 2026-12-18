@@ -26,6 +26,8 @@ final class GestureUIState {
     var historyMenus: (back: Bool, forward: Bool, forwardInBack: Bool) = (false, false, false)
     /// While an undo or redo runs: the page that was on screen before it (`browserUndoDidAct`).
     var pageBeforeUndo: UUID??
+    /// A tab switch's key hand-off waits for its turn (`passKeysOn`).
+    var keyHandOffPending = false
 }
 
 /// The UIKit side of the shortcut table (BrowserCore `KeyShortcut`).
@@ -284,24 +286,43 @@ extension BrowserViewController {
     }
 
     /// A tab switch took off screen the page that held the keys, still holding them, hidden
-    /// (`WebViewPool.detach(_:keepingKeys:)`): they pass straight to their next holder in the
-    /// same turn, so no key acts on the page that left, and neither page pays for giving them up
-    /// and taking them back from nothing (about 30 ms of the main thread each way on the
-    /// simulator, perf pass 2026-12-18). The new page takes them where the claim would give it
-    /// them. Else, when the switch opens the field next (New Tab), the field takes them from the
-    /// page and the caller lets the old page go; else the old page goes now and gives them up, and
-    /// the claim finds them a home as before.
+    /// (`WebViewPool.detach(_:keepingKeys:)`). Passing the keys on costs WebKit and UIKit about
+    /// 45 ms of the main thread on the simulator whichever way it is done, so it waits until the
+    /// switch is over (`handOffKeys`, the next turn), out of the swipe's hand-off. Meanwhile no key
+    /// can reach the page that left: `KeyHandoff.settleBeforeKey`, from the app's `sendEvent`
+    /// before UIKit picks a key's responder, runs the hand-off first. When the switch opens the
+    /// field next (New Tab), the field takes the keys from the page at once and the caller lets
+    /// the old page go (perf pass 2026-12-18).
     func passKeysOn(fieldFollows: Bool) {
-        let pool = session.pool
-        if view.window?.isKeyWindow == true, presentedViewController == nil, !isEditingAddress,
-           Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
-           let page = engineUI.reader.webView ?? pool.webView(for: tab), page.window != nil,
-           page.becomeFirstResponder() {
-            pool.releaseKeyHolders()
+        if fieldFollows { return }
+        guard !gestureUI.keyHandOffPending else { return }
+        gestureUI.keyHandOffPending = true
+        KeyHandoff.waiting(self)
+        #if DEBUG
+        if let delay = KeyHandoff.debugDelay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.handOffKeys() }
             return
         }
-        if fieldFollows { return }
-        pool.releaseKeyHolders()
+        #endif
+        DispatchQueue.main.async { [weak self] in self?.handOffKeys() }
+    }
+
+    /// The hand-off `passKeysOn` put off: the page on screen takes the keys where the claim would
+    /// give it them, then the page that left goes. If the keys found another holder meanwhile (a
+    /// field), it only goes; if nothing may take them, it goes and the claim finds them a home.
+    func handOffKeys() {
+        guard gestureUI.keyHandOffPending else { return }
+        gestureUI.keyHandOffPending = false
+        let pool = session.pool
+        defer { pool.releaseKeyHolders() }
+        guard view.window?.isKeyWindow == true, presentedViewController == nil, !isEditingAddress,
+              let holder = KeyFocusProbe.current() as? UIView, pool.isHiddenKeyHolder(holder) else { return }
+        if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
+           let page = engineUI.reader.webView ?? pool.webView(for: tab), page.window != nil,
+           page.becomeFirstResponder() {
+            return
+        }
+        claimKeyFocusIfFree()
     }
 
     /// `tab`'s page (its web view) holds the keys now.
@@ -457,6 +478,33 @@ private extension KeyShortcut {
              .findPrevious, .addFavorite, .readLater, .reader, .zoomIn, .zoomOut, .actualSize, .history, .dismiss:
             false
         }
+    }
+}
+/// The windows whose key hand-off still waits (`BrowserViewController.passKeysOn`). The app runs
+/// them before it dispatches a key (`PlainApplication.sendEvent`): UIKit picks the key's responder
+/// as it dispatches, too late for a window's own `sendEvent`.
+@MainActor public enum KeyHandoff {
+    private static var browsers: [WeakBrowser] = []
+    #if DEBUG
+    /// Isolated test runs only (`-PlainTestSlowKeyHandoff`): the hand-off waits this long, so a UI
+    /// test can type a key while it still waits.
+    static let debugDelay: TimeInterval? =
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestSlowKeyHandoff") ? 5 : nil
+    #endif
+
+    private struct WeakBrowser { weak var browser: BrowserViewController? }
+
+    static func waiting(_ browser: BrowserViewController) {
+        browsers.removeAll { $0.browser == nil || $0.browser === browser }
+        browsers.append(WeakBrowser(browser: browser))
+    }
+
+    /// Runs every waiting hand-off now. Cheap when none waits.
+    public static func settleBeforeKey() {
+        guard !browsers.isEmpty else { return }
+        let waiting = browsers
+        browsers = []
+        for entry in waiting { entry.browser?.handOffKeys() }
     }
 }
 #endif

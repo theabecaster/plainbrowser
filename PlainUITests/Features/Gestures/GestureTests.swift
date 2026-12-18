@@ -36,11 +36,20 @@ final class GestureTests: XCTestCase {
 
     // MARK: Keys
 
-    /// A hardware key typed right after a bar swipe lands on the page now on screen: the switch
-    /// passes the keys straight from the page that left to the new one (perf pass 2026-12-18;
-    /// docs/decisions.md, "Safari's gestures and keys"). Space scrolls the long page.
+    /// A hardware key typed right after a bar swipe lands on the page now on screen (perf pass
+    /// 2026-12-18; docs/decisions.md, "Safari's gestures and keys"). Space scrolls the long page.
     func testSpaceRightAfterABarSwipeScrollsThePageOnScreen() throws {
-        let app = try launch()
+        try spaceAfterABarSwipeScrollsThePageOnScreen(try launch())
+    }
+
+    /// The same key while the switch's key hand-off still waits (held 5 s by
+    /// `-PlainTestSlowKeyHandoff`): the app runs the hand-off before it dispatches the key, so it
+    /// lands on the page on screen, never on the page the switch took off screen.
+    func testSpaceWhileTheKeyHandOffWaitsScrollsThePageOnScreen() throws {
+        try spaceAfterABarSwipeScrollsThePageOnScreen(try launch(["-PlainTestSlowKeyHandoff"]))
+    }
+
+    private func spaceAfterABarSwipeScrollsThePageOnScreen(_ app: XCUIApplication) throws {
         app.go(to: server.address("/long"), heading: "Long Read")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]

@@ -5,11 +5,11 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// perf pass 2026-12-18: with a hardware keyboard the page holds the keys, and a tab switch must
-/// not make the old page give them up on its own and the new one take them from nothing (a WebKit
-/// and keyboard round trip each way, about 30 ms of the main thread). The keys pass straight from
-/// page to page, or to the field New Tab opens, inside the switch: a key typed right after it can
-/// only land on the page on screen, and the page that left is out of the window.
+/// perf pass 2026-12-18: with a hardware keyboard the page holds the keys, and passing them on
+/// costs WebKit and UIKit about 45 ms of the main thread, so a tab switch puts it off to the next
+/// turn. Until then the page that left keeps them, hidden; a key typed meanwhile runs the hand-off
+/// first (`KeyHandoff.settleBeforeKey`, from the app's `sendEvent`), so it lands on the page on
+/// screen. New Tab's field takes them at once; a field that took them meanwhile keeps them.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct PageKeysTabSwitchTests {
     private struct Rig {
@@ -61,7 +61,7 @@ struct PageKeysTabSwitchTests {
         #expect(rig.browser.pageHoldsTheKeys(rig.first), "the page on screen holds the keys")
     }
 
-    @Test func theSwitchHandsTheKeysStraightToTheNewPage() async throws {
+    @Test func aKeyDuringTheSwitchLandsOnTheNewPage() async throws {
         let attached = BrowserViewController.hardwareKeyboardAttached
         BrowserViewController.hardwareKeyboardAttached = { true }
         defer { BrowserViewController.hardwareKeyboardAttached = attached }
@@ -71,16 +71,36 @@ struct PageKeysTabSwitchTests {
         let old = try #require(rig.browser.session.pool.webView(for: rig.first))
 
         rig.browser.showPicked(rig.second)
-        // Before any later turn (a key typed now comes after this): the new page has them.
-        #expect(rig.browser.pageHoldsTheKeys(rig.second), "the keys are on the page on screen")
+        // Inside the switch the page that left keeps the keys, hidden, still in the window.
+        #expect(old.window != nil && old.isHidden, "the old page waits hidden")
+        #expect(rig.browser.pageHoldsTheKeys(rig.first), "not given up inside the switch")
+
+        // A key comes before the hand-off's turn: the app runs the hand-off first.
+        KeyHandoff.settleBeforeKey()
+        #expect(rig.browser.pageHoldsTheKeys(rig.second), "the key goes to the page on screen")
         #expect(old.window == nil && !old.isHidden, "the page that left is out of the window")
 
-        // The claim's turn changes nothing.
         await Self.drainMainQueue()
         #expect(rig.browser.pageHoldsTheKeys(rig.second))
+    }
+
+    @Test func withoutAKeyTheNextTurnHandsTheKeysOn() async throws {
+        let attached = BrowserViewController.hardwareKeyboardAttached
+        BrowserViewController.hardwareKeyboardAttached = { true }
+        defer { BrowserViewController.hardwareKeyboardAttached = attached }
+        let rig = try await Self.makeRig()
+        defer { Self.tearDown(rig) }
+        try await Self.givePageTheKeys(rig)
+        let old = try #require(rig.browser.session.pool.webView(for: rig.first))
+
+        rig.browser.showPicked(rig.second)
+        await Self.drainMainQueue()
+        #expect(rig.browser.pageHoldsTheKeys(rig.second))
+        #expect(old.window == nil && !old.isHidden)
 
         // And back, the same way.
         rig.browser.showPicked(rig.first)
+        await Self.drainMainQueue()
         #expect(rig.browser.pageHoldsTheKeys(rig.first))
         #expect(old.window != nil && !old.isHidden)
     }
@@ -101,6 +121,25 @@ struct PageKeysTabSwitchTests {
         #expect(rig.browser.pill.textField.isFirstResponder, "and keeps them")
     }
 
+    @Test func aFieldThatTookTheKeysMeanwhileKeepsThem() async throws {
+        let attached = BrowserViewController.hardwareKeyboardAttached
+        BrowserViewController.hardwareKeyboardAttached = { true }
+        defer { BrowserViewController.hardwareKeyboardAttached = attached }
+        let rig = try await Self.makeRig()
+        defer { Self.tearDown(rig) }
+        try await Self.givePageTheKeys(rig)
+        let old = try #require(rig.browser.session.pool.webView(for: rig.first))
+
+        rig.browser.showPicked(rig.second)
+        rig.browser.beginAddressEditing()
+        #expect(rig.browser.pill.textField.isFirstResponder)
+        KeyHandoff.settleBeforeKey()
+        #expect(rig.browser.pill.textField.isFirstResponder, "the hand-off never takes them from the field")
+        #expect(old.window == nil && !old.isHidden)
+        await Self.drainMainQueue()
+        #expect(rig.browser.pill.textField.isFirstResponder)
+    }
+
     @Test func aSwitchToAnEmptyTabLetsThePageGo() async throws {
         let attached = BrowserViewController.hardwareKeyboardAttached
         BrowserViewController.hardwareKeyboardAttached = { true }
@@ -112,9 +151,9 @@ struct PageKeysTabSwitchTests {
         let empty = rig.browser.session.tabs.newTab(inBackground: true)
 
         rig.browser.showPicked(empty)
+        await Self.drainMainQueue()
         #expect(old.window == nil && !old.isHidden, "no page out of sight keeps the keys")
         #expect(!rig.browser.pageHoldsTheKeys(rig.first))
-        await Self.drainMainQueue()
         #expect(rig.browser.isFirstResponder, "the claim gives them to the browser")
     }
 

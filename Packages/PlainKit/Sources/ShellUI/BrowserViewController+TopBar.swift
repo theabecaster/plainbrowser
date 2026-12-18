@@ -65,6 +65,8 @@ final class TopBarLayout {
     /// While the finger brings the strip out (`followUpwardDrag`): where the band's visible bottom
     /// goes, the band's bottom at the join plus the finger's travel since. Nil otherwise.
     var fingerBandBottom: CGFloat?
+    /// The page the finger brought the strip out on: another page's scroll ends the finger's part.
+    weak var fingerScrollView: UIScrollView?
     /// The strip's share of the band last pushed for (`pushPagesUnderGrowingStrip`): its progress
     /// as drawn (never less than the collapse's). Nil before the first, like `pushReading`.
     var pushStrip: CGFloat?
@@ -822,49 +824,76 @@ extension BrowserViewController {
     }
 
     /// A finger moving on the page under the top bar (`scrollViewDidScroll`, `delta` the offset's
-    /// change, negative up). Once it has come `FixedChoices.stripRevealDragTravel` up in one drag,
-    /// a strip held tucked mid-page comes back with the bar, as Safari's tab bar does with its
-    /// toolbar (docs/research/notes.md, "Safari: the bar on a move up"). From there the finger
-    /// drives it: the band's bottom moves exactly with the page under the finger (the address's
-    /// part and the strip's together, `TopChromeGeometry.strip(forBandBottom:reading:)`), so the
-    /// lines it brings down never slide under the bar and nothing runs ahead of the finger; moving
-    /// back down takes the strip back under. The finger lifting hands it on (`endFingerStrip`). A
-    /// move down before the join, or a lifted finger, starts the count again. Under Reduce Motion
-    /// nothing slides with the finger: the join brings the strip in the bar's crossfade.
-    func followUpwardDrag(delta: CGFloat, tracking: Bool) {
+    /// change, negative up), fed after the field's collapse took this step and before the bar is
+    /// drawn for it, so the bar is drawn once a frame. Once the finger has come
+    /// `FixedChoices.stripRevealDragTravel` up in one drag, a strip held tucked mid-page comes
+    /// back with the bar, as Safari's tab bar does with its toolbar (docs/research/notes.md,
+    /// "Safari: the bar on a move up"). From there the finger drives it: the band's bottom moves
+    /// exactly with the page under the finger (the address's part and the strip's together,
+    /// `TopChromeGeometry.strip(forBandBottom:reading:)`), so the lines it brings down never slide
+    /// under the bar and nothing runs ahead of the finger; moving back down takes the strip back
+    /// under, and a field that arrives collapsed again latches it as before. The finger lifting
+    /// hands it on (`endFingerStrip`). A move down before the join, or a lifted finger, starts the
+    /// count again. Under Reduce Motion nothing slides with the finger: the join brings the strip
+    /// in the bar's crossfade.
+    /// Returns true when the band must be drawn again for the strip (the field did not move).
+    @discardableResult
+    func followUpwardDrag(delta: CGFloat, tracking: Bool, scrollView: UIScrollView) -> Bool {
         let top = duo.top
         guard tracking else {
+            // The finger is off (a drag whose end never came): the strip goes on with the field.
+            if top.fingerBandBottom != nil { endFingerStrip(expanding: collapse.rest == .expanded) }
             top.dragUpTravel = 0
-            return
+            return false
         }
         if let bottom = top.fingerBandBottom {
-            guard abs(delta) > 0.001, let geometry = duo.topGeometry, duo.strip != nil, !isEditingAddress else { return }
-            let target = bottom - delta
-            top.fingerBandBottom = target
+            // Another page under the finger than the one that joined (a lost drag's end), or the
+            // field arrived collapsed and latched the strip again: the finger's part is over.
+            if top.fingerScrollView !== scrollView || top.tuck.isLatched || top.tuck.fingerStrip == nil {
+                if top.fingerScrollView !== scrollView { endFingerStrip(expanding: collapse.rest == .expanded) }
+                top.fingerBandBottom = nil
+                top.fingerScrollView = nil
+                top.dragUpTravel = 0
+                return false
+            }
+            guard abs(delta) > 0.001, let geometry = duo.topGeometry, duo.strip != nil, !isEditingAddress else { return false }
             let reading = min(collapseProgress, ChromeRest.pill.progress)
-            top.tuck.follow(finger: geometry.strip(forBandBottom: target, reading: reading))
-            applyTopBand(geometry, reading: reading, reveal: currentStripReveal(geometry))
-            return
+            let strip = geometry.strip(forBandBottom: bottom - delta, reading: reading)
+            // The band's bottom as it will be drawn: travel past either end is not kept, so a
+            // turn answers at once.
+            top.fingerBandBottom = geometry.expandedBandBottom + geometry.bandTranslation(reading: reading, strip: strip)
+            top.tuck.follow(finger: strip)
+            return true
         }
         guard delta < 0 else {
             top.dragUpTravel = 0
-            return
+            return false
         }
         let before = top.dragUpTravel
         top.dragUpTravel -= delta
         let travel = CGFloat(FixedChoices.stripRevealDragTravel)
         guard before < travel, top.dragUpTravel >= travel, duo.strip != nil, top.tuck.isLatched,
-              top.stripProgress > 0, !isEditingAddress, let geometry = duo.topGeometry else { return }
+              top.stripProgress > 0, !isEditingAddress, let geometry = duo.topGeometry else { return false }
         Signposts.signposter.emitEvent(Signposts.stripScrollReveal, "drag")
         if Motion.prefersCrossfade {
             releaseStripTuck()
-            return
+            return false
         }
         endStripRelease()
-        let reading = min(collapseProgress, ChromeRest.pill.progress)
-        // Joined where it is drawn: the band's bottom now, the strip where it is.
-        top.fingerBandBottom = geometry.expandedBandBottom + geometry.bandTranslation(reading: reading, strip: top.stripProgress)
+        // Joined where it is drawn: the band's bottom as last drawn, the strip where it is; this
+        // step's move of the field is drawn with it.
+        let drawn = min(collapseProgress, ChromeRest.pill.progress)
+        top.fingerBandBottom = geometry.expandedBandBottom + geometry.bandTranslation(reading: drawn, strip: top.stripProgress)
+        top.fingerScrollView = scrollView
         top.tuck.follow(finger: top.stripProgress)
+        return true
+    }
+
+    /// Draws the band and the strip again for the field as it is (the finger moved the strip
+    /// alone, the field at rest).
+    func redrawTopBand() {
+        guard let geometry = duo.topGeometry, !isEditingAddress else { return }
+        applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: currentStripReveal(geometry))
     }
 
     /// The finger lifted with the strip under it (`followUpwardDrag`): toward an expanded bar the
@@ -876,11 +905,44 @@ extension BrowserViewController {
         top.dragUpTravel = 0
         guard top.fingerBandBottom != nil else { return }
         top.fingerBandBottom = nil
-        if expanding || collapseProgress <= 0 {
+        top.fingerScrollView = nil
+        if expanding {
             releaseStripTuck()
         } else {
-            top.tuck.release(current: top.stripProgress, collapse: collapseProgress)
+            tuckFingerStrip()
         }
+    }
+
+    /// The finger lifted toward a collapsed bar with the strip part way out: the strip goes the
+    /// rest of the way under in its own spring (`Motion.stripRelease`) from where it is drawn,
+    /// beside the field's snap, and latches once both are there (`StripTuck.update`). A drag that
+    /// starts meanwhile takes it from where it is (`resumeFingerStrip`).
+    func tuckFingerStrip() {
+        let top = duo.top
+        guard let from = top.tuck.fingerStrip, from < 1, duo.strip != nil, !isEditingAddress else { return }
+        let driver = top.stripReleaseDriver
+        driver.jump(to: from)
+        top.tuck.releaseCarry = 0
+        driver.animate(to: 1, in: view, onFrame: { [weak self] value in
+            guard let self, self.duo.strip != nil, !self.isEditingAddress, self.duo.top.tuck.fingerStrip != nil else {
+                self?.duo.top.stripReleaseDriver.stop()
+                return
+            }
+            self.duo.top.tuck.follow(finger: value)
+            self.redrawTopBand()
+        })
+    }
+
+    /// A drag starts while a strip the last finger held out is still on its way under
+    /// (`tuckFingerStrip`): this finger takes it from where it is drawn.
+    func resumeFingerStrip(on scrollView: UIScrollView) {
+        let top = duo.top
+        guard top.fingerBandBottom == nil, top.tuck.fingerStrip != nil, let geometry = duo.topGeometry else { return }
+        top.stripReleaseDriver.stop()
+        let reading = min(collapseProgress, ChromeRest.pill.progress)
+        top.fingerBandBottom = geometry.expandedBandBottom + geometry.bandTranslation(reading: reading, strip: top.stripProgress)
+        top.fingerScrollView = scrollView
+        top.tuck.follow(finger: top.stripProgress)
     }
 
     /// The reader moved up the page (`followUpwardDrag`, or an upward flick let go): a strip held

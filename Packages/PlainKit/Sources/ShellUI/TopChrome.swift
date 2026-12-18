@@ -706,7 +706,8 @@ struct StripTuck: Equatable {
             page = 0
             settleField = 0
             fingerStrip = nil
-        } else if p >= 1, lastCollapse < 1 || lastReveal >= 1 {
+        } else if p >= 1, fingerStrip.map({ $0 >= 1 }) ?? true, lastCollapse < 1 || lastReveal >= 1 || lastStrip < 1 {
+            // The field arrived collapsed, or a strip the finger held out arrived tucked with it.
             isLatched = true
             isAsked = false
             lead = 1

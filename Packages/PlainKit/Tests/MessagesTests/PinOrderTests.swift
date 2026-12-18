@@ -211,8 +211,8 @@ import Testing
         let (x, y) = (UUID().uuidString, UUID().uuidString)
         for chat in eight { await ana.engine.setPinned(true, conversationID: chat) }
         try await eventually("eight pinned on the account") {
-            let settled = await !settingsPending(ana)
-            return settled && await recordPins(ana) == eight
+            let settled = await !settingsPending(ana), pins = await recordPins(ana)
+            return settled && pins == eight
         }
         // Unreachable: the changes wait, all of them, in the pending list.
         await server.fail("/v1/account/settings", times: 10_000)
@@ -227,8 +227,8 @@ import Testing
         #expect(await settingsPending(ana), "the answer was lost: the changes still wait")
         await ana.engine.syncSettings()
         try await eventually("written again, nothing cut") {
-            let settled = await !settingsPending(ana)
-            return settled && await recordPins(ana) == eight + [y]
+            let settled = await !settingsPending(ana), pins = await recordPins(ana)
+            return settled && pins == eight + [y]
         }
         await stop(ana)
     }

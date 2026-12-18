@@ -13817,6 +13817,17 @@
    ]
   },
   {
+   "row": "Outside the app › Plain in iPhone search",
+   "name": "",
+   "where": "iPhone search",
+   "does": "shows only Plain's actions, never a favorite, tab, history or Reading List page",
+   "shows": "when you search on the iPhone (Spotlight)",
+   "article": "spotlight",
+   "match": [
+    "Spotlight"
+   ]
+  },
+  {
    "row": "Settings › Import: another file, cancel, result",
    "name": "",
    "where": "Settings › Import from Another Browser",

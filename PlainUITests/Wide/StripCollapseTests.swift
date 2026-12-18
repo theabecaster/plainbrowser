@@ -129,8 +129,15 @@ final class StripCollapseTests: XCTestCase {
     func testPageEndAndShortPageKeepTheStripInReach() throws {
         let app = try launch()
         let page = app.webViews.firstMatch
-        for _ in 0..<6 { page.swipeUp(velocity: .fast) }
-        pause(1.5)
+        // Flicks until the last paragraph shows and the page rests at its end.
+        let last = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph 80.'")).firstMatch
+        for _ in 0..<16 {
+            if last.exists, last.frame.maxY > 0, last.frame.maxY <= app.frame.maxY { break }
+            page.swipeUp(velocity: .fast)
+            pause(0.6)
+        }
+        page.swipeUp(velocity: .fast)
+        pause(2)
         waitForBar(app, collapsed: false, "the page's end brings the bar back")
         drag(app, from: 0.4, to: 0.65)
         waitForBar(app, collapsed: false, "a move up from the end keeps the bar")

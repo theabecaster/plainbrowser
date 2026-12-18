@@ -145,6 +145,39 @@ final class ChatDetailsCaptureTests: XCTestCase {
     }
 
     /// Shots as fast as the screen gives them, for `seconds`.
+    /// Info's bar takes the chat's name once the header scrolls under it (a crossfade, here at a
+    /// quarter speed): the rest state, then small held drags up, each followed by a burst whose
+    /// names carry the milliseconds since the drag ended, so two frames mid-fade can be picked
+    /// about 150 ms apart (lead design review, 2026-12-18).
+    func testCapture7BarTitleFade() throws {
+        let app = launch("gallery", extra: ["-PlainAnimationSpeed", "0.25"])
+        openChat(app, named: "Trail")
+        openInfo(app)
+        pause(1.5)
+        shot("details-bar-rest-top")
+        let list = app.collectionViews["chat.info.list"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "Info's list")
+        for step in 0..<10 {
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let to = from.withOffset(CGVector(dx: 0, dy: -28))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
+            timedBurst(String(format: "details-bar-step%02d", step), seconds: 1.2)
+        }
+        pause(1.5)
+        shot("details-bar-rest-scrolled")
+        app.terminate()
+    }
+
+    private func timedBurst(_ name: String, seconds: TimeInterval) {
+        let start = Date()
+        var index = 0
+        while Date().timeIntervalSince(start) < seconds {
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            shot(String(format: "\(name)-%02d-%04dms", index, ms))
+            index += 1
+        }
+    }
+
     private func burst(_ name: String, seconds: TimeInterval) {
         let start = Date()
         var index = 0

@@ -18,10 +18,10 @@ import (
 // mapping to and from the assistant (team_assist_real.go), and the
 // old-build line, a reply of the bot's own (team_oldbuild.go).
 //
-//go:embed team.go team_work.go team_assist_real.go team_oldbuild.go
+//go:embed team.go team_work.go team_assist_real.go team_oldbuild.go team_known.go
 var botMainFiles embed.FS
 
-var botMainAnswerFiles = []string{"team.go", "team_work.go", "team_assist_real.go", "team_oldbuild.go"}
+var botMainAnswerFiles = []string{"team.go", "team_work.go", "team_assist_real.go", "team_oldbuild.go", "team_known.go"}
 
 // botHash is the hash the eval traces report and the gate compares: the
 // assist package's, then each of botMainAnswerFiles by name, length and bytes.

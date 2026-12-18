@@ -9,6 +9,9 @@
 //     rate and answer hash (-retrieval -mode M -record).
 //   - last-notes.json: the last passing notes run (-suite notes
 //     -record-notes): each build's note hash it checked, at an answer hash.
+//   - last-known.json: the last passing known run (-suite known
+//     -record-known): each known problem title it checked (by hash), at an
+//     answer and bot hash.
 //   - gates.json: the thresholds; thresholds.retrieval is the bar.
 //
 // The answer hash covers the help without its release notes
@@ -36,6 +39,7 @@ const (
 	LastSmokeFile     = "last-smoke.json"
 	LastRetrievalFile = "last-retrieval.json"
 	LastNotesFile     = "last-notes.json"
+	LastKnownFile     = "last-known.json"
 )
 
 // LastSmoke is last-smoke.json: what the last passing smoke run measured.
@@ -217,4 +221,53 @@ func SmokeReason(s *LastSmoke, promptHash, model, answerHash, botHash string) st
 		return "the bot's answer code (checks, fixed lines, fixtures) changed since the last passing smoke eval. Run it again: " + SmokeRun + "."
 	}
 	return ""
+}
+
+// LastKnown is last-known.json: the last passing known run. Titles are the
+// owner's public-safe words for confirmed report groups (assist/known.go);
+// the record holds their hashes (assist.KnownHash), never the titles.
+type LastKnown struct {
+	AnswerHash string   `json:"answer_hash"` // the help it ran on, without its notes
+	BotHash    string   `json:"bot_hash"`    // the code it ran on
+	Known      []string `json:"known"`       // the titles' hashes it checked
+	Run        string   `json:"run"`
+	Date       string   `json:"date"`
+	Passed     int      `json:"passed"`
+	Rows       int      `json:"rows"`
+}
+
+// ReadLastKnown reads last-known.json; a missing file is nil and no error.
+func ReadLastKnown(path string) (*LastKnown, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var k LastKnown
+	if err := json.Unmarshal(data, &k); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &k, nil
+}
+
+// KnownRun is how to record the known titles.
+const KnownRun = "list the open titled groups (plain-team feedback group list --json on production), then on dev go -C tools/plain-friends run ./cmd/plain-team-eval -suite known -known-titles <file> -record-known, commit tools/plain-friends/eval/last-known.json and deploy"
+
+// KnownAllowed answers, for one title's hash (assist.KnownHash), whether
+// production may tell it: the record was made at this answer and bot hash and
+// checked this very title. A nil record, or one at another hash, allows none.
+func KnownAllowed(k *LastKnown, answerHash, botHash string) func(hash string) bool {
+	return func(hash string) bool {
+		if k == nil || k.AnswerHash == "" || k.AnswerHash != answerHash || k.BotHash != botHash || k.Rows == 0 || k.Passed != k.Rows {
+			return false
+		}
+		for _, h := range k.Known {
+			if h == hash {
+				return true
+			}
+		}
+		return false
+	}
 }

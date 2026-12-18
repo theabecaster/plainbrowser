@@ -889,14 +889,46 @@ only once its own build is at least that one. Running it again sends nothing new
 {"v": 1, "now": "…", "ok": true, "accepted": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
 ```
 
-### `plain-team feedback group confirm <num> <num>… --json`
+### `plain-team feedback group confirm <num> <num>… [--title <base64url>] --json`
 
 Puts open reports in one confirmed group (a report already in a group moves). Only a confirmed
 group gets one "fixed" line per person.
 
+`--title` (base64url of UTF-8, one line, at most 120 characters) is the owner's public-safe name
+for the problem, like "Card pictures missing on slow connections". While the group is open (a
+report in it still open, not closed with `--fixed-in`), Plain Team's AI may tell people who
+describe it that the team already knows about it, and still offers to share their report
+(team-app-knowledge-plan.md part 2, `<known>`). Write it for anyone to read: never a person, an
+account, a site or a count. Production tells a title only after a known record checked it
+(`last-known.json`, below).
+
 ```json
 {"v": 1, "now": "…", "ok": true, "group": 3, "reports": [12, 15]}
 ```
+
+### `plain-team feedback group title <group> --title <base64url> | --clear --json`
+
+Gives a confirmed group its title, changes it, or takes it away. A changed title is a new title:
+production tells it only once a known record checked it.
+
+```json
+{"v": 1, "now": "…", "ok": true, "group": 3, "titled": true}
+```
+
+### `plain-team feedback group list --json`
+
+The confirmed groups, newest first: the title, how many reports are still open, the build it was
+fixed in, and `known`, whether the AI is given its title now (titled, open, not fixed).
+
+```json
+{"v": 1, "now": "…", "ok": true, "groups": [{"id": 3, "title": "Card pictures missing on slow connections", "open": 2, "fixed_in": 0, "known": true}]}
+```
+
+The known record: after a title is set or changed, list the groups on production, put the titles
+whose `known` is true in a file (one a line), and on dev run
+`go -C tools/plain-friends run ./cmd/plain-team-eval -suite known -known-titles <file> -record-known`;
+commit `tools/plain-friends/eval/last-known.json` and deploy. Until then production leaves those
+titles out of every answer; the dev bot tells every open title.
 
 ### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
 

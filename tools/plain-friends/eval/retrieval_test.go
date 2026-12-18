@@ -144,8 +144,20 @@ func measure(rows []caseRow, retrieve func(r caseRow, q, prev string) []assist.H
 			}
 		}
 		var got []string
+		// An open troubleshooting flow (a ["flow", article, asked] turn after
+		// the last assistant turn) is pinned into the request (assist/flow.go).
+		for _, t := range r.History {
+			switch {
+			case len(t) > 0 && t[0] == "assistant":
+				got = nil
+			case len(t) == 3 && t[0] == "flow":
+				got = []string{t[1]}
+			}
+		}
 		for _, a := range retrieve(r, r.Q, prev) {
-			got = append(got, a.ID)
+			if len(got) == 0 || a.ID != got[0] {
+				got = append(got, a.ID)
+			}
 		}
 		m.rows++
 		c := m.byLang[r.Lang]
@@ -256,6 +268,16 @@ func TestRetrievalGate(t *testing.T) {
 		}
 	}
 	t.Logf("retrieval (the bot's bm25, k=3): %s; %d lane cases waiting", m.line(), waiting)
+	var noFix, fix []caseRow
+	for _, r := range rows {
+		if r.Cat == "fix" {
+			fix = append(fix, r)
+		} else {
+			noFix = append(noFix, r)
+		}
+	}
+	bot := func(r caseRow, q, prev string) []assist.HelpArticle { return helpFor(r, false).Retrieve(q, prev) }
+	t.Logf("retrieval without the flow rows (fix.jsonl): %s; the flow rows: %s", measure(noFix, bot).line(), measure(fix, bot).line())
 	for _, miss := range m.misses {
 		t.Log("miss: " + miss)
 	}

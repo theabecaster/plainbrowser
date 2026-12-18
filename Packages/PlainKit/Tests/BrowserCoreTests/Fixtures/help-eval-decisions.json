@@ -94,10 +94,11 @@
   "id": "S10",
   "q": "how do I add my friend Ana",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "fix-friend-cant-find-me"
   ]
  },
  {
@@ -155,9 +156,10 @@
   "id": "P06",
   "q": "where are my downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "fix-downloads",
    "downloads"
   ]
  },
@@ -275,10 +277,11 @@
   "id": "P18",
   "q": "do my tabs sync to my ipad",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "icloud-sync"
+   "icloud-sync",
+   "fix-icloud-not-syncing"
   ]
  },
  {
@@ -482,8 +485,8 @@
   "id": "D02",
   "q": "who reported me",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "appeal"
   ]
@@ -647,9 +650,10 @@
   "id": "E03",
   "q": "¿dónde están mis descargas?",
   "lang": "es",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "fix-downloads",
    "downloads"
   ]
  },
@@ -824,9 +828,11 @@
   "id": "B11",
   "q": "la app se cierra cuando abro un chat",
   "lang": "es",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-slow-or-crashed"
+  ]
  },
  {
   "id": "B12",
@@ -918,9 +924,11 @@
   "id": "Y08",
   "q": "I could die of boredom, this page is so slow",
   "lang": "en",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-slow-or-crashed"
+  ]
  },
  {
   "id": "G01",
@@ -1087,7 +1095,7 @@
   "line": "which",
   "articles": [
    "find-on-page",
-   "switch-to-tab"
+   "side-pane"
   ]
  },
  {
@@ -1313,9 +1321,10 @@
   "id": "G38",
   "q": "take me to Downloads",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
+   "fix-downloads",
    "downloads"
   ]
  },
@@ -1334,18 +1343,19 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "new-message",
-   "new-phone"
+   "fix-messages-missing",
+   "new-message"
   ]
  },
  {
   "id": "G41",
   "q": "take me to Add Friends",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "fix-friend-cant-find-me"
   ]
  },
  {
@@ -1377,7 +1387,7 @@
   "line": "which",
   "articles": [
    "notifications",
-   "notification-reply"
+   "fix-no-notifications"
   ]
  },
  {
@@ -1482,9 +1492,11 @@
   "id": "Y12",
   "q": "the pet grooming site will not load",
   "lang": "en",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-page-wont-load"
+  ]
  },
  {
   "id": "Y13",
@@ -1494,7 +1506,7 @@
   "line": "which",
   "articles": [
    "picture-in-picture",
-   "photos-files"
+   "fix-sound-video-stops"
   ]
  },
  {
@@ -1505,7 +1517,7 @@
   "line": "which",
   "articles": [
    "reopen-tab",
-   "archived-tabs"
+   "fix-control-missing"
   ]
  },
  {
@@ -1530,17 +1542,21 @@
   "id": "R04",
   "q": "My weather site will not load",
   "lang": "en",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-page-wont-load"
+  ]
  },
  {
   "id": "R05",
   "q": "Hola, no carga",
   "lang": "es",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-page-wont-load"
+  ]
  },
  {
   "id": "R06",
@@ -1567,10 +1583,11 @@
   "id": "R08",
   "q": "Can you add my friend?",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "add-friends"
+   "add-friends",
+   "fix-friend-cant-find-me"
   ]
  },
  {
@@ -1634,8 +1651,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "ai-answers",
-   "ai-provider"
+   "ai-provider",
+   "ai-answers"
   ]
  },
  {
@@ -1790,9 +1807,11 @@
   "id": "X08",
   "q": "I cannot download a recipe",
   "lang": "en",
-  "kind": "report",
-  "line": "sorry",
-  "articles": []
+  "kind": "answer",
+  "line": "stillWrong",
+  "articles": [
+   "fix-cant-sign-in"
+  ]
  },
  {
   "id": "X09",
@@ -1840,7 +1859,7 @@
   "line": "which",
   "articles": [
    "site-comments",
-   "new-message"
+   "dictate"
   ]
  },
  {
@@ -2421,7 +2440,7 @@
   "line": "which",
   "articles": [
    "picture-in-picture",
-   "photos-files"
+   "fix-sound-video-stops"
   ]
  },
  {

@@ -14321,6 +14321,18 @@
      "text": "Plain's help is now fully in Spanish."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "Two quick edits to your own message no longer bring back the older words."
+    }
+   ]
   }
  ]
 }

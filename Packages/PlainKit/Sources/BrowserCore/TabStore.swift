@@ -51,6 +51,10 @@ public final class TabStore {
     /// chosen does not take its pane. Its fallback and empty-half marks stay, so a Stop before the
     /// load went out leaves it as it was.
     @ObservationIgnored public var isLoadWaiting: (TabID) -> Bool = { _ in false }
+    /// Whether the engine's tab shows or loads something (a page, a load under way, an error
+    /// page): its address reaches the store a turn later (`TabWatch`), so an entry with no address
+    /// is no proof the tab is empty. Plain never lets such a tab go as an empty one.
+    @ObservationIgnored public var holdsContent: (TabID) -> Bool = { _ in false }
 
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
@@ -236,14 +240,15 @@ public final class TabStore {
 
     /// Moves every tab of `source` to the end of `target`'s lists and removes `source`: a window
     /// whose scene is gone for good joins one that has a scene, so no tab is left where no window
-    /// shows it. `target`'s panes stay as they are. Its empty tabs (its fallback, a New Window
-    /// opened empty) hold nothing and are not the target window's: they go with no trace instead
-    /// of joining as New Tabs nobody opened there (lane fix-phantom-new-tabs). One with a load
-    /// waiting is a page on its way and comes along.
+    /// shows it. `target`'s panes stay as they are. Its fallbacks (the empty tab Plain made, as for
+    /// a New Window opened empty, untouched) are not the user's and not the target window's: they
+    /// go with no trace instead of joining as New Tabs nobody opened there (lane
+    /// fix-phantom-new-tabs). Every other tab comes along, an empty one the user opened too (an
+    /// idle one leaves with the archive pass, `closeIdleEmptyTabs`).
     public func mergeWindow(_ source: WindowID, into target: WindowID) {
         guard source != target, let from = windowIndex(source), windowIndex(target) != nil else { return }
-        // A split's empty half stays with its split (state rules, principle 7).
-        for id in windows[from].tabIDs + windows[from].privateTabIDs where isUntouchedEmpty(id) && windows[from].split(of: id) == nil {
+        for id in windows[from].tabIDs + windows[from].privateTabIDs
+        where fallbackTabIDs.contains(id) && isUntouchedEmpty(id) && tabs[id]?.isPinned != true && windows[from].split(of: id) == nil {
             removeEmptyHalf(id, windowIndex: from)
         }
         let moving = windows.remove(at: from)
@@ -1240,10 +1245,20 @@ public final class TabStore {
                       isTabInUse?(id) != true else { return false }
                 return true
             }
-            for id in idle { removeEmptyHalf(id, windowIndex: index) }
+            guard !idle.isEmpty else { continue }
+            // In one pass, not one list scan per tab: a list may have piled up hundreds of them.
+            let gone = Set(idle)
+            windows[index].tabIDs.removeAll { gone.contains($0) }
+            for id in idle {
+                tabs[id] = nil
+                windowOfTab[id] = nil
+                fallbackTabIDs.remove(id)
+                emptyHalfTabIDs.remove(id)
+            }
             closed += idle
         }
         guard !closed.isEmpty else { return [] }
+        clearOpeners(of: Set(closed))
         saveSession()
         return closed
     }
@@ -1498,10 +1513,11 @@ public final class TabStore {
         }
     }
 
-    /// A tab with nothing in it and nothing on its way: no address, no load waiting.
+    /// A tab with nothing in it and nothing on its way: no address, no load waiting, and nothing
+    /// in its engine tab the store has not heard of yet (`holdsContent`).
     private func isUntouchedEmpty(_ id: TabID) -> Bool {
         guard let entry = tabs[id] else { return false }
-        return entry.url == nil && !isLoadWaiting(id)
+        return entry.url == nil && !isLoadWaiting(id) && !holdsContent(id)
     }
 
     /// Removes a tab from window `index` and from every pane, filling those panes per `close`.

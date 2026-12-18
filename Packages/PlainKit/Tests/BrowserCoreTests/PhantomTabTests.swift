@@ -77,6 +77,17 @@ import Testing
         #expect(store.windows[0].tabIDs == [fallback, b])
     }
 
+    /// Guard: a fallback whose engine tab already shows or loads a page (its address reaches the
+    /// store a turn later) is the user's page: it stays.
+    @Test func aFallbackTheEngineFilledStays() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let fallback = store.openFallback(in: window, private: false)
+        store.holdsContent = { $0 == fallback }
+        let b = store.open(url("b"))
+        #expect(store.windows[0].tabIDs == [fallback, b])
+    }
+
     /// Guard: the other mode's tabs never take the fallback away.
     @Test func aPrivateTabLeavesTheRegularFallback() {
         let store = makeStore()
@@ -109,6 +120,20 @@ import Testing
         #expect(persistence.lastSession?.tabs.map(\.id) == [a, b])
     }
 
+    /// Guard: an empty tab the user opened there comes along (an idle one leaves with the
+    /// archive pass, not here), and so does a pinned one.
+    @Test func mergingAWindowKeepsTheUsersOwnEmptyTabs() {
+        let store = makeStore()
+        let first = store.windows[0].id
+        let a = store.open(url("a"), in: first)
+        let second = store.addWindow()
+        let empty = store.open(in: second)
+        let pinned = store.open(in: second, inBackground: true)
+        store.setPinned(true, for: pinned)
+        store.mergeWindow(second, into: first)
+        #expect(Set(store.windows[0].tabIDs) == [a, empty, pinned])
+    }
+
     // MARK: Cause 3: empty tabs never left
 
     /// The archive pass left every empty tab open (archived, it would bring nothing back), so
@@ -134,18 +159,29 @@ import Testing
         #expect(persistence.lastSession?.tabs.contains { $0.id == idleEmpty } == false)
     }
 
-    /// Guard: a pinned empty tab, one in use or one with a load waiting stays.
-    @Test func theArchivePassKeepsEmptyTabsThatAreHeld() {
+    /// Guard: a pinned empty tab, one in use, one with a load waiting or with a page its engine
+    /// tab holds stays, and so does a split's empty half.
+    @Test func theArchivePassKeepsEmptyTabsThatAreHeld() throws {
         let store = makeStore()
+        let window = store.windows[0].id
         let pinned = store.open(inBackground: true)
         store.setPinned(true, for: pinned)
         let waiting = store.open(inBackground: true)
         let busy = store.open(inBackground: true)
+        let filled = store.open(inBackground: true)
+        let page = store.open(url("page"))
+        store.split(window, showing: nil)
+        let half = try #require(store.windows[0].panes[1])
+        // The split parks: a page shows alone, the split stays a pair off screen.
+        store.focusPane(0, in: window)
         store.open(url("shown"))
+        #expect(store.windows[0].split(of: half) != nil)
+        #expect(!store.visibleTabIDs.contains(half))
         clock.advance(ArchiveAfter.oneDay.interval! + 1)
         store.isLoadWaiting = { $0 == waiting }
         store.isTabInUse = { $0 == busy }
+        store.holdsContent = { $0 == filled }
         #expect(store.closeIdleEmptyTabs(after: .oneDay).isEmpty)
-        #expect(Set(store.windows[0].tabIDs).isSuperset(of: [pinned, waiting, busy]))
+        #expect(Set(store.windows[0].tabIDs).isSuperset(of: [pinned, waiting, busy, filled, page, half]))
     }
 }

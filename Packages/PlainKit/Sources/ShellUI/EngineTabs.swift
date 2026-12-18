@@ -123,6 +123,12 @@ final class EngineTabs {
         engineTabs[id]?.askedURL != nil
     }
 
+    /// Whether this window's engine tab `id` shows or loads something, whatever the store has
+    /// heard yet (`TabStore.holdsContent`).
+    func holdsContent(_ id: TabID) -> Bool {
+        engineTabs[id] != nil && !isEmpty(id)
+    }
+
     /// Whether this window's engine tab `id` must stay open (media, a download).
     func isBusy(_ id: TabID) -> Bool {
         engineTabs[id]?.isBusy ?? false

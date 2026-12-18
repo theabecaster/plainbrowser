@@ -250,6 +250,13 @@ extension BrowserViewController {
         // Every change of the store comes here (a title, a load's progress): a pass only when the
         // panes changed in what the layout reads.
         if needsPaneLayout { updateDuoLayout() }
+        // The tab on screen left the store by a change made in another window (a Reopen there
+        // showed a tab here in place of this window's fallback, which went with no trace): the
+        // store's choice shows, never a tab whose web view the pool let go.
+        if session.tabs.isSessionLoaded, !isShowingGallery, let current = currentTab, session.tabs.entry(current.id) == nil,
+           let id = session.tabs.selectedID {
+            show(session.tabs.tab(id))
+        }
         // A split the store brought back by itself (the tab a closed tab handed its pane to was
         // a half of one): its focused half is the page the bar acts on.
         if session.tabs.isSessionLoaded, session.tabs.shownSplit != nil, let id = session.tabs.selectedID,

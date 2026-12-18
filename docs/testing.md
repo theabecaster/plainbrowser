@@ -183,6 +183,11 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   whole (Swift Testing bundles, whose tests xcodebuild does not list one by one) counts as reached
   when every test of it the run reports ended without failing; otherwise the whole bundle goes to
   the second try.
+- A key test whose launch got no key from the simulator skips (`typeKeyReachingPlain`;
+  docs/decisions.md, "⌘-key UI tests on the Duo simulator"). The summary names each one as
+  **KEY-SKIPPED**, so a key test that skips in every run is seen, never only counted
+  (fix-cmdz-undo-close, 2026-12-18: TabCloseTests' ⌘Z test failed on test Mac 1 after
+  KeyCommandTests, keys:0 before and after the key).
 - A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death
   hid behind eight test names). `scripts/test.sh` finds the crash report the run left (an
   `xctest-*.ips` from a bundle this checkout built, matched by UUID), names it `CRASH` in the

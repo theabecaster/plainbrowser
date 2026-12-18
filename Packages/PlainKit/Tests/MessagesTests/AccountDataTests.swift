@@ -2831,11 +2831,16 @@ import Testing
         await ana2.engine.flushHistory()
         #expect(await logHolds("gone", of: "ana", keys: keys) == false)
         // Past the server's memory of it (90 days, or not kept at the bound): stored again, and
-        // the phone that sent it forgets it once it reads the deletion.
+        // the phone that sent it forgets it once it reads the deletion. The phone that deleted it
+        // forgets it too as soon as it reads the log (the server tells it of the upload): its
+        // reads wait while the stored copy is checked.
+        let reads = "GET /v1/history/records"
+        await server.hold(reads, of: "ana")
         await server.expireForgotten("ana")
         try await seed()
         await ana2.engine.flushHistory()
         #expect(await logHolds("gone", of: "ana", keys: keys))
+        await server.release(reads)
         try await online(ana2)
         try await eventually("ana2 follows") { await ana2.texts(in: chat) == ["keep"] }
         try await eventually("the late copy is forgotten") { await logHolds("gone", of: "ana", keys: keys) == false }

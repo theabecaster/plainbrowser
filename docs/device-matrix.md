@@ -119,6 +119,20 @@ scripts/matrix.sh --full                                        # every row, bef
 - One device per row from the Mac's set (`scripts/lib/sim.zsh`), one at a time: reset before each
   row and shut down after it (never deleted); the exit trap shuts down any left. Every launch is
   isolated (`scripts/lib/check-isolation.zsh` runs first).
+- The rows that fold the Duo open (every Duo row but the closed ones) need Device Hub, and they
+  run only where it can be driven: this Mac, and the test Macs named in `PLAIN_FOLD_HOSTS`
+  (`scripts/local.env`; none since 2026-12-17, when both test Macs failed every inner row).
+  `--host fold` sends the run there (the queue's `fold` host is the same set). `--host auto:<test
+  Mac>` waits for this Mac's slot instead; a test Mac named outright stops the run at once with a
+  message. On the Mac that runs it, `scripts/duo-fold.sh --probe` checks Device Hub before the
+  build; a Mac that can't drive it ends the run there (exit 2).
+- `scripts/duo-fold.sh` presses the fold buttons in the device's action bar (help text Closed,
+  Partially Open, Open, Rotate Right). Until the canvas is up after a boot, that spot holds the
+  device's header, whose button has no help text; reading it failed the press with -1728 "Can't
+  get attribute AXHelp". Now every label is read on its own, the button is waited for (up to
+  20 s), then looked for in the whole window by a bounded walk (never `entire contents`: with the
+  Duo booted it ran past 150 s). The sidebar row is found by the simulator's id. A run that finds
+  no button lists the labels it saw in `<row>/duo-fold.log`.
 - When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no
   Accessibility access), a Duo inner row is NOT captured: `summary.txt` and the run's output say
   "<row>: NOT captured: <reason>" ("screen locked" when it is) and the run exits 1. A silent

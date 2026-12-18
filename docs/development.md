@@ -178,7 +178,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.
 - Device Hub needs the host's logged-in GUI session and Accessibility access for whatever runs
-  `osascript` there (over ssh, `sshd`). Without it ("osascript is not allowed assistive access",
+  `osascript` there (over ssh, `sshd`). Only the test Macs named in `PLAIN_FOLD_HOSTS` get the
+  Duo's inner rows (`docs/device-matrix.md`, "Running it"); add one only after a real inner row
+  was captured there. Without it ("osascript is not allowed assistive access",
   in `<row>/duo-fold.log`) the Duo's closed rows keep the simulator's default fold (closed), the
   inner rows are NOT captured (the run says so and exits 1; `--resizable` for the stand-in).
   A locked screen does the same: System Events sees no Device Hub window or menu. Granting it takes the host's

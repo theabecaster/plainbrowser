@@ -14284,6 +14284,55 @@
      "text": "Plain Team's chat no longer names a person; Send to the Team shares a report with the team."
     }
    ]
+  },
+  {
+   "build": 2612172048,
+   "order": 2612172048,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "plain-team",
+     "text": "After you delete Plain Team's chat and ask it again, the chat shows in Messages right away."
+    },
+    {
+     "kind": "Fixed",
+     "article": "block-report",
+     "text": "Report… shows only on a message you can report: someone else's, with text, a link, a photo, a video or a file, under 30 days old."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "More (…) shows when its only item is On Other Devices."
+    },
+    {
+     "kind": "Fixed",
+     "article": "page-appearance",
+     "text": "On dark pages, a photo swapped in while Plain reads it keeps its colors."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A message unsent before it reached your other phone keeps its time."
+    },
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain's help is now fully in Spanish."
+    }
+   ]
+  },
+  {
+   "build": 2612172221,
+   "order": 2612180008,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "Two quick edits to your own message no longer bring back the older words."
+    }
+   ]
   }
  ]
 }

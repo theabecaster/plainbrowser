@@ -1721,8 +1721,12 @@ extension FakeServer {
 final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var offset: UInt64 = 0
-    var now: UInt64 { lock.withLock { UInt64(Date().timeIntervalSince1970 * 1000) + offset } }
+    private var frozenAt: UInt64?
+    var now: UInt64 { lock.withLock { (frozenAt ?? UInt64(Date().timeIntervalSince1970 * 1000)) + offset } }
     func advance(_ seconds: Double) { lock.withLock { offset += UInt64(seconds * 1000) } }
+    /// Stops the clock where it is (`advance` still moves it): what follows happens in one
+    /// millisecond, as two quick taps can.
+    func freeze() { lock.withLock { frozenAt = UInt64(Date().timeIntervalSince1970 * 1000) } }
 }
 
 /// Holds the engines' waits, and so the test clock, while a condition holds (`Pair.make`: a card

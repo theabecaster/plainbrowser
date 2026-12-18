@@ -14,7 +14,9 @@
 #         duo -> the owner's iPhone Duo wired to this Mac (owner, 2026-12-08): same as device,
 #                its own lock (/tmp/plain-duo.lock), PLAIN_PHONE=duo. Only when the owner says
 #                it is free; Plain Dev only on it.
-#         fold -> Device Hub fold/rotate jobs: this Mac's slots or mac1, whichever frees first
+#         fold -> Device Hub fold/rotate jobs (the Duo's inner rows): this Mac's slots, or a test
+#                 Mac named in PLAIN_FOLD_HOSTS, whichever frees first. None is named by default:
+#                 on 2026-12-17 Device Hub could not be driven on either test Mac (-1712).
 #         linux -> the Linux test box (x86sim; tests only, owner 2026-12-16): one job at a time, its
 #                  own lock (/tmp/plain-linux.lock), run in the worktree here with PLAIN_ON_LINUX=1
 #                  and PLAIN_LINUX_HOST (scripts/local.env); the command drives the box over ssh
@@ -189,8 +191,9 @@ if (( sync )) && [[ -z $src ]]; then echo "plain-remote: run it inside a git wor
 
 # hosts: the ssh hosts this job may use, in order; label: what logs and messages call each one
 # (the alias; "remote" for an ssh host PLAIN_BUILD_HOSTS does not list, never its name).
-# shown: what messages call the <host> argument. fold runs on this Mac's slot or mac1 (the test
-# Mac that can script Device Hub; the first one when no alias is mac1).
+# shown: what messages call the <host> argument. fold runs on this Mac's slot or a test Mac of
+# PLAIN_FOLD_HOSTS (aliases whose Device Hub can be driven; the environment, else the main
+# checkout's scripts/local.env), in that order.
 typeset -A label
 hosts=()
 [[ $host == fold ]] && host=auto:fold
@@ -202,10 +205,21 @@ if [[ $host == auto:* ]]; then
     if [[ $pref == fold ]]; then echo "plain-remote: no PLAIN_BUILD_HOSTS: fold waits for this Mac's slot only" >&2
     else hosts=($pref); fi
   else
-    if [[ $pref == fold ]]; then i=${build_alias[(Ie)mac1]}; (( i )) || i=1; else i=$(build_index "$pref"); fi
-    (( i )) || { echo "plain-remote: that host is not a test Mac (${build_alias[*]})" >&2; exit 2; }
-    hosts=(${build_ssh[i]})
-    [[ $pref == fold ]] || for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
+    if [[ $pref == fold ]]; then
+      fold_hosts=${PLAIN_FOLD_HOSTS-}
+      [[ -z ${PLAIN_FOLD_HOSTS+x} && -n $main && -f $main/scripts/local.env ]] && fold_hosts=$(source $main/scripts/local.env >/dev/null 2>&1; print -r -- ${PLAIN_FOLD_HOSTS:-})
+      for h in ${=fold_hosts}; do
+        i=$(build_index "$h")
+        (( i )) || { echo "plain-remote: PLAIN_FOLD_HOSTS names $h, not a test Mac (${build_alias[*]})" >&2; exit 2; }
+        (( ${hosts[(Ie)${build_ssh[i]}]} )) || hosts+=(${build_ssh[i]})
+      done
+      (( ${#hosts} )) || echo "plain-remote: fold waits for this Mac's slot (no test Mac in PLAIN_FOLD_HOSTS)" >&2
+    else
+      i=$(build_index "$pref")
+      (( i )) || { echo "plain-remote: that host is not a test Mac (${build_alias[*]})" >&2; exit 2; }
+      hosts=(${build_ssh[i]})
+      for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
+    fi
   fi
 elif [[ $host != (local|device|duo|linux) ]]; then
   i=$(build_index "$host")

@@ -318,6 +318,7 @@ control Post View: the post frame | Reload = post-view
 control Post View: the post frame | Back = post-view
 control Post View: the post frame | Share, Copy Link, Send in Plain, Favorite, Read Later = post-view
 control Post View: the post frame | Reader, Find on Page, Translate, Zoom, Hide Distracting Item = post-view
+control Messages: Plain Team's chat | Its row in the Messages list = plain-team
 control Messages: Plain Team's chat | "Answers with AI" under the name = plain-team, ai-answers
 control Messages: Plain Team's chat | "Automatic" / "AI" under a run = plain-team
 control Messages: Plain Team's chat | Composer = plain-team

@@ -27,6 +27,12 @@ extension MessagesService {
     public func debugPreviewFriendWithoutChat() async -> String? {
         await (backend as? PreviewBackend)?.debugFriendWithoutChat()
     }
+
+    /// Preview only (tests): the chat with Plain Team (`accountID`, its pinned key `accountKey`),
+    /// deleted here and started again: listed, cleared, no message in it.
+    public func debugPreviewPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) async {
+        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(conversationID: conversationID, accountID: accountID, accountKey: accountKey)
+    }
     #endif
 }
 
@@ -49,6 +55,10 @@ actor PreviewBackend: MessagesBackend {
     private var friendsWithoutChats: [Friend] = []
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
+    /// Plain Team's pinned key: none, unless a test gives the preview a chat with it.
+    private var plainTeamKey: String?
+
+    func plainTeamAccountKey() async -> String? { plainTeamKey }
     private var receipts = true
     private var groupMembers: [String: [GroupMember]] = [:]
     private var groupPhotos: [String: ProfilePhotoFile] = [:]
@@ -489,6 +499,18 @@ actor PreviewBackend: MessagesBackend {
             heldNewDMList = false
             publishLists()
         }
+    }
+
+    func debugPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) {
+        var summary = ConversationSummary(
+            id: conversationID, kind: .dm, title: "Plain Team",
+            peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), lastActivity: Date()
+        )
+        summary.wasCleared = true
+        byID[conversationID] = Conversation(summary: summary, messages: [])
+        order.append(conversationID)
+        plainTeamKey = accountKey
+        publishLists()
     }
 
     func debugFriendWithoutChat() -> String? {

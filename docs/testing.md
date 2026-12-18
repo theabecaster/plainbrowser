@@ -54,7 +54,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Fallbacks.** An app or UI-module file (`Plain/`, `ShellUI`, `FeatureUI`, `TabGalleryUI`,
   `DesignSystem`, `WidgetUI`) that no feature claims selects the Check plan. Engine and data
   modules that no feature claims run only their package tests; tier 2 runs the Check plan.
-- **Nothing.** Docs, scripts, tools and CI files select nothing. A change to the job queue
+- **Nothing.** Docs, scripts, tools and CI files select nothing (Plain Team's retrieval gate is the
+  one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
   (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
 
@@ -537,8 +538,14 @@ Plain Team's AI answers are tested through the dev bot, never with a key on a Ma
   `--self-test`).
 
 The dev bot serves only what is deployed on dev, so the live eval runs after the merge:
-- `check.sh --lint` (every tier) runs the offline gates on every change: the retrieval gate and
-  help-eval.
+- `check.sh --lint` (every tier) runs the offline gates: help-eval on every change, and the
+  retrieval gate (`go test ./eval/` in `tools/plain-friends`, about a minute of CPU). A lane's run
+  (tier 1, `--lint` too) skips the gate when nothing it reads changed since the base:
+  `tools/plain-friends/` or `docs/help/`, committed, uncommitted or new (the same diff as "How
+  tier 1 picks"). `--merge` and `--all` always run it (on `dev` after a merge the diff is empty),
+  and so does a run on the base itself or one whose diff can't be read. It used to run on every
+  `check.sh` call, on this Mac outside the queue; the skip saves that minute and is safe because
+  the gate reads nothing else (2026-12-17).
 - `check.sh --merge` says when the change touches `tools/plain-friends/assist/`,
   `tools/plain-friends/help/` or `docs/help/`.
 - Once dev is deployed, run the smoke eval with `-record-smoke` and commit `last-smoke.json`.

@@ -53,7 +53,8 @@ final class GestureTests: XCTestCase {
     }
 
     private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
-        app.go(to: server.address("/key-count-2"), heading: "Key Count Two")
+        // Not a path /key-count starts: the field would complete that address to the one visited.
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))

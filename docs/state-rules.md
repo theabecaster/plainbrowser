@@ -65,7 +65,12 @@ the state of the app."
    empty half stays with its split. Two things set it
    apart, both because it has nothing in it: its close offers no Reopen (nothing to bring back),
    and a New Tab whose field closes with nothing typed simply stays, on its start screen (owner,
-   2026-11-30: "It stays"). From 2026-11-28 to 2026-11-30 that close cancelled the New Tab: the
+   2026-11-30: "It stays"). Empty tabs Plain made, not the user, never stay behind (lane
+   fix-phantom-new-tabs, 2026-12-18; docs/decisions.md, "No New Tabs nobody opened"): the
+   window's fallback goes with no trace when another tab of its list shows in its place, a gone
+   window's empty tabs do not join the window that takes its tabs, and an empty tab idle for the
+   archive interval closes with no trace in the archive pass (a split's empty half stays with its
+   split). From 2026-11-28 to 2026-11-30 that close cancelled the New Tab: the
    tab it came from came back and the untouched tab went, which made New Tab from a New Tab
    remove itself (docs/decisions.md, "New Tab stays"). Until
    2026-11-29 the rule was the reverse ("empty tabs are never left behind": dropped when left,

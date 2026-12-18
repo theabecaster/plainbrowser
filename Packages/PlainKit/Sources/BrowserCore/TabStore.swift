@@ -26,8 +26,10 @@ public final class TabStore {
     /// Fallback tabs: the empty tab Plain made where a list's last tab closed, or at launch with
     /// none (docs/state-rules.md, principle 1: a window always shows a tab). Reopen and content
     /// arriving from outside fill it instead of adding a tab; an empty tab the user opened is
-    /// never filled. A tab stops being one once something loads in it or another tab of its list
-    /// shows. Memory only: a relaunch brings it back as an ordinary empty tab.
+    /// never filled. A tab stops being one once something loads in it. When another tab of its
+    /// list shows in its place, it goes with no trace (it held nothing, and the user never opened
+    /// it: left in the list it was a New Tab nobody asked for, lane fix-phantom-new-tabs). Memory
+    /// only: a relaunch brings it back as an ordinary empty tab.
     public private(set) var fallbackTabIDs: Set<TabID> = []
     /// Empty halves: the empty tab Plain made for a split's empty pane (a split's pane is never
     /// nil, docs/research/tab-model-2026-11-30.md, section 4). A tab chosen into that pane takes
@@ -234,9 +236,16 @@ public final class TabStore {
 
     /// Moves every tab of `source` to the end of `target`'s lists and removes `source`: a window
     /// whose scene is gone for good joins one that has a scene, so no tab is left where no window
-    /// shows it. `target`'s panes stay as they are.
+    /// shows it. `target`'s panes stay as they are. Its empty tabs (its fallback, a New Window
+    /// opened empty) hold nothing and are not the target window's: they go with no trace instead
+    /// of joining as New Tabs nobody opened there (lane fix-phantom-new-tabs). One with a load
+    /// waiting is a page on its way and comes along.
     public func mergeWindow(_ source: WindowID, into target: WindowID) {
         guard source != target, let from = windowIndex(source), windowIndex(target) != nil else { return }
+        // A split's empty half stays with its split (state rules, principle 7).
+        for id in windows[from].tabIDs + windows[from].privateTabIDs where isUntouchedEmpty(id) && windows[from].split(of: id) == nil {
+            removeEmptyHalf(id, windowIndex: from)
+        }
         let moving = windows.remove(at: from)
         let index = windowIndex(target)!
         windows[index].tabIDs += moving.tabIDs
@@ -1210,9 +1219,33 @@ public final class TabStore {
         return archived.map(\.id)
     }
 
+    /// Closes empty tabs not opened for `setting`'s interval, with no trace (no batch, no archive
+    /// row: archived, an empty tab would bring nothing back). Runs with each archive pass, so an
+    /// empty tab left behind (by an older build, a gone window, a New Tab never used) leaves the
+    /// list as the pages around it leave for the archive, instead of staying for good (lane
+    /// fix-phantom-new-tabs). The same rules as the archive: never pinned or private tabs, tabs
+    /// on screen, tabs the engine reports in use, or one with a load waiting; nor a split's empty
+    /// half, which stays with its split (state rules, principle 7). Returns the closed
+    /// ids, for the shell to drop their engine tabs.
     @discardableResult
     public func closeIdleEmptyTabs(after setting: ArchiveAfter) -> [TabID] {
-        []
+        guard setting.interval != nil else { return [] }
+        let date = now()
+        let visible = visibleTabIDs
+        var closed: [TabID] = []
+        for index in windows.indices {
+            let idle = windows[index].tabIDs.filter { id in
+                guard let entry = tabs[id], !entry.isPinned, !entry.isPrivate, !visible.contains(id),
+                      isUntouchedEmpty(id), windows[index].split(of: id) == nil, setting.isDue(lastActive: entry.lastActiveAt, now: date),
+                      isTabInUse?(id) != true else { return false }
+                return true
+            }
+            for id in idle { removeEmptyHalf(id, windowIndex: index) }
+            closed += idle
+        }
+        guard !closed.isEmpty else { return [] }
+        saveSession()
+        return closed
     }
 
     /// How many of `profile`'s tabs the archive passes moved since the switcher last said so, and
@@ -1342,8 +1375,11 @@ public final class TabStore {
     private func show(
         _ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false, alone: Bool = false
     ) {
-        defer { settleSplits(index) }
-        endFallbacks(besides: id, windowIndex: index)
+        let ended = endFallbacks(besides: id, windowIndex: index)
+        defer {
+            dropFallbacksLeftBehind(ended, windowIndex: index)
+            settleSplits(index)
+        }
         var window = windows[index]
         // A tab of no split chosen while the focused pane shows the split's empty half (the empty
         // tab Plain made, untouched): it takes that half's place, and the empty half goes with no
@@ -1416,8 +1452,9 @@ public final class TabStore {
         touch(id)
     }
 
-    /// Takes an empty half out of its list and its split without a trace (no batch: nothing to
-    /// reopen). Its pane is left for the caller to fill.
+    /// Takes an empty half (or any untouched empty tab Plain lets go: a fallback another tab
+    /// replaced, a gone window's empty tab, an idle empty tab) out of its list and its split
+    /// without a trace (no batch: nothing to reopen). Its pane is left for the caller to fill.
     private func removeEmptyHalf(_ id: TabID, windowIndex index: Int) {
         guard let entry = tabs[id] else { return }
         emptyHalfTabIDs.remove(id)
@@ -1433,14 +1470,38 @@ public final class TabStore {
         clearOpeners(of: [id])
     }
 
-    /// Another tab of a fallback's list shows: the fallback is an ordinary empty tab from then on
-    /// (`fallbackTabIDs`).
-    private func endFallbacks(besides id: TabID, windowIndex index: Int) {
-        guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return }
+    /// Another tab of a fallback's list shows: the fallback stops being one (`fallbackTabIDs`).
+    /// Returns those that stopped, for `dropFallbacksLeftBehind`.
+    private func endFallbacks(besides id: TabID, windowIndex index: Int) -> [TabID] {
+        guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return [] }
         let list = entry.isPrivate ? windows[index].privateTabIDs : windows[index].tabIDs
+        var ended: [TabID] = []
         for other in list where other != id && fallbackTabIDs.contains(other) {
-            if entry.isPrivate || tabs[other]?.profileID == entry.profileID { fallbackTabIDs.remove(other) }
+            if entry.isPrivate || tabs[other]?.profileID == entry.profileID {
+                fallbackTabIDs.remove(other)
+                ended.append(other)
+            }
         }
+        return ended
+    }
+
+    /// The fallbacks `endFallbacks` ended that are off screen now, still empty: another tab took
+    /// their place, so they go with no trace (no batch: nothing to reopen), as New Tab and
+    /// arriving content take a fallback instead of adding beside it. Left in the list, each was a
+    /// New Tab the user never opened, written down and kept for good (the archive leaves empty
+    /// tabs open): a link from Messages, an archived tab, a link from another app or a summary's
+    /// source opened over the start screen each left one (lane fix-phantom-new-tabs). One still on
+    /// screen (the other pane) or with a load waiting stays, as an ordinary empty tab.
+    private func dropFallbacksLeftBehind(_ ended: [TabID], windowIndex index: Int) {
+        for id in ended where isUntouchedEmpty(id) && !windows[index].panes.contains(id) {
+            removeEmptyHalf(id, windowIndex: index)
+        }
+    }
+
+    /// A tab with nothing in it and nothing on its way: no address, no load waiting.
+    private func isUntouchedEmpty(_ id: TabID) -> Bool {
+        guard let entry = tabs[id] else { return false }
+        return entry.url == nil && !isLoadWaiting(id)
     }
 
     /// Removes a tab from window `index` and from every pane, filling those panes per `close`.

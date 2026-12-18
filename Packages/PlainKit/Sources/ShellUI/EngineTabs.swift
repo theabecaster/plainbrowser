@@ -667,6 +667,11 @@ final class EngineTabs {
         // Tabs past their 30 days leave the archive first, whatever the setting.
         store.pruneArchive()
         guard setting.interval != nil else { return refreshArchiveState() }
+        // Empty tabs idle as long go with no trace (nothing to archive), in every window, before
+        // the archive's count is read: a New Tab nobody came back to never piles up.
+        let closedEmpty = store.closeIdleEmptyTabs(after: setting)
+        for id in closedEmpty { drop(id) }
+        if !closedEmpty.isEmpty { app.didChange(from: self) }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabArchive, id: signposter.makeSignpostID())
         let visible = store.visibleTabIDs

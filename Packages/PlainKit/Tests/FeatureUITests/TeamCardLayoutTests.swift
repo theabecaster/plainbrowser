@@ -25,7 +25,8 @@ import UIKit
                         let frames = TeamCardMetrics.place(title: place.title, line: line, width: width, fonts: fonts)
                         // Its words in full: each label as tall as its text wrapped to its width.
                         let title = ChatMeasurer.height(of: place.title, font: TeamCardMetrics.titleFont(fonts), width: frames.title.width)
-                        let second = ChatMeasurer.height(of: line, font: fonts.cardMeta, width: frames.detail.width)
+                        // A place whose name says it all (Messages, the switcher) has no second line.
+                        let second = line.isEmpty ? 0 : ChatMeasurer.height(of: line, font: fonts.cardMeta, width: frames.detail.width)
                         #expect(frames.title.height >= title, "\(place.id) at \(category.rawValue), \(width)")
                         #expect(frames.detail.height >= second, "\(place.id) \(answer) at \(category.rawValue), \(width)")
                         #expect(frames.height <= height + 0.5, "\(place.id) \(answer) at \(category.rawValue), \(width)")

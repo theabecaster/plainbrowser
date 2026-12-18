@@ -706,7 +706,9 @@ falls back to the phone's own help, with no error line.
    `-record-smoke`, the retrieval eval with `-retrieval -mode <production's mode> -record`, and the
    notes eval with `-suite notes -record-notes` (`go -C tools/plain-friends run
    ./cmd/plain-team-eval …`), commit `last-smoke.json`, `last-retrieval.json` and
-   `last-notes.json`, deploy, then `railway ssh --service plain-team -- plain-team check-config`
+   `last-notes.json` (the retrieval run makes no model call and may run beside the others on a
+   second eval account, `-account FILE`, enrolled and listed in `PLAIN_TEAM_EVAL_ACCOUNTS`; two
+   runs on one account are refused, `FILE.lock`), deploy, then `railway ssh --service plain-team -- plain-team check-config`
    must exit 0. The smoke and retrieval records name the **answer hash** (the help without its
    release notes) and the **bot hash** (the code that decides or changes an answer:
    `assist/bothash.go`), so any change to the checks, fixed lines or fixtures needs them again too. Exit 1 means the bot's production AI gate keeps the AI off; the output names

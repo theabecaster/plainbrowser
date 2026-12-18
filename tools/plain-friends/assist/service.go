@@ -306,10 +306,13 @@ type Status struct {
 	DailyCapCents   int64  `json:"daily_cap_cents"`
 	MonthlyCapCents int64  `json:"monthly_cap_cents"`
 	CallsToday      int    `json:"calls_today"`
-	InFlight        int    `json:"in_flight"`
-	DroppedToday    int    `json:"dropped_today"` // over a cap, for the digest
-	ThreadsHeld     int    `json:"threads_held"`
-	ConsentsYes     int    `json:"consents_yes"`
+	// The day's answer calls' time (provider latency spikes, 2026-12-17).
+	ModelMsP50Today int64 `json:"model_ms_p50_today"`
+	ModelMsP95Today int64 `json:"model_ms_p95_today"`
+	InFlight        int   `json:"in_flight"`
+	DroppedToday    int   `json:"dropped_today"` // over a cap, for the digest
+	ThreadsHeld     int   `json:"threads_held"`
+	ConsentsYes     int   `json:"consents_yes"`
 	// The outcome counts (counts.go): today and the last 7 days, by name.
 	CountsToday map[string]int `json:"counts_today"`
 	CountsWeek  map[string]int `json:"counts_7d"`
@@ -545,6 +548,16 @@ func (s *Service) migrate(ctx context.Context) error {
 	}
 	if has == 0 {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN withdrawn_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// And the model call's time (Status: the day's p50 and p95), made
+	// before it was kept.
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_calls') WHERE name = 'ms'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_calls ADD COLUMN ms INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("assist: create tables: %w", err)
 		}
 	}
@@ -963,6 +976,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	callStart := time.Now()
 	reply, callErr := s.answerer(ev).Answer(callCtx, req)
+	callMs := time.Since(callStart).Milliseconds()
 	tr.timed(timeModel, callStart)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
@@ -973,6 +987,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	if err := s.settle(context.WithoutCancel(ctx), ev != nil, callID, actual); err != nil {
 		return Outcome{}, err
+	}
+	if ev == nil {
+		if err := s.noteCallMs(context.WithoutCancel(ctx), callID, callMs); err != nil {
+			return Outcome{}, err
+		}
 	}
 	if tr != nil {
 		tr.Usage = TraceUsage{In: u.In, Cached: u.CachedIn, CacheWrite: u.CacheWriteIn, Out: u.Out}
@@ -1708,6 +1727,36 @@ func (s *Service) settle(ctx context.Context, eval bool, id, actual int64) error
 	return err
 }
 
+// noteCallMs keeps how long an answer call took (Status's latency).
+func (s *Service) noteCallMs(ctx context.Context, id, ms int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE assist_calls SET ms = ? WHERE id = ?`, ms, id)
+	return err
+}
+
+// callLatency is the day's answer calls' p50 and p95 in ms (0, 0 for none).
+func (s *Service) callLatency(ctx context.Context, day string) (p50, p95 int64, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ms FROM assist_calls WHERE day = ? AND ms > 0 AND model != ? ORDER BY ms`, day, EmbedModel)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	var all []int64
+	for rows.Next() {
+		var ms int64
+		if err := rows.Scan(&ms); err != nil {
+			return 0, 0, err
+		}
+		all = append(all, ms)
+	}
+	if len(all) == 0 {
+		return 0, 0, rows.Err()
+	}
+	at := func(q int) int64 { return all[min(len(all)-1, (len(all)*q+99)/100-1)] }
+	return at(50), at(95), rows.Err()
+}
+
 // Status reports spend, calls and state.
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	now := s.now()
@@ -1740,6 +1789,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	st.SpendTodayCents, st.SpendMonthCents = nanoToCents(dayN), nanoToCents(monthN)
 	var err error
+	if st.ModelMsP50Today, st.ModelMsP95Today, err = s.callLatency(ctx, day); err != nil {
+		return Status{}, err
+	}
 	if st.CountsToday, st.CountsWeek, err = s.counts(ctx, now); err != nil {
 		return Status{}, err
 	}

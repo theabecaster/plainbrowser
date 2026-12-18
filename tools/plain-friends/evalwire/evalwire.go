@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -32,6 +33,23 @@ const (
 	Handle     = "team_eval_runner"
 	TeamHandle = "plain.team" // Plain Team's handle (design §7.4)
 )
+
+// AccountNames is an account file's dev sign-in name and handle: the
+// default file (account.json) is the eval account; any other file is a
+// second account named after it (retrieval.json: plain_team_eval_retrieval,
+// team_eval_retrieval), so runs on two files reach two accounts.
+func AccountNames(account string) (devName, handle string, err error) {
+	base := strings.TrimSuffix(filepath.Base(account), ".json")
+	if base == "account" {
+		return DevName, Handle, nil
+	}
+	if !accountBase.MatchString(base) {
+		return "", "", fmt.Errorf("a second eval account's file is NAME.json, NAME 1 to 10 of a-z and 0-9, not %q", base)
+	}
+	return DevName + "_" + base, "team_eval_" + base, nil
+}
+
+var accountBase = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
 
 // AccountFileEnv names the account file; DefaultAccountFile is under the
 // home folder.

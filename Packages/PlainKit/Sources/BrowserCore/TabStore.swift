@@ -1239,9 +1239,10 @@ public final class TabStore {
         let visible = visibleTabIDs
         var closed: [TabID] = []
         for index in windows.indices {
+            let inSplits = Set(windows[index].splits.flatMap(\.tabs))
             let idle = windows[index].tabIDs.filter { id in
                 guard let entry = tabs[id], !entry.isPinned, !entry.isPrivate, !visible.contains(id),
-                      isUntouchedEmpty(id), windows[index].split(of: id) == nil, setting.isDue(lastActive: entry.lastActiveAt, now: date),
+                      isUntouchedEmpty(id), !inSplits.contains(id), setting.isDue(lastActive: entry.lastActiveAt, now: date),
                       isTabInUse?(id) != true else { return false }
                 return true
             }

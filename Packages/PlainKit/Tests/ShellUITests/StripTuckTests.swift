@@ -410,14 +410,15 @@ struct StripTuckTests {
             }
             strip = tuck.update(collapse: field, reveal: 0)
             // The band never runs ahead of the page under the finger and never grows on a move
-            // down. Under the finger it shrinks no faster than the finger either (with the field
-            // alone driving it, as in any collapse, it may: that only uncovers the page).
+            // down. Under the finger it shrinks no faster than the collapse itself does (where the
+            // field passes the strip, the field leads, as in any collapse: that only uncovers).
             let moved = drawn() - before
             if delta < 0 {
                 #expect(moved <= -delta + 0.01 && moved >= -0.01, "band \(moved) for a \(-delta) pt move up")
             } else {
                 #expect(moved <= 0.01, "band \(moved) for a \(delta) pt move down")
-                if underFinger { #expect(moved >= -delta - 0.01, "band \(moved) under the finger for a \(delta) pt move down") }
+                let collapseRate = (bar.expandedBandBottom - bar.collapsedBandBottom) / distance
+                if underFinger { #expect(moved >= -delta * collapseRate - 0.01, "band \(moved) under the finger for a \(delta) pt move down") }
             }
         }
         // Up 6 pt: the field moves, the strip stays under.
@@ -447,6 +448,8 @@ struct StripTuckTests {
             last = s
         }
         #expect(last == 0)
+        strip = last
+        target = nil
         // Up and joined again from collapsed, then lifted toward the collapsed bar: the strip's
         // own spring (`tuckFingerStrip`) takes the finger's strip to 1 beside the field's snap,
         // never jumping, and it latches once both are there.

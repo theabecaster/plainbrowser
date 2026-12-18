@@ -43,6 +43,19 @@ type Checked struct {
 	// "not sure" line goes instead.
 	DeviceReason string
 	DeviceCapped bool
+	// Asks: the model's text asks the person something, whatever its kind
+	// (flowAsks); in an open flow it counts as one of its questions.
+	Asks bool
+}
+
+// flowEnd is the fixed flowEnd line that ends a spent flow with the report
+// offer (flow.go).
+func flowEnd(h *Help, lang string) Checked {
+	line := h.Line("flowEnd", lang)
+	if line == "" {
+		return Checked{Reason: "no fixed line for flowEnd"}
+	}
+	return Checked{Send: true, Kind: KindReport, Text: line, Offer: OfferReport, Reason: reasonFlowEnd}
 }
 
 // Check applies the output checks in code (§4.5; the model's text is never
@@ -77,6 +90,10 @@ func Check(r Reply, req Request, h *Help) Checked {
 	case KindDevice:
 		// The ask's words are never the model's: a fixed line per reason, and
 		// only when the kind was offered; otherwise the fixed "not sure" line.
+		// The ask is a question: a spent flow ends instead (flow.go).
+		if flowSpent(req) {
+			return flowEnd(h, req.Lang)
+		}
 		if !req.DeviceAsk {
 			line := h.Line("notSure", req.Lang)
 			if line == "" {
@@ -120,14 +137,17 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Kind == KindAnswer && broadAsked(req) {
 		r.Text = closeTour(dropLeadingQuestion(r.Text), req.Lang) // a tour never opens with a question back, and ends with its invitation
 	}
-	if r.Kind == KindClarify && flowSpent(req) {
+	if flowSpent(req) && flowAsks(r, req) {
 		// The open flow asked its MaxFlowQuestions questions: the server ends
-		// it with the report offer, never a fifth question (flow.go).
-		line := h.Line("flowEnd", req.Lang)
-		if line == "" {
-			return Checked{Reason: "no fixed line for flowEnd"}
+		// it with the report offer, never a fifth question (flow.go). An answer
+		// that still asks something loses the question; one that is only a
+		// question ends the flow too.
+		if r.Kind == KindClarify {
+			return flowEnd(h, req.Lang)
 		}
-		return Checked{Send: true, Kind: KindReport, Text: line, Offer: OfferReport, Reason: reasonFlowEnd}
+		if r.Text = dropQuestions(r.Text); r.Text == "" {
+			return flowEnd(h, req.Lang)
+		}
 	}
 	if r.Kind == KindClarify && !flowMayAsk(req) && askedBackAlready(req, h) {
 		// Never two questions back in a row, and never one on a broad
@@ -187,12 +207,16 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
 		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
 	}
-	if r.Kind == KindClarify && flowQuestion(req) {
+	asks := flowAsks(r, req)
+	if asks && flowSpent(req) {
+		return flowEnd(h, req.Lang) // a question the rewrites above put back
+	}
+	if asks && flowQuestion(req) {
 		// Every flow question keeps sending it to the team one tap away
 		// (team-app-knowledge-plan.md part 2), whatever offer the model gave.
 		r.Offer = OfferReport
 	}
-	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
+	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true, Asks: asks}
 }
 
 func validKind(k string) bool { return contains(Kinds, k) }

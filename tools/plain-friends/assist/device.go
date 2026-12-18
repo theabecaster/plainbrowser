@@ -357,11 +357,14 @@ func (s *Service) deviceThread(ctx context.Context, account string, now time.Tim
 // rememberAsk keeps the question and the ask in the thread, and the ask
 // itself, only while the consent still stands and the chat was not deleted
 // since (as remember).
-func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line string, flow *Flow, now time.Time) (bool, error) {
+func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line string, fw flowWrite, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
+			return err
+		}
+		if err := fw.still(ctx, tx, q.Account, now); err != nil {
 			return err
 		}
 		var ids [2]int64
@@ -369,7 +372,7 @@ func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line stri
 			// The ask keeps the open flow as it was (flow.go, nextFlow).
 			id, asked := "", 0
 			if t.Role == "assistant" {
-				id, asked = flowCols(flow)
+				id, asked = flowCols(fw.Next)
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 				q.Account, q.Epoch, t.Role, t.Text, now.Unix(), id, asked)
@@ -538,11 +541,14 @@ func (s *Service) followUp(ctx context.Context, q Question, now time.Time) (text
 // rememberFollowUp keeps the follow-up's answer in the thread and marks the
 // ask answered, only while the consent still stands and the chat was not
 // deleted since.
-func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer string, flow *Flow, now time.Time) (bool, error) {
+func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer string, fw flowWrite, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
+			return err
+		}
+		if err := fw.still(ctx, tx, q.Account, now); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE assist_asks SET followed = 1 WHERE qid = ? AND account = ? AND followed = 0`, q.FollowUp, q.Account)
@@ -552,7 +558,7 @@ func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer strin
 		if n, _ := res.RowsAffected(); n != 1 {
 			return nil // answered already
 		}
-		id, asked := flowCols(flow)
+		id, asked := flowCols(fw.Next)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
 			q.Account, q.Epoch, answer, now.Unix(), id, asked); err != nil {
 			return err

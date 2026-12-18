@@ -104,6 +104,11 @@ type Request struct {
 	// (flow.go): its article is pinned first, and the <flow> tag says how
 	// many questions it asked. Nil for none.
 	Flow *Flow
+	// flowBase is the newest answer's open flow as read (openFlow; nil for
+	// none); flowGuard: it was read from the stored thread, so the answer's
+	// write checks it is still the open flow (flowWrite). Never in the prompt.
+	flowBase  *Flow
+	flowGuard bool
 	// Known is the titles of the problems the team already knows about
 	// (known.go): the <known> block. Empty for none.
 	Known []string

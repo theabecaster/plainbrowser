@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -112,18 +113,49 @@ func flowSpent(req Request) bool {
 	return req.Flow != nil && req.Flow.Asked >= MaxFlowQuestions
 }
 
-// nextFlow is the flow the sent answer leaves open: a question back walks the
-// open flow on (or opens the first flow among the articles), a device ask
-// keeps it as it is, and anything else ends it.
+// asksBack reports a reply text that asks the person something: one of its
+// sentences ends in a question mark ("Try again. Does it send now?").
+func asksBack(text string) bool {
+	for _, s := range splitSentences(text) {
+		if strings.HasSuffix(strings.TrimRight(strings.TrimSpace(s), "\"'”’»)"), "?") {
+			return true
+		}
+	}
+	return false
+}
+
+// dropQuestions takes the sentences that ask something out of a text; "" when
+// nothing else is left.
+func dropQuestions(text string) string {
+	var rest []string
+	for _, s := range splitSentences(text) {
+		if !asksBack(s) {
+			rest = append(rest, strings.TrimSpace(s))
+		}
+	}
+	return strings.Join(rest, " ")
+}
+
+// flowAsks reports a model reply that asks a question in the flow: a question
+// back, or, while a flow is open, an answer that still asks something. The
+// server counts it, not the model's kind: both use one of the flow's
+// MaxFlowQuestions questions.
+func flowAsks(r Reply, req Request) bool {
+	return r.Kind == KindClarify || r.Kind == KindAnswer && req.Flow != nil && asksBack(r.Text)
+}
+
+// nextFlow is the flow the sent answer leaves open: a question (Checked.Asks)
+// or a device ask walks the open flow on, a question back opens the first
+// flow among the articles, and anything else ends it.
 func nextFlow(req Request, c Checked) *Flow {
 	switch {
 	case c.Kind == KindDevice:
+		// The ask is a question too: it counts against the flow's questions.
 		if req.Flow == nil {
 			return nil
 		}
-		f := *req.Flow
-		return &f
-	case c.Kind != KindClarify || !c.Model:
+		return &Flow{ID: req.Flow.ID, Asked: req.Flow.Asked + 1}
+	case !c.Asks || !c.Model:
 		return nil
 	case req.Flow != nil:
 		return &Flow{ID: req.Flow.ID, Asked: req.Flow.Asked + 1}
@@ -154,9 +186,15 @@ func flowCols(f *Flow) (string, int) {
 // openFlow is the flow the newest assistant row of the account's thread left
 // open since the last withdrawal, within the thread's lifetime; nil for none.
 func (s *Service) openFlow(ctx context.Context, account string, now time.Time) (*Flow, error) {
+	return threadFlow(ctx, s.db, account, now)
+}
+
+// threadFlow is openFlow read through q: the database, or the transaction
+// that stores the next answer (flowWrite).
+func threadFlow(ctx context.Context, q Querier, account string, now time.Time) (*Flow, error) {
 	var id string
 	var asked int
-	err := s.db.QueryRowContext(ctx, `SELECT flow, flow_asked FROM assist_turns WHERE account = ? AND role = 'assistant'
+	err := q.QueryRowContext(ctx, `SELECT flow, flow_asked FROM assist_turns WHERE account = ? AND role = 'assistant'
 		AND epoch >= COALESCE((SELECT withdrawn_epoch FROM assist_consent WHERE account = ?), 0) AND at > ?
 		ORDER BY id DESC LIMIT 1`, account, account, now.Add(-ThreadLifetime).Unix()).Scan(&id, &asked)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -166,6 +204,50 @@ func (s *Service) openFlow(ctx context.Context, account string, now time.Time) (
 		return nil, err
 	}
 	return &Flow{ID: id, Asked: asked}, nil
+}
+
+// flowWrite is the flow an answer leaves open (Next), and, when Guard, the
+// flow the answer was made for (Base). The write checks Base against the
+// thread's open flow in its own transaction: two answers made at once from
+// one open flow must not both count as the same question (errFlowMoved).
+type flowWrite struct {
+	Next, Base *Flow
+	Guard      bool
+}
+
+// maxFlowRetries is how many times one answer is checked again after another
+// moved the open flow (finish); past it, the answer is not sent.
+const maxFlowRetries = 3
+
+// errFlowMoved is a write refused because another answer moved the thread's
+// open flow (to Now) since the answer was made: Check it again from Now.
+type errFlowMoved struct{ Now *Flow }
+
+func (e errFlowMoved) Error() string { return "assist: the open flow moved" }
+
+// sameFlow reports two flows equal, nil for none.
+func sameFlow(a, b *Flow) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// still refuses the write (errFlowMoved) when the thread's open flow is no
+// longer the one the answer was made for. Called inside the write's
+// transaction (BEGIN IMMEDIATE), so no other answer is stored in between.
+func (fw flowWrite) still(ctx context.Context, tx Querier, account string, now time.Time) error {
+	if !fw.Guard {
+		return nil
+	}
+	cur, err := threadFlow(ctx, tx, account, now)
+	if err != nil {
+		return err
+	}
+	if !sameFlow(cur, fw.Base) {
+		return errFlowMoved{Now: cur}
+	}
+	return nil
 }
 
 // askFlow is the flow a device ask left open (its assist_turns row), for the

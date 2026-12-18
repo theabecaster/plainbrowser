@@ -790,7 +790,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	// The troubleshooting flow the thread left open (flow.go): the scripted
 	// turns' for an eval question, else the newest stored answer's.
-	var flow *Flow
+	// base is the thread's open flow as read now: the answer is stored only
+	// while it still is (flowWrite).
+	var flow, base *Flow
+	if !scripted {
+		if base, err = s.openFlow(ctx, q.Account, start); err != nil {
+			return Outcome{}, err
+		}
+	}
 	switch {
 	case scripted:
 		flow = evalFlow(ev.Turns)
@@ -801,9 +808,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 	default:
-		if flow, err = s.openFlow(ctx, q.Account, start); err != nil {
-			return Outcome{}, err
-		}
+		flow = base
 	}
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.
@@ -921,7 +926,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	stopped := s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline)
 	// The open flow's article is pinned first, whatever the search found: a
 	// short reply ("no") must not lose the flow it answers.
-	req.Flow = flow
+	req.Flow, req.flowBase, req.flowGuard = flow, base, !scripted
 	req.pinFlow(h, q.Text)
 	req.Known = s.knownFor(ctx, ev)
 	if tr != nil {
@@ -1171,30 +1176,45 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
-	c := Check(reply, req, h)
-	if !c.Send {
-		cat := checkCategory(c.Reason)
-		s.cfg.Logf("assist: reply refused by the checks: %s", cat)
-		tr.at(StageChecks, cat)
-		s.count(ctx, start, CountChecks+cat)
-		return s.flagged(Outcome{}, FlagChecks+cat, q, req.Lang, req, nil), nil
+	var c Checked
+	var next *Flow
+	var stored bool
+	for tries := 0; ; tries++ {
+		c = Check(reply, req, h)
+		if !c.Send {
+			cat := checkCategory(c.Reason)
+			s.cfg.Logf("assist: reply refused by the checks: %s", cat)
+			tr.at(StageChecks, cat)
+			s.count(ctx, start, CountChecks+cat)
+			return s.flagged(Outcome{}, FlagChecks+cat, q, req.Lang, req, nil), nil
+		}
+		next = nextFlow(req, c)
+		fw := flowWrite{Next: next, Base: req.flowBase, Guard: req.flowGuard}
+		var err error
+		switch {
+		case q.FollowUp != "":
+			stored, err = s.rememberFollowUp(ctx, q, c.Text, fw, start)
+		case c.Kind == KindDevice:
+			stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, fw, start)
+		default:
+			stored, err = s.remember(ctx, q, q.Text, c.Text, fw, start)
+		}
+		var moved errFlowMoved
+		if errors.As(err, &moved) && tries < maxFlowRetries {
+			// Another answer to this person was stored since this one was
+			// made (two questions at once): the flow is checked again from
+			// the thread's, so both never count as the same question.
+			req.Flow, req.flowBase = moved.Now, moved.Now
+			req.pinFlow(h, q.Text)
+			continue
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+		break
 	}
 	if c.DeviceCapped {
 		s.count(ctx, start, CountDeviceCapped)
-	}
-	var stored bool
-	var err error
-	next := nextFlow(req, c)
-	switch {
-	case q.FollowUp != "":
-		stored, err = s.rememberFollowUp(ctx, q, c.Text, next, start)
-	case c.Kind == KindDevice:
-		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, next, start)
-	default:
-		stored, err = s.remember(ctx, q, q.Text, c.Text, next, start)
-	}
-	if err != nil {
-		return Outcome{}, err
 	}
 	if !stored {
 		tr.at(StageConsent, "withdrawn during the call")
@@ -1549,18 +1569,21 @@ func trimThread(newest []Turn) []Turn {
 // (ChatCurrent); it reports whether it did. A false means the consent changed,
 // the chat was deleted or the account was forgotten during the call, and the
 // answer must not be sent.
-func (s *Service) remember(ctx context.Context, q Question, question, answer string, flow *Flow, now time.Time) (bool, error) {
+func (s *Service) remember(ctx context.Context, q Question, question, answer string, fw flowWrite, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}
+		if err := fw.still(ctx, tx, q.Account, now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, 'user', ?, ?)`,
 			q.Account, q.Epoch, question, now.Unix()); err != nil {
 			return err
 		}
-		id, asked := flowCols(flow)
+		id, asked := flowCols(fw.Next)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
 			q.Account, q.Epoch, answer, now.Unix(), id, asked); err != nil {
 			return err

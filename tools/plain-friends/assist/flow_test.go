@@ -197,14 +197,14 @@ func TestCheckFlow(t *testing.T) {
 	if nextFlow(req, c) != nil {
 		t.Error("the ended flow stays open")
 	}
-	// A device ask keeps the flow as it is.
+	// A device ask is a question too: it counts.
 	req.Flow.Asked = 2
-	if nf := nextFlow(req, Checked{Send: true, Kind: KindDevice}); nf == nil || nf.Asked != 2 {
+	if nf := nextFlow(req, Checked{Send: true, Kind: KindDevice}); nf == nil || nf.Asked != 3 {
 		t.Errorf("device ask: %+v", nf)
 	}
 	// A flow among the articles opens at 1 with the model's question.
 	open := Request{Lang: "en", Articles: []Article{flow.forModel("en")}}
-	if nf := nextFlow(open, Checked{Send: true, Kind: KindClarify, Model: true}); nf == nil || nf.ID != "fix-downloads" || nf.Asked != 1 {
+	if nf := nextFlow(open, Checked{Send: true, Kind: KindClarify, Model: true, Asks: true}); nf == nil || nf.ID != "fix-downloads" || nf.Asked != 1 {
 		t.Errorf("open: %+v", nf)
 	}
 	// Never a flow on a broad question.

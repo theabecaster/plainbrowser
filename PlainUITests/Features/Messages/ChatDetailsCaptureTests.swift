@@ -150,20 +150,27 @@ final class ChatDetailsCaptureTests: XCTestCase {
     /// names carry the milliseconds since the drag ended, so two frames mid-fade can be picked
     /// about 150 ms apart (lead design review, 2026-12-18).
     func testCapture7BarTitleFade() throws {
-        let app = launch("gallery", extra: ["-PlainAnimationSpeed", "0.25"])
+        // A tenth of the speed: the 0.2 s crossfade takes 2 s, so frames land inside it.
+        let app = launch("gallery", extra: ["-PlainAnimationSpeed", "0.1"])
         openChat(app, named: "Trail")
         openInfo(app)
-        pause(1.5)
-        shot("details-bar-rest-top")
         let list = app.collectionViews["chat.info.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 10), "Info's list")
-        for step in 0..<10 {
-            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            let to = from.withOffset(CGVector(dx: 0, dy: -28))
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
-            timedBurst(String(format: "details-bar-step%02d", step), seconds: 1.2)
+        // A phone's sheet opens at its middle height: the first drag up grows it, and the list
+        // starts scrolling only at the full height.
+        if list.frame.minY > app.windows.firstMatch.frame.height * 0.35 {
+            let grabber = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+            grabber.press(forDuration: 0.05, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -600)), withVelocity: .fast, thenHoldForDuration: 0.2)
         }
-        pause(1.5)
+        pause(4)
+        shot("details-bar-rest-top")
+        for step in 0..<14 {
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            let to = from.withOffset(CGVector(dx: 0, dy: -22))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0)
+            timedBurst(String(format: "details-bar-step%02d", step), seconds: 2.6)
+        }
+        pause(3)
         shot("details-bar-rest-scrolled")
         app.terminate()
     }
@@ -173,7 +180,7 @@ final class ChatDetailsCaptureTests: XCTestCase {
         var index = 0
         while Date().timeIntervalSince(start) < seconds {
             let ms = Int(Date().timeIntervalSince(start) * 1000)
-            shot(String(format: "\(name)-%02d-%04dms", index, ms))
+            attachMainScreen(String(format: "\(name)-%02d-%04dms", index, ms))
             index += 1
         }
     }

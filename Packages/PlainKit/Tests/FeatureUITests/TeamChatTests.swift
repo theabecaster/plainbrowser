@@ -331,6 +331,14 @@ import Testing
                                    words: "Tell Abe the E2E 1319 report needs a reply")
         #expect(!made.showsSubject)
         #expect(TeamReportDraft(subject: "Blank page", words: "It goes blank on every site.").showsSubject)
+        // Past eight words the made subject is cut, but a subject that is the words themselves,
+        // case and punctuation aside, is still the same words twice: the quote alone shows.
+        #expect(!TeamReportDraft(subject: "The page goes blank when I rotate my phone",
+                                 words: "the page goes blank when I rotate my phone").showsSubject)
+        #expect(!TeamReportDraft(subject: "Tabs vanish, after a restart!", words: "tabs vanish after a restart").showsSubject)
+        #expect(!TeamReportDraft(subject: "Don't load pictures", words: "dont load pictures").showsSubject)
+        #expect(TeamReportDraft(subject: "The page goes blank when I rotate",
+                                words: "the page goes blank when I rotate my phone").showsSubject, "a subject the person cut shows")
     }
 
     @Test func untrustedPlainTeamGetsNothing() async {

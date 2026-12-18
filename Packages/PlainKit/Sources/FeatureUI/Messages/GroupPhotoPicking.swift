@@ -60,19 +60,12 @@ struct GroupPhotoControl: View {
     var body: some View {
         if canEdit {
             VStack(spacing: Spacing.s) {
-                Menu { menu } label: { picture }
+                // One control: the picture with a camera badge, in place of a second line of words
+                // ("Change Photo") between the picture and the name (chat-details-design §4).
+                Menu { menu } label: { picture.overlay(alignment: .bottomTrailing) { badge } }
                     .accessibilityLabel(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
-                    .accessibilityIdentifier("chat.info.photo")
-                    .disabled(busy)
-                if !compact {
-                    Menu { menu } label: {
-                        Text(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Style.accent)
-                    }
                     .accessibilityIdentifier("chat.info.photoMenu")
                     .disabled(busy)
-                }
                 if let line = failed.map(MessagesWording.groupPhotoFailed) ?? (pending ? MessagesWording.groupPhotoPending : cameraNote) {
                     Text(line)
                         .font(.footnote)
@@ -146,6 +139,20 @@ struct GroupPhotoControl: View {
             }
             .animation(.linear(duration: Motion.crossfadeDuration), value: busy)
             .contentShape(Circle())
+    }
+
+    /// The camera on the picture's corner, in the accent with a card ring (as the members' faces): the picture changes.
+    private var badge: some View {
+        let size = (side * 0.36).rounded()
+        return Image(systemName: "camera.fill")
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Style.accent, in: Circle())
+            .overlay(Circle().stroke(Style.card, lineWidth: 2))
+            .opacity(busy ? 0 : 1)
+            .animation(.linear(duration: Motion.crossfadeDuration), value: busy)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var menu: some View {

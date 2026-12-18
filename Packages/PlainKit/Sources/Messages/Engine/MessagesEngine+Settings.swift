@@ -106,7 +106,12 @@ extension MessagesEngine {
             // again, it must not move to the end).
             if on, !pins.contains(conversation) { pins.append(conversation) }
             if !on { pins.removeAll { $0 == conversation } }
-            record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+            // Never cut to the grid's room: a phone pins at most `messagesMaxPinned` (the list
+            // refuses more), but a pending list put on a record that already has it (a lost
+            // answer) can hold one more for a moment, and two phones can pin at once. Cutting
+            // there unpinned the oldest chat (fix-pin-resend-drop); the list shows the rest first
+            // among the rows.
+            record["pins"] = pins
         case .pinOrder(let order):
             let pins = (record["pins"] as? [String]) ?? []
             record["pins"] = Self.orderedPins(pins, by: order)
@@ -341,6 +346,14 @@ extension MessagesEngine {
             }
             pending.append(op)
             try applyLocally([op], in: db)
+            // A chat pinned again after an unpin still waiting goes last here; the pending list
+            // put again on a record that already has it (a lost answer) would unpin and pin it
+            // again, moving it behind the pins made after it (Codex on fix-pin-resend-drop). The
+            // order shown here then goes with it, so a replay ends in the same order.
+            if case .pin(_, true) = op, pending.dropLast().contains(where: { if case .pin(_, false) = $0 { true } else { false } }) {
+                let order = try localPins(in: db)
+                if order.count > 1 { pending.append(.pinOrder(order)) }
+            }
         }
         try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
     }

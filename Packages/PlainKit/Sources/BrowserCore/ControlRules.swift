@@ -722,6 +722,9 @@ public struct GalleryState: Sendable, Equatable {
     public var profileCount = 0
     /// The data source can search its tabs (the shell's can; previews can't).
     public var canSearch = false
+    /// Another device sent open tabs of the shown list's profile (iCloud sync), as last read off
+    /// the main thread: More's On Other Devices section has something to list.
+    public var hasOtherDevices = false
 
     public init() {}
 }
@@ -769,8 +772,12 @@ public struct GalleryRules: Sendable, Equatable {
     /// to find (docs/decisions.md, "Find an open tab").
     public var searchTabs: Bool { state.canSearch && (state.listCount >= 2 || archivedTabs) }
 
-    /// A menu button with an empty menu is a dead end.
-    public var more: Bool { searchTabs || reopenClosedTab || archivedTabs || closeAllTabs || newProfile }
+    /// On Other Devices in More: the window's own regular list only (never private; the data
+    /// source says nothing for another profile's list).
+    public var otherDevices: Bool { state.hasOtherDevices && !state.isPrivateList }
+
+    /// A menu button with an empty menu is a dead end; one with an item always shows.
+    public var more: Bool { searchTabs || reopenClosedTab || archivedTabs || otherDevices || closeAllTabs || newProfile }
 
     /// Whether a card's close offers Reopen: private tabs never come back, and an empty tab has
     /// nothing to bring back (its close adds no batch).

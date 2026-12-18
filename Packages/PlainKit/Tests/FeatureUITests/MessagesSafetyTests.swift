@@ -294,6 +294,40 @@ import Testing
         #expect(noticed == 6)
     }
 
+    /// The message menu's Report… shows only on a message the sheet can send (docs/state-rules.md,
+    /// "Report… (message menu)"): never one that would open on "No messages to report."
+    @Test func messageMenuOffersReportOnlyForAReportableMessage() {
+        let engine = FakeEngine()
+        let now = Date(timeIntervalSince1970: 100 * 24 * 3600)
+        let ana = MessageItem.Sender(accountID: "a1", handle: "ana", isMe: false)
+        let me = MessageItem.Sender(accountID: "me", handle: "me", isMe: true)
+        func offers(_ sender: MessageItem.Sender, _ content: MessageItem.Content, daysAgo: Double = 1) -> Bool {
+            let item = MessageItem(id: "m", conversationID: "c", sender: sender, sentAt: now.addingTimeInterval(-daysAgo * 24 * 3600), content: content)
+            return engine.canReport(item, now: now)
+        }
+        #expect(offers(ana, .text("hi")))
+        #expect(offers(ana, .text("hi"), daysAgo: 29.9))
+        #expect(!offers(ana, .text("hi"), daysAgo: 30), "its evidence is kept 30 days")
+        #expect(!offers(ana, .text("hi"), daysAgo: 45))
+        #expect(!offers(me, .text("hi")), "never one's own")
+        #expect(!offers(ana, .unsent))
+        #expect(!offers(ana, .unreadable))
+        #expect(!offers(ana, .unsupported))
+    }
+
+    /// A hidden message offers no Report…, even while its cover is lifted for a look: the sheet
+    /// leaves it out (unhide it first to report it).
+    @Test func aHiddenMessageOffersNoReport() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        let item = try #require(model.candidates.last)
+        #expect(engine.canReport(item))
+        engine.service.setHidden(true, messageID: item.id, conversationID: dm.id)
+        #expect(!engine.canReport(item), "a Hide set on this device counts at once")
+    }
+
     @Test func aPersonWithNothingToReportIsEmpty() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)
@@ -360,4 +394,6 @@ private final class FakeEngine: MessagesSafetyEngine {
     func readReceipts() async -> Bool { true }
     func setReadReceipts(_ on: Bool) async throws {}
     func banRule() async throws -> Int? { rule }
+    func mediaHiddenAhead(in conversationID: String) -> Bool? { service.mediaHiddenAhead(in: conversationID) }
+    func hiddenAheadIDs(in conversationID: String) -> Set<String> { service.hiddenAheadIDs(in: conversationID) }
 }

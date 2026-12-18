@@ -49,6 +49,11 @@ final class TabsUIState: Observable {
     /// end (hide the bar) never lands on a newer one (show it).
     var galleryChromeGeneration = 0
     var galleryTabs: GalleryTabs?
+    /// Profiles another device sent open tabs of (iCloud sync), as last read off the main thread
+    /// (`BrowserViewController.refreshOtherDevices`): the switcher's More shows for them.
+    var otherDevicesProfiles: Set<ProfileID> = []
+    /// The latest read asked for: an older one that ends later is dropped.
+    var otherDevicesRead = 0
     let swipe = TabSwipe()
     /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
     let closeCovers = PageCloseCovers()
@@ -163,6 +168,8 @@ extension BrowserViewController: GalleryHost {
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)
+        // Another device's tabs may have come or gone since the last read: More follows.
+        refreshOtherDevices()
         Signposts.signposter.emitEvent(Signposts.galleryOpen, "\(source)")
         // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
         // new one) and the page's snapshot are part of what the user waits for.
@@ -315,6 +322,8 @@ extension BrowserViewController: GalleryHost {
 
     private func prewarmGallery() {
         tabsUI.isPrewarmScheduled = false
+        // What the switcher's More shows for On Other Devices, read before its first open.
+        refreshOtherDevices()
         // The empty tabs' cards first, so the gallery built next decodes them with the rest.
         prewarmStartPictures()
         guard tabsUI.spareGallery == nil, !isShowingGallery, presentedViewController == nil, wantsSpareGallery else { return }

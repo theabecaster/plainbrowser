@@ -51,10 +51,49 @@ final class OtherDevicesTests: XCTestCase {
         openTabsMenu(app)
         XCTAssertFalse(app.buttons["otherDevice.0"].waitFor(timeout: 1.5), "private mode lists no other devices")
     }
+
+    /// The switcher's More shows whenever its menu has an item (docs/state-rules.md): with two
+    /// profiles, one card and nothing closed or archived, On Other Devices is its only item.
+    func testTheSwitchersMoreShowsForOtherDevicesAlone() throws {
+        let app = try launch()
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.openSwitcher()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
+        // A second profile, from More while Personal is the only one.
+        app.buttons["galleryMenu"].tap()
+        let newProfile = app.buttons["gallery.newProfile"]
+        XCTAssertTrue(newProfile.waitFor(timeout: 3), "More offers New Profile with Personal alone")
+        newProfile.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitFor(timeout: 3))
+        alert.textFields.firstMatch.typeText("Work\n")
+        // Back to Personal's list: one card, nothing closed, no archive.
+        let profile = app.buttons["galleryProfile"]
+        XCTAssertTrue(profile.waitFor(timeout: 3), "the switcher shows with two profiles")
+        profile.tap()
+        let personal = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Personal")).firstMatch
+        XCTAssertTrue(personal.waitFor(timeout: 3))
+        personal.tap()
+        XCTAssertTrue(profile.waitForLabel("Profile: Personal", timeout: 3), "Personal's list: \(profile.label)")
+        let more = app.buttons["galleryMenu"]
+        XCTAssertTrue(more.waitFor(timeout: 3), "More shows: On Other Devices is in it")
+        attachMainScreen("switcher-more-other-devices")
+        more.tap()
+        XCTAssertTrue(app.buttons["otherDevice.0"].waitFor(timeout: 3), "its menu lists the other devices")
+        for item in ["gallery.searchTabs", "gallery.archive", "gallery.newProfile", "gallery.closeAll"] {
+            XCTAssertFalse(app.buttons[item].exists, "\(item): On Other Devices is More's only item here")
+        }
+        XCTAssertFalse(app.buttons["Reopen Closed Tab"].exists, "nothing was closed")
+        attachMainScreen("switcher-more-other-devices-menu")
+    }
 }
 
 private extension XCUIElement {
     func wait(for predicate: NSPredicate, timeout: TimeInterval) -> Bool {
         fastWait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout) == .completed
+    }
+
+    func waitForLabel(_ label: String, timeout: TimeInterval) -> Bool {
+        wait(for: NSPredicate(format: "label == %@", label), timeout: timeout)
     }
 }

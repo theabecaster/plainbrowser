@@ -23,9 +23,10 @@ enum TeamCardAction: Hashable {
 /// availability line) never changes a height, so nothing jumps when it is read.
 nonisolated enum TeamCardMetrics {
     static let pad: CGFloat = 12
-    /// A place row's room around its words: the bubble's own text inset, so the row's words sit
-    /// as far from its edge as the bubble's words sit from the bubble's (team-chat-ui).
-    static let rowPadX: CGFloat = ChatMetrics.bubbleInsets.left
+    /// A place row is part of its bubble, not a card in it: its glyph lines up with the bubble's
+    /// words, a hairline above it, and the bubble's own text inset above and below its two lines
+    /// (team-chat-ui).
+    static let rowPadX: CGFloat = 0
     static let rowPadY: CGFloat = ChatMetrics.bubbleInsets.top
     static let glyphSide: CGFloat = 28
     static let gap: CGFloat = 4
@@ -365,10 +366,12 @@ private func styleCard(_ view: UIView) {
     view.layer.borderColor = Palette.paperHairline.cgColor
 }
 
-/// One place, as a list row: its glyph, its name as the app shows it, where it is with its value
-/// (or why it can't open now, §2.4), and the row's chevron. The whole row opens it.
+/// One place, as a list row in its bubble: a hairline above, its glyph, its name as the app shows
+/// it, where it is with its value (or why it can't open now, §2.4), and the row's chevron. No
+/// border of its own, so it reads as part of the bubble. The whole row opens it.
 final class TeamPlaceRow: UIControl {
     private(set) var place: HelpPlace?
+    private let hairline = UIView()
     private let glyph = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
@@ -376,7 +379,7 @@ final class TeamPlaceRow: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        styleCard(self)
+        hairline.backgroundColor = Palette.paperHairline
         glyph.tintColor = Palette.accentOnPaper
         glyph.contentMode = .center
         title.textColor = Palette.ink
@@ -388,15 +391,12 @@ final class TeamPlaceRow: UIControl {
             label.numberOfLines = 0
             label.lineBreakMode = .byTruncatingTail
         }
-        for view in [glyph, title, detail, chevron] as [UIView] {
+        for view in [hairline, glyph, title, detail, chevron] as [UIView] {
             view.isUserInteractionEnabled = false
             addSubview(view)
         }
         isAccessibilityElement = true
         accessibilityIdentifier = "team.place"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (row: TeamPlaceRow, _) in
-            row.layer.borderColor = Palette.paperHairline.resolvedColor(with: row.traitCollection).cgColor
-        }
         // The row's sides follow the reading direction: laid out again when it changes.
         registerForTraitChanges([UITraitLayoutDirection.self]) { (row: TeamPlaceRow, _) in row.setNeedsLayout() }
     }
@@ -422,6 +422,7 @@ final class TeamPlaceRow: UIControl {
         chevron.isHidden = line != nil
         isEnabled = line == nil
         let frames = m.place(title: place.title, line: detail.text ?? "", width: bounds.width, fonts: fonts)
+        hairline.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 0.5)
         // The row is measured for its tallest case (`placeHeight`): this one sits centered in it.
         let content = max(frames.title.maxY, frames.detail.maxY)
         let top = max(m.rowPadY, (bounds.height - content) / 2)

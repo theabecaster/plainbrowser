@@ -442,6 +442,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 self?.updateIntroAfterFirstFrame()
             }
         }
+        // A launch for a link from outside: Messages left in the pane stays closed (no frame of it).
+        browser.launchWillOpen(pendingCommands.map(\.command))
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where
         // that bar is vertical.
@@ -678,7 +680,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
                 services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)
             default:
-                browser.perform(pending.command, cause: .late(ticket, door: "system.command"))
+                browser.perform(pending.command, fromOutside: true, cause: .late(ticket, door: "system.command"))
             }
         }
     }

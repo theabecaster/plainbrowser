@@ -660,8 +660,9 @@ final class MessagesButtonTapsTests: XCTestCase {
         app.terminate()
     }
 
-    /// A link from another app while Messages is open on a chat: over the page, Messages closes
-    /// and the page shows; beside the page it stays. Opened again, Messages is on the same chat.
+    /// A link from another app while Messages is open on a chat: Messages closes wherever it
+    /// shows, over the page or beside it (owner, 2026-12-18: a link never exposes the messages),
+    /// and the page shows. Opened again, Messages is on the same chat (`LinkFromOutsideTests`).
     func testALinkFromOutsideGivesThePageBack() throws {
         let app = launch([])
         let opener = app.buttons["bar.messages"].firstMatch
@@ -677,7 +678,6 @@ final class MessagesButtonTapsTests: XCTestCase {
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(chat.waitFor(timeout: 10), "Messages is open on a chat")
         pause(1.5)
-        let wide = app.descendants(matching: .any)["sidePane"].firstMatch.exists
         var components = URLComponents(string: "\(Self.scheme)://open")!
         components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/a")), URLQueryItem(name: "from", value: "app")]
         XCUIDevice.shared.system.open(components.url!)
@@ -687,15 +687,10 @@ final class MessagesButtonTapsTests: XCTestCase {
         pause(1.5)
         let button = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(button.waitFor(timeout: 5), "the bar is back")
-        if wide {
-            XCTAssertTrue(messagesOnScreen(app), "beside the page, Messages stays")
-            XCTAssertTrue(button.isSelected, "and the button says so")
-        } else {
-            XCTAssertFalse(messagesOnScreen(app), "over the page, Messages closed")
-            XCTAssertFalse(button.isSelected, "and the button says so")
-            button.tap()
-            XCTAssertTrue(chat.waitFor(timeout: 5), "opened again, Messages is on the same chat")
-        }
+        XCTAssertFalse(messagesOnScreen(app), "Messages closed, over the page or beside it")
+        XCTAssertFalse(button.isSelected, "and the button says so")
+        button.tap()
+        XCTAssertTrue(chat.waitFor(timeout: 5), "opened again, Messages is on the same chat")
         attachScreenInUse(app, "link-from-outside")
         app.terminate()
     }

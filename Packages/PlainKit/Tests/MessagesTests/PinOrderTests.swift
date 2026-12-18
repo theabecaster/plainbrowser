@@ -207,8 +207,8 @@ import Testing
         let ana = await device()
         try await ana.signUp(name: "ana", handle: "ana")
         try await online(ana)
-        let eight = (0..<8).map { _ in UUID().uuidString }
-        let (x, y) = (UUID().uuidString, UUID().uuidString)
+        let eight = (0..<8).map { _ in UUID().uuidString.lowercased() }
+        let (x, y) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
         for chat in eight { await ana.engine.setPinned(true, conversationID: chat) }
         try await eventually("eight pinned on the account") {
             let settled = await !settingsPending(ana), pins = await recordPins(ana)

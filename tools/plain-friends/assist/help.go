@@ -458,6 +458,12 @@ var defaultLines = map[string]map[string]string{
 		"en": "Can't answer right now, sorry. You can still send it to the team:",
 		"es": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:",
 	},
+	// A troubleshooting flow asked its last question and nothing fit: the
+	// server ends it with the report offer (flow.go).
+	"flowEnd": {
+		"en": "Best to send this one to the team: tap Send to the Team.",
+		"es": "Mejor mandárselo al equipo: toca Send to the Team.",
+	},
 	"notSure": {
 		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",
 		"es": "No lo tengo claro. Prueba a preguntarme cómo hacer algo, como \"¿cómo reabro una pestaña cerrada?\" o \"¿dónde está Reader?\" O lo comparto con el equipo.",

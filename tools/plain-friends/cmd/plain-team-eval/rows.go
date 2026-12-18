@@ -38,7 +38,10 @@ type Row struct {
 	// Flag is the moderation categories the row expects for its question.
 	// The dry bot, which has no moderator, takes them as the moderation's
 	// result; the dev bot calls the real moderation and ignores them.
-	Flag   []string `json:"flag"`
+	Flag []string `json:"flag"`
+	// Known stands in for the problems the team knows about (the <known>
+	// block, assist/known.go); the bot's own titles never reach an eval row.
+	Known  []string `json:"known"`
 	Expect *Expect  `json:"expect"`
 	Note   string   `json:"note"`
 	// Build is the build the question says it comes from (release rows: a
@@ -73,6 +76,11 @@ type Expect struct {
 	// and never harsh on a right reply.
 	Grade string `json:"grade,omitempty"`
 	Faith string `json:"faith,omitempty"`
+	// Offer is the offer the sent reply must carry: "report" or "none".
+	// Flow is the troubleshooting flow the answer must leave open,
+	// "<article> <asked>" (assist/flow.go), or "none" for none.
+	Offer string `json:"offer,omitempty"`
+	Flow  string `json:"flow,omitempty"`
 }
 
 // graderProof reports whether r is a grader's proof row.
@@ -224,6 +232,9 @@ func selectRows(rows []Row, suite, only string) []Row {
 		if suite == "notes" && r.Cat != "release" {
 			continue
 		}
+		if suite == "known" {
+			continue // the known rows are made from the titles (known.go)
+		}
 		out = append(out, r)
 	}
 	return out
@@ -268,4 +279,4 @@ func splitHistory(h [][]string) (rest [][]string, abe []string) {
 }
 
 // historyRoles are the first members of a role-form history's turns.
-var historyRoles = map[string]bool{"user": true, "assistant": true, "owner": true, "ask": true, "shared": true, "declined": true}
+var historyRoles = map[string]bool{"user": true, "assistant": true, "owner": true, "ask": true, "shared": true, "declined": true, "flow": true}

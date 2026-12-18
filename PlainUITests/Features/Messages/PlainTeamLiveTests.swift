@@ -68,7 +68,8 @@ final class PlainTeamLiveTests: XCTestCase {
         let send = app.buttons["team.report.send"].firstMatch
         XCTAssertTrue(send.waitFor(timeout: 10), "the report card")
         tapStill(send, in: app)
-        let sent = app.descendants(matching: .any)["team.report.state"].firstMatch
+        // On its way the card's capsule says "Sending…"; Sent once the server took it.
+        let sent = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label == 'Sent'")).firstMatch
         XCTAssertTrue(sent.waitFor(timeout: 30), "the report shows Sent (the server took it)")
         note("report", "subject=\(subject) state=\(sent.label) handle=\(handle)")
         // On a line of its own, for the lead who replies as the team (`plain-team feedback reply`), with
@@ -112,8 +113,8 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(offlineSend.waitFor(timeout: 10))
         tapStill(offlineSend, in: app)
         shot("12-offline")
-        // On its way the card says nothing and offers nothing (the chat's line says there is no
-        // network): no Send to the Team, and not Sent.
+        // On its way the card folds to "Sending…" and offers nothing (the chat's line says there
+        // is no network): no Send to the Team, and not Sent.
         let sentLabel = app.descendants(matching: .any).matching(identifier: "team.report.state").matching(NSPredicate(format: "label == 'Sent'"))
         let sentBefore = sentLabel.count
         XCTAssertTrue(waitUntil(timeout: 5) { !offlineSend.exists }, "the report waits: no Send to the Team")

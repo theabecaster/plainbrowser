@@ -37,6 +37,7 @@ const (
 	// outside the closed formats), and device replies over the cap or not
 	// offered, sent as the fixed "not sure" line.
 	CountDeviceAsk      = "device:ask"
+	CountFlowEnd        = "flow:end" // the server ended a flow after its last question (flow.go)
 	CountDeviceShared   = "device:shared"
 	CountDeviceDeclined = "device:declined"
 	CountDeviceInvalid  = "device:invalid"

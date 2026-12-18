@@ -21,6 +21,9 @@ extension Signposts {
     public static let messagesCountdownNudge: StaticString = "messages.countdown.nudge"
     /// A reminder was armed, moved or removed (event, with which).
     public static let messagesCountdownReminder: StaticString = "messages.countdown.reminder"
+    /// A Live Activity card's answer stopped before it was sent (event, with a fixed reason and the
+    /// app state; never a key, tag or words: V5).
+    public static let messagesCountdownAnswerDropped: StaticString = "messages.countdown.answerDropped"
     /// A Live Activity started (event, local or push).
     public static let messagesCountdownActivityStart: StaticString = "messages.countdown.activityStart"
     /// A Live Activity ended (event, with why).

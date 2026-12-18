@@ -23,7 +23,11 @@ enum TeamCardAction: Hashable {
 /// availability line) never changes a height, so nothing jumps when it is read.
 nonisolated enum TeamCardMetrics {
     static let pad: CGFloat = 12
-    static let rowPad: CGFloat = 10
+    /// A place row is part of its bubble, not a card in it: its glyph lines up with the bubble's
+    /// words, a hairline above it, and the bubble's own text inset above and below its two lines
+    /// (team-chat-ui).
+    static let rowPadX: CGFloat = 0
+    static let rowPadY: CGFloat = ChatMetrics.bubbleInsets.top
     static let glyphSide: CGFloat = 28
     static let gap: CGFloat = 4
     /// Between the bubble's text and its first card, and between cards.
@@ -70,15 +74,13 @@ nonisolated enum TeamCardMetrics {
         )
     }
 
-    /// At the accessibility text sizes Open takes its own line under the place's name, so
-    /// neither is cut.
-    static func placeStacksOpen(_ fonts: ChatFonts) -> Bool { fonts.category.isAccessibilityCategory }
-
     struct Place {
         var height: CGFloat
         var title: CGRect
+        /// The second line: where it is with its value, or why it can't open now (§2.4).
         var detail: CGRect
-        var open: CGRect
+        /// The trailing chevron (none while the place can't open).
+        var chevron: CGRect
     }
 
     /// The place's second line: where it is, then its value ("Settings · Google").
@@ -86,113 +88,134 @@ nonisolated enum TeamCardMetrics {
         [place.whereLine, value].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// What Open's corner says: Open, or why the place can't open now (§2.4).
-    static func placeOpen(_ line: String?) -> String { line ?? TeamWording.open + " ›" }
+    /// What the second line says: where the place is, or, when it can't open now, why (§2.4).
+    /// The whole row opens it, as a list row does, with a chevron at its end (team-chat-ui).
+    static func placeLine(detail: String, unavailable line: String?) -> String { line ?? detail }
 
-    /// The places that show a value (`HelpPlaceOpening.helpPlaceValue`), and the room it gets
-    /// when the card is measured (the longest of each kind: "After a Month", an AutoFill summary).
-    private static func valueRoom(_ place: HelpPlace) -> String? {
-        switch place {
-        case .settingsAutofill: String(repeating: "m", count: 22)
-        case .settingsSearchEngine, .settingsArchiveTabs, .settingsTabLayout, .settingsAppearance, .settingsPageAppearance,
-             .settingsAppIcon, .pageZoom, .pageDesktopSite, .pageContentBlocking, .pageCookieBanners, .pageAppearance:
-            String(repeating: "m", count: 12)
-        default: nil
-        }
-    }
+    /// The chevron's room at the trailing edge: the glyph at the footnote size, and its gap.
+    static func chevronRoom(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.cardMeta.pointSize * 0.75) + 10 }
 
-    /// Where a place's name, its line and Open go. Every text wraps: nothing is cut at any text
-    /// size or width. Open keeps the trailing corner of the second line (at most `openShare` of
-    /// it), or its own line at the accessibility text sizes.
-    static func place(title: String, detail: String, open: String, width: CGFloat, fonts: ChatFonts) -> Place {
-        let x = rowPad + glyphSide + 10
-        let text = max(1, width - x - rowPad)
+    /// Where a place's name, its line and the chevron go: like a list row, the glyph leading, the
+    /// name over one line, the chevron trailing. Every text wraps: nothing is cut at any text size
+    /// or width.
+    static func place(title: String, line: String, width: CGFloat, fonts: ChatFonts) -> Place {
+        let x = rowPadX + glyphSide + 10
+        let chevron = chevronRoom(fonts)
+        let text = max(1, width - x - rowPadX - chevron)
         let titleHeight = ChatMeasurer.height(of: title, font: titleFont(fonts), width: text)
-        func measure(_ s: String, _ w: CGFloat) -> CGFloat { s.isEmpty ? 0 : ChatMeasurer.height(of: s, font: fonts.cardMeta, width: w) }
-        let second = titleHeight + 2
-        if placeStacksOpen(fonts) {
-            let detailHeight = measure(detail, text)
-            let openTop = second + detailHeight + (detailHeight > 0 ? 2 : 0)
-            let openHeight = measure(open, text)
-            let content = openTop + openHeight
-            return Place(
-                height: max(glyphSide, content) + rowPad * 2,
-                title: CGRect(x: x, y: 0, width: text, height: titleHeight),
-                detail: CGRect(x: x, y: second, width: text, height: detailHeight),
-                open: CGRect(x: x, y: openTop, width: text, height: openHeight)
-            )
-        }
-        let openWidth = min(ceil((open as NSString).size(withAttributes: [.font: fonts.cardMeta]).width), floor(text * openShare))
-        let openHeight = measure(open, openWidth)
-        let detailWidth = text - openWidth - 8
-        let detailHeight = measure(detail, detailWidth)
-        let content = second + max(detailHeight, openHeight)
+        let lineHeight = line.isEmpty ? 0 : ChatMeasurer.height(of: line, font: fonts.cardMeta, width: text)
+        let second = titleHeight + (lineHeight > 0 ? 2 : 0)
+        let content = second + lineHeight
+        let glyph = ceil(fonts.cardMeta.pointSize * 0.75)
         return Place(
-            height: max(glyphSide, content) + rowPad * 2,
+            height: max(glyphSide, content) + rowPadY * 2,
             title: CGRect(x: x, y: 0, width: text, height: titleHeight),
-            detail: CGRect(x: x, y: second, width: detailWidth, height: detailHeight),
-            open: CGRect(x: x + text - openWidth, y: second, width: openWidth, height: openHeight)
+            detail: CGRect(x: x, y: second, width: text, height: lineHeight),
+            chevron: CGRect(x: width - rowPadX - glyph, y: 0, width: glyph, height: content)
         )
     }
 
-    /// Open's most of the second line; past it, its words wrap.
-    static let openShare: CGFloat = 0.45
-
-    /// A place card's height: the tallest it can be for this place, with any value it may show
-    /// and anything its corner may say, so it never changes size or cuts words under the person.
+    /// A place row's height: its name and the tallest its second line can be, where it is or
+    /// anything that line may say instead, so it never changes size under the person. No room is
+    /// kept for a value: one shows only when it fits that room (`placeShows`), so the row is
+    /// always as tall as its words and never taller (team-chat-ui).
     static func placeHeight(_ place: HelpPlace, width: CGFloat, fonts: ChatFonts) -> CGFloat {
-        let detail = [place.whereLine, valueRoom(place)].compactMap { $0 }.joined(separator: " · ")
-        return place.possibleAvailabilities.map {
-            self.place(title: place.title, detail: detail, open: placeOpen($0.line), width: width, fonts: fonts).height
+        place.possibleAvailabilities.map {
+            self.place(title: place.title, line: placeLine(detail: place.whereLine ?? "", unavailable: $0.line), width: width, fonts: fonts).height
         }.max() ?? 0
+    }
+
+    /// What the second line shows: where the place is with its value when that fits the row's
+    /// measured height, where it is alone when the value would need another line (a long AutoFill
+    /// summary), and why it can't open when it can't. Never cut, never taller than measured.
+    static func placeShows(_ place: HelpPlace, line: String?, value: String?, height: CGFloat, width: CGFloat, fonts: ChatFonts) -> String {
+        if let line { return line }
+        let full = placeDetail(place, value: value)
+        let bare = placeDetail(place, value: nil)
+        guard full != bare else { return full }
+        let fits = self.place(title: place.title, line: full, width: width, fonts: fonts).height <= height + 0.5
+        return fits ? full : bare
     }
 
     struct Report {
         var height: CGFloat
-        var title: CGRect
         var subject: CGRect
         var words: CGRect
         var device: CGRect
         var footer: CGRect
         var buttons: CGRect
+        /// On its way or sent: the capsule under the words ("Sending…", or a check and "Sent").
+        var capsule: Capsule
     }
 
-    /// `sent`: once the server took it, the card folds to its title, the message and "Sent": the
-    /// person reviewed the rest before sending, and the chat says it was sent. `failed`: the last
-    /// send did not go; the footer says so ("Couldn't send") and the button is Try Again. The footer
-    /// shows only then: the card promises nothing about who answers (owner, 2026-12-17).
-    static func report(_ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, sent: Bool = false, failed: Bool = false) -> Report {
+    /// A folded card's capsule: its frame (at the room's leading edge), its check (zero width
+    /// without one) and its words.
+    struct Capsule {
+        var frame: CGRect
+        var glyph: CGRect
+        var label: CGRect
+    }
+
+    /// The capsule's room around its words.
+    static let capsuleInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+
+    /// A capsule only as wide as its words, a check before them when `check`, at `origin` (the
+    /// device card's after a choice, the report card's on its way and sent: one look for a card
+    /// that is done).
+    static func capsule(_ text: String, check: Bool, width: CGFloat, origin: CGPoint = .zero, fonts: ChatFonts) -> Capsule {
+        let insets = capsuleInsets
+        let glyphSide = check ? ceil(fonts.cardMeta.lineHeight) + 4 : 0
+        let glyphRoom = glyphSide > 0 ? glyphSide + 6 : 0
+        let room = max(1, width - insets.leading - insets.trailing - glyphRoom)
+        let textWidth = min(room, ceil((text as NSString).size(withAttributes: [.font: fonts.cardMeta]).width))
+        let textHeight = ChatMeasurer.height(of: text, font: fonts.cardMeta, width: textWidth)
+        let height = max(28, max(textHeight, glyphSide) + insets.top + insets.bottom)
+        return Capsule(
+            frame: CGRect(x: origin.x, y: origin.y, width: insets.leading + glyphRoom + textWidth + insets.trailing, height: height),
+            glyph: CGRect(x: insets.leading, y: (height - glyphSide) / 2, width: glyphSide, height: glyphSide),
+            label: CGRect(x: insets.leading + glyphRoom, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
+        )
+    }
+
+    /// What a report card's capsule says on its way and once sent.
+    static func reportState(_ state: TeamEntry.ReportState) -> String { state == .sent ? TeamWording.sent : TeamWording.sending }
+
+    /// The report card: all of it, as it will be sent (§9.2: nothing goes that the card did not
+    /// show), the device line, then Edit and Send to the Team. No title: the bubble above and the
+    /// button say what it is (team-chat-ui). On its way or sent, the card folds to the message
+    /// and a capsule ("Sending…", then a check and "Sent"), as the device card folds after a
+    /// choice: the person reviewed the rest before sending. `failed`: the last send did not go;
+    /// the footer says so ("Couldn't send") and the button is Try Again. The footer shows only
+    /// then: the card promises nothing about who answers (owner, 2026-12-17).
+    static func report(
+        _ draft: TeamReportDraft, line: String, width: CGFloat, fonts: ChatFonts, state: TeamEntry.ReportState = .ready, failed: Bool = false
+    ) -> Report {
         let inner = width - pad * 2
         var y = pad
         func block(_ height: CGFloat) -> CGRect {
             defer { y += height + gap }
             return CGRect(x: pad, y: y, width: inner, height: height)
         }
-        let title = block(ChatMeasurer.height(of: TeamWording.reportTitle, font: titleFont(fonts), width: inner))
-        // All of it, as it will be sent (§9.2: nothing goes that the card did not show). The
-        // message once: a subject made from its words is not shown over them (`showsSubject`).
+        // The message once: a subject made from its words is not shown over them (`showsSubject`).
         let subject = draft.showsSubject ? block(ChatMeasurer.height(of: draft.subject, font: fonts.cardAuthor, width: inner))
-            : CGRect(x: pad, y: title.maxY, width: inner, height: 0)
+            : CGRect(x: pad, y: y, width: inner, height: 0)
         let words = block(ChatMeasurer.height(of: "“\(draft.words)”", font: fonts.cardCaption, width: inner))
-        if sent {
-            let state = CGRect(x: pad, y: y, width: inner, height: ChatMeasurer.height(of: TeamWording.sent, font: fonts.cardAuthor, width: inner))
+        if state != .ready {
+            y += gap
+            let capsule = capsule(reportState(state), check: state == .sent, width: inner, origin: CGPoint(x: pad, y: y), fonts: fonts)
             let empty = CGRect(x: pad, y: words.maxY, width: inner, height: 0)
-            return Report(height: state.maxY + pad, title: title, subject: subject, words: words, device: empty, footer: empty, buttons: state)
+            return Report(height: capsule.frame.maxY + pad, subject: subject, words: words, device: empty, footer: empty, buttons: empty, capsule: capsule)
         }
         let device = block(ChatMeasurer.height(of: line, font: fonts.cardMeta, width: inner))
         let footer = failed ? block(ChatMeasurer.height(of: MessagesWording.couldNotSend, font: fonts.cardMeta, width: inner))
             : CGRect(x: pad, y: device.maxY, width: inner, height: 0)
         y += gap
-        // The buttons' room, which "Sending…" takes over while it goes: tall enough for either.
         let buttons = CGRect(
             x: pad, y: y, width: inner,
-            height: max(
-                buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToTeam, width: inner, fonts: fonts).height,
-                ChatMeasurer.height(of: TeamWording.sending, font: fonts.cardAuthor, width: inner)
-            )
+            height: buttons(quiet: TeamWording.edit, filled: failed ? MessagesWording.tryAgain : TeamWording.sendToTeam, width: inner, fonts: fonts).height
         )
         y = buttons.maxY + pad
-        return Report(height: y, title: title, subject: subject, words: words, device: device, footer: footer, buttons: buttons)
+        return Report(height: y, subject: subject, words: words, device: device, footer: footer, buttons: buttons, capsule: Capsule(frame: .zero, glyph: .zero, label: .zero))
     }
 
     struct Device {
@@ -207,9 +230,6 @@ nonisolated enum TeamCardMetrics {
         var glyph: CGRect
         var label: CGRect
     }
-
-    /// The capsule's room around its words.
-    static let capsuleInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
 
     /// What a folded device card says.
     static func deviceState(_ choice: TeamDeviceCard.Choice) -> String { choice == .shared ? TeamWording.shared : TeamWording.notShared }
@@ -233,18 +253,11 @@ nonisolated enum TeamCardMetrics {
         guard let choice = card.choice else {
             return Device(height: openHeight, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: .zero, glyph: .zero, label: .zero)
         }
-        let text = deviceState(choice)
-        let insets = capsuleInsets
-        let glyphSide = choice == .shared ? ceil(fonts.cardMeta.lineHeight) + 4 : 0
-        let glyphRoom = glyphSide > 0 ? glyphSide + 6 : 0
-        let room = max(1, width - insets.leading - insets.trailing - glyphRoom)
-        let textWidth = min(room, ceil((text as NSString).size(withAttributes: [.font: fonts.cardMeta]).width))
-        let textHeight = ChatMeasurer.height(of: text, font: fonts.cardMeta, width: textWidth)
-        let height = max(28, max(textHeight, glyphSide) + insets.top + insets.bottom)
-        let capsule = CGRect(x: 0, y: 0, width: insets.leading + glyphRoom + textWidth + insets.trailing, height: height)
-        let glyph = CGRect(x: insets.leading, y: (height - glyphSide) / 2, width: glyphSide, height: glyphSide)
-        let label = CGRect(x: insets.leading + glyphRoom, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
-        return Device(height: height, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: capsule, glyph: glyph, label: label)
+        let folded = capsule(deviceState(choice), check: choice == .shared, width: width, fonts: fonts)
+        return Device(
+            height: folded.frame.height, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: folded.frame, glyph: folded.glyph,
+            label: folded.label
+        )
     }
 
     /// The cards' total height under the text, spacing above included; 0 with no card.
@@ -254,7 +267,7 @@ nonisolated enum TeamCardMetrics {
         for place in mark.places { h += spacing + placeHeight(place, width: width, fonts: fonts) }
         if let draft = mark.report {
             h += spacing + report(
-                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent, failed: mark.reportFailed
+                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, state: mark.reportState ?? .ready, failed: mark.reportFailed
             ).height
         }
         if let card = mark.device { h += spacing + device(card, width: width, fonts: fonts).height }
@@ -309,7 +322,7 @@ final class TeamCardView: UIView {
                 addSubview(reportCard)
             }
             let metrics = TeamCardMetrics.report(
-                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, sent: mark.reportState == .sent, failed: mark.reportFailed
+                draft, line: mark.reportLine ?? "", width: width, fonts: fonts, state: mark.reportState ?? .ready, failed: mark.reportFailed
             )
             y += TeamCardMetrics.spacing
             reportCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
@@ -353,35 +366,37 @@ private func styleCard(_ view: UIView) {
     view.layer.borderColor = Palette.paperHairline.cgColor
 }
 
-/// One place: its glyph, its name as the app shows it, where it is with its value, and Open (or
-/// why it can't open now, §2.4).
+/// One place, as a list row in its bubble: a hairline above, its glyph, its name as the app shows
+/// it, where it is with its value (or why it can't open now, §2.4), and the row's chevron. No
+/// border of its own, so it reads as part of the bubble. The whole row opens it.
 final class TeamPlaceRow: UIControl {
     private(set) var place: HelpPlace?
+    private let hairline = UIView()
     private let glyph = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
-    private let open = UILabel()
+    private let chevron = UIImageView(image: UIImage(systemName: Glyph.disclosure.rawValue))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        styleCard(self)
-        glyph.tintColor = Palette.ink
+        hairline.backgroundColor = Palette.paperHairline
+        glyph.tintColor = Palette.accentOnPaper
         glyph.contentMode = .center
         title.textColor = Palette.ink
         detail.textColor = Palette.inkSecondary
-        for label in [title, detail, open] {
+        chevron.tintColor = Palette.inkSecondary
+        chevron.contentMode = .center
+        chevron.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
+        for label in [title, detail] {
             label.numberOfLines = 0
             label.lineBreakMode = .byTruncatingTail
         }
-        for view in [glyph, title, detail, open] {
+        for view in [hairline, glyph, title, detail, chevron] as [UIView] {
             view.isUserInteractionEnabled = false
             addSubview(view)
         }
         isAccessibilityElement = true
         accessibilityIdentifier = "team.place"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (row: TeamPlaceRow, _) in
-            row.layer.borderColor = Palette.paperHairline.resolvedColor(with: row.traitCollection).cgColor
-        }
         // The row's sides follow the reading direction: laid out again when it changes.
         registerForTraitChanges([UITraitLayoutDirection.self]) { (row: TeamPlaceRow, _) in row.setNeedsLayout() }
     }
@@ -392,26 +407,29 @@ final class TeamPlaceRow: UIControl {
     func show(_ place: HelpPlace, availability: HelpPlaceAvailability, value: String?, fonts: ChatFonts) {
         self.place = place
         let m = TeamCardMetrics.self
+        let line = availability.line
         glyph.image = UIImage(systemName: place.glyph)
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: m.titleFont(fonts))
+        // A place that can't open now: its glyph and name quiet, its line says why.
+        glyph.tintColor = line == nil ? Palette.accentOnPaper : Palette.inkSecondary
         title.font = m.titleFont(fonts)
         title.text = place.title
+        title.textColor = line == nil ? Palette.ink : Palette.inkSecondary
         detail.font = fonts.cardMeta
-        // A place with no value to show ("") shows where it is alone, never a dangling dot.
-        detail.text = m.placeDetail(place, value: value)
-        open.font = fonts.cardMeta
-        let line = availability.line
-        open.text = m.placeOpen(line)
-        open.textColor = line == nil ? Palette.accentOnPaper : Palette.inkSecondary
+        // Where it is, with its value when that fits the row (never a dangling dot), or why it
+        // can't open now.
+        detail.text = m.placeShows(place, line: line, value: value, height: bounds.height, width: bounds.width, fonts: fonts)
+        chevron.isHidden = line != nil
         isEnabled = line == nil
-        let frames = m.place(title: place.title, detail: detail.text ?? "", open: open.text ?? "", width: bounds.width, fonts: fonts)
+        let frames = m.place(title: place.title, line: detail.text ?? "", width: bounds.width, fonts: fonts)
+        hairline.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 0.5)
         // The row is measured for its tallest case (`placeHeight`): this one sits centered in it.
-        let content = max(frames.detail.maxY, frames.open.maxY)
-        let top = max(m.rowPad, (bounds.height - content) / 2)
-        glyph.frame = CGRect(x: m.rowPad, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
+        let content = max(frames.title.maxY, frames.detail.maxY)
+        let top = max(m.rowPadY, (bounds.height - content) / 2)
+        glyph.frame = CGRect(x: m.rowPadX, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
         // A value longer than its measured room (a rare AutoFill summary) ends in "…" inside the
         // row instead of running into the card below.
-        let bottom = bounds.height - m.rowPad
+        let bottom = bounds.height - m.rowPadY
         func fit(_ frame: CGRect) -> CGRect {
             var frame = frame.offsetBy(dx: 0, dy: top)
             frame.size.height = max(0, min(frame.height, bottom - frame.minY))
@@ -419,21 +437,14 @@ final class TeamPlaceRow: UIControl {
         }
         title.frame = fit(frames.title)
         detail.frame = fit(frames.detail)
-        open.frame = fit(frames.open)
-        // Right to left: the row mirrors, glyph on the right, Open on the left, its chevron
-        // pointing the way the line reads (› is a mirrored character in a right-to-left line).
-        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        if rtl {
-            for view in [glyph, title, detail, open] as [UIView] { view.frame.origin.x = bounds.width - view.frame.maxX }
-            let style = NSMutableParagraphStyle()
-            style.baseWritingDirection = .rightToLeft
-            open.attributedText = NSAttributedString(string: open.text ?? "", attributes: [
-                .paragraphStyle: style, .font: fonts.cardMeta, .foregroundColor: open.textColor ?? Palette.accentOnPaper,
-            ])
+        chevron.frame = CGRect(x: frames.chevron.minX, y: 0, width: frames.chevron.width, height: bounds.height)
+        // Right to left: the row mirrors, glyph on the right, the chevron on the left (the
+        // symbol itself points the way the line reads).
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            for view in [glyph, title, detail, chevron] as [UIView] { view.frame.origin.x = bounds.width - view.frame.maxX }
         }
-        open.textAlignment = TeamCardMetrics.placeStacksOpen(fonts) ? .natural : trailing(in: self)
-        accessibilityLabel = [place.title, detail.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        accessibilityHint = line
+        // What the row shows: its name and its second line (where it is, or why it can't open).
+        accessibilityLabel = [place.title, detail.text ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityTraits = line == nil ? .button : [.button, .notEnabled]
     }
 
@@ -488,15 +499,61 @@ private final class TeamCapsule: UIButton {
     }
 }
 
-/// Send to Abe (§9.2): exactly what goes, then the tap.
+/// A card that is done, folded to a capsule: a check and its words ("Shared", "Sent"), or its
+/// words alone ("Not shared", "Sending…"). One look for the device and report cards.
+final class TeamStateCapsule: UIView {
+    let glyph = UIImageView(image: UIImage(systemName: Glyph.checked.rawValue))
+    let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        styleCard(self)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (capsule: TeamStateCapsule, _) in
+            capsule.layer.borderColor = Palette.paperHairline.resolvedColor(with: capsule.traitCollection).cgColor
+        }
+        glyph.tintColor = Palette.accentOnPaper
+        glyph.contentMode = .center
+        label.numberOfLines = 0
+        label.textColor = Palette.inkSecondary
+        addSubview(glyph)
+        addSubview(label)
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows `text` where `metrics` measured it, in the room's direction (`rtlWidth`: the room's
+    /// width right to left, nil left to right).
+    func show(_ text: String, check: Bool, metrics: TeamCardMetrics.Capsule, rtlWidth: CGFloat?, fonts: ChatFonts) {
+        var frame = metrics.frame
+        var glyphFrame = metrics.glyph, labelFrame = metrics.label
+        if let rtlWidth {
+            frame.origin.x = rtlWidth - frame.maxX
+            glyphFrame.origin.x = frame.width - glyphFrame.maxX
+            labelFrame.origin.x = frame.width - labelFrame.maxX
+        }
+        self.frame = frame
+        layer.cornerRadius = min(frame.height / 2, TeamCardMetrics.radius * 2)
+        glyph.frame = glyphFrame
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.cardMeta)
+        glyph.isHidden = !check
+        label.font = fonts.cardMeta
+        label.frame = labelFrame
+        label.text = text
+        accessibilityLabel = text
+    }
+}
+
+/// Send to the Team (§9.2): exactly what goes, then the tap; on its way and sent, a capsule.
 final class TeamReportCard: UIView {
     var onAction: ((TeamCardAction) -> Void)?
-    private let title = UILabel()
     private let subject = UILabel()
     private let words = UILabel()
     private let device = UILabel()
     private let footer = UILabel()
-    private let state = UILabel()
+    private let state = TeamStateCapsule()
     private let edit = TeamCapsule(filled: false)
     private let send = TeamCapsule(filled: true)
 
@@ -506,12 +563,13 @@ final class TeamReportCard: UIView {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamReportCard, _) in
             card.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
         }
+        registerForTraitChanges([UITraitLayoutDirection.self]) { (card: TeamReportCard, _) in card.setNeedsLayout() }
         // Every label wraps: nothing on the card is cut at any text size.
-        for label in [title, subject, words, device, footer, state] { label.numberOfLines = 0 }
-        for label in [title, subject] { label.textColor = Palette.ink }
+        for label in [subject, words, device, footer] { label.numberOfLines = 0 }
+        subject.textColor = Palette.ink
         words.textColor = Palette.ink
-        for label in [device, footer, state] { label.textColor = Palette.inkSecondary }
-        for view in [title, subject, words, device, footer, state, edit, send] { addSubview(view) }
+        for label in [device, footer] { label.textColor = Palette.inkSecondary }
+        for view in [subject, words, device, footer, state, edit, send] as [UIView] { addSubview(view) }
         edit.addAction(UIAction { [weak self] _ in self?.onAction?(.edit) }, for: .touchUpInside)
         send.addAction(UIAction { [weak self] _ in self?.onAction?(.send) }, for: .touchUpInside)
         #if DEBUG
@@ -536,9 +594,7 @@ final class TeamReportCard: UIView {
         #if DEBUG
         DebugTouchLog.note("report card show state=\(value.rawValue) failed=\(failed)")
         #endif
-        title.font = TeamCardMetrics.titleFont(fonts)
-        title.text = TeamWording.reportTitle
-        title.frame = metrics.title
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         subject.font = fonts.cardAuthor
         subject.text = draft.subject
         subject.frame = metrics.subject
@@ -557,18 +613,21 @@ final class TeamReportCard: UIView {
         footer.text = failedHere ? MessagesWording.couldNotSend : nil
         footer.textColor = MessagesDesign.failed
         footer.frame = metrics.footer
-        device.isHidden = value == .sent
+        device.isHidden = !ready
         footer.isHidden = !failedHere
         let sendTitle = failedHere ? MessagesWording.tryAgain : TeamWording.sendToTeam
         edit.set(TeamWording.edit, font: fonts.cardCaption)
         send.set(sendTitle, font: fonts.cardAuthor)
-        layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: sendTitle, in: metrics.buttons, fonts: fonts)
-        state.font = fonts.cardAuthor
-        state.frame = metrics.buttons
-        state.textAlignment = value == .sent ? .natural : trailing(in: self)
-        // On its way it says nothing, as any message on its way (the chat's own line says when
-        // there is no network): "Sent" once taken (lead, 2026-12-16).
-        state.text = value == .sent ? TeamWording.sent : nil
+        if ready {
+            layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: sendTitle, in: metrics.buttons, fonts: fonts)
+        } else {
+            // On its way, then sent: the card's own capsule, as the device card's after a choice.
+            // Its own shape at once, inside any move of the chat around it: it fades in where it
+            // stands, never grows from a corner.
+            UIView.performWithoutAnimation {
+                state.show(TeamCardMetrics.reportState(value), check: value == .sent, metrics: metrics.capsule, rtlWidth: rtl ? bounds.width : nil, fonts: fonts)
+            }
+        }
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in
             edit.alpha = ready ? 1 : 0
@@ -584,8 +643,7 @@ final class TeamReportCard: UIView {
         send.isEnabled = ready
         let shownSubject: [UIView] = draft.showsSubject ? [subject] : []
         let shownFooter: [UIView] = failedHere ? [footer] : []
-        accessibilityElements = ready ? [title] + shownSubject + [words, device] + shownFooter + [edit, send]
-            : value == .sent ? [title] + shownSubject + [words, state] : [title] + shownSubject + [words, device]
+        accessibilityElements = ready ? shownSubject + [words, device] + shownFooter + [edit, send] : shownSubject + [words, state]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
@@ -601,9 +659,7 @@ final class TeamDeviceCardView: UIView {
     private let notNow = TeamCapsule(filled: false)
     private let share = TeamCapsule(filled: true)
     /// The folded card: a check and "Shared", or "Not shared".
-    private let capsule = UIView()
-    private let glyph = UIImageView()
-    private let state = UILabel()
+    private let capsule = TeamStateCapsule()
     /// The card last shown here and its choice: only a choice made on this card folds it with
     /// motion (a reused view showing another card never does).
     private var shown: (question: String, choice: TeamDeviceCard.Choice?)?
@@ -611,19 +667,10 @@ final class TeamDeviceCardView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         styleCard(box)
-        styleCard(capsule)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamDeviceCardView, _) in
-            for view in [card.box, card.capsule] {
-                view.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
-            }
+            card.box.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
         }
         registerForTraitChanges([UITraitLayoutDirection.self]) { (card: TeamDeviceCardView, _) in card.setNeedsLayout() }
-        glyph.image = UIImage(systemName: Glyph.checked.rawValue)
-        glyph.tintColor = Palette.accentOnPaper
-        glyph.contentMode = .center
-        state.numberOfLines = 0
-        state.textColor = Palette.inkSecondary
-        for view in [glyph, state] as [UIView] { capsule.addSubview(view) }
         for view in [notNow, share] as [UIView] { box.addSubview(view) }
         addSubview(box)
         addSubview(capsule)
@@ -631,9 +678,7 @@ final class TeamDeviceCardView: UIView {
         share.addAction(UIAction { [weak self] _ in self?.onAction?(.device(true)) }, for: .touchUpInside)
         notNow.accessibilityIdentifier = "team.device.notNow"
         share.accessibilityIdentifier = "team.device.share"
-        capsule.isAccessibilityElement = true
         capsule.accessibilityIdentifier = "team.device.state"
-        capsule.accessibilityTraits = .staticText
     }
 
     @available(*, unavailable)
@@ -664,22 +709,11 @@ final class TeamDeviceCardView: UIView {
         layoutPair(quiet: notNow, quietTitle: TeamWording.notNow, filled: share, filledTitle: TeamWording.share, in: metrics.buttons, fonts: fonts)
         // The capsule at the leading edge (the right one, right to left).
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        var frame = metrics.capsule
-        if rtl { frame.origin.x = bounds.width - frame.maxX }
-        capsule.frame = frame
-        capsule.layer.cornerRadius = min(frame.height / 2, TeamCardMetrics.radius * 2)
-        var glyphFrame = metrics.glyph, labelFrame = metrics.label
-        if rtl {
-            glyphFrame.origin.x = frame.width - glyphFrame.maxX
-            labelFrame.origin.x = frame.width - labelFrame.maxX
-        }
-        glyph.frame = glyphFrame
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.cardMeta)
-        glyph.isHidden = card.choice != .shared
-        state.font = fonts.cardMeta
-        state.frame = labelFrame
-        state.text = card.choice.map(TeamCardMetrics.deviceState)
-        capsule.accessibilityLabel = state.text
+        capsule.show(
+            card.choice.map(TeamCardMetrics.deviceState) ?? "", check: card.choice == .shared,
+            metrics: TeamCardMetrics.Capsule(frame: metrics.capsule, glyph: metrics.glyph, label: metrics.label),
+            rtlWidth: rtl ? bounds.width : nil, fonts: fonts
+        )
         let open = card.choice == nil
         // A choice folds the card in place (docs/ui-motion.md, "a card folding to a line"): the rows and buttons fade
         // first (`stepFadeOut`), then the capsule fades in where the card began, while the chat

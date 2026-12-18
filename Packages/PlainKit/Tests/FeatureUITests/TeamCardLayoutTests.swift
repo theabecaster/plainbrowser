@@ -31,7 +31,7 @@ import UIKit
                         #expect(frames.detail.height >= second, "\(place.id) \(answer) at \(category.rawValue), \(width)")
                         #expect(frames.height <= height + 0.5, "\(place.id) \(answer) at \(category.rawValue), \(width)")
                         // The chevron keeps the trailing edge, clear of the words.
-                        #expect(frames.chevron.maxX <= width - TeamCardMetrics.rowPad + 0.5)
+                        #expect(frames.chevron.maxX <= width - TeamCardMetrics.rowPadX + 0.5)
                         #expect(frames.title.maxX <= frames.chevron.minX && frames.detail.maxX <= frames.chevron.minX)
                     }
                 }
@@ -47,11 +47,21 @@ import UIKit
         // line at 300 pt, so the row is one title line, 2 pt, one line, and its padding: nothing
         // kept for a corner that wraps (the old card was a line taller).
         let height = TeamCardMetrics.placeHeight(.downloads, width: 300, fonts: fonts)
-        let expected = ceil(TeamCardMetrics.titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight) + TeamCardMetrics.rowPad * 2
+        let expected = ceil(TeamCardMetrics.titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight) + TeamCardMetrics.rowPadY * 2
         #expect(abs(height - expected) <= 2, "\(height) vs \(expected)")
         // Its second line says why it can't open, in words, when it can't.
         #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: "Not available here.") == "Not available here.")
         #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: nil) == "More")
+        // AutoFill keeps no room for its value: the row is its name and "Settings", and a value
+        // shows only when it fits that line; a long one leaves "Settings" alone, never cut.
+        let autofill = TeamCardMetrics.placeHeight(.settingsAutofill, width: 300, fonts: fonts)
+        #expect(abs(autofill - expected) <= 2, "\(autofill) vs \(expected)")
+        let short = TeamCardMetrics.placeShows(.settingsAutofill, line: nil, value: "On", height: autofill, width: 300, fonts: fonts)
+        #expect(short == TeamCardMetrics.placeDetail(.settingsAutofill, value: "On"))
+        let long = String(repeating: "Passwords and cards ", count: 4)
+        let shown = TeamCardMetrics.placeShows(.settingsAutofill, line: nil, value: long, height: autofill, width: 300, fonts: fonts)
+        #expect(shown == TeamCardMetrics.placeDetail(.settingsAutofill, value: nil))
+        #expect(TeamCardMetrics.placeShows(.settingsAutofill, line: "Not available here.", value: "On", height: autofill, width: 300, fonts: fonts) == "Not available here.")
     }
 
     /// A disabled place row says what it shows: its name and why it can't open, in its label.

@@ -23,7 +23,10 @@ enum TeamCardAction: Hashable {
 /// availability line) never changes a height, so nothing jumps when it is read.
 nonisolated enum TeamCardMetrics {
     static let pad: CGFloat = 12
-    static let rowPad: CGFloat = 10
+    /// A place row's room around its words: the bubble's own text inset, so the row's words sit
+    /// as far from its edge as the bubble's words sit from the bubble's (team-chat-ui).
+    static let rowPadX: CGFloat = ChatMetrics.bubbleInsets.left
+    static let rowPadY: CGFloat = ChatMetrics.bubbleInsets.top
     static let glyphSide: CGFloat = 28
     static let gap: CGFloat = 4
     /// Between the bubble's text and its first card, and between cards.
@@ -91,46 +94,46 @@ nonisolated enum TeamCardMetrics {
     /// The chevron's room at the trailing edge: the glyph at the footnote size, and its gap.
     static func chevronRoom(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.cardMeta.pointSize * 0.75) + 10 }
 
-    /// The places that show a value (`HelpPlaceOpening.helpPlaceValue`), and the room it gets
-    /// when the card is measured (the longest of each kind: "After a Month", an AutoFill summary).
-    private static func valueRoom(_ place: HelpPlace) -> String? {
-        switch place {
-        case .settingsAutofill: String(repeating: "m", count: 22)
-        case .settingsSearchEngine, .settingsArchiveTabs, .settingsTabLayout, .settingsAppearance, .settingsPageAppearance,
-             .settingsAppIcon, .pageZoom, .pageDesktopSite, .pageContentBlocking, .pageCookieBanners, .pageAppearance:
-            String(repeating: "m", count: 12)
-        default: nil
-        }
-    }
-
     /// Where a place's name, its line and the chevron go: like a list row, the glyph leading, the
     /// name over one line, the chevron trailing. Every text wraps: nothing is cut at any text size
     /// or width.
     static func place(title: String, line: String, width: CGFloat, fonts: ChatFonts) -> Place {
-        let x = rowPad + glyphSide + 10
+        let x = rowPadX + glyphSide + 10
         let chevron = chevronRoom(fonts)
-        let text = max(1, width - x - rowPad - chevron)
+        let text = max(1, width - x - rowPadX - chevron)
         let titleHeight = ChatMeasurer.height(of: title, font: titleFont(fonts), width: text)
         let lineHeight = line.isEmpty ? 0 : ChatMeasurer.height(of: line, font: fonts.cardMeta, width: text)
         let second = titleHeight + (lineHeight > 0 ? 2 : 0)
         let content = second + lineHeight
         let glyph = ceil(fonts.cardMeta.pointSize * 0.75)
         return Place(
-            height: max(glyphSide, content) + rowPad * 2,
+            height: max(glyphSide, content) + rowPadY * 2,
             title: CGRect(x: x, y: 0, width: text, height: titleHeight),
             detail: CGRect(x: x, y: second, width: text, height: lineHeight),
-            chevron: CGRect(x: width - rowPad - glyph, y: 0, width: glyph, height: content)
+            chevron: CGRect(x: width - rowPadX - glyph, y: 0, width: glyph, height: content)
         )
     }
 
-    /// A place card's height: the tallest its second line can be for this place, with any value
-    /// it may show and anything that line may say instead, so it never changes size or cuts words
-    /// under the person. One line in the common case: no room is kept that is never used.
+    /// A place row's height: its name and the tallest its second line can be, where it is or
+    /// anything that line may say instead, so it never changes size under the person. No room is
+    /// kept for a value: one shows only when it fits that room (`placeShows`), so the row is
+    /// always as tall as its words and never taller (team-chat-ui).
     static func placeHeight(_ place: HelpPlace, width: CGFloat, fonts: ChatFonts) -> CGFloat {
-        let detail = [place.whereLine, valueRoom(place)].compactMap { $0 }.joined(separator: " · ")
-        return place.possibleAvailabilities.map {
-            self.place(title: place.title, line: placeLine(detail: detail, unavailable: $0.line), width: width, fonts: fonts).height
+        place.possibleAvailabilities.map {
+            self.place(title: place.title, line: placeLine(detail: place.whereLine ?? "", unavailable: $0.line), width: width, fonts: fonts).height
         }.max() ?? 0
+    }
+
+    /// What the second line shows: where the place is with its value when that fits the row's
+    /// measured height, where it is alone when the value would need another line (a long AutoFill
+    /// summary), and why it can't open when it can't. Never cut, never taller than measured.
+    static func placeShows(_ place: HelpPlace, line: String?, value: String?, height: CGFloat, width: CGFloat, fonts: ChatFonts) -> String {
+        if let line { return line }
+        let full = placeDetail(place, value: value)
+        let bare = placeDetail(place, value: nil)
+        guard full != bare else { return full }
+        let fits = self.place(title: place.title, line: full, width: width, fonts: fonts).height <= height + 0.5
+        return fits ? full : bare
     }
 
     struct Report {
@@ -413,19 +416,19 @@ final class TeamPlaceRow: UIControl {
         title.text = place.title
         title.textColor = line == nil ? Palette.ink : Palette.inkSecondary
         detail.font = fonts.cardMeta
-        // A place with no value to show ("") shows where it is alone, never a dangling dot.
-        let whereLine = m.placeDetail(place, value: value)
-        detail.text = m.placeLine(detail: whereLine, unavailable: line)
+        // Where it is, with its value when that fits the row (never a dangling dot), or why it
+        // can't open now.
+        detail.text = m.placeShows(place, line: line, value: value, height: bounds.height, width: bounds.width, fonts: fonts)
         chevron.isHidden = line != nil
         isEnabled = line == nil
         let frames = m.place(title: place.title, line: detail.text ?? "", width: bounds.width, fonts: fonts)
         // The row is measured for its tallest case (`placeHeight`): this one sits centered in it.
         let content = max(frames.title.maxY, frames.detail.maxY)
-        let top = max(m.rowPad, (bounds.height - content) / 2)
-        glyph.frame = CGRect(x: m.rowPad, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
+        let top = max(m.rowPadY, (bounds.height - content) / 2)
+        glyph.frame = CGRect(x: m.rowPadX, y: (bounds.height - m.glyphSide) / 2, width: m.glyphSide, height: m.glyphSide)
         // A value longer than its measured room (a rare AutoFill summary) ends in "…" inside the
         // row instead of running into the card below.
-        let bottom = bounds.height - m.rowPad
+        let bottom = bounds.height - m.rowPadY
         func fit(_ frame: CGRect) -> CGRect {
             var frame = frame.offsetBy(dx: 0, dy: top)
             frame.size.height = max(0, min(frame.height, bottom - frame.minY))

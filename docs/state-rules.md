@@ -345,12 +345,16 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
   section 1). The strip collapses with the field, on the field's own progress (1:1 with
   the finger, then the snap's spring): it rides up on the band's bottom edge and goes under the
   row band's line (clipped there, never faded: glass does not follow a fade on the device), and
-  is hidden once all of it is under. Once the field has fully collapsed mid-page the strip is
-  latched: a move up brings the row back without it, so a fixed header stays close under the
-  row, and it comes out with the page's top, 1:1. A page that comes back
-  scrolled (Back, a reload) or scrolls itself with the bar out tucks it the same way. A tap on
-  the slim band, the pointer on it (iPad) or a drag arriving at it brings the bar back with the
-  strip anywhere.
+  is hidden once all of it is under. Mid-page a move up of the finger brings the bar back with
+  the strip, as Safari's tab bar comes with its toolbar (owner, 2026-12-18): the address follows
+  the finger from its first point, the strip joins after 8 pt up in one drag
+  (`FixedChoices.stripRevealDragTravel`) and from there the band's bottom moves with the page
+  under the finger; a release finishes the way out (or back under, with a collapsing bar), an
+  upward flick too. Reading on takes both away again. The page moving on its own (a coast, a page
+  that comes back scrolled after Back or a reload, a page's own scroll) never brings the strip
+  out mid-page: it stays tucked and comes out with the page's top, 1:1. A tap on the slim band,
+  the pointer on it (iPad) or a drag arriving at it brings the bar back with the strip anywhere.
+  With Find (the side pane) or the keyboard up, the same.
   Showing another tab keeps the strip as it is on screen. Under Reduce Motion the strip follows
   the bar's resting state inside its crossfade. docs/research/strip-collapse.md.
 - Find and the gallery fade the band with the capsules: an empty band never stays at the top.

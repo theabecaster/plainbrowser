@@ -1031,6 +1031,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
+        duo.top.pushStrip = nil
+        // A strip under the finger is not carried into the new size's geometry.
+        endFingerStrip(expanding: collapse.rest == .expanded)
         // A new size is laid out with the status items showing: they come back first.
         if duo.top.statusItemsHidden {
             duo.top.statusReading = 0
@@ -1963,6 +1966,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The page is moving under the launch picture: the live page takes over now.
         dropLaunchCover(animated: true)
         riseFromEnd = nil
+        // A new drag counts its own move up; a strip a lost drag left under the finger goes on
+        // with the field (`endFingerStrip`).
+        if duo.top.fingerBandBottom != nil { endFingerStrip(expanding: collapse.rest == .expanded) }
+        duo.top.dragUpTravel = 0
+        resumeFingerStrip(on: scrollView)
         // A drag during a snap between expanded and the pill takes the bar from where it is on
         // screen, with no jump. Hiding and coming back are not the finger's: they finish, and the
         // drag can still turn them around (`ChromeCollapse.scrolled`).
@@ -2070,9 +2078,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             tracking: tracking, snapping: snap.isRunning || crossfadeTarget != nil, velocity: velocity,
             canHide: !isHidden && mayHide
         )
+        // Under a top bar a move up mid-page brings the tabs back with the address: the strip's
+        // part of this step, drawn with the field's below.
+        let stripMoved = bar != nil && last != nil
+            && followUpwardDrag(delta: offset - (last?.offsetY ?? offset), tracking: tracking, scrollView: scrollView)
         switch change {
         case .none:
-            break
+            if stripMoved { redrawTopBand() }
         case .moved:
             if collapseInterval == nil {
                 collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse)
@@ -2168,7 +2180,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             pullIndicator.hide()
         }
         defer { expandOnRelease = false }
+        // The strip under the finger (`followUpwardDrag`) goes on with the bar's rest.
+        var expanding = true
+        defer { endFingerStrip(expanding: expanding) }
         guard !isEditingAddress else { return }
+        // Under a top bar an upward flick brings the tabs back with the address, however short
+        // the drag before it.
+        if duo.topGeometry != nil, -velocity.y > ChromeCollapse.clearVelocity,
+           scrollView.contentOffset.y > scrollRange(scrollView).top {
+            releaseLatchedStrip("flick")
+        }
         // The snap starts as the finger lifts, toward the release velocity when it is clear, and
         // runs alongside the page's deceleration instead of waiting for it to end.
         // A reveal under way (a move up brought the bar back mid-drag) finishes as it is.
@@ -2189,6 +2210,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 coastReachesEnd: coastEnd >= nearEnd, atEnd: offset >= nearEnd
             )
         }
+        expanding = rest == .expanded
         let target = rest.progress
         switch rest {
         case .hidden:

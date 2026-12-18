@@ -98,7 +98,7 @@ final class StickyHeaderTests: XCTestCase {
         drag(app, from: 0.75, to: 0.35)
         waitForBar(app, collapsed: true, "reading")
         if !hidesOnScroll { assertHeaderUnderBar(app, "reading") }
-        // A short move up: the bar comes back in its spring, the strip stays tucked.
+        // A move up: the bar comes back, the strip with it, and the header follows the band.
         let pill = app.buttons["addressPill"].firstMatch
         let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         for move in [30.0, 45, 60, 90] {

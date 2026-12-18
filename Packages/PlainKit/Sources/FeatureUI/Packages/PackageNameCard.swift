@@ -11,6 +11,8 @@ import UIKit
 public final class PackageNameCard: UIViewController, UIPopoverPresentationControllerDelegate, UITextFieldDelegate {
     private let suggestion: String
     private let onSave: (String) -> Void
+    /// The card's own height, for the compact sheet's detent.
+    private var fittedHeight: CGFloat?
     private let titleLabel = UILabel()
     let field = UITextField()
     private let saveButton = UIButton(type: .system)
@@ -28,6 +30,12 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
             popover.sourceRect = rect ?? source.bounds
             popover.permittedArrowDirections = [.up, .down]
             popover.delegate = self
+            // Compact width: a sheet just the card's height, over the keyboard. A popover there
+            // is squeezed between the keyboard and the top once the chat rides up with it.
+            let sheet = popover.adaptiveSheetPresentationController
+            sheet.detents = [.custom(identifier: .init("package.name")) { [weak self] _ in self?.fittedHeight }]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 24
         }
     }
 
@@ -86,6 +94,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
             CGSize(width: width - 32, height: 0), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         )
         preferredContentSize = CGSize(width: width, height: ceil(fitted.height) + 32)
+        fittedHeight = ceil(fitted.height) + 32
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -116,7 +125,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     public func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
-        .none
+        traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
     }
 }
 #endif

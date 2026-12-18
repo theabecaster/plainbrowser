@@ -216,8 +216,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
         if let tab, let pool, let slot = pool.slot(for: tab) {
-            // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so.
-            slot.warmUpNavigation = nil
+            // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so,
+            // and the address the URL observer held back while it was (`about:blank`) is the tab's.
+            if slot.warmUpNavigation != nil {
+                slot.warmUpNavigation = nil
+                if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
+            }
             pool.navigationLeftProvisional(slot, navigation)
             slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission

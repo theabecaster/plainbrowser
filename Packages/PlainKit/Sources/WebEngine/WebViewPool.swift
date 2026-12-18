@@ -1772,8 +1772,10 @@ public final class WebViewPool {
             }
             webView.interactionState = interaction
         }
-        // `interactionState` that fails to decode is dropped without an error: load the URL.
-        if webView.url == nil {
+        // `interactionState` that fails to decode is dropped without an error: load the URL. The
+        // warm web view's empty page, loaded before the restore, leaves an address of its own
+        // (`about:blank`), so what counts is whether history now holds a web page.
+        if !Self.hasHeldPage(webView) {
             if let url = state.url {
                 webView.load(URLRequest(url: url))
             } else {

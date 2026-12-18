@@ -26,6 +26,8 @@ extension BrowserViewController {
         // With side tabs, the button shows and hides the sidebar; the gallery stays in the menu.
         if !isShowingGallery, toggleSidebar() { return }
         if isShowingGallery {
+            // Over a Full Width pane the switcher goes back to what it covered (`presentGallery`).
+            if tabsUI.gallery?.leavesToWhatItCovered == true { return leaveGalleryWithoutChoice() }
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
                 galleryOpenTab(id, picked: false)
             } else {

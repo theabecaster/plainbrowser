@@ -48,9 +48,9 @@ class ChatFullScreenBase: XCTestCase {
     /// Two pages in one tab (A, then B: Back has somewhere to go), Messages opened from the bar on
     /// its first chat, and the chat filling the window: Full Width beside the page where the pane
     /// shows, the full-screen surface elsewhere.
-    func enterFullScreenChat(wideOnly: Bool) throws -> XCUIApplication {
+    func enterFullScreenChat(wideOnly: Bool, extra: [String] = []) throws -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainNoLaunchSearch"]
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainNoLaunchSearch"] + extra
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         let wide = app.windows.firstMatch.frame.width >= 600
@@ -80,17 +80,6 @@ class ChatFullScreenBase: XCTestCase {
         }
         pause(1.2)
         return app
-    }
-
-    /// Whether `element` is what a touch at its centre lands on (XCUITest's `isHittable` says yes
-    /// for a view under another): its frame's centre is inside the frontmost element there.
-    func isOnTop(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
-        guard element.exists, element.isHittable else { return false }
-        let pane = app.otherElements["sidePane"].firstMatch
-        guard pane.exists, !pane.frame.isEmpty else { return true }
-        // The pane is above the switcher when it covers Done's centre and is drawn (not hidden).
-        let centre = CGPoint(x: element.frame.midX, y: element.frame.midY)
-        return !pane.frame.contains(centre)
     }
 
     func tapIfThere(_ app: XCUIApplication, _ query: XCUIElement) {
@@ -128,27 +117,42 @@ class ChatFullScreenBase: XCTestCase {
 final class ChatFullScreenTests: ChatFullScreenBase {
     // MARK: The switcher from a full-width chat
 
-    /// Tabs on the top bar over a Full Width chat: the switcher opens over everything, the chat
-    /// steps back beside the page, and Done comes back to the page with the chat beside it. Before
-    /// the fix the switcher opened under the pane: the bar faded out and the chat stayed, with
-    /// nothing on screen to say where the user was.
-    func testTabsOverAFullWidthChatShowsTheSwitcher() throws {
+    /// Tabs on the top bar over a Full Width chat: the switcher opens over the chat (it takes a
+    /// touch: Done answers), and Done comes back to the chat as it was, the bar with it. Before
+    /// the fix the switcher opened under the pane: the bar faded out, the chat stayed, and a tap
+    /// where Done was landed in the chat.
+    func testTabsOverAFullWidthChatShowsTheSwitcherAndDoneComesBack() throws {
         let app = try enterFullScreenChat(wideOnly: true)
         let window = app.windows.firstMatch.frame
         let pane = app.otherElements["sidePane"].firstMatch
-        app.tabsButton.tap()
+        tap(app, app.tabsButton)
         let done = app.buttons["galleryDone"].firstMatch
         XCTAssertTrue(done.waitFor(timeout: 3), "the switcher's Done")
         pause(1)
-        XCTAssertTrue(app.buttons["galleryRegular"].firstMatch.isHittable, "the switcher's bar is on screen")
-        // Nothing of the pane over the switcher: it gave the page its room (or left) on the way.
-        let covered = pane.exists && pane.frame.width >= window.width - 1 && !pane.frame.isEmpty
-        XCTAssertFalse(covered, "the chat no longer fills the window over the switcher (\(pane.frame))")
-        XCTAssertTrue(isOnTop(app, done), "Done takes the touch: nothing covers the switcher")
-        done.tap()
+        // A real touch where Done is drawn: under the pane it went to the chat.
+        tap(app, done)
+        XCTAssertTrue(done.waitForAbsence(timeout: 3), "Done took the touch: the switcher was on top")
         XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(3), "the bar is back")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.exists, "back on the chat")
+        XCTAssertEqual(pane.frame.width, window.width, accuracy: 1, "the chat still fills the window")
+        app.terminate()
+    }
+
+    /// A card picked from that switcher is a page asked for: its page shows, and the chat steps
+    /// back beside it (state rules, "The page with the pane over the whole width").
+    func testACardPickedOverAFullWidthChatShowsItsPage() throws {
+        let app = try enterFullScreenChat(wideOnly: true)
+        let window = app.windows.firstMatch.frame
+        let pane = app.otherElements["sidePane"].firstMatch
+        tap(app, app.tabsButton)
+        let card = app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 3), "the page's card")
+        pause(1)
+        tap(app, card)
+        XCTAssertTrue(app.buttons["galleryDone"].firstMatch.waitForAbsence(timeout: 3), "the card took the touch")
         XCTAssertTrue(app.webViews.staticTexts["Page B"].firstMatch.waitForHittable(3), "the page shows")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.exists, "the chat stays open beside it")
+        XCTAssertTrue(waitUntil(timeout: 3) { pane.frame.width < window.width - 100 }, "the chat stepped back beside it (\(pane.frame))")
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(3), "the bar is back")
         app.terminate()
     }
 }
@@ -248,6 +252,21 @@ final class ChatFullScreenCaptureTests: ChatFullScreenBase {
     }
 
     func testAudit18Forward() throws { try audit("forward") { app in self.tapIfThere(app, app.buttons["forward"]) } }
+
+    /// The new flow as a strip, the motion at 15 % so the shots follow it: Tabs over the chat,
+    /// the switcher fading in over it, Done, and the chat with its bar back.
+    func testAudit19StripTabsAndDone() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try enterFullScreenChat(wideOnly: false, extra: ["-PlainAnimationSpeed", "0.15"])
+        guard app.tabsButton.exists else { return app.terminate() }
+        shot(app, "strip-00")
+        tap(app, app.tabsButton)
+        for frame in 1...10 { shot(app, String(format: "strip-%02d", frame)) }
+        let done = app.buttons["galleryDone"].firstMatch
+        if done.waitFor(timeout: 5) { pause(2); tap(app, done) }
+        for frame in 11...22 { shot(app, String(format: "strip-%02d", frame)) }
+        app.terminate()
+    }
 }
 
 @MainActor

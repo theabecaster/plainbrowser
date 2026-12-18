@@ -26,6 +26,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private weak var pane: SidePaneController?
     /// The strip the divider takes touches and the pointer in, and the handle on the seam.
     private let stripView = SidePaneDividerStrip()
+    /// The topmost of the pane's views (its strip, over the pane): what covers the whole window
+    /// over a Full Width pane goes above it (the switcher).
+    var topView: UIView { stripView }
     private let handle = SidePaneDividerHandle()
     /// The page's own background past its frame while the page grows under the finger.
     private let fill = UIView()

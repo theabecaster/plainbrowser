@@ -28,6 +28,8 @@ enum CountdownActivityProbe {
             return await runCheck()
         case "end":
             return await runEnd()
+        case "answers":
+            return runAnswers()
         case "show":
             return await runShow(style: ProcessInfo.processInfo.environment["PLAIN_ACTIVITY_PROBE_STYLE"]
                 ?? argumentValue("-PlainActivityProbeStyle") ?? "answer")
@@ -125,6 +127,10 @@ enum CountdownActivityProbe {
     /// `two` (two at once: the island goes narrow).
     private static func runShow(style requested: String) async -> String {
         _ = await runEnd()
+        // Answers left from an earlier run would make `answers` pass without a tap.
+        if let answers = answersFile, case .absent = probeRead(answers) {} else if answersFile != nil {
+            return "phase=show style=\(requested) error=staleAnswers done"
+        }
         // "<style>@<icon>" draws the card in that app icon's colors (countdown-card-colors): the
         // probe writes the card's icon to the group's real folder; `end` puts the app's own back.
         let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)
@@ -254,6 +260,30 @@ enum CountdownActivityProbe {
         return "phase=show style=\(requested) started=\(started) live=\(live) done"
     }
 
+    /// The file where a probe card's buttons leave their answers (`noteAnswer`), in the group's
+    /// real folder next to the probe's records; `show` and `end` remove it.
+    private static var answersFile: URL? {
+        AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answers.txt")
+    }
+
+    /// A probe card's button reached Plain (`CountdownAnswerIntent` through
+    /// `CountdownActivityActions`): the answer is written down for `answers`, and nothing else
+    /// runs. False for every real card (its tag is never the probe's).
+    static func noteAnswer(key: String, answer: String, accountTag: String?) -> Bool {
+        guard accountTag == self.accountTag, key.hasPrefix("probe-"), let file = answersFile else { return false }
+        var lines = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        lines += answer + "\n"
+        try? Data(lines.utf8).write(to: file, options: .atomic)
+        return true
+    }
+
+    /// The answers the probe cards' buttons sent, in order ("in,late,out").
+    private static func runAnswers() -> String {
+        let text = answersFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let answers = text.split(separator: "\n").joined(separator: ",")
+        return "phase=answers got=\(answers.isEmpty ? "none" : answers) done"
+    }
+
     private static func runCheck() async -> String {
         let kit = SystemActivityKit(clock: nil, recordStore: nil)
         let live = await probeLiveCount(in: kit)
@@ -285,6 +315,7 @@ enum CountdownActivityProbe {
                 if restored { try? FileManager.default.removeItem(at: backup) }
             }
         }
+        if let answers = answersFile { try? FileManager.default.removeItem(at: answers) }
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
             _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }
             if let photos = CountdownCardPhotos.directory(forRecordsFile: file) {

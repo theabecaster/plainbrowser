@@ -16822,6 +16822,12 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
 - **The gesture is the system's.** Each tile carries a `UIDragInteraction` beside its context
   menu, as the tab gallery's cards do: a hold opens the menu, moving while held turns it into the
   lift (UIKit's own hold time, lift animation and haptic; nothing in FixedChoices for it). The
+  menu is a `UIContextMenuInteraction` with the round face as its preview, not UIControl's own
+  menu (`isContextMenuInteractionEnabled`): that one is the button-style menu, with no lifted
+  preview, and UIKit never hands it to a drag, so on the iPhone 17 the hold ended in the menu and
+  the tile never lifted. A menu-only UI test passes `-PlainUITestNoMenuDrag` ("UI test idle
+  stalls"). Considered: the collection view's own reorder; the pinned grid is one cell, and making
+  each pin an item would move the grid's hand layout into the list's layout for no gain. The
   grid is laid out by hand (`PinnedGrid`), so a tile glides from any place to any other on
   `Motion.cardReflow`; a `selection` tick per new place, `drop` on landing (as the gallery).
   Apple Messages pins work the same way.

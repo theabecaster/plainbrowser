@@ -688,10 +688,14 @@ final class ChatMediaTile: UIView {
     }
 
     let imageView = UIImageView()
-    private let playPlate = UIView()
-    private let playGlyph = UIImageView()
-    private let duration = PaddedLabel()
-    private let badge = PaddedLabel()
+    // Made the first time this tile shows them: most tiles are photos that never do, and a new
+    // gallery tile made during a landing was paying for all four (perf-log, 2026-12-18).
+    private var playPlate: UIView?
+    private var playGlyph: UIImageView?
+    private var duration: PaddedLabel?
+    private var badge: PaddedLabel?
+    /// Both captions' font, taken when the tile is made, so the two always match.
+    private let captionFont: UIFont
     private(set) var item: ChatMedia?
     private var shownKey: String?
     /// A gallery tile (chat-gallery design §5.2): what waits on it is a glyph, not words, and a
@@ -699,6 +703,7 @@ final class ChatMediaTile: UIView {
     var isCompact = false
 
     override init(frame: CGRect) {
+        captionFont = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
         super.init(frame: frame)
         clipsToBounds = true
         layer.cornerCurve = .continuous
@@ -706,24 +711,54 @@ final class ChatMediaTile: UIView {
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         addSubview(imageView)
-        playPlate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
-        playPlate.isUserInteractionEnabled = false
-        playGlyph.image = Self.playImage
-        playGlyph.tintColor = .white
-        playGlyph.contentMode = .center
-        playPlate.addSubview(playGlyph)
-        addSubview(playPlate)
-        let captionFont = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
-        for label in [duration, badge] {
-            label.font = captionFont
-            label.textColor = .white
-            label.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-            label.clipsToBounds = true
-            label.insets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
-            addSubview(label)
-        }
-        badge.numberOfLines = 1
         isAccessibilityElement = false
+    }
+
+    /// The play plate, made on first need, above the picture and under the labels.
+    private func ensurePlayPlate() -> UIView {
+        if let playPlate { return playPlate }
+        let plate = UIView()
+        plate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        plate.isUserInteractionEnabled = false
+        let glyph = UIImageView()
+        glyph.image = Self.playImage
+        glyph.tintColor = .white
+        glyph.contentMode = .center
+        plate.addSubview(glyph)
+        insertSubview(plate, aboveSubview: imageView)
+        playPlate = plate
+        playGlyph = glyph
+        setNeedsLayout()
+        return plate
+    }
+
+    /// A caption label (the length, or the badge), made on first need; the badge stays on top.
+    private func makeLabel() -> PaddedLabel {
+        let label = PaddedLabel()
+        label.font = captionFont
+        label.textColor = .white
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        label.clipsToBounds = true
+        label.insets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        setNeedsLayout()
+        return label
+    }
+
+    private func ensureDuration() -> PaddedLabel {
+        if let duration { return duration }
+        let label = makeLabel()
+        if let badge { insertSubview(label, belowSubview: badge) } else { addSubview(label) }
+        duration = label
+        return label
+    }
+
+    private func ensureBadge() -> PaddedLabel {
+        if let badge { return badge }
+        let label = makeLabel()
+        label.numberOfLines = 1
+        addSubview(label)
+        badge = label
+        return label
     }
 
     @available(*, unavailable)
@@ -737,21 +772,30 @@ final class ChatMediaTile: UIView {
         let video = item.kind == .video
         // Play only where it can play: a video still on the server says how to get it instead.
         // A gallery tile on its way shows its ring there instead (chat-gallery design §5.2).
-        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote
+        let hidesPlay = !video || item.state == .unavailable || item.state == .remote
             || (isCompact && (item.durationSeconds != nil || item.state == .loading))
+        if hidesPlay { playPlate?.isHidden = true } else { ensurePlayPlate().isHidden = false }
         // Gone for good: the stand-in stays, faded, under its line.
         imageView.alpha = item.state == .unavailable ? 0.35 : 1
-        duration.isHidden = !video || item.durationSeconds == nil
-        duration.text = item.durationSeconds.map(MessagesWording.duration)
+        if video, let seconds = item.durationSeconds {
+            let label = ensureDuration()
+            label.isHidden = false
+            label.text = MessagesWording.duration(seconds)
+        } else if let duration {
+            duration.isHidden = true
+            duration.text = nil
+        }
         switch item.state {
         case .remote:
+            let badge = ensureBadge()
             badge.isHidden = false
             if isCompact { badge.attributedText = Self.glyphText("arrow.down") } else { badge.text = "↓ " + MessagesWording.tapToLoad }
         case .unavailable:
+            let badge = ensureBadge()
             badge.isHidden = false
             if isCompact { badge.attributedText = Self.glyphText("exclamationmark") } else { badge.text = MessagesWording.noLongerAvailable }
         default:
-            badge.isHidden = true
+            badge?.isHidden = true
         }
         let key = ChatMediaPictures.key(item)
         if let image = pictures.cached(item) {
@@ -794,18 +838,24 @@ final class ChatMediaTile: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         imageView.frame = bounds
-        let plate = min(44, bounds.width * 0.36)
-        playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
-        playPlate.layer.cornerRadius = plate / 2
-        playGlyph.frame = playPlate.bounds
-        playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
-        duration.sizeToFit()
-        duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
-        duration.layer.cornerRadius = duration.bounds.height / 2
-        badge.sizeToFit()
-        badge.frame.size.width = min(badge.bounds.width, bounds.width - 16)
-        badge.frame.origin = CGPoint(x: 8, y: bounds.maxY - badge.bounds.height - 8)
-        badge.layer.cornerRadius = badge.bounds.height / 2
+        if let playPlate, let playGlyph {
+            let plate = min(44, bounds.width * 0.36)
+            playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
+            playPlate.layer.cornerRadius = plate / 2
+            playGlyph.frame = playPlate.bounds
+            playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
+        }
+        if let duration {
+            duration.sizeToFit()
+            duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
+            duration.layer.cornerRadius = duration.bounds.height / 2
+        }
+        if let badge {
+            badge.sizeToFit()
+            badge.frame.size.width = min(badge.bounds.width, bounds.width - 16)
+            badge.frame.origin = CGPoint(x: 8, y: bounds.maxY - badge.bounds.height - 8)
+            badge.layer.cornerRadius = badge.bounds.height / 2
+        }
     }
 }
 

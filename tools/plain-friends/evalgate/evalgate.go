@@ -260,7 +260,7 @@ const KnownRun = "list the open titled groups (plain-team feedback group list --
 // checked this very title. A nil record, or one at another hash, allows none.
 func KnownAllowed(k *LastKnown, answerHash, botHash string) func(hash string) bool {
 	return func(hash string) bool {
-		if k == nil || k.AnswerHash == "" || k.AnswerHash != answerHash || k.BotHash != botHash {
+		if k == nil || k.AnswerHash == "" || k.AnswerHash != answerHash || k.BotHash != botHash || k.Rows == 0 || k.Passed != k.Rows {
 			return false
 		}
 		for _, h := range k.Known {

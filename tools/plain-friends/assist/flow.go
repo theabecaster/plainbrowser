@@ -58,6 +58,12 @@ func (req *Request) pinFlow(h *Help, question string) {
 	if req.Flow == nil {
 		return
 	}
+	if broadAsked(*req) {
+		// A broad question ("what can you do?") is the tour's, never a step's
+		// answer: the flow ends.
+		req.Flow = nil
+		return
+	}
 	var pinned *HelpArticle
 	for i := range h.Articles {
 		if h.Articles[i].ID == req.Flow.ID && h.Articles[i].Kind == KindFix {
@@ -88,16 +94,17 @@ func (req *Request) pinFlow(h *Help, question string) {
 }
 
 // flowMayAsk reports whether a question back may go though the last answer
-// was a question: while an open flow has questions left, or when a flow among
-// the articles would open with it. Never on a broad question (the tour).
+// was a question: only while an open flow has questions left. Opening a flow
+// is an ordinary question back: never right after the model's own question,
+// never on a broad question (the tour).
 func flowMayAsk(req Request) bool {
-	if broadAsked(req) {
-		return false
-	}
-	if req.Flow != nil {
-		return req.Flow.Asked < MaxFlowQuestions
-	}
-	return req.flowArticle() != ""
+	return req.Flow != nil && req.Flow.Asked < MaxFlowQuestions && !broadAsked(req)
+}
+
+// flowQuestion reports whether a question back walks a flow: one is open, or
+// one among the articles opens with it (nextFlow).
+func flowQuestion(req Request) bool {
+	return req.Flow != nil || req.flowArticle() != ""
 }
 
 // flowSpent reports whether the open flow has asked all its questions.
@@ -156,6 +163,22 @@ func (s *Service) openFlow(ctx context.Context, account string, now time.Time) (
 		return nil, nil
 	}
 	if err != nil || id == "" {
+		return nil, err
+	}
+	return &Flow{ID: id, Asked: asked}, nil
+}
+
+// askFlow is the flow a device ask left open (its assist_turns row), for the
+// ask's one more call; nil for none or an ask that is gone.
+func (s *Service) askFlow(ctx context.Context, account, qid string) (*Flow, error) {
+	var id string
+	var asked int
+	err := s.db.QueryRowContext(ctx, `SELECT t.flow, t.flow_asked FROM assist_asks a JOIN assist_turns t ON t.id = a.aturn
+		WHERE a.qid = ? AND a.account = ?`, qid, account).Scan(&id, &asked)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && id == "" {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &Flow{ID: id, Asked: asked}, nil

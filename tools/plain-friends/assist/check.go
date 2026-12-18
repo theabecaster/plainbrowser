@@ -187,6 +187,11 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if m := reProviderWords.FindStringSubmatch(Normalize(r.Text)); m != nil {
 		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
 	}
+	if r.Kind == KindClarify && flowQuestion(req) {
+		// Every flow question keeps sending it to the team one tap away
+		// (team-app-knowledge-plan.md part 2), whatever offer the model gave.
+		r.Offer = OfferReport
+	}
 	return Checked{Send: true, Kind: r.Kind, Text: r.Text, Place: r.Place, Offer: r.Offer, Model: true}
 }
 

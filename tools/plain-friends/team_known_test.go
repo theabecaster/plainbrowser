@@ -70,6 +70,7 @@ func TestKnownTitlesFromGroups(t *testing.T) {
 	// Refused: two lines' worth, too long, not base64, both or neither flag, no group.
 	for _, args := range [][]string{
 		{"feedback", "group", "title", "2", "--title", b64(strings.Repeat("a", assist.MaxKnownChars+1))},
+		{"feedback", "group", "title", "2", "--title", b64("Cards blank for ana@example.org")},
 		{"feedback", "group", "title", "2", "--title", "!!"},
 		{"feedback", "group", "title", "2"},
 		{"feedback", "group", "title", "2", "--clear", "--title", b64("x")},
@@ -93,7 +94,7 @@ func TestAIGateKnown(t *testing.T) {
 	if allow := v.KnownAllowed(); allow == nil || allow("Countdown not obvious") {
 		t.Fatal("production told an unchecked title")
 	}
-	k := evalgate.LastKnown{AnswerHash: g.helpHash, BotHash: botHash(), Known: []string{assist.KnownHash("Countdown not obvious")}, Date: "2026-12-18"}
+	k := evalgate.LastKnown{AnswerHash: g.helpHash, BotHash: botHash(), Known: []string{assist.KnownHash("Countdown not obvious")}, Date: "2026-12-18", Passed: 5, Rows: 5}
 	g.writeJSON(t, evalgate.LastKnownFile, k)
 	v = aiGate(g.getenv)
 	allow := v.KnownAllowed()

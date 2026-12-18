@@ -95,7 +95,7 @@ func TestFlowWalksAndEnds(t *testing.T) {
 		if !strings.Contains(Prompt(req), `<flow article="fix-message-wont-send"`) {
 			t.Fatalf("turn %d: no <flow> in the prompt", i+2)
 		}
-		if !out.Send || out.Kind != KindClarify {
+		if !out.Send || out.Kind != KindClarify || out.Offer != OfferReport {
 			t.Fatalf("turn %d: a question back while the flow has questions left: %+v", i+2, out)
 		}
 	}
@@ -167,10 +167,23 @@ func TestCheckFlow(t *testing.T) {
 	if c := Check(clarify, Request{Lang: "en", Turns: asked}, h); c.Kind != KindUnknown {
 		t.Errorf("no flow, asked back again: %+v", c)
 	}
-	// An open flow with questions left: it may ask.
+	// Opening a flow is an ordinary question back: never right after the
+	// model's own question.
+	if c := Check(clarify, Request{Lang: "en", Turns: asked, Articles: []Article{flow.forModel("en")}}, h); c.Kind != KindUnknown {
+		t.Errorf("a flow opened right after a question: %+v", c)
+	}
+	// An open flow with questions left: it may ask, and the question keeps
+	// the report one tap away whatever offer the model gave.
 	req := Request{Lang: "en", Turns: asked, Articles: []Article{flow.forModel("en")}, Flow: &Flow{ID: "fix-downloads", Asked: 2}}
-	if c := Check(clarify, req, h); !c.Send || c.Kind != KindClarify || !c.Model {
+	if c := Check(clarify, req, h); !c.Send || c.Kind != KindClarify || !c.Model || c.Offer != OfferReport {
 		t.Errorf("open flow: %+v", c)
+	}
+	first := Request{Lang: "en", Turns: []Turn{{"user", "my download failed"}}, Articles: []Article{flow.forModel("en")}}
+	if c := Check(clarify, first, h); !c.Send || c.Kind != KindClarify || c.Offer != OfferReport {
+		t.Errorf("a flow's first question: %+v", c)
+	}
+	if c := Check(clarify, Request{Lang: "en", Turns: []Turn{{"user", "where is X or Y"}}}, h); c.Offer != "" {
+		t.Errorf("an ordinary question back got the report offer: %+v", c)
 	}
 	if nf := nextFlow(req, Check(clarify, req, h)); nf == nil || nf.Asked != 3 {
 		t.Errorf("next flow %+v", nf)
@@ -197,6 +210,67 @@ func TestCheckFlow(t *testing.T) {
 	// Never a flow on a broad question.
 	if flowMayAsk(Request{Lang: "en", Articles: []Article{{ID: TourArticle}}}) {
 		t.Error("a broad question may ask")
+	}
+}
+
+// A broad question ends an open flow: the tour answers it, first.
+func TestBroadQuestionEndsTheFlow(t *testing.T) {
+	h := devHelp(t)
+	q := "what can you do"
+	req := Request{Lang: "en", Turns: []Turn{{"user", q}}, Flow: &Flow{ID: "fix-downloads", Asked: 1}}
+	req.useArticles(h, h.Retrieve(q, ""), q)
+	if len(req.Articles) == 0 || req.Articles[0].ID != TourArticle {
+		t.Fatalf("not a broad question to this help: %v", req.Articles)
+	}
+	req.pinFlow(h, q)
+	if req.Flow != nil || req.Articles[0].ID != TourArticle {
+		t.Fatalf("the flow outranked the tour: %+v %s", req.Flow, req.Articles[0].ID)
+	}
+}
+
+// A device ask's one more call answers in the flow its ask left open, not
+// the newest answer's.
+func TestAskFlow(t *testing.T) {
+	ctx := context.Background()
+	c := newClock()
+	s := newService(t, &fakeAnswerer{}, c, nil)
+	at := c.Now().Unix()
+	res, err := s.db.Exec(`INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES ('acct', 1, 'assistant', 'May I see your version?', ?, 'fix-downloads', 2)`, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aturn, _ := res.LastInsertId()
+	s.db.Exec(`INSERT INTO assist_turns (account, epoch, role, text, at) VALUES ('acct', 1, 'assistant', 'Something else.', ?)`, at+1)
+	if _, err := s.db.Exec(`INSERT INTO assist_asks (qid, account, device, epoch, provider, build, lang, reason, uturn, aturn, at) VALUES ('q1', 'acct', 'd1', 1, 'openai', 1, 'en', 'problem', 0, ?, ?)`, aturn, at); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := s.askFlow(ctx, "acct", "q1"); err != nil || f == nil || f.ID != "fix-downloads" || f.Asked != 2 {
+		t.Fatalf("ask flow %+v %v", f, err)
+	}
+	if f, err := s.openFlow(ctx, "acct", c.Now()); err != nil || f != nil {
+		t.Fatalf("the newest answer left none: %+v %v", f, err)
+	}
+	if f, err := s.askFlow(ctx, "other", "q1"); err != nil || f != nil {
+		t.Fatalf("another account's ask: %+v %v", f, err)
+	}
+}
+
+// A database whose start stopped between the two flow columns gets the second.
+func TestFlowColumnsMigrate(t *testing.T) {
+	db := openDB(t)
+	if _, err := db.Exec(`CREATE TABLE assist_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL, epoch INTEGER NOT NULL,
+		role TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, flow TEXT NOT NULL DEFAULT '')`); err != nil {
+		t.Fatal(err)
+	}
+	c := newClock()
+	cfg := Config{Help: SeedSource{H: seedHelp(t)}, Answerer: &fakeAnswerer{}, Logf: func(string, ...any) {}}
+	if _, err := New(db, cfg, c.Now); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('assist_turns') WHERE name = 'flow_asked'`).Scan(&n)
+	if n != 1 {
+		t.Fatal("flow_asked missing")
 	}
 }
 

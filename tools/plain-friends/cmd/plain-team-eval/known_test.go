@@ -74,6 +74,24 @@ func TestRecordKnown(t *testing.T) {
 	if _, err := os.Stat(known); err == nil {
 		t.Fatal("written after a failing run")
 	}
+	// A reply that offers to share it but never says the team knows: no record.
+	generic := func(req assist.Request) (assist.Reply, error) {
+		r, err := reply(req)
+		if r.Kind == assist.KindReport {
+			r.Text = map[bool]string{true: "Sorry about that. Want me to share it with the team?", false: "Lo siento. ¿Quieres que se lo comparta al equipo?"}[req.Lang != "es"]
+		}
+		return r, err
+	}
+	if o := runIt(t, f, env{dryReply: generic}, args("-suite", "known", "-known-titles", titles, "-record-known", "-fresh")...); o.code == exitPass {
+		t.Fatalf("a reply that never says the team knows passed: %s", o.stdout)
+	}
+	// A record with no rows, or not all passed, allows nothing.
+	for _, bad := range []evalgate.LastKnown{{AnswerHash: h.AnswerHash, BotHash: assist.BotHash(), Known: k.Known},
+		{AnswerHash: h.AnswerHash, BotHash: assist.BotHash(), Known: k.Known, Rows: 5, Passed: 4}} {
+		if evalgate.KnownAllowed(&bad, h.AnswerHash, assist.BotHash())(assist.KnownHash("Countdown not obvious")) {
+			t.Errorf("an incomplete record allowed a title: %+v", bad)
+		}
+	}
 	// The titles file: a title twice counts once; a long one is refused.
 	os.WriteFile(titles, []byte(strings.Repeat("x\n", assist.MaxKnown+1)), 0o644)
 	if _, err := readKnownTitles(titles); err != nil {

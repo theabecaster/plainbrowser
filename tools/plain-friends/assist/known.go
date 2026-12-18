@@ -2,6 +2,7 @@ package assist
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -28,14 +29,20 @@ const (
 )
 
 // KnownTitle is a title as the prompt carries it and its record names it:
-// trimmed, NFC, one line. "" for a title that cannot go (empty, too long).
+// trimmed, NFC, one line. "" for a title that cannot go: empty, too long, or
+// with what could identify someone (an address, a link, a handle, a long
+// number), which a public title never needs.
 func KnownTitle(title string) string {
 	t := strings.Join(strings.Fields(norm.NFC.String(title)), " ")
-	if t == "" || utf8.RuneCountInString(t) > MaxKnownChars {
+	if t == "" || utf8.RuneCountInString(t) > MaxKnownChars || reIdentifying.MatchString(t) {
 		return ""
 	}
 	return t
 }
+
+// reIdentifying matches what a known title must never hold: an email address
+// or handle (@), a link, a web address, or a run of five or more digits.
+var reIdentifying = regexp.MustCompile(`(?i)@|https?:|www\.|\.(com|net|org|io|dev)\b|[0-9]{5,}`)
 
 // KnownHash is the hash a known record holds for a title (KnownTitle's form).
 func KnownHash(title string) string { return HashBytes([]byte(KnownTitle(title))) }

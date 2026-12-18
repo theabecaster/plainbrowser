@@ -329,7 +329,7 @@ func groupTitle(title string) (string, error) {
 	}
 	t := assist.KnownTitle(title)
 	if t == "" {
-		return "", fmt.Errorf("the title must be one line of at most %d characters", assist.MaxKnownChars)
+		return "", fmt.Errorf("the title must be one line of at most %d characters, with no address, link, handle or long number", assist.MaxKnownChars)
 	}
 	return t, nil
 }

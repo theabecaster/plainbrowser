@@ -214,20 +214,28 @@ func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
 	if previousQuestion == "" {
 		return arts
 	}
-	prev := h.Search(previousQuestion, 1)
-	if len(prev) == 0 {
+	// The earlier question's best article that is not a flow: an open flow
+	// is kept with the thread and pinned (flow.go), not found again here.
+	var prev *HelpArticle
+	for _, hit := range h.index.search(previousQuestion) {
+		if h.Articles[hit.Index].Kind != KindFix {
+			prev = &h.Articles[hit.Index]
+			break
+		}
+	}
+	if prev == nil {
 		return arts
 	}
 	plain := 0
 	for _, a := range arts {
-		if a.ID == prev[0].ID || (a.Kind == KindFix && prev[0].Kind == KindFix) {
+		if a.ID == prev.ID {
 			return arts
 		}
 		if a.Kind != KindFix {
 			plain++
 		}
 	}
-	if plain == TopArticles && prev[0].Kind != KindFix {
+	if plain == TopArticles {
 		// The last article that is not a flow makes room.
 		for i := len(arts) - 1; i >= 0; i-- {
 			if arts[i].Kind != KindFix {
@@ -236,7 +244,7 @@ func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
 			}
 		}
 	}
-	return append(arts, prev[0])
+	return append(arts, *prev)
 }
 
 // searchRiding is Search for k articles that are not flows, best first, with

@@ -10,11 +10,17 @@ import (
 func TestKnownTitles(t *testing.T) {
 	for in, want := range map[string]string{
 		"  Card pictures   missing\non slow connections ": "Card pictures missing on slow connections",
-		"":                       "",
-		"   ":                    "",
-		strings.Repeat("a", 121): "",
-		strings.Repeat("a", 120): strings.Repeat("a", 120),
-		"Cafe\u0301 pictures":    "Café pictures",
+		"":                                     "",
+		"   ":                                  "",
+		strings.Repeat("a", 121):               "",
+		strings.Repeat("a", 120):               strings.Repeat("a", 120),
+		"Cafe\u0301 pictures":                  "Café pictures",
+		"Pictures missing for ana@example.org": "",
+		"Pictures missing for @ana":            "",
+		"Broken on https://example.org":        "",
+		"Broken on example.com":                "",
+		"Report 123456 again":                  "",
+		"Crash on iOS 27.2 in 2026":            "Crash on iOS 27.2 in 2026",
 	} {
 		if got := KnownTitle(in); got != want {
 			t.Errorf("KnownTitle(%q) = %q, want %q", in, got, want)

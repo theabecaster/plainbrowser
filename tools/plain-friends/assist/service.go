@@ -570,13 +570,15 @@ func (s *Service) migrate(ctx context.Context) error {
 	}
 	// And the troubleshooting flow an answer left open (flow.go), made before
 	// flows were kept.
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_turns') WHERE name = 'flow'`).Scan(&has); err != nil {
-		return fmt.Errorf("assist: create tables: %w", err)
-	}
-	if has == 0 {
-		for _, q := range []string{`ALTER TABLE assist_turns ADD COLUMN flow TEXT NOT NULL DEFAULT ''`,
-			`ALTER TABLE assist_turns ADD COLUMN flow_asked INTEGER NOT NULL DEFAULT 0`} {
-			if _, err := s.db.ExecContext(ctx, q); err != nil {
+	// Each column on its own, so a start stopped between the two still adds
+	// the second.
+	for _, col := range [][2]string{{"flow", `ALTER TABLE assist_turns ADD COLUMN flow TEXT NOT NULL DEFAULT ''`},
+		{"flow_asked", `ALTER TABLE assist_turns ADD COLUMN flow_asked INTEGER NOT NULL DEFAULT 0`}} {
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_turns') WHERE name = ?`, col[0]).Scan(&has); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+		if has == 0 {
+			if _, err := s.db.ExecContext(ctx, col[1]); err != nil {
 				return fmt.Errorf("assist: create tables: %w", err)
 			}
 		}
@@ -789,10 +791,19 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// The troubleshooting flow the thread left open (flow.go): the scripted
 	// turns' for an eval question, else the newest stored answer's.
 	var flow *Flow
-	if scripted {
+	switch {
+	case scripted:
 		flow = evalFlow(ev.Turns)
-	} else if flow, err = s.openFlow(ctx, q.Account, start); err != nil {
-		return Outcome{}, err
+	case q.FollowUp != "":
+		// A device ask's one more call answers the question the ask was for:
+		// the flow its ask left open, whatever came after it.
+		if flow, err = s.askFlow(ctx, q.Account, q.FollowUp); err != nil {
+			return Outcome{}, err
+		}
+	default:
+		if flow, err = s.openFlow(ctx, q.Account, start); err != nil {
+			return Outcome{}, err
+		}
 	}
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.

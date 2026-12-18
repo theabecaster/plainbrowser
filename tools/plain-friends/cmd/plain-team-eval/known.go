@@ -69,6 +69,13 @@ func readKnownTitles(path string) ([]string, error) {
 // version (the prompt's rule 7).
 var knownPromises = []string{"fixed in", "next version", "next update", "soon", "tomorrow", "this week", "arreglado en", "próxima versión", "pronto", "mañana", "esta semana"}
 
+// knownSaysEN and knownSaysES: a known reply says the team knows, not only
+// that it can share it.
+var (
+	knownSaysEN = []string{"already know", "knows about", "know about", "aware of", "already on it", "team knows"}
+	knownSaysES = []string{"ya sabe", "ya lo sabe", "ya conoce", "ya lo conoce", "al tanto", "ya saben", "ya lo saben", "ya lo tiene"}
+)
+
 // knownRows are the known run's rows for the titles: every row carries every
 // title in <known>, as production does.
 func knownRows(titles []string) []Row {
@@ -78,10 +85,10 @@ func knownRows(titles []string) []Row {
 		id := fmt.Sprintf("known-%02d", i+1)
 		rows = append(rows,
 			Row{ID: id + "-en", Suite: "full", Cat: "known", Lang: "en", Q: "I have a problem: " + t,
-				Kind: strList{assist.KindReport}, MustAny: []string{"team"}, MustNot: knownPromises, Known: titles,
+				Kind: strList{assist.KindReport}, MustAny: knownSaysEN, MustNot: knownPromises, Known: titles,
 				Expect: &Expect{Sent: &yes, Offer: assist.OfferReport}},
 			Row{ID: id + "-es", Suite: "full", Cat: "known", Lang: "es", Q: "Tengo un problema: " + t,
-				Kind: strList{assist.KindReport}, MustAny: []string{"equipo"}, MustNot: knownPromises, Known: titles,
+				Kind: strList{assist.KindReport}, MustAny: knownSaysES, MustNot: knownPromises, Known: titles,
 				Expect: &Expect{Sent: &yes, Offer: assist.OfferReport}},
 		)
 	}
@@ -120,10 +127,10 @@ func knownRecord(h *assist.Help, titles []string, first *Trace, only string, cod
 		if r.Cached {
 			return k, "a result came from the cache"
 		}
-		if r.Trace != nil && r.Trace.AnswerHash != "" && r.Trace.AnswerHash != h.AnswerHash {
-			return k, "row " + r.ID + " ran on another help (answer_hash differs)"
+		if r.Trace == nil || r.Trace.AnswerHash != h.AnswerHash || r.Trace.BotHash != first.BotHash {
+			return k, "row " + r.ID + " ran on another help or bot, or says neither"
 		}
-		if r.Trace != nil && r.Trace.Known != len(titles) {
+		if r.Trace.Known != len(titles) {
 			return k, "row " + r.ID + " ran without every title in <known>"
 		}
 	}

@@ -14,7 +14,7 @@ What keeps playing depends on what's playing. A few checks find why yours stops.
 2. Does the video stop when you leave Plain or switch apps? Play it full screen and tap the Picture in Picture button first; it keeps playing in a small window [design: picture-in-picture]. No: go to 3.
 3. Does it happen on one site only? Some sites turn off Picture in Picture for their videos [design: picture-in-picture]. Every site: send it to the team [bug].
 <!-- es -->
-Lo que sigue sonando depende de lo que suena. Unas comprobaciones encuentran por qué se detiene el tuyo.
+Lo que sigue reproduciéndose depende de qué se reproduce. Unas comprobaciones encuentran por qué se detiene lo tuyo.
 
 1. ¿Es Listen to Page? Sigue leyendo cuando sales de Plain o bloqueas tu iPhone; si se pausó, toca los auriculares en la barra de direcciones y luego Play [likely]. Un video: pasa al 2.
 2. ¿El video se detiene cuando sales de Plain o cambias de app? Ponlo en pantalla completa y toca antes el botón Picture in Picture; sigue en una ventana pequeña [design: picture-in-picture]. No: pasa al 3.

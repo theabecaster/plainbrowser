@@ -89,3 +89,8 @@ control added or removed; the push and pop crossfade as before.
   tile: symbol over word, a lifted card). On, a tile wears the accent's wash and the filled
   symbol: Mute reads "Muted" (a tap unmutes at once), Hide Media stays a switch to VoiceOver.
   Plain Team's chat has Mute alone.
+- The short-window header (Duo outer, Duo inner's form sheet) is one row as tall as what it holds:
+  the grid layout never re-measured it when it turned compact (a plain invalidation names no
+  section), so the tall header's height stayed around it; and the cell's default 15 pt above and
+  below are gone (the header draws its own 8 pt). The picture, the cards and the tiles share one
+  edge. `ChatInfoLayoutTests` holds both.

@@ -85,7 +85,9 @@ extension ConversationViewController {
         let card = PackageNameCard(suggestion: suggestion, source: source, rect: rect) { [weak self, weak packages] name in
             guard let packages else { return }
             Task { @MainActor [weak self] in
-                await packages.save(code, name: name)
+                let saved = await packages.save(code, name: name)
+                if saved == nil, let self { self.host?.conversation(self, say: "TEMP save failed: \(packages.debugSaveError ?? "-")") }
+                if saved != nil, let self { self.host?.conversation(self, say: "TEMP saved \(packages.savedKeys.count) \(self.packageState(code.key))") }
                 self?.refreshPackageStrips(animated: true)
             }
         }

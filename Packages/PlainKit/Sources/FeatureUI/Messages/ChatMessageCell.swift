@@ -1464,7 +1464,6 @@ final class ChatMessageCell: UICollectionViewCell {
             let extra = max(0, (44 - reactions.frame.height) / 2)
             if reactions.frame.insetBy(dx: -4, dy: -extra).contains(inBody) { return .reactions }
         }
-        if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
         for strip in packageStrips {
             guard let code = strip.code else { continue }
             let local = body.convert(inBody, to: strip)
@@ -1472,6 +1471,8 @@ final class ChatMessageCell: UICollectionViewCell {
             if strip.bounds.insetBy(dx: 0, dy: -max(0, (44 - strip.bounds.height) / 2)).contains(local) { return .packageTrack(code) }
         }
         if hasPackageMore, !packageMoreLabel.isHidden, packageMoreLabel.frame.insetBy(dx: -12, dy: -12).contains(inBody) { return .packageMore }
+        // After the strips and "+N more": the footer's wide target would take the line above it.
+        if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
         if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
         if hasMediaView, !mediaView.isHidden, mediaView.frame.insetBy(dx: -4, dy: -4).contains(inBody) {
             let part = mediaView.part(at: body.convert(inBody, to: mediaView))

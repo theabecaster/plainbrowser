@@ -62,8 +62,8 @@ struct MigrationCheckpoint: Codable, Equatable {
             last = try recorder.whileMuted { try writer.bootstrapRead { try TableDumper.dump($0) } }
             seen.append(identifier)
         }
-        #expect(seen == migrator.identifiers && seen.count == 25)
-        #expect(Array(seen.suffix(4)) == ["v16.siteHiddenItems", "v16.trackerBlock", "v16.historyImport", "v16.sync"])
+        #expect(seen == migrator.identifiers && seen.count == 26)
+        #expect(Array(seen.suffix(5)) == ["v16.siteHiddenItems", "v16.trackerBlock", "v16.historyImport", "v16.sync", "v17.packages"])
         // The data the seeds put in moved as each era's migration says.
         let (places, appearance, checked) = try writer.bootstrapWrite { db in
             (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyPlace"),
@@ -111,6 +111,14 @@ struct MigrationCheckpoint: Codable, Equatable {
     /// Schema and rows exactly; statements through the SQL gate (`sql-allowlist.json`), with
     /// GRDB's own builder statements left out of S0's side (`withoutGRDBBuilderStatements`).
     static func check(_ checkpoint: MigrationCheckpoint, _ relative: String, sourceLocation: SourceLocation = #_sourceLocation) throws {
+        // A new migration's checkpoint: written as it runs now (reviewed in the diff), with
+        // `PLAIN_REGENERATE_GOLDENS=1`; an existing one is never rewritten (the S0 transcripts).
+        if Goldens.regenerating, (try? Data(contentsOf: Goldens.bundled("Goldens", relative))) == nil {
+            let url = Goldens.sourceDirectory.appending(path: "Goldens").appending(path: relative)
+            try Goldens.encode(checkpoint).write(to: url)
+            Issue.record("Wrote Goldens/\(relative): review it, then run again without PLAIN_REGENERATE_GOLDENS", sourceLocation: sourceLocation)
+            return
+        }
         let golden = try golden(MigrationCheckpoint.self, relative)
         #expect(checkpoint.order == golden.order && checkpoint.identifier == golden.identifier, sourceLocation: sourceLocation)
         #expect(checkpoint.schema == golden.schema, "\(relative): schema", sourceLocation: sourceLocation)

@@ -40,6 +40,7 @@ public final class PackagesModel {
         self.store = store
     }
 
+    public var debugSaveError: String? // TEMP
     public var hasPackages: Bool { !packages.isEmpty }
 
     public func package(forKey key: String) -> SavedPackage? { packages.first { $0.key == key } }
@@ -79,9 +80,14 @@ public final class PackagesModel {
         // Shown filled at once: the glyph is the answer, never a wait.
         savedKeys.insert(code.key)
         let store = store
-        let saved = try? await store.savePackage(
-            key: code.key, code: code.written, carrier: code.carrier, name: name, sourceURL: sourceURL, sourceTitle: sourceTitle, at: Date()
-        )
+        var saved: SavedPackage?
+        do {
+            saved = try await store.savePackage(
+                key: code.key, code: code.written, carrier: code.carrier, name: name, sourceURL: sourceURL, sourceTitle: sourceTitle, at: Date()
+            )
+        } catch {
+            debugSaveError = "\(error)" // TEMP
+        }
         if saved == nil { savedKeys.remove(code.key) }
         await reload()
         return saved

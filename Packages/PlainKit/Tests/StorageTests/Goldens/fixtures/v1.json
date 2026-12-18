@@ -186,6 +186,9 @@
           "text:7631362e747261636b6572426c6f636b"
         ],
         [
+          "text:7631372e7061636b61676573"
+        ],
+        [
           "text:76322e66617669636f6e73"
         ],
         [
@@ -315,6 +318,22 @@
         "url",
         "useCount",
         "lastUsedAt"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "package" : {
+      "columns" : [
+        "id",
+        "key",
+        "code",
+        "carrier",
+        "name",
+        "savedAt",
+        "receivedAt",
+        "sourceURL",
+        "sourceTitle"
       ],
       "rows" : [
 

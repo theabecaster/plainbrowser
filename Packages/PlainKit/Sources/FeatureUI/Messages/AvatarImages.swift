@@ -21,7 +21,7 @@ final class AvatarImages {
     /// The decoded size for an avatar `side` points wide: rows (up to 48 pt) at 3x, a header at
     /// the photo's own size, so two sizes cover every place.
     static func pixels(for side: CGFloat) -> Int {
-        side > 0 && side <= 48 ? 144 : FixedChoices.profilePhotoSide
+        side > 0 && side <= FixedChoices.messagesRowAvatarMaxSide ? FixedChoices.messagesRowAvatarPixels : FixedChoices.profilePhotoSide
     }
 
     /// A key for photo bytes not yet in a file (a pick not saved yet).
@@ -32,22 +32,17 @@ final class AvatarImages {
     }
 
     /// The two decoded sizes (`pixels(for:)`): a row's, and the photo's own.
-    static let sizes = [144, FixedChoices.profilePhotoSide]
+    static let sizes = [FixedChoices.messagesRowAvatarPixels, FixedChoices.profilePhotoSide]
 
     /// The photo decoded for `pixels`, else for the other size: a photo already on screen
     /// somewhere shows at once in a new view (a cell made again, a header laid out after its
     /// first show), never its initial and a fade (owner, TestFlight 2026-12-18).
-    func cached(_ key: String, pixels: Int) -> UIImage? {
-        if let exact = cache.object(forKey: "\(key)@\(pixels)" as NSString) { return exact }
-        for other in Self.sizes where other != pixels {
-            if let near = cache.object(forKey: "\(key)@\(other)" as NSString) { return near }
+    /// `pixels` in the answer is the size the bitmap was decoded for.
+    func cached(_ key: String, pixels: Int) -> (image: UIImage, pixels: Int)? {
+        for size in [pixels] + Self.sizes where size == pixels || Self.sizes.contains(size) {
+            if let hit = cache.object(forKey: "\(key)@\(size)" as NSString) { return (hit, size) }
         }
         return nil
-    }
-
-    /// Whether the photo is decoded for `pixels` itself (not only for the other size).
-    func isExact(_ key: String, pixels: Int) -> Bool {
-        cache.object(forKey: "\(key)@\(pixels)" as NSString) != nil
     }
 
     func image(file: ProfilePhotoFile, pixels: Int) async -> UIImage? {

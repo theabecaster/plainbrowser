@@ -159,6 +159,27 @@ import UIKit
         await Self.settle()
         #expect(fresh.imageForTest != nil)
         #expect(fresh.drawsForTest.allSatisfy { $0 == "photo" }, "never the initial, never a fade: \(fresh.drawsForTest)")
+        // At 72 points it wants the photo's own size: a row's smaller decode never stays.
+        try await untilEachTurn("the sharper decode at 72 pt") {
+            guard let image = fresh.imageForTest else { return false }
+            return Int((image.size.width * image.scale).rounded()) >= FixedChoices.profilePhotoSide
+        }
+    }
+
+    /// A face laid out before it joins a window (the seen faces' gliding copies) still moves with
+    /// the animation that moves it: only a first layout in place is kept still.
+    @Test func aFaceLaidOutBeforeItsWindowStillGlides() async throws {
+        let person = ChatPerson(id: MessagesFixtureModel.id(990), name: "Ola Berg", handle: "ola")
+        let face = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+        face.show(person)
+        face.layoutIfNeeded()
+        let root = UIViewController()
+        try await withWindow(root: root) { _ in
+            root.view.addSubview(face)
+            UIView.animate(withDuration: 0.3) { face.frame = CGRect(x: 100, y: 100, width: 24, height: 24) }
+            #expect(face.animationsForTest.contains("position"), "the glide: \(face.animationsForTest)")
+            face.removeFromSuperview()
+        }
     }
 
     // MARK: Helpers

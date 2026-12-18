@@ -1467,7 +1467,7 @@ struct PassportAvatar: View {
         let pixels = AvatarImages.pixels(for: size)
         // A new photo shows once decoded; the one before stays until then.
         let shown: (key: String, image: UIImage)? = key.flatMap { key in
-            if let cached = AvatarImages.shared.cached(key, pixels: pixels) { return (key, cached) }
+            if let cached = AvatarImages.shared.cached(key, pixels: pixels) { return (key, cached.image) }
             return decoded.map { ($0.key, $0.image) }
         }
         let ready = shown?.image

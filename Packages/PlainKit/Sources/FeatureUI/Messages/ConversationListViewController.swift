@@ -1647,7 +1647,10 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         super.prepareForReuse()
         drag = nil
         dropped = nil
-        for tile in grid.tiles.values { tile.isLiftedAway = false }
+        for tile in grid.tiles.values {
+            tile.isLiftedAway = false
+            tile.isLifting = false
+        }
     }
 
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
@@ -1758,7 +1761,8 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
         highlightPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        facePreview(interaction.view)
+        (interaction.view as? PinnedTile)?.isLifting = true
+        return facePreview(interaction.view)
     }
 
     func contextMenuInteraction(
@@ -1771,7 +1775,6 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     /// The face, round: what the menu lifts, and what a drag then carries.
     private func facePreview(_ view: UIView?) -> UITargetedPreview? {
         guard let tile = view as? PinnedTile, tile.avatarView.window != nil else { return nil }
-        tile.isLifting = true
         let parameters = UIPreviewParameters()
         parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
         parameters.backgroundColor = .clear
@@ -2186,7 +2189,11 @@ final class PinnedTile: UIControl {
 
     /// A drag carries the face: the tile's place is the gap until the face lands.
     var isLiftedAway = false {
-        didSet { if isLiftedAway != oldValue { updateAlpha() } }
+        didSet {
+            // The face is back in its place: the next press dims it again.
+            if !isLiftedAway { isLifting = false }
+            if isLiftedAway != oldValue { updateAlpha() }
+        }
     }
 
     private func updateAlpha() {

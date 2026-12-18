@@ -31,6 +31,8 @@ final class ChatAvatarView: UIView {
     private var photoSource: (data: Data?, file: ProfilePhotoFile?) = (nil, nil)
     /// The sharper decode on its way (`sharpen`), as "<photo>@<pixels>".
     private var sharpening: String?
+    /// The size the photo on screen was decoded for (`AvatarImages.sizes`); 0 with none.
+    private var shownPixels = 0
 
     override convenience init(frame: CGRect) { self.init(frame: frame, teamPicture: .shared) }
 
@@ -79,7 +81,8 @@ final class ChatAvatarView: UIView {
         if samePhoto, imageView.image != nil { return }
         let pixels = AvatarImages.pixels(for: bounds.width)
         if let ready = AvatarImages.shared.cached(photo, pixels: pixels) {
-            imageView.image = ready
+            imageView.image = ready.image
+            shownPixels = ready.pixels
             sharpen()
             return
         }
@@ -95,6 +98,7 @@ final class ChatAvatarView: UIView {
                 nil
             }
             guard let self, self.shownPhoto == photo, let image else { return }
+            self.shownPixels = pixels
             UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
                 self.imageView.image = image
             }
@@ -132,7 +136,8 @@ final class ChatAvatarView: UIView {
         }
         let pixels = AvatarImages.pixels(for: bounds.width)
         if let ready = AvatarImages.shared.cached(file.id, pixels: pixels), !sameGroup || window == nil {
-            imageView.image = ready
+            imageView.image = ready.image
+            shownPixels = ready.pixels
             sharpen()
             return
         }
@@ -143,6 +148,7 @@ final class ChatAvatarView: UIView {
         Task { [weak self] in
             let image = await AvatarImages.shared.image(file: file, pixels: pixels)
             guard let self, self.shownPhoto == photo, self.group?.id == summary.id, let image else { return }
+            self.shownPixels = pixels
             UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
                 self.imageView.image = image
             }
@@ -155,7 +161,7 @@ final class ChatAvatarView: UIView {
     private func sharpen() {
         guard bounds.width > 0, shownIcon == nil, let photo = shownPhoto, imageView.image != nil else { return }
         let pixels = AvatarImages.pixels(for: bounds.width)
-        guard pixels == FixedChoices.profilePhotoSide, !AvatarImages.shared.isExact(photo, pixels: pixels) else { return }
+        guard shownPixels < pixels else { return }
         let wanted = "\(photo)@\(pixels)"
         guard sharpening != wanted else { return }
         sharpening = wanted
@@ -171,6 +177,7 @@ final class ChatAvatarView: UIView {
             guard let self, self.sharpening == wanted else { return }
             self.sharpening = nil
             guard self.shownPhoto == photo, self.imageView.image != nil, let image else { return }
+            self.shownPixels = pixels
             self.imageView.image = image
         }
     }
@@ -264,12 +271,12 @@ final class ChatAvatarView: UIView {
         // showed its photo as a square sliding out of its corner over its wash, its circle
         // rounding as it went (owner, TestFlight 2026-12-18). Later size changes move with
         // whatever animates them.
-        if laidOutSize == .zero || window == nil {
+        if laidOutSize == .zero {
             UIView.performWithoutAnimation(place)
         } else {
             place()
         }
-        if bounds.size != .zero, window != nil { laidOutSize = bounds.size }
+        if bounds.size != .zero { laidOutSize = bounds.size }
         sharpen()
         label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
         glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration

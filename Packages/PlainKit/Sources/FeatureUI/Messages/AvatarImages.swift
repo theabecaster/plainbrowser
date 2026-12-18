@@ -31,8 +31,23 @@ final class AvatarImages {
         return "d\(data.count).\(hasher.finalize())"
     }
 
+    /// The two decoded sizes (`pixels(for:)`): a row's, and the photo's own.
+    static let sizes = [144, FixedChoices.profilePhotoSide]
+
+    /// The photo decoded for `pixels`, else for the other size: a photo already on screen
+    /// somewhere shows at once in a new view (a cell made again, a header laid out after its
+    /// first show), never its initial and a fade (owner, TestFlight 2026-12-18).
     func cached(_ key: String, pixels: Int) -> UIImage? {
-        cache.object(forKey: "\(key)@\(pixels)" as NSString)
+        if let exact = cache.object(forKey: "\(key)@\(pixels)" as NSString) { return exact }
+        for other in Self.sizes where other != pixels {
+            if let near = cache.object(forKey: "\(key)@\(other)" as NSString) { return near }
+        }
+        return nil
+    }
+
+    /// Whether the photo is decoded for `pixels` itself (not only for the other size).
+    func isExact(_ key: String, pixels: Int) -> Bool {
+        cache.object(forKey: "\(key)@\(pixels)" as NSString) != nil
     }
 
     func image(file: ProfilePhotoFile, pixels: Int) async -> UIImage? {

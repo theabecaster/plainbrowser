@@ -114,6 +114,9 @@ extension FixedChoices {
     /// published in between must not put the tiles back and forth. Past this the model's order is
     /// the truth again (a move the account refused, such as one made while signed out).
     public static let messagesPinMoveHold: Double = 2
+    /// A pinned chat's tile under a finger: dimmed as a press. Undimmed again once the hold lifts
+    /// its face (the menu, a drag), so the face carried is the face that lands.
+    public static let messagesPinnedPressAlpha: CGFloat = 0.55
     /// The most a conversation's window holds, in stored rows, however far up its screens read
     /// (lead, 2026-12-11, class C of chat-send-scroll). Screens on one chat share one window, so
     /// this bounds the chat whatever the number of windows: 6,000 messages are about 10-25 MB with

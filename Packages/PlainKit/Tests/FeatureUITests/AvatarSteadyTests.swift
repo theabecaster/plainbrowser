@@ -38,12 +38,19 @@ import UIKit
 
             for tab in [ChatGalleryTab.links, .media, .files, .media] {
                 controller.pickForTest(tab)
+                layout()
+                let moving = try #require(Self.header(of: controller), "the header at \(tab)'s switch")
+                #expect(moving.animationsForTest.isEmpty, "nothing animates on the photo at \(tab)'s switch: \(moving.animationsForTest)")
                 await Self.settle()
                 layout()
+                // The layout's change rebuilds the visible cells (UIKit's), so the header's view
+                // may be a new one: what shows must not change. The same bitmap, set once with no
+                // fade, and nothing animating on it.
                 let now = try #require(Self.header(of: controller), "the header after \(tab)")
-                #expect(now === avatar, "the same avatar view after \(tab)")
                 #expect(now.imageForTest === image, "the same bitmap after \(tab)")
-                #expect(now.drawsForTest == draws, "no redraw after \(tab): \(now.drawsForTest.dropFirst(draws.count))")
+                let shown = now === avatar ? Array(now.drawsForTest.dropFirst(draws.count)) : now.drawsForTest
+                #expect(shown == (now === avatar ? [] : ["photo"]), "no redraw after \(tab): \(shown)")
+                #expect(now.animationsForTest.isEmpty, "nothing animating after \(tab): \(now.animationsForTest)")
             }
         }
     }
@@ -94,8 +101,44 @@ import UIKit
         }
     }
 
+    /// A held pinned chat: the press dims it, and the hold that lifts its face (the menu's
+    /// preview, which a drag then carries) undims it first, so the face lifted is the face that
+    /// rests, and the drop lands the same picture. Letting go shows it whole again.
+    @Test func theLiftedFaceIsTheRestingFace() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let person = ChatPerson(id: MessagesFixtureModel.id(980), name: "Kai Mora", handle: "kai")
+        let photo = try Self.photo(for: person.id)
+        defer { ProfilePhotos.shared.put(nil, for: person.id.uuidString); try? FileManager.default.removeItem(at: photo.url) }
+        model.conversations = (0..<2).map { index in
+            ChatSummary(id: MessagesFixtureModel.id(985 + index), title: "Kai Mora", isGroup: false, people: [person], preview: "",
+                        date: Date(timeIntervalSince1970: 1_796_472_000 - Double(index) * 60), isPinned: true)
+        }
+        let controller = ConversationListViewController(model: model, host: StubListHost())
+        try await withWindow(root: controller) { _ in
+            if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
+            try await untilEachTurn("the pinned faces") {
+                controller.view.layoutIfNeeded()
+                return controller.pinnedTilesForTest.count == 2
+            }
+            let tile = try #require(controller.pinnedTilesForTest.first)
+            tile.isHighlighted = true
+            #expect(tile.alpha < 1, "a press dims the tile")
+            let menu = try #require(tile.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+            let delegate = try #require(menu.delegate)
+            let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
+            let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
+                                                           highlightPreviewForItemWithIdentifier: configuration.identifier)
+            #expect(preview?.view === tile.avatarView)
+            #expect(tile.alpha == 1, "the lifted face is not the pressed, dimmed one: \(tile.alpha)")
+            tile.isHighlighted = false
+            #expect(tile.alpha == 1)
+        }
+    }
+
     /// A new avatar view for a photo already shown elsewhere, at another size or before its first
-    /// layout, shows it in its first frame: no initial, no fade.
+    /// layout, shows it in its first frame: no initial, no fade. A view that wants the photo's own
+    /// size may then take the sharper decode of the same photo in place, never through the
+    /// initial or a fade.
     @Test(arguments: [CGFloat(0), 30, 40, 64, 72])
     func aPhotoAlreadyShownShowsAtOnce(_ side: CGFloat) async throws {
         let person = ChatPerson(id: MessagesFixtureModel.id(970), name: "Rae Lin", handle: "rae")
@@ -114,7 +157,8 @@ import UIKit
         fresh.layoutIfNeeded()
         fresh.show(person)
         await Self.settle()
-        #expect(fresh.drawsForTest == ["photo"], "nothing more once laid out: \(fresh.drawsForTest)")
+        #expect(fresh.imageForTest != nil)
+        #expect(fresh.drawsForTest.allSatisfy { $0 == "photo" }, "never the initial, never a fade: \(fresh.drawsForTest)")
     }
 
     // MARK: Helpers

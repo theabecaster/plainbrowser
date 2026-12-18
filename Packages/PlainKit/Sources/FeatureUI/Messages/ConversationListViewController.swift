@@ -1647,7 +1647,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         super.prepareForReuse()
         drag = nil
         dropped = nil
-        for tile in grid.tiles.values { tile.alpha = 1 }
+        for tile in grid.tiles.values { tile.isLiftedAway = false }
     }
 
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
@@ -1771,6 +1771,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     /// The face, round: what the menu lifts, and what a drag then carries.
     private func facePreview(_ view: UIView?) -> UITargetedPreview? {
         guard let tile = view as? PinnedTile, tile.avatarView.window != nil else { return nil }
+        tile.isLifting = true
         let parameters = UIPreviewParameters()
         parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
         parameters.backgroundColor = .clear
@@ -1801,6 +1802,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
         guard let id = tileID(interaction), let tile = grid.tiles[id], tile.avatarView.window != nil else { return nil }
+        tile.isLifting = true
         // The face lifts, round.
         let parameters = UIDragPreviewParameters()
         parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
@@ -1818,7 +1820,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         started.home = grid.order
         drag = started
         // The lifted face stands in for the tile while it moves; its place is the gap.
-        grid.tiles[id]?.alpha = 0
+        grid.tiles[id]?.isLiftedAway = true
         // The lift played the system's haptic; ours are the places and the drop.
         Haptic.selection.prepare(in: self)
         Haptic.drop.prepare(in: self)
@@ -1843,7 +1845,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         guard let ended = item.localObject as? PinDrag else { return }
         animator.addCompletion { [weak self] _ in
             guard let self, self.drag == nil || self.drag === ended else { return }
-            self.grid.tiles[ended.id]?.alpha = 1
+            self.grid.tiles[ended.id]?.isLiftedAway = false
         }
     }
 
@@ -1851,7 +1853,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         // After the drop's or the cancel's animation: whatever happened, the tile shows again.
         guard let current = current(session) else { return }
         drag = nil
-        grid.tiles[current.id]?.alpha = 1
+        grid.tiles[current.id]?.isLiftedAway = false
         guard operation != .move else { return }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "cancel")
         restore(current.home)
@@ -2166,8 +2168,29 @@ final class PinnedTile: UIControl {
         largeContentTitle = summary.title
     }
 
+    /// The press dims the tile; a hold that lifts the face (the menu, a drag) undims it first, so
+    /// the lifted face is the face as it rests, and the drop lands the same picture it carried
+    /// (owner, TestFlight 2026-12-18: the dimmed face lifted, and the full one snapped in at the
+    /// drop). One owner for the tile's alpha: these three flags.
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.55 : 1 }
+        didSet {
+            if !isHighlighted { isLifting = false }
+            updateAlpha()
+        }
+    }
+
+    /// The face is lifted (the menu's preview, a drag's): no press dim under it.
+    var isLifting = false {
+        didSet { if isLifting != oldValue { updateAlpha() } }
+    }
+
+    /// A drag carries the face: the tile's place is the gap until the face lands.
+    var isLiftedAway = false {
+        didSet { if isLiftedAway != oldValue { updateAlpha() } }
+    }
+
+    private func updateAlpha() {
+        alpha = isLiftedAway ? 0 : (isHighlighted && !isLifting ? FixedChoices.messagesPinnedPressAlpha : 1)
     }
 }
 

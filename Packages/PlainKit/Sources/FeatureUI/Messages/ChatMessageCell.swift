@@ -27,6 +27,10 @@ final class ChatAvatarView: UIView {
     private let teamPicture: PlainTeamPicture
     /// The app icon shown, while this is Plain Team's avatar.
     private(set) var shownIcon: AppIconChoice?
+    /// Where the shown photo comes from: its bytes, else its file.
+    private var photoSource: (data: Data?, file: ProfilePhotoFile?) = (nil, nil)
+    /// The sharper decode on its way (`sharpen`), as "<photo>@<pixels>".
+    private var sharpening: String?
 
     override convenience init(frame: CGRect) { self.init(frame: frame, teamPicture: .shared) }
 
@@ -59,8 +63,10 @@ final class ChatAvatarView: UIView {
         let photo = person.avatar.map(AvatarImages.key(for:)) ?? file?.id
         guard shown != person.id || label.text != initial || shownPhoto != photo else { return }
         let samePerson = shown == person.id
+        let samePhoto = samePerson && shownPhoto == photo
         shown = person.id
         shownPhoto = photo
+        photoSource = (person.avatar, file)
         backgroundColor = MessagesDesign.avatarTint(for: person.id)
         glyph.isHidden = true
         label.isHidden = false
@@ -69,9 +75,12 @@ final class ChatAvatarView: UIView {
             imageView.image = nil
             return
         }
+        // Only the name changed: the photo on screen stays as it is.
+        if samePhoto, imageView.image != nil { return }
         let pixels = AvatarImages.pixels(for: bounds.width)
         if let ready = AvatarImages.shared.cached(photo, pixels: pixels) {
             imageView.image = ready
+            sharpen()
             return
         }
         // A new photo of the same person keeps the old one until the new one is ready.
@@ -107,6 +116,7 @@ final class ChatAvatarView: UIView {
         let sameGroup = shown == summary.id
         shown = summary.id
         shownPhoto = file?.id
+        photoSource = (nil, file)
         backgroundColor = MessagesDesign.avatarTint(for: summary.id)
         label.isHidden = true
         glyph.isHidden = false
@@ -123,6 +133,7 @@ final class ChatAvatarView: UIView {
         let pixels = AvatarImages.pixels(for: bounds.width)
         if let ready = AvatarImages.shared.cached(file.id, pixels: pixels), !sameGroup || window == nil {
             imageView.image = ready
+            sharpen()
             return
         }
         // A new photo of the same group keeps the one before until the new one is ready, then
@@ -135,6 +146,32 @@ final class ChatAvatarView: UIView {
             UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
                 self.imageView.image = image
             }
+        }
+    }
+
+    /// A photo shown from a row's smaller decode in a view that wants the photo's own size (a
+    /// header, a pinned face, shown before its first layout): the sharper decode replaces it in
+    /// place when ready, with no fade. The same picture: nothing on screen moves or blinks.
+    private func sharpen() {
+        guard bounds.width > 0, shownIcon == nil, let photo = shownPhoto, imageView.image != nil else { return }
+        let pixels = AvatarImages.pixels(for: bounds.width)
+        guard pixels == FixedChoices.profilePhotoSide, !AvatarImages.shared.isExact(photo, pixels: pixels) else { return }
+        let wanted = "\(photo)@\(pixels)"
+        guard sharpening != wanted else { return }
+        sharpening = wanted
+        let source = photoSource
+        Task { [weak self] in
+            let image: UIImage? = if let data = source.data {
+                await AvatarImages.shared.image(data: data, key: photo, pixels: pixels)
+            } else if let file = source.file {
+                await AvatarImages.shared.image(file: file, pixels: pixels)
+            } else {
+                nil
+            }
+            guard let self, self.sharpening == wanted else { return }
+            self.sharpening = nil
+            guard self.shownPhoto == photo, self.imageView.image != nil, let image else { return }
+            self.imageView.image = image
         }
     }
 
@@ -172,6 +209,10 @@ final class ChatAvatarView: UIView {
     /// Every change of the picture, in order (tests): "photo" or "clear", with " fade" when it
     /// crossfades.
     var drawsForTest: [String] { imageView.drawsForTest }
+    /// Animations running on the avatar's own layers: a size growing from nothing, a fade.
+    var animationsForTest: [String] {
+        [layer, imageView.layer, label.layer].flatMap { $0.animationKeys() ?? [] }
+    }
     #endif
     var photoKeyForTest: String? { shownPhoto }
     var imageForTest: UIImage? { imageView.image }
@@ -203,18 +244,44 @@ final class ChatAvatarView: UIView {
         }
     }
 
+    /// The size this view was last laid out at; zero until its first layout.
+    private var laidOutSize = CGSize.zero
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        if shownIcon != nil {
-            layer.cornerCurve = .continuous
-            layer.cornerRadius = bounds.width * FixedChoices.plainTeamAvatarCornerShare
-        } else {
-            layer.cornerCurve = .circular
-            layer.cornerRadius = bounds.width / 2
+        let place = { [self] in
+            if shownIcon != nil {
+                layer.cornerCurve = .continuous
+                layer.cornerRadius = bounds.width * FixedChoices.plainTeamAvatarCornerShare
+            } else {
+                layer.cornerCurve = .circular
+                layer.cornerRadius = bounds.width / 2
+            }
+            for view in [label, glyph, imageView] { view.frame = bounds }
         }
-        for view in [label, glyph, imageView] { view.frame = bounds }
+        // A new avatar's first layout is where it already stands, never grown from nothing: one
+        // laid out inside an animation (Info's tab change rebuilds its cells inside a crossfade)
+        // showed its photo as a square sliding out of its corner over its wash, its circle
+        // rounding as it went (owner, TestFlight 2026-12-18). Later size changes move with
+        // whatever animates them.
+        if laidOutSize == .zero || window == nil {
+            UIView.performWithoutAnimation(place)
+        } else {
+            place()
+        }
+        if bounds.size != .zero, window != nil { laidOutSize = bounds.size }
+        sharpen()
         label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
         glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration
+    }
+
+    private static let placeKeys: Set<String> = ["bounds", "position", "cornerRadius"]
+
+    /// The view's own frame takes no animation before its first layout in a window either: it
+    /// starts where it is (a fade or a scale still plays).
+    override func action(for layer: CALayer, forKey event: String) -> (any CAAction)? {
+        if layer === self.layer, laidOutSize == .zero, Self.placeKeys.contains(event) { return NSNull() }
+        return super.action(for: layer, forKey: event)
     }
 }
 

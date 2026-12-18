@@ -189,7 +189,7 @@ control Passport | Continue with Email = messages
 control Passport | Email field's arrow = messages
 control Passport | Code field, Open Mail, Resend Code = messages
 control Passport | "Did you mean ana@gmail.com?" = messages
-control Passport | Try Again = messages
+control Passport | Try Again - a passing state the screen explains in place
 control Passport | "This is a different account" = switch-account
 control Passport | Use a New Account = switch-account
 control Passport | "No email? Check your spam folder." = messages

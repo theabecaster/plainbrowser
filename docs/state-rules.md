@@ -695,12 +695,12 @@ can get annoying"; `docs/research/lobby-music.md`).
 | Pop-up blocked — Open ("3 pop-ups blocked" once several were); a long press on Open: Allow Pop-ups (the site's name under it) | The page on screen tried to open a window without a tap and the browser refused it (WebKit's own judgement of a tap: `javaScriptCanOpenWindowsAutomatically` off; Plain hears of it through `PopupWatch`). Once per page load: later ones are counted, not said, unless one comes within 5 s of a tap on the page (`FixedChoices.popupRetellAfterTap`: the user may be waiting for what the tap asked for). Above the pill at the bottom, under it in the top bar, the toast's place; a toast's time (`FixedChoices.toastDuration`, 4 s), not while its menu is open. Open opens the one the notice spoke for as the page's child tab, with its opener (a sign-in needs it), and only that one; the rest are let go. Allow Pop-ups (offered only for a pop-up of the page's own site) remembers the site (Site Settings' Pop-ups) and opens that one too. No haptic: nothing the user did was refused. Signposts `popup.held`, `popup.notice`, `popup.open`. docs/decisions.md, "Pop-ups". | For a tab not on screen, under a sheet, the gallery or an alert (the next one asks again); for a blank window (`window.open()` with no address) or an address that is not a web page's or a blob the page made; for a site the user allowed, while under `FixedChoices.popupsOpenedPerPage` (3) per page load: those open by themselves, from the site's own frames only (a frame of another site is held back as anywhere). |
 | Passkeys aren't available in Plain yet. Use your password. | A page on screen asked for a passkey and Plain refused it (no web-browser entitlement yet, so WebKit would too). Once per site per launch; never for silent (conditional) requests or background tabs. Never in the TestFlight app since the entitlement (2026-12-02): only Plain Dev, which signs without it (`WebBrowserEntitlement`), shows it. |
 | This page is in French — Translate | Once ever (`FixedChoices.translateHintShownOnce`, remembered in user defaults): the first time the page on screen turns translatable (its language is one the user doesn't read and the device can translate it, the page still in its own text), if it is still the same page and no Screen Time limit covers it. Waits while the gallery or a sheet is up. Translate translates the page, as Translate Page does. After it, Translate Page waits in the page sheet; no banner, no badge. |
-| Saving as PDF… | Save as PDF (the share sheet) on a document of more than 20 pages (`FixedChoices.exportProgressPages`): shown before the first page draws, so it is on screen through the wait. No button. Shorter documents say nothing: the share sheet comes at once. |
-| This page couldn't be saved as a PDF | Save as PDF made no file (an empty PDF, or the file could not be written), with the failed haptic. Nothing when the page changed or the tab went meanwhile (the export just stops). |
-| This page couldn't be translated | A translation of the tab on screen failed (the page or the reader goes back to its own text, both of them: half a translation is worse than none), with the failed haptic. Waits while the gallery or a sheet is up. Never for a tab not on screen. |
+| Saving as PDF… | Save as PDF (the share sheet) on a document of more than 20 pages (`FixedChoices.exportProgressPages`): shown before the first page draws, so it is on screen through that hold, for a toast's time (`FixedChoices.toastDuration`). No button. Documents of 20 pages or fewer have no progress toast. The PDF's share sheet opens when the file is ready. |
+| This page couldn't be saved as a PDF | Save as PDF made no file (an empty PDF, or the file could not be written), with the failed haptic. Nothing when, at the export's checks, the tab, its web view or its document changed, the page is loading, or a sheet is up (the export just stops). |
+| This page couldn't be translated | A translation of the tab on screen failed (the page or the reader goes back to its own text, both of them: half a translation is worse than none), with the failed haptic. Only when the tab was on screen as the translation failed; it waits while the gallery or a sheet is up, so it can show after a tab switch. |
 | Dark is now the default for websites — This Site Only ("Light …", "Off …" for those picks) | A pick in the Page Appearance menu of a regular tab while no default is set yet: the pick becomes the default for every site. This Site Only puts the default back and keeps the pick for the site it was made on. Without a button after Use for All Sites, when a default results. Never in a private tab (its picks stay in the private session and never set the default); later picks are the site's own and say nothing. Waits while the gallery or a sheet is up. |
 | A new window can't open here | The system refused a new window Plain asked for (New Window, a link's Open in New Window, ⌘N): with the "nothing there" haptic. Where no window can open (a phone, the Duo's outer screen) those are not offered, so it never shows there. Waits while the gallery or a sheet is up. |
-| That window is gone | A pick of another window (the tabs menu, More › Other Windows) or a Switch to Tab of another window's tab, when that window closed or the system could not bring it forward: with the "nothing there" haptic. |
+| That window is gone | With the "nothing there" haptic: a pick of another window (the tabs menu, More › Other Windows) the system could not bring forward; a Switch to Tab of another window's tab, once the tab and its window are found, when the tab can't be shown there, that window is no longer open, or the system could not bring it forward. A tab or window that is already gone at the tap plays the haptic alone. |
 
 ### Links that belong to an app (docs/research/app-links.md)
 
@@ -778,18 +778,19 @@ A pane with the whole width steps down to Narrow before a page's place opens. Si
 `team.place.open`.
 
 When Open can't open now, one line stands in its place on the card (`HelpPlaceAvailability`),
-checked when the card shows and again at the tap; a tap then plays the "nothing there" haptic and
-the chat says the line for a moment. The card is measured for its longest line, so it never
+checked when the card shows and again at the tap. A row showing a line is disabled (VoiceOver:
+the line as its hint); a place that showed Open and can't open by the tap plays the "nothing
+there" haptic, and the chat says the line for a moment. The card is measured for its longest line, so it never
 changes size when the answer changes under it.
 
 | Place | The line, and when |
 |---|---|
 | `settings.appIcon` | "Not available here." where the icon can't change (`AppIconSupport`) |
-| `settings.tabLayout` | "Not available here." on a screen too narrow for a tab list (`tabLayoutAvailable`) |
+| `settings.tabLayout` | "Not available here." where Tab Layout is not offered (`tabLayoutAvailable`): either size class compact, or a page area narrower than `FixedChoices.sideTabsMinimumPageWidth` |
 | `downloads` | "Not available here." while the Downloads list has no row |
 | `page.menu` | "Open a page first." with no page on screen in the window it would open in |
 | `page.*` sheet items | "Open a page first." with no page on screen; "Not on this page." when the item does not show for the page on screen (§4) |
-| `page.siteSettings` and its items, `page.appearance` | "Open a page first." with no page on screen; "Not on this page." on a page that is not a regular web page (an error page, a PDF, the reader) |
+| `page.siteSettings` and its items, `page.appearance` | "Open a page first." with no page on screen; "Not on this page." when the page on screen has no Site Settings menu (it has no section to show) |
 | `tabs.switcher`, `tabs.private` | "Open a page first." while the switcher has no card to show |
 | `messages`, `messages.*`, `passport`, `passport.*` | "Sign in to Messages first." while signed out |
 | Every other place | Always opens |
@@ -1085,9 +1086,11 @@ apply only to what it leaves open.
    what was typed, Try Again), or searches (a toast says so); while it checks (at most 1.5 s) the
    page the load left stays. Offline, a site that can't be found says "You're offline.", and the
    page loads again by itself once the device is back online. Failed for
-   want of the network while cellular data or Wi-Fi is off for Plain: "Cellular data is off for
-   Plain." or "Wi-Fi is off for Plain." (the WLAN switch some regions have; it wins when both are
-   off), with Open Settings, and Try Again under it; turning it back on reloads the page.
+   want of the network while cellular data or Wi-Fi is off for Plain: "Wi-Fi is off for Plain." when
+   the network path reports Wi-Fi denied (the WLAN switch some regions have), else "Cellular data is
+   off for Plain." (the path reports cellular denied, or cellular is restricted for Plain and there
+   is no Wi-Fi), with Open Settings, and Try Again under it; when the block clears while that tab is
+   on screen, the page reloads by itself.
    Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped
    this page." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
    Anyway alone; no Try Again. Open Anyway remembers the site and loads the page.
@@ -1216,8 +1219,8 @@ tab leaves, or Safari's empty tab overview text. The rules above do not depend o
 | Continue with Email | Signed out, until tapped: it opens into the email field in place | The email field in its place |
 | Email field's arrow (Send Code) | The email part is open | Change, while the code is out; a spinner while the code is sent |
 | Code field, Open Mail, Resend Code | A code was sent (under the address). Open Mail only with a mail app Plain can open; Resend on 30 s after a send | Not shown |
-| "Did you mean ana@gmail.com?" (under the email field) | The email part is open and what is typed looks like a typo of a common mail domain; a tap puts the suggestion in the field | Not shown |
-| Try Again (under the code) | The code part with digits that can be sent, after a failure that is not the code's (offline, the server): it sends the same digits again | Not shown after a wrong or expired code (a new code is the way), or for the two account answers below |
+| "Did you mean ana@gmail.com?" (under the email field) | The email part is open and what is typed looks like a typo of a common mail domain; a tap puts the suggestion in the field; disabled while a sign-in or a code's send is under way | Not shown |
+| Try Again (under the code) | The code part with digits that can be sent, after a failure that is not the code's (offline, the server): it sends the same digits again | Not shown after a wrong code (the digits are corrected, from the newest email) or an expired one (Resend Code), or for the two account answers below |
 | "This is a different account" (an alert: Use This Account / Cancel) | Sign in again reached another account than the one whose messages are on this device: "Messages on this device from your other account will be deleted." Use This Account erases them and signs in; Cancel keeps the device as it was. Nothing is erased before the choice | Not shown |
 | Use a New Account | Sign in again with a method no account uses: "No account uses that. Sign in the way you did before." with Use a New Account under it, which asks first ("Start a new account?", "Messages on this device from your old account will be deleted.") | Not shown |
 | "No email? Check your spam folder." | The code part, once Resend Code is on, with no failure and no resend | Not shown |

@@ -4702,14 +4702,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// The sheet's bar names the chat once its name has scrolled under the bar, and says nothing
     /// while the header shows it (a large title's way; chat-details-design §4): one name on screen.
     private func placeBarTitle() {
-        guard dataSource?.sectionIdentifier(for: 0) == .header, collectionView.numberOfSections > 0,
-              collectionView.numberOfItems(inSection: 0) > 0,
-              let header = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))
-        else { return }
+        // The header's cell as laid out, never the layout asked (that ran the grid's prepare in
+        // the middle of an update, and a rename's re-measure went missing). Not on screen: the
+        // header is far under the bar.
+        guard dataSource?.sectionIdentifier(for: 0) == .header else { return }
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let headerBottom = collectionView.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0))
+            ? collectionView.cellForItem(at: IndexPath(item: 0, section: 0))?.frame.maxY
+            : nil
         // Once the whole header (its name and the line under it, at any text size) is under the
         // bar: never two names on screen.
-        let shows = header.frame.maxY < top
+        let shows = headerBottom.map { $0 < top } ?? (top > 0)
         guard state.barShowsName != shows else { return }
         withAnimation(.linear(duration: Motion.crossfadeDuration)) { state.barShowsName = shows }
     }

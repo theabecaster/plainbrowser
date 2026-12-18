@@ -157,7 +157,10 @@ import Testing
         let cy = try await signUp("cy")
         let c1 = try await dm(ana, with: "ben"), c2 = try await dm(ana, with: "cy")
         await ana.engine.setPinned(true, conversationID: c1)
-        try await eventually("pinned and written") { await pinned(ana) == [c1] && !(await settingsPending(ana)) }
+        try await eventually("pinned and written") {
+            let order = await pinned(ana), pending = await settingsPending(ana)
+            return order == [c1] && !pending
+        }
         await ana.engine.movePin(conversationID: c2, after: c1, before: nil)
         await ana.engine.movePin(conversationID: c1, after: nil, before: nil)
         #expect(await !settingsPending(ana))

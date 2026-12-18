@@ -434,7 +434,17 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         state.compactHeader = compact
         if collectionView.collectionViewLayout === gridLayout {
             gridLayout.clearUpdateHint()
-            gridLayout.invalidateLayout()
+            // A plain invalidation re-measures nothing in the grid (it re-reads only the sections
+            // named dirty): the header kept the tall header's height around the short one
+            // (chat-details-design audit). Name the header's section.
+            if let section = (0..<collectionView.numberOfSections).first(where: { dataSource?.sectionIdentifier(for: $0) == .header }),
+               collectionView.numberOfItems(inSection: section) > 0 {
+                let context = UICollectionViewLayoutInvalidationContext()
+                context.invalidateItems(at: [IndexPath(item: 0, section: section)])
+                gridLayout.invalidateLayout(with: context)
+            } else {
+                gridLayout.invalidateLayout()
+            }
         } else {
             collectionView.collectionViewLayout.invalidateLayout()
         }

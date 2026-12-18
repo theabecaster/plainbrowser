@@ -18,6 +18,10 @@ final class DarkPagesUIState {
     /// The suggestion's moment, waiting `FixedChoices.darkPagesSuggestionDelay` after its page
     /// said it could be converted.
     var pending: Task<Void, Never>?
+    /// The page whose moment came while Messages (a chat, Plain Team) filled the window: the card
+    /// is the page's, so it waits for the page to be in front again (`darkPagesFollowMessages`).
+    weak var waitingTab: Tab?
+    var waitingDocument: String?
     /// The snapshot over each pane's page while it crossfades, by container.
     var fades: [ObjectIdentifier: UIView] = [:]
     var fadeGeneration = 0
@@ -312,6 +316,13 @@ extension BrowserViewController {
     /// screen, still `available`, nothing else up), else not for this page load.
     private func showDarkPagesSuggestion(for tab: Tab, document: String, site: String) {
         guard tab === currentTab, tab.darkPagesDocument == document, tab.siteKey == site else { return }
+        // Messages fills the window over the page: a page's card never shows over a chat. Not
+        // counted; the page gets its whole moment again once it is in front.
+        if isMessagesSurfaceOpen || messagesSurfaceHoldsMessages {
+            darkPagesUI.waitingTab = tab
+            darkPagesUI.waitingDocument = document
+            return
+        }
         // A menu is open (a sidebar row's, a button's): the card would show behind it. It waits
         // until the menu ends, then gets its whole moment again, the page read first.
         if MenuPresence.isOpen {
@@ -368,7 +379,24 @@ extension BrowserViewController {
     func hideDarkPagesSuggestion() {
         darkPagesUI.pending?.cancel()
         darkPagesUI.pending = nil
+        darkPagesUI.waitingTab = nil
+        darkPagesUI.waitingDocument = nil
         darkPagesUI.suggestion?.hide()
+    }
+
+    /// Messages came over the whole window or left it. Over it, a card already up goes (it was
+    /// seen: still counted) and a pending moment runs on to wait (`showDarkPagesSuggestion`); with
+    /// the page in front again, the page that waited gets its whole moment, the page read first.
+    func darkPagesFollowMessages() {
+        if isMessagesSurfaceOpen {
+            darkPagesUI.suggestion?.hide()
+            return
+        }
+        guard !messagesSurfaceHoldsMessages, let tab = darkPagesUI.waitingTab, let document = darkPagesUI.waitingDocument else { return }
+        darkPagesUI.waitingTab = nil
+        darkPagesUI.waitingDocument = nil
+        guard tab === currentTab, tab.darkPagesDocument == document else { return }
+        scheduleDarkPagesSuggestion(for: tab, document: document)
     }
 
     /// The keyboard is up (a page's form): the card never shows over it.

@@ -136,7 +136,20 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
     /// the words is their first words cut, and the quote under it already shows them all (lead,
     /// 2026-12-16: the message once, as the quote, no cut summary over it). It still goes as the
     /// mail's subject, so nothing is sent that the card did not show.
-    public var showsSubject: Bool { subject != Self.subject(from: words) }
+    /// A subject that is the words themselves, case and punctuation aside, is not shown either
+    /// (design lead, 2026-12-18: the same words twice): the quote keeps them as the person wrote
+    /// them, and the subject still goes as the mail's subject.
+    public var showsSubject: Bool {
+        subject != Self.subject(from: words) && Self.plain(subject) != Self.plain(words)
+    }
+
+    /// Letters and digits only, lowercased, words one space apart: how two texts are compared.
+    static func plain(_ s: String) -> String {
+        s.lowercased().unicodeScalars
+            .split(whereSeparator: { !CharacterSet.alphanumerics.contains($0) })
+            .map { String(String.UnicodeScalarView($0)) }
+            .joined(separator: " ")
+    }
 
     public static func subject(from words: String) -> String {
         let first = words.split(whereSeparator: { ".!?\n".contains($0) }).first.map(String.init) ?? words

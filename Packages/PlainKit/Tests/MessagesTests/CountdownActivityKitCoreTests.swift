@@ -1010,10 +1010,18 @@ struct CountdownActivityKitCoreTests {
             #expect(!shown.contains(handle.state))
             shown.append(handle.state)
         }
-        // A server push at a newer stamp carries no mark; the card still draws from the record.
-        #expect(pushed.d == nil)
         // The snapshot the runner reads is the server's content, the mark left out.
         #expect(try #require(await core.liveActivities().first).content == content)
+        // A server push at a newer stamp (no mark) wins over the marked redraw, and Plain's next
+        // redraw at that stamp marks it again.
+        var newer = pushed
+        newer.w = 701
+        handle.simulateNewerPush(state: newer, staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs))
+        let live = try #require(await core.liveActivities().first)
+        #expect(live.appliedStamp == 701 && handle.state.d == nil)
+        let redrawn = try await core.update(cardID: "friends-card", content: live.content, staleWallMs: endMs, timestampSeconds: 701)
+        #expect(redrawn?.drawn?.selection == .going)
+        #expect(handle.state.w == 701 && handle.state.d == shown.last?.d)
     }
 
     // Old builds (b68 to b76) decode the content state with no `k`: their decoder must read a

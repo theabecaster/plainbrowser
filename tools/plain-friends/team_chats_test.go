@@ -603,3 +603,125 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 		t.Fatal("an audit row under 30 days went")
 	}
 }
+
+// chats list --who: each listed account's handle, read from the server with
+// the bot's own session at the time of the command and stored nowhere;
+// audited as "who" with its own hourly limit; a handle the server gives in
+// another form is left out. Without --who the list is as before.
+func TestChatsListWho(t *testing.T) {
+	fx := newTeamFixture(t)
+	p, q, r := fx.fs.person(), fx.fs.person(), fx.fs.person()
+	fx.fs.mu.Lock()
+	fx.fs.handles[p.id] = "ana.m"
+	fx.fs.handles[r.id] = "Bad Handle\u001b[2J"
+	fx.fs.mu.Unlock()
+	for _, x := range []*testPerson{p, q, r} {
+		fx.deliver(x, logBody(proto.NewV4().String(), "a question", "an answer", fx.clock.now().Unix()))
+	}
+	if err := fx.f.st.save(); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"PLAIN_TEAM_SERVER": fx.fs.srv.URL}
+	reads := func() int {
+		fx.fs.mu.Lock()
+		defer fx.fs.mu.Unlock()
+		return len(fx.fs.tokens)
+	}
+	before := reads()
+	out, e, code := runChats(t, fx, env, "chats", "list", "--json", "--operator", "abe")
+	if code != 0 || strings.Contains(out, "handle") || reads() != before {
+		t.Fatalf("a list without --who: %d %s %s", code, out, e)
+	}
+	out, e, code = runChats(t, fx, env, "chats", "list", "--who", "--json", "--operator", "abe")
+	if code != 0 {
+		t.Fatal(e)
+	}
+	var list struct {
+		Chats []map[string]any `json:"chats"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list.Chats) != 3 {
+		t.Fatalf("list %s", out)
+	}
+	got := map[string]any{}
+	for _, c := range list.Chats {
+		h, ok := c["handle"]
+		if !ok {
+			t.Fatalf("no handle member: %s", out)
+		}
+		got[c["account"].(string)] = h
+	}
+	if got[short(p.id.String())] != "ana.m" || got[short(q.id.String())] != nil || got[short(r.id.String())] != nil {
+		t.Fatalf("handles %v", got)
+	}
+	fx.fs.mu.Lock()
+	for _, tok := range fx.fs.tokens[before:] {
+		if tok != "Bearer tok" {
+			t.Errorf("a lookup without the bot's session: %q", tok)
+		}
+	}
+	fx.fs.mu.Unlock()
+	if out, _, _ := runChats(t, fx, env, "chats", "list", "--who"); !strings.Contains(out, "@ana.m") {
+		t.Fatalf("text %s", out)
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'who' AND operator = 'abe'`) != 1 ||
+		fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'who'`) != 2 || fx.count(`SELECT count(*) FROM chat_audit WHERE action = 'list'`) != 3 {
+		t.Fatal("audit")
+	}
+	// No handle is stored anywhere in the bot's file.
+	for _, tbl := range []string{"chat_log", "chat_audit", "outbox"} {
+		if fx.count(`SELECT count(*) FROM `+tbl+` WHERE CAST(`+map[string]string{"chat_log": "text", "chat_audit": "operator || account || action", "outbox": "body"}[tbl]+` AS TEXT) LIKE '%ana.m%'`) != 0 {
+			t.Fatalf("a handle kept in %s", tbl)
+		}
+	}
+	if _, e, code := runChats(t, fx, nil, "chats", "list", "--who"); code != 1 || !strings.Contains(e, "PLAIN_TEAM_SERVER") {
+		t.Fatalf("no server: %d %s", code, e)
+	}
+	for i := 2; i < chatWhoPerHour; i++ {
+		if _, e, code := runChats(t, fx, env, "chats", "list", "--who"); code != 0 {
+			t.Fatal(e)
+		}
+	}
+	if _, e, code := runChats(t, fx, env, "chats", "list", "--who"); code != 1 || !strings.Contains(e, "30 lists with handles in the last hour") {
+		t.Fatalf("who 31: %d %s", code, e)
+	}
+	if _, e, code := runChats(t, fx, env, "chats", "list"); code != 0 {
+		t.Fatalf("a list without --who past the who limit: %s", e)
+	}
+}
+
+// Two accounts whose ids share their first 8 characters (made in the same
+// minute) each get a longer short id, and show takes it.
+func TestChatsShortIDsAreUnique(t *testing.T) {
+	fx := newTeamFixture(t)
+	a := "0193a5b0-7c1e-7000-8000-00000000000a"
+	b := "0193a5b0-7c1f-7000-8000-00000000000b"
+	c := "11111111-1111-4111-8111-111111111111"
+	now := time.Now().UnixMilli()
+	for i, acc := range []string{a, b, c} {
+		if _, err := fx.team.db.Exec(`INSERT INTO chat_log (account, qid, role, text, place, at, created) VALUES (?, 'q', 'person', ?, '', ?, ?)`,
+			acc, "question of "+acc, now+int64(i), now+int64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, e, code := runChats(t, fx, nil, "chats", "list", "--json")
+	if code != 0 {
+		t.Fatal(e)
+	}
+	var list struct {
+		Chats []map[string]any `json:"chats"`
+	}
+	json.Unmarshal([]byte(out), &list)
+	ids := map[string]bool{}
+	for _, x := range list.Chats {
+		ids[x["account"].(string)] = true
+	}
+	if !ids["0193a5b0-7c1e"] || !ids["0193a5b0-7c1f"] || !ids["11111111"] {
+		t.Fatalf("ids %s", out)
+	}
+	for id, full := range map[string]string{"0193a5b0-7c1e": a, "0193a5b0-7c1f": b} {
+		out, e, code := runChats(t, fx, nil, "chats", "show", id, "--json")
+		if code != 0 || !strings.Contains(out, "question of "+full) {
+			t.Fatalf("show %s: %d %s %s", id, code, out, e)
+		}
+	}
+}

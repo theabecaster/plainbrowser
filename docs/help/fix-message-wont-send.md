@@ -1,7 +1,7 @@
 ---
 title: A message won't send
 title_es: Un mensaje no se envía
-keys: { en: [message won't send, messages won't send, can't send messages, message keeps failing, message not going, texts not sending, message never sends], es: [el mensaje no se envía, no puedo mandar mensajes, no salen mis mensajes, el mensaje sigue fallando, no se mandan los mensajes] }
+keys: { en: [message won't send, messages won't send, can't send messages, message keeps failing, texts not sending, message never sends], es: [el mensaje no se envía, no puedo mandar mensajes, no salen mis mensajes, el mensaje sigue fallando, no se mandan los mensajes] }
 context: { en: "Troubleshooting: a message in Messages that won't go, step by step.", es: "Solución de problemas: un mensaje en Messages que no sale, paso a paso." }
 place: none
 kind: fix

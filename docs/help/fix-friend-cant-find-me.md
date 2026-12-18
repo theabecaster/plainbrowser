@@ -1,7 +1,7 @@
 ---
 title: A friend can't find me
 title_es: Un amigo no me encuentra
-keys: { en: [friend can't find me, can't find my friend, friend can't add me, search doesn't find username, can't find username, nearby doesn't find], es: [mi amigo no me encuentra, no encuentro a mi amigo, no me puede agregar, no encuentra mi usuario, nearby no encuentra] }
+keys: { en: [friend can't find me, friend can't add me, search doesn't find username, can't find username, nearby doesn't find anyone], es: [mi amigo no me encuentra, no me puede agregar, no encuentra mi usuario, nearby no encuentra a nadie] }
 context: { en: "Troubleshooting: adding a friend in Messages, step by step.", es: "Solución de problemas: agregar a un amigo en Messages, paso a paso." }
 place: none
 kind: fix

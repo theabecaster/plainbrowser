@@ -2554,16 +2554,14 @@
      "button is missing",
      "button disappeared",
      "menu is gone",
-     "where did the button go",
      "option is missing",
-     "can't find the button anymore",
-     "button not showing"
+     "button not showing anymore",
+     "button went missing"
     ],
     "es": [
      "falta un botón",
      "el botón desapareció",
      "el menú ya no está",
-     "dónde está el botón",
      "no aparece la opción",
      "ya no veo el botón"
     ]
@@ -2597,7 +2595,6 @@
      "download failed",
      "download won't finish",
      "can't find my download",
-     "where did my download go",
      "file didn't download",
      "download not working"
     ],
@@ -2605,8 +2602,7 @@
      "la descarga falló",
      "no encuentro mi descarga",
      "la descarga no termina",
-     "el archivo no se descargó",
-     "dónde está mi descarga"
+     "el archivo no se descargó"
     ]
    },
    "context": {
@@ -2636,18 +2632,16 @@
    "keys": {
     "en": [
      "friend can't find me",
-     "can't find my friend",
      "friend can't add me",
      "search doesn't find username",
      "can't find username",
-     "nearby doesn't find"
+     "nearby doesn't find anyone"
     ],
     "es": [
      "mi amigo no me encuentra",
-     "no encuentro a mi amigo",
      "no me puede agregar",
      "no encuentra mi usuario",
-     "nearby no encuentra"
+     "nearby no encuentra a nadie"
     ]
    },
    "context": {
@@ -2681,14 +2675,12 @@
      "icloud not syncing",
      "tabs not on my ipad",
      "favorites not syncing",
-     "reading list not syncing",
-     "other device doesn't show"
+     "reading list not syncing"
     ],
     "es": [
      "no se sincroniza",
      "la sincronización no funciona",
      "icloud no sincroniza",
-     "mis pestañas no están en el ipad",
      "favoritos no se sincronizan"
     ]
    },
@@ -2722,7 +2714,6 @@
      "messages won't send",
      "can't send messages",
      "message keeps failing",
-     "message not going",
      "texts not sending",
      "message never sends"
     ],
@@ -2764,15 +2755,13 @@
      "my messages are gone",
      "lost my messages",
      "chats missing new iphone",
-     "old messages not showing",
      "messages disappeared"
     ],
     "es": [
      "faltan mis mensajes",
      "perdí mis mensajes",
      "no aparecen mis chats",
-     "mensajes desaparecieron",
-     "mensajes en el teléfono nuevo"
+     "mensajes desaparecieron"
     ]
    },
    "context": {

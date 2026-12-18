@@ -100,6 +100,13 @@ type Request struct {
 	DeviceOn  bool
 	DeviceAsk bool
 	Device    string
+	// Flow is the troubleshooting flow open in the thread before this answer
+	// (flow.go): its article is pinned first, and the <flow> tag says how
+	// many questions it asked. Nil for none.
+	Flow *Flow
+	// Known is the titles of the problems the team already knows about
+	// (known.go): the <known> block. Empty for none.
+	Known []string
 }
 
 // Usage is what the provider billed for one answer, retry included.

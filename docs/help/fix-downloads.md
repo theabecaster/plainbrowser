@@ -1,7 +1,7 @@
 ---
 title: A download fails or I can't find it
 title_es: Una descarga falla o no la encuentro
-keys: { en: [download failed, download won't finish, can't find my download, where did my download go, file didn't download, download not working], es: [la descarga falló, no encuentro mi descarga, la descarga no termina, el archivo no se descargó, dónde está mi descarga] }
+keys: { en: [download failed, download won't finish, can't find my download, file didn't download, download not working], es: [la descarga falló, no encuentro mi descarga, la descarga no termina, el archivo no se descargó] }
 context: { en: "Troubleshooting: a download that failed or a file you can't find, step by step.", es: "Solución de problemas: una descarga que falló o un archivo que no encuentras, paso a paso." }
 place: none
 kind: fix

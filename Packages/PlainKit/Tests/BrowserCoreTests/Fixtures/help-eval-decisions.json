@@ -44,11 +44,10 @@
   "id": "S05",
   "q": "where did my old tabs go? they disappeared",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "archived-tabs",
-   "fix-messages-missing"
+   "archived-tabs"
   ]
  },
  {
@@ -160,8 +159,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "fix-downloads",
-   "downloads"
+   "downloads",
+   "fix-downloads"
   ]
  },
  {
@@ -654,8 +653,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "fix-downloads",
-   "downloads"
+   "downloads",
+   "fix-downloads"
   ]
  },
  {
@@ -1325,8 +1324,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "fix-downloads",
-   "downloads"
+   "downloads",
+   "fix-downloads"
   ]
  },
  {
@@ -1344,8 +1343,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "new-message",
-   "fix-messages-missing"
+   "fix-messages-missing",
+   "new-message"
   ]
  },
  {

@@ -1,7 +1,7 @@
 ---
 title: A button or menu is missing
 title_es: Falta un botón o un menú
-keys: { en: [button is missing, button disappeared, menu is gone, where did the button go, option is missing, can't find the button anymore, button not showing], es: [falta un botón, el botón desapareció, el menú ya no está, dónde está el botón, no aparece la opción, ya no veo el botón] }
+keys: { en: [button is missing, button disappeared, menu is gone, option is missing, button not showing anymore, button went missing], es: [falta un botón, el botón desapareció, el menú ya no está, no aparece la opción, ya no veo el botón] }
 context: { en: "Troubleshooting: a control you can't find where it was, step by step.", es: "Solución de problemas: un control que no encuentras donde estaba, paso a paso." }
 place: none
 kind: fix

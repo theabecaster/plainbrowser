@@ -1,7 +1,7 @@
 ---
 title: My messages are missing on a new phone
 title_es: Faltan mis mensajes en un teléfono nuevo
-keys: { en: [messages missing new phone, my messages are gone, lost my messages, chats missing new iphone, old messages not showing, messages disappeared], es: [faltan mis mensajes, perdí mis mensajes, no aparecen mis chats, mensajes desaparecieron, mensajes en el teléfono nuevo] }
+keys: { en: [messages missing new phone, my messages are gone, lost my messages, chats missing new iphone, messages disappeared], es: [faltan mis mensajes, perdí mis mensajes, no aparecen mis chats, mensajes desaparecieron] }
 context: { en: "Troubleshooting: messages that don't show up on a new or reset phone, step by step.", es: "Solución de problemas: mensajes que no aparecen en un teléfono nuevo o restablecido, paso a paso." }
 place: none
 kind: fix

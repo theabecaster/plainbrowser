@@ -567,6 +567,8 @@ type EvalTurn struct {
 	Text    string
 	Reason  string
 	Details DeviceDetails
+	// Asked is a flow turn's question count (["flow", article, asked]; flow.go).
+	Asked int
 }
 
 // evalRoles are the role-form history's first members.

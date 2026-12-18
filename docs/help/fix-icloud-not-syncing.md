@@ -1,7 +1,7 @@
 ---
 title: Tabs or favorites aren't on my other device
 title_es: Mis pestañas o favoritos no están en mi otro dispositivo
-keys: { en: [sync not working, not syncing, icloud not syncing, tabs not on my ipad, favorites not syncing, reading list not syncing, other device doesn't show], es: [no se sincroniza, la sincronización no funciona, icloud no sincroniza, mis pestañas no están en el ipad, favoritos no se sincronizan] }
+keys: { en: [sync not working, not syncing, icloud not syncing, tabs not on my ipad, favorites not syncing, reading list not syncing], es: [no se sincroniza, la sincronización no funciona, icloud no sincroniza, favoritos no se sincronizan] }
 context: { en: "Troubleshooting: iCloud sync between your devices, step by step.", es: "Solución de problemas: la sincronización de iCloud entre tus dispositivos, paso a paso." }
 place: none
 kind: fix

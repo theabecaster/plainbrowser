@@ -114,7 +114,11 @@ func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
 		// everyday words pulled questions to the wrong articles (team-es-help,
 		// 2026-12-17, Spanish held-out 147 to 150 of 160 against 153 this way).
 		for lang, body := range a.Body {
-			if lang != "en" {
+			// A troubleshooting flow (flow.go) is found by its title, keys and
+			// answer only: its steps name the controls of many features, and
+			// indexed they pulled how-to questions to the flow (team-fix-flows,
+			// 2026-12-18: 96.5 % against 98.2 % without the flows).
+			if lang != "en" || a.Kind == KindFix {
 				body = firstParagraph(body)
 			}
 			add(body, bodyWeight)

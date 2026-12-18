@@ -16814,6 +16814,40 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   screen and the iPhone 17 with Reduce Motion (the same finger-driven widening; only snaps,
   hides and reveals crossfade): `build/bar-scroll-stutter-proof/strips/final-*`.
 
+## Messages: pinned chats in the person's order (owner, 2026-12-18, pinned-reorder)
+
+- **Owner:** "Pinned chats should be draggable when held for a while, so people can place them in
+  the order they want." Before this the grid showed the pinned by activity, though the account's
+  record already kept them in an order (pin time) and state-rules said "pin order".
+- **The gesture is the system's.** Each tile carries a `UIDragInteraction` beside its context
+  menu, as the tab gallery's cards do: a hold opens the menu, moving while held turns it into the
+  lift (UIKit's own hold time, lift animation and haptic; nothing in FixedChoices for it). The
+  menu is a `UIContextMenuInteraction` with the round face as its preview, not UIControl's own
+  menu (`isContextMenuInteractionEnabled`): that one is the button-style menu, with no lifted
+  preview, and UIKit never hands it to a drag, so on the iPhone 17 the hold ended in the menu and
+  the tile never lifted. A menu-only UI test passes `-PlainUITestNoMenuDrag` ("UI test idle
+  stalls"). Considered: the collection view's own reorder; the pinned grid is one cell, and making
+  each pin an item would move the grid's hand layout into the list's layout for no gain. The
+  grid is laid out by hand (`PinnedGrid`), so a tile glides from any place to any other on
+  `Motion.cardReflow`; a `selection` tick per new place, `drop` on landing (as the gallery).
+  Apple Messages pins work the same way.
+- **Stored as the order, applied as an operation.** A drop writes `pinOrder([ids])`, the pinned
+  chats in the order the person left them (`docs/messages-account-data.md` §3). Writes rebase
+  pending operations on the record they lost to, so two phones that reorder at once end with the
+  order written last for the chats it named; a chat pinned on the other phone that it never showed
+  keeps its place (the end), and a chat unpinned there is not pinned back. A "move X after Y"
+  operation would have let both phones' moves count, but the settings sync applies the pending
+  list more than once per pass (and again after a lost response), and a sequence of moves is not
+  idempotent: replayed, it scrambles the order (Codex r1 on this lane). The order snapshot is
+  idempotent alone and in sequence. `pin` of a chat already pinned now keeps its place (it used to
+  move it to the end, which a replay would have done to an arranged chat).
+- **No flicker.** The grid keeps the dropped order over the model's until the model shows it, for
+  at most `FixedChoices.messagesPinMoveHold` (2 s); then the model's order shows again by itself.
+- **Accessibility.** VoiceOver's Move Before / Move After (by the neighbour's name) on tiles, and
+  on pinned rows at the accessibility sizes, where the grid gives way to rows.
+- **Not done.** At the accessibility sizes the pinned rows cannot be dragged (only VoiceOver's
+  actions move them); the grid's gesture is the feature.
+
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 
 - **What broke.** The owner reinstalled and every row in the Messages list showed the same time,

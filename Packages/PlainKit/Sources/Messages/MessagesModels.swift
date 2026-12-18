@@ -190,6 +190,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isAdmin = false
     /// Pinned on the account (its settings record): the same on every device.
     public var isPinned = false
+    /// Its place among the pinned, first 0 (the account's order, `pins` in the settings record);
+    /// nil when not pinned.
+    public var pinOrder: Int?
     /// Marked unread on the account until it is read.
     public var isMarkedUnread = false
     /// Hide Media: every photo, video, file and link here is covered until shown.

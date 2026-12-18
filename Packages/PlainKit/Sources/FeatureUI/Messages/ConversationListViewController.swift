@@ -558,6 +558,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let row = UICollectionView.CellRegistration<ConversationRowCell, UUID> { [weak self] cell, _, id in
             guard let self, let summary = self.summaries[id] else { return }
             cell.show(summary, now: Date(), showsPin: summary.isPinned && self.pinned.isEmpty)
+            cell.pinMoves = { [weak self] in self?.pinMoves(for: id) ?? [] }
             if cell.countdown != nil { self.startCountdownTickerIfNeeded() }
             // A swipe put away: an order that waited for it moves now, after the row has settled.
             cell.onSwipeEnded = { [weak self] in DispatchQueue.main.async { self?.reorderIfWaiting() } }
@@ -594,6 +595,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let pinnedCell = UICollectionView.CellRegistration<PinnedCell, Int> { [weak self] cell, _, _ in
             guard let self else { return }
             cell.show(self.pinned, open: { [weak self] id in self?.host?.listOpen(id) }, menu: { [weak self] id in self?.menu(for: id) })
+            cell.onOrder = { [weak self] order in self?.model.setPinOrder(order) }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, item in
             switch item {
@@ -762,7 +764,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         // they are rows like the rest, in front (`messages-placement.md`, "Large text").
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let grid = !searching && !large
-        pinned = grid ? Array(shown.filter(\.isPinned).prefix(FixedChoices.messagesMaxPinned)) : []
+        pinned = grid ? Array(Self.pinnedInOrder(shown).prefix(FixedChoices.messagesMaxPinned)) : []
         let pinnedIDs = Set(pinned.map(\.id))
         var rows = Self.ordered(shown.filter { !pinnedIDs.contains($0.id) }, engineOrder: all.map(\.id))
         let currentSnapshot = dataSource.snapshot()
@@ -892,13 +894,23 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
     }
 
+    /// The pinned chats of `rows` in the account's pin order (`ChatSummary.pinOrder`); a model
+    /// with no order keeps the list's.
+    static func pinnedInOrder(_ rows: [ChatSummary]) -> [ChatSummary] {
+        rows.enumerated().filter(\.element.isPinned)
+            .sorted { ($0.element.pinOrder ?? .max, $0.offset) < ($1.element.pinOrder ?? .max, $1.offset) }
+            .map(\.element)
+    }
+
     /// The list's rows in their order (docs/state-rules.md, "Messages: list order"): pinned
-    /// people past the grid's room first, then newest activity first (`ChatSummary.date`, the
-    /// engine's stored time of the latest message); equal times keep the engine's order.
+    /// people past the grid's room first, in pin order, then newest activity first
+    /// (`ChatSummary.date`, the engine's stored time of the latest message); equal times keep
+    /// the engine's order.
     static func ordered(_ rows: [ChatSummary], engineOrder: [UUID]) -> [ChatSummary] {
         let place = Dictionary(engineOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return rows.sorted { first, second in
             if first.isPinned != second.isPinned { return first.isPinned }
+            if first.isPinned, first.pinOrder != second.pinOrder { return (first.pinOrder ?? .max) < (second.pinOrder ?? .max) }
             if first.date != second.date { return first.date > second.date }
             return place[first.id, default: .max] < place[second.id, default: .max]
         }
@@ -1060,6 +1072,33 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if summary.isUnread { model.markRead(id) } else { model.markUnread(id) }
     }
 
+    /// VoiceOver's Move Before and Move After on a pinned row (the accessibility sizes, where the
+    /// pinned are rows): its neighbours in pin order. None while searching, or with the grid up
+    /// (its tiles carry their own).
+    private func pinMoves(for id: UUID) -> [UIAccessibilityCustomAction] {
+        guard query.isEmpty, pinned.isEmpty else { return [] }
+        let order = Self.pinnedInOrder(model.conversations.filter { !$0.hidesFromList }).map(\.id)
+        guard let index = order.firstIndex(of: id), order.count > 1 else { return [] }
+        func name(_ other: UUID) -> String {
+            guard let summary = summaries[other] else { return "" }
+            return summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
+        }
+        func move(by step: Int) -> Bool {
+            guard let moved = PinnedGrid.moving(id, by: step, in: order) else { return false }
+            Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "voiceOver")
+            model.setPinOrder(moved)
+            return true
+        }
+        var actions: [UIAccessibilityCustomAction] = []
+        if index > 0 {
+            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinBefore(name(order[index - 1]))) { _ in move(by: -1) })
+        }
+        if index + 1 < order.count {
+            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinAfter(name(order[index + 1]))) { _ in move(by: 1) })
+        }
+        return actions
+    }
+
     private func togglePin(_ id: UUID) {
         guard let summary = summaries[id] else { return }
         if !summary.isPinned, model.conversations.filter(\.isPinned).count >= FixedChoices.messagesMaxPinned {
@@ -1162,6 +1201,17 @@ final class ConversationRowCell: UICollectionViewListCell {
     private var ringSide: NSLayoutConstraint?
     /// The countdown shown, while it runs; nil once it ends (the time label is back).
     private(set) var countdown: ChatRowCountdown?
+    /// A pinned row's Move Before and Move After (pinned chats as rows: the accessibility sizes),
+    /// asked when VoiceOver reads the actions, so the neighbours' names are always the current ones.
+    var pinMoves: () -> [UIAccessibilityCustomAction] = { [] }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            let moves = pinMoves()
+            return moves.isEmpty ? super.accessibilityCustomActions : (super.accessibilityCustomActions ?? []) + moves
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1497,74 +1547,438 @@ final class ListLineCell: UICollectionViewListCell {
 }
 
 /// The pinned conversations: large avatars with the name under each, three to a row, as the
-/// people one talks to most (`messages.md` §4, "Screens").
-final class PinnedCell: UICollectionViewListCell {
-    private let stack = UIStackView()
+/// people one talks to most (`messages.md` §4, "Screens"), in the account's pin order. Hold one
+/// and move: it lifts and the others make room; the drop keeps the new place on every device of
+/// the account (owner, 2026-12-18). A hold without moving opens its menu, as before.
+final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UIDropInteractionDelegate,
+    UIContextMenuInteractionDelegate {
+    private let grid = PinnedGrid()
+
+    /// The pinned chats in the order the person put them (a drop, VoiceOver's Move).
+    var onOrder: (_ order: [UUID]) -> Void = { _ in }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        stack.axis = .vertical
-        stack.spacing = Spacing.m
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(stack)
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(grid)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Spacing.m),
-            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Spacing.m),
-            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.l),
-            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.l),
+            grid.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Spacing.m),
+            grid.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Spacing.m),
+            grid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.l),
+            grid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.l),
         ])
+        grid.addInteraction(UIDropInteraction(delegate: self))
         backgroundConfiguration = .clear()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The tiles shown, in order. Kept while the pinned chats and their order stay, so a finger
-    /// resting on a tile keeps its target when a tile's look changes.
-    private var tiles: [PinnedTile] = []
+    /// The tiles shown, in order. A tile stays while its chat is pinned, so a finger resting on
+    /// it keeps its target when its look or place changes.
+    private var tiles: [PinnedTile] { grid.order.compactMap { grid.tiles[$0] } }
     #if DEBUG
     var tilesForTest: [PinnedTile] { tiles }
+    var gridForTest: PinnedGrid { grid }
     #endif
 
+    /// The order this phone showed at a drop, kept over the model's until the model has it (the
+    /// account's write is on its way), so the tiles never go back and forth; past
+    /// `FixedChoices.messagesPinMoveHold` the model's order shows again, asked or not.
+    private var dropped: (order: [UUID], turn: Int)?
+    private var droppedTurn = 0
+    /// The drag under way (also the session's `localContext`, so a callback of an earlier
+    /// drag, this cell's in an earlier use, never touches it).
+    private var drag: PinDrag?
+    /// What the model gave last, to show again when a held drop order lapses.
+    private var latest: (pinned: [ChatSummary], open: (UUID) -> Void, menu: (UUID) -> UIMenu?)?
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        drag = nil
+        dropped = nil
+        for tile in grid.tiles.values { tile.alpha = 1 }
+    }
+
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
-        if tiles.map(\.chatID) == pinned.map(\.id) {
-            for (tile, summary) in zip(tiles, pinned) { tile.bind(summary, open: open, menu: menu) }
-            return
+        latest = (pinned, open, menu)
+        let model = pinned.map(\.id)
+        var ids = model
+        let byID = Dictionary(pinned.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let held = dropped {
+            if Set(held.order) == Set(ids), ids != held.order { ids = held.order } else { dropped = nil }
         }
-        for view in stack.arrangedSubviews { view.removeFromSuperview() }
-        tiles = []
-        let perRow = 3
-        var index = 0
-        while index < pinned.count {
-            let row = UIStackView()
-            row.distribution = .fillEqually
-            row.alignment = .top
-            let slice = pinned[index..<min(index + perRow, pinned.count)]
-            for summary in slice {
+        if let current = drag {
+            // Mid-drag: a cancel, or a drop that never moved, goes back to the model's order as it
+            // is now. With the same chats the grid under the finger stands, moved or not (another
+            // phone's order taken mid-drag would put the lifted chat elsewhere, and the finger at
+            // rest would read as a move back and write over that order); with other chats pinned
+            // or unpinned elsewhere the model's shows, the lifted tile still hidden while pinned.
+            current.home = ids
+            if Set(grid.order) == Set(ids) { ids = grid.order }
+        }
+        let before = grid.order
+        let canDrag = ids.count > 1 && !TestIsolation.disablesMenuDrag
+        for (id, tile) in grid.tiles where byID[id] == nil {
+            tile.removeFromSuperview()
+            grid.tiles[id] = nil
+        }
+        for id in ids {
+            guard let summary = byID[id] else { continue }
+            let tile = grid.tiles[id] ?? {
                 let tile = PinnedTile()
-                tile.bind(summary, open: open, menu: menu)
-                tiles.append(tile)
-                row.addArrangedSubview(tile)
-            }
-            // Every tile keeps a third of the width; a short row (one or two pinned, or the
-            // last row) sits centered, so two avatars stay a pair, not the screen's two ends.
-            let holder = UIView()
-            row.translatesAutoresizingMaskIntoConstraints = false
-            holder.addSubview(row)
-            NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: holder.topAnchor),
-                row.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-                row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-                row.widthAnchor.constraint(equalTo: holder.widthAnchor, multiplier: CGFloat(slice.count) / CGFloat(perRow)),
-            ])
-            stack.addArrangedSubview(holder)
-            index += perRow
+                // The menu and the drag share the hold, as in Messages' own pinned chats: the face
+                // lifts with the menu, and moving the finger carries it out of the menu into the
+                // drag (UIKit hands a menu's preview to a drag interaction on the same view).
+                tile.addInteraction(UIContextMenuInteraction(delegate: self))
+                tile.addInteraction(UIDragInteraction(delegate: self))
+                grid.addSubview(tile)
+                grid.tiles[id] = tile
+                return tile
+            }()
+            tile.bind(summary, open: open, menu: menu)
+            for case let lift as UIDragInteraction in tile.interactions { lift.isEnabled = canDrag }
         }
+        grid.order = ids
+        bindMoves()
+        // Another device's order (or a pin, an unpin) glides into place; the first draw does not.
+        if before != ids, !before.isEmpty, Set(before) == Set(ids), window != nil {
+            Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
+        } else {
+            grid.setNeedsLayout()
+        }
+        if Set(before) != Set(ids) { grid.invalidateIntrinsicContentSize() }
+    }
+
+    // MARK: VoiceOver
+
+    /// Each tile's Move Before and Move After its neighbours (`MessagesWording.movePin…`).
+    private func bindMoves() {
+        let order = grid.order
+        for (index, id) in order.enumerated() {
+            guard let tile = grid.tiles[id] else { continue }
+            var actions: [UIAccessibilityCustomAction] = []
+            if index > 0, let previous = grid.tiles[order[index - 1]] {
+                actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinBefore(previous.shortName)) { [weak self] _ in
+                    self?.moveForAccessibility(id, by: -1) ?? false
+                })
+            }
+            if index + 1 < order.count, let next = grid.tiles[order[index + 1]] {
+                actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinAfter(next.shortName)) { [weak self] _ in
+                    self?.moveForAccessibility(id, by: 1) ?? false
+                })
+            }
+            tile.accessibilityCustomActions = actions
+        }
+    }
+
+    private func moveForAccessibility(_ id: UUID, by step: Int) -> Bool {
+        guard drag == nil, let order = PinnedGrid.moving(id, by: step, in: grid.order) else { return false }
+        Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "voiceOver")
+        grid.order = order
+        commit(order)
+        bindMoves()
+        Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
+        UIAccessibility.post(notification: .layoutChanged, argument: grid.tiles[id])
+        return true
+    }
+
+    /// Tells the model the new order, and holds it over the model's until the model has it.
+    private func commit(_ order: [UUID]) {
+        droppedTurn += 1
+        let turn = droppedTurn
+        dropped = (order, turn)
+        onOrder(order)
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesPinMoveHold) { [weak self] in
+            guard let self, self.dropped?.turn == turn else { return }
+            self.dropped = nil
+            if let latest = self.latest { self.show(latest.pinned, open: latest.open, menu: latest.menu) }
+        }
+    }
+
+    // MARK: Menu
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
+        -> UIContextMenuConfiguration? {
+        guard drag == nil, let tile = interaction.view as? PinnedTile, let id = tile.chatID, grid.tiles[id] === tile else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak tile] _ in tile?.menuProvider() }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        facePreview(interaction.view)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        facePreview(interaction.view)
+    }
+
+    /// The face, round: what the menu lifts, and what a drag then carries.
+    private func facePreview(_ view: UIView?) -> UITargetedPreview? {
+        guard let tile = view as? PinnedTile, tile.avatarView.window != nil else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
+        parameters.backgroundColor = .clear
+        return UITargetedPreview(view: tile.avatarView, parameters: parameters)
+    }
+
+    // MARK: Drag
+
+    private func tileID(_ interaction: UIDragInteraction) -> UUID? {
+        guard let tile = interaction.view as? PinnedTile, let id = tile.chatID, grid.tiles[id] === tile else { return nil }
+        return id
+    }
+
+    /// The drag under way, when `session` is it.
+    private func current(_ session: (any UIDragSession)?) -> PinDrag? {
+        guard let drag, (session?.localContext as? PinDrag) === drag else { return nil }
+        return drag
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+        guard drag == nil, window != nil, let id = tileID(interaction), grid.order.count > 1 else { return [] }
+        session.localContext = PinDrag(id: id, home: grid.order)
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        // The drag itself, so an item's callbacks (a cancel, an animation's end) touch only it.
+        item.localObject = session.localContext
+        return [item]
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
+        guard let id = tileID(interaction), let tile = grid.tiles[id], tile.avatarView.window != nil else { return nil }
+        // The face lifts, round.
+        let parameters = UIDragPreviewParameters()
+        parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
+        parameters.backgroundColor = .clear
+        return UITargetedDragPreview(view: tile.avatarView, parameters: parameters)
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool {
+        true
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
+        guard drag == nil, let started = session.localContext as? PinDrag, let id = tileID(interaction), started.id == id else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "lift")
+        started.home = grid.order
+        drag = started
+        // The lifted face stands in for the tile while it moves; its place is the gap.
+        grid.tiles[id]?.alpha = 0
+        // The lift played the system's haptic; ours are the places and the drop.
+        Haptic.selection.prepare(in: self)
+        Haptic.drop.prepare(in: self)
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
+        -> UITargetedDragPreview? {
+        // Let go away from the grid: every tile goes back, and the face flies home (or fades,
+        // when the grid has left the screen meanwhile).
+        guard let current = drag, item.localObject as? PinDrag === current else { return defaultPreview }
+        restore(current.home)
+        guard grid.window != nil, let center = grid.avatarCenter(of: current.id) else { return nil }
+        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, item: UIDragItem, willAnimateCancelWith animator: any UIDragAnimating) {
+        showTile(after: animator, of: item)
+    }
+
+    /// The lifted tile shows again when `item`'s landing ends, unless a newer drag hides it.
+    private func showTile(after animator: any UIDragAnimating, of item: UIDragItem) {
+        guard let ended = item.localObject as? PinDrag else { return }
+        animator.addCompletion { [weak self] _ in
+            guard let self, self.drag == nil || self.drag === ended else { return }
+            self.grid.tiles[ended.id]?.alpha = 1
+        }
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+        // After the drop's or the cancel's animation: whatever happened, the tile shows again.
+        guard let current = current(session) else { return }
+        drag = nil
+        grid.tiles[current.id]?.alpha = 1
+        guard operation != .move else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "cancel")
+        restore(current.home)
+    }
+
+    /// Back to `order` (the model's): the tiles glide there.
+    private func restore(_ order: [UUID]) {
+        let shown = order.filter { grid.tiles[$0] != nil }
+        guard grid.order != shown else { return }
+        grid.order = shown
+        bindMoves()
+        Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
+    }
+
+    // MARK: Drop
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        current(session.localDragSession) != nil
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        guard let current = current(session.localDragSession), grid.tiles[current.id] != nil else {
+            return UIDropProposal(operation: .forbidden)
+        }
+        let location = session.location(in: grid)
+        if let target = grid.slot(nearest: location), let from = grid.order.firstIndex(of: current.id), target != from {
+            var order = grid.order
+            order.remove(at: from)
+            order.insert(current.id, at: target)
+            grid.order = order
+            current.moved = true
+            // The others make room on the reflow spring; a tick per place, as in the tab gallery.
+            Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
+            Haptic.selection.play(in: self, at: session.location(in: self))
+        }
+        return UIDropProposal(operation: .move)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        guard let current = current(session.localDragSession) else { return }
+        // Only the chats pinned now, in the order the drop left them, and only after a move:
+        // a lift let go where it started writes nothing (not even over another phone's order
+        // that came meanwhile).
+        let order = grid.order.filter { grid.tiles[$0] != nil }
+        let moved = current.moved && order != current.home
+        if !current.moved { restore(current.home) }
+        Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "\(moved ? "moved" : "home")")
+        bindMoves()
+        if moved {
+            commit(order)
+            // The release is the landing: the drop, in a new place only.
+            Haptic.drop.play(in: self, at: session.location(in: self))
+        }
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
+        -> UITargetedDragPreview? {
+        guard grid.window != nil, let id = (item.localObject as? PinDrag)?.id, let center = grid.avatarCenter(of: id) else {
+            return nil
+        }
+        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem, willAnimateDropWith animator: any UIDragAnimating) {
+        showTile(after: animator, of: item)
+    }
+}
+
+/// One drag of a pinned tile: the lifted chat, the model's order (the one a cancel goes back to),
+/// and whether it has moved from its place yet.
+final class PinDrag {
+    let id: UUID
+    var home: [UUID]
+    var moved = false
+    init(id: UUID, home: [UUID]) {
+        self.id = id
+        self.home = home
+    }
+}
+
+/// The pinned tiles' places: three to a row, each a third of the width; a short row (one or two,
+/// or the last) sits centered, so two avatars stay a pair, not the screen's two ends. Laid out by
+/// hand, so a tile glides from any place to any other while a drag rearranges them.
+final class PinnedGrid: UIView {
+    static let perRow = 3
+    var tiles: [UUID: PinnedTile] = [:]
+    var order: [UUID] = [] {
+        didSet { if order != oldValue { setNeedsLayout() } }
+    }
+    /// One tile's height, at the text size it was measured at.
+    private var tileHeight: (CGFloat, UIContentSizeCategory)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (grid: PinnedGrid, _) in
+            grid.tileHeight = nil
+            grid.invalidateIntrinsicContentSize()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// `order` with `id` moved `step` places (VoiceOver's Move Before: -1, Move After: 1), or nil
+    /// when it cannot go there.
+    static func moving(_ id: UUID, by step: Int, in order: [UUID]) -> [UUID]? {
+        guard let from = order.firstIndex(of: id), order.indices.contains(from + step) else { return nil }
+        var moved = order
+        moved.swapAt(from, from + step)
+        return moved
+    }
+
+    var rowHeight: CGFloat {
+        let category = traitCollection.preferredContentSizeCategory
+        if let tileHeight, tileHeight.1 == category { return tileHeight.0 }
+        // A bound tile: its name line has text, so it has its height.
+        guard let sample = tiles.values.first else { return 0 }
+        let height = ceil(sample.systemLayoutSizeFitting(
+            CGSize(width: 120, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height)
+        tileHeight = (height, category)
+        return height
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let rows = (order.count + Self.perRow - 1) / Self.perRow
+        guard rows > 0 else { return CGSize(width: UIView.noIntrinsicMetric, height: 0) }
+        return CGSize(width: UIView.noIntrinsicMetric, height: CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Spacing.m)
+    }
+
+    /// Where the tile at `index` of `count` rests.
+    func frame(at index: Int, count: Int) -> CGRect {
+        let width = bounds.width / CGFloat(Self.perRow)
+        let row = index / Self.perRow, column = index % Self.perRow
+        let inRow = min(Self.perRow, count - row * Self.perRow)
+        let start = (bounds.width - CGFloat(inRow) * width) / 2
+        var x = start + CGFloat(column) * width
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft { x = bounds.width - x - width }
+        return CGRect(x: x, y: CGFloat(row) * (rowHeight + Spacing.m), width: width, height: rowHeight)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for (index, id) in order.enumerated() {
+            guard let tile = tiles[id] else { continue }
+            let frame = frame(at: index, count: order.count)
+            tile.bounds = CGRect(origin: .zero, size: frame.size)
+            tile.center = CGPoint(x: frame.midX, y: frame.midY)
+        }
+    }
+
+    /// The place nearest `location` (in the grid), by the places' centers.
+    func slot(nearest location: CGPoint) -> Int? {
+        let count = order.count
+        guard count > 0 else { return nil }
+        return (0..<count).min { first, second in
+            let a = frame(at: first, count: count), b = frame(at: second, count: count)
+            return hypot(a.midX - location.x, a.midY - location.y) < hypot(b.midX - location.x, b.midY - location.y)
+        }
+    }
+
+    /// The center of `id`'s face at its resting place, in the grid.
+    func avatarCenter(of id: UUID) -> CGPoint? {
+        guard let index = order.firstIndex(of: id), let tile = tiles[id] else { return nil }
+        let frame = frame(at: index, count: order.count)
+        let avatar = tile.avatarView.frame
+        return CGPoint(x: frame.minX + avatar.midX, y: frame.minY + avatar.midY)
     }
 }
 
 final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
+    /// The face: what lifts in a drag.
+    var avatarView: UIView { avatar }
+    /// The name under the face, for VoiceOver's Move Before and Move After.
+    private(set) var shortName = ""
     private let name = UILabel()
     private let dot = UIView()
     /// "Not sent" or a key change waiting for Accept: the row's mark, on the avatar's lower
@@ -1639,7 +2053,6 @@ final class PinnedTile: UIControl {
             mark.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 2),
             mark.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
         ])
-        isContextMenuInteractionEnabled = true
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "messages.pinned"
@@ -1670,7 +2083,8 @@ final class PinnedTile: UIControl {
         avatar.show(summary)
         // The first name is enough under an avatar.
         let typing = MessagesWording.typing(summary.typing, isGroup: false)
-        name.text = typing ?? (summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title))
+        shortName = summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
+        name.text = typing ?? shortName
         name.textColor = typing == nil ? Palette.ink : Palette.inkSecondary
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
@@ -1703,11 +2117,6 @@ final class PinnedTile: UIControl {
 
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.55 : 1 }
-    }
-
-    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
-        -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.menuProvider() }
     }
 }
 

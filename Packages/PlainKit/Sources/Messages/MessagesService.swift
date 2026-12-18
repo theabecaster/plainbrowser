@@ -932,6 +932,11 @@ public final class MessagesService {
         Task { await backend.setPinned(pinned, conversationID: conversationID) }
     }
 
+    /// The pinned conversations in the order the person put them, on every device of the account.
+    public func setPinOrder(_ conversationIDs: [String]) {
+        Task { await backend.setPinOrder(conversationIDs) }
+    }
+
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.
     /// One-time moments this account has had (`MessagesBackend.isTaught`).
     public func isTaught(_ topic: String) async -> Bool { await backend.isTaught(topic) }

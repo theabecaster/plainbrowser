@@ -14,6 +14,12 @@ extension MessagesEngine {
     enum SettingsOp: Codable, Sendable, Equatable {
         case readReceipts(Bool)
         case pin(String, Bool)
+        /// The pinned chats in the order this device showed after a drag (owner, 2026-12-18).
+        /// Applied to a record, the chats it names that are still pinned take its order, in the
+        /// places they hold there; a chat pinned elsewhere that it does not name keeps its place,
+        /// and it never pins anything. Like every operation here it is idempotent, alone and in
+        /// sequence: a pass may apply the pending list more than once.
+        case pinOrder([String])
         case mark(String, Bool)
         case clear(String, UInt64)
         /// The id of the conversation's latest delete (`cleared_by`, review r28).
@@ -96,9 +102,14 @@ extension MessagesEngine {
             record["read_receipts"] = on
         case .pin(let conversation, let on):
             var pins = (record["pins"] as? [String]) ?? []
-            pins.removeAll { $0 == conversation }
-            if on { pins.append(conversation) }
+            // A pin goes last; one already pinned keeps the place the person gave it (applied
+            // again, it must not move to the end).
+            if on, !pins.contains(conversation) { pins.append(conversation) }
+            if !on { pins.removeAll { $0 == conversation } }
             record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+        case .pinOrder(let order):
+            let pins = (record["pins"] as? [String]) ?? []
+            record["pins"] = Self.orderedPins(pins, by: order)
         case .mark(let conversation, let on):
             var marks = (record["unread_marks"] as? [String]) ?? []
             marks.removeAll { $0 == conversation }
@@ -161,6 +172,16 @@ extension MessagesEngine {
                 record["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
             }
         }
+    }
+
+    /// `pins` with the chats `order` names in `order`'s order, in the places they hold in `pins`;
+    /// every other pin keeps its place, and nothing is added. Idempotent.
+    nonisolated static func orderedPins(_ pins: [String], by order: [String]) -> [String] {
+        // The pinned chats it names, each once, in its order; they take the places those chats hold.
+        let pinned = Set(pins)
+        var seen = Set<String>()
+        var named = order.filter { pinned.contains($0) && seen.insert($0).inserted }.makeIterator()
+        return pins.map { pin in seen.contains(pin) ? (named.next() ?? pin) : pin }
     }
 
     /// How many hidden marks a record holds, every chat's.
@@ -310,9 +331,23 @@ extension MessagesEngine {
     /// `noteSettings`' writes, in the caller's transaction.
     nonisolated static func keepSettings(_ ops: [SettingsOp], in db: Database) throws {
         var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
-        pending += ops
+        for op in ops {
+            // An order names every chat pinned here as it is written, so an order written later
+            // names all an earlier one did: replayed together (a sync pass may put the pending
+            // list on a record twice), the last one decides, as on the first pass (Codex r2).
+            var op = op
+            if case .pinOrder(let order) = op {
+                op = .pinOrder(orderedPins(try localPins(in: db), by: order))
+            }
+            pending.append(op)
+            try applyLocally([op], in: db)
+        }
         try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
-        try applyLocally(ops, in: db)
+    }
+
+    /// The chats pinned on this device, in their order.
+    private nonisolated static func localPins(in db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
     }
 
     /// The parts of an operation this device shows before the account has it.
@@ -331,6 +366,15 @@ extension MessagesEngine {
                     try db.execute(sql: "UPDATE conversation SET pin_order = coalesce(pin_order, ?) WHERE server_id = ?", arguments: [next, conversation])
                 } else {
                     try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
+                }
+            case .pinOrder(let order):
+                let pins = try localPins(in: db)
+                let moved = orderedPins(pins, by: order)
+                guard moved != pins else { break }
+                // `pin_order` is unique: every pin leaves its place before any takes a new one.
+                try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
+                for (i, c) in moved.enumerated() {
+                    try db.execute(sql: "UPDATE conversation SET pin_order = ? WHERE server_id = ?", arguments: [i, c])
                 }
             case .mark(let conversation, let on):
                 try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
@@ -475,6 +519,16 @@ extension MessagesEngine {
         await withSession(orElse: ()) {
             guard ID16(uuidString: conversationID) != nil else { return }
             await noteSettings([.pin(conversationID, pinned)])
+        }
+    }
+
+    /// The pinned chats in the order the person put them (a drag, VoiceOver's Move), on every
+    /// device of the account (`SettingsOp.pinOrder`). Names of chats not pinned change nothing.
+    func setPinOrder(_ conversationIDs: [String]) async {
+        await withSession(orElse: ()) {
+            let order = conversationIDs.filter { ID16(uuidString: $0) != nil }
+            guard order.count > 1, Set(order).count == order.count else { return }
+            await noteSettings([.pinOrder(order)])
         }
     }
 

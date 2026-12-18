@@ -1123,6 +1123,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             expandChrome(animated: true)
             return
         }
+        // The field is the page's: over a chat filling the window the page comes forward with it
+        // (design lead, 2026-12-18).
+        bringPageForwardForItsBar()
         let interval = Signposts.signposter.beginInterval(Signposts.urlBarFocus)
         OpenIntervals.begin(Signposts.urlBarReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.urlBarKeyboardStart, until: UIResponder.keyboardWillShowNotification)

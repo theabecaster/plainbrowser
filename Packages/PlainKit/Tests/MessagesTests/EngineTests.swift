@@ -547,6 +547,36 @@ import Testing
         await pair.stop()
     }
 
+    /// An edit the server answers after a newer edit of the same message, made in the same
+    /// millisecond, never sets the older words back: the newer edit is still on its way, and the
+    /// next edit keeps the right words in the history (flakes-7: `editRules` saw a wrong history
+    /// under load).
+    @Test func anEditAnsweredAfterANewerOneInTheSameMillisecondKeepsTheNewerWords() async throws {
+        let pair = try await Pair.make()
+        let mine = await pair.ana.send("v0", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["v0"] }
+        try await eventually("sent") { await pair.ana.item("v0", in: pair.conversation)?.delivery ?? .sending >= .sent }
+        let bundles = "POST /v1/bundles"
+        await pair.server.hold(bundles, of: "ana")
+        pair.clock.freeze()
+        try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v1")
+        try await eventually("v1 on its way") { await pair.server.waitingCount(bundles) == 1 }
+        try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v2")
+        // v1's answer comes; v2 goes next and waits.
+        await pair.server.releaseNext(bundles)
+        try await eventually("v2 on its way") { await pair.server.waitingCount(bundles) == 1 }
+        #expect(await pair.ana.texts(in: pair.conversation) == ["v2"])
+        try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v3")
+        await pair.server.release(bundles)
+        try await eventually("Ben sees the last edit") {
+            let item = await pair.ben.item("v3", in: pair.conversation)
+            return item?.editCount == 3 && item?.editHistory == ["v0", "v1", "v2"]
+        }
+        let own = try #require(await pair.ana.item("v3", in: pair.conversation))
+        #expect(own.editCount == 3 && own.editHistory == ["v0", "v1", "v2"])
+        await pair.stop()
+    }
+
     /// Unsend: own messages, 2 minutes (as in iMessage, owner 2026-12-07); the text leaves both
     /// stores; effects on it are gone.
     @Test func unsendRules() async throws {

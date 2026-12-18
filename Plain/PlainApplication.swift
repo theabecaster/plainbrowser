@@ -7,7 +7,8 @@ import UIKit
 /// the page the switch took off screen.
 final class PlainApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
-        if event is UIPressesEvent { KeyHandoff.settleBeforeKey() }
+        // Every key event, whichever subclass carries it; a no-op while no hand-off waits.
+        if event.type == .presses || event is UIPressesEvent { KeyHandoff.settleBeforeKey() }
         super.sendEvent(event)
     }
 }

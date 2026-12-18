@@ -28,6 +28,8 @@ final class GestureUIState {
     var pageBeforeUndo: UUID??
     /// A tab switch's key hand-off waits for its turn (`passKeysOn`).
     var keyHandOffPending = false
+    /// The page that held the keys when that switch took it off screen.
+    weak var keyHandOffFrom: UIView?
 }
 
 /// The UIKit side of the shortcut table (BrowserCore `KeyShortcut`).
@@ -293,8 +295,9 @@ extension BrowserViewController {
     /// before UIKit picks a key's responder, runs the hand-off first. When the switch opens the
     /// field next (New Tab), the field takes the keys from the page at once and the caller lets
     /// the old page go (perf pass 2026-12-18).
-    func passKeysOn(fieldFollows: Bool) {
+    func passKeysOn(fieldFollows: Bool, from page: UIView?) {
         if fieldFollows { return }
+        gestureUI.keyHandOffFrom = page
         guard !gestureUI.keyHandOffPending else { return }
         gestureUI.keyHandOffPending = true
         KeyHandoff.waiting(self)
@@ -307,22 +310,33 @@ extension BrowserViewController {
         DispatchQueue.main.async { [weak self] in self?.handOffKeys() }
     }
 
-    /// The hand-off `passKeysOn` put off: the page on screen takes the keys where the claim would
-    /// give it them, then the page that left goes. If the keys found another holder meanwhile (a
-    /// field), it only goes; if nothing may take them, it goes and the claim finds them a home.
-    func handOffKeys() {
-        guard gestureUI.keyHandOffPending else { return }
+    /// The hand-off `passKeysOn` put off. The keys still where the switch left them (on a page
+    /// that left, hidden or back beside as the other pane, on the browser, or nowhere): the page
+    /// on screen takes them where the claim would give it them, else the browser, at once. Keys
+    /// that found another holder meanwhile (a field, a sheet, the page on screen) stay. Then the
+    /// hidden page leaves the window. Returns whether a hand-off was waiting.
+    @discardableResult
+    func handOffKeys() -> Bool {
+        guard gestureUI.keyHandOffPending else { return false }
         gestureUI.keyHandOffPending = false
+        let left = gestureUI.keyHandOffFrom
+        gestureUI.keyHandOffFrom = nil
         let pool = session.pool
         defer { pool.releaseKeyHolders() }
-        guard view.window?.isKeyWindow == true, presentedViewController == nil, !isEditingAddress,
-              let holder = KeyFocusProbe.current() as? UIView, pool.isHiddenKeyHolder(holder) else { return }
-        if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
-           let page = engineUI.reader.webView ?? pool.webView(for: tab), page.window != nil,
-           page.becomeFirstResponder() {
-            return
+        let page = currentTab.flatMap { tab in session.tabs.isEmpty(tab.id) ? nil : engineUI.reader.webView ?? pool.webView(for: tab) }
+        let holder = KeyFocusProbe.current()
+        if let holder = holder as? UIView {
+            if let page, holder.isDescendant(of: page) { return true }
+            guard pool.isHiddenKeyHolder(holder) || left.map({ holder.isDescendant(of: $0) }) == true else { return true }
+        } else if holder != nil, holder !== self {
+            return true
         }
-        claimKeyFocusIfFree()
+        guard view.window?.isKeyWindow == true, presentedViewController == nil, !isEditingAddress else { return true }
+        if Self.hardwareKeyboardAttached(), pageIsInSight, let page, page.window != nil, page.becomeFirstResponder() {
+            return true
+        }
+        becomeFirstResponder()
+        return true
     }
 
     /// `tab`'s page (its web view) holds the keys now.
@@ -489,7 +503,7 @@ private extension KeyShortcut {
     /// Isolated test runs only (`-PlainTestSlowKeyHandoff`): the hand-off waits this long, so a UI
     /// test can type a key while it still waits.
     static let debugDelay: TimeInterval? =
-        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestSlowKeyHandoff") ? 5 : nil
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestSlowKeyHandoff") ? 8 : nil
     #endif
 
     private struct WeakBrowser { weak var browser: BrowserViewController? }
@@ -504,7 +518,10 @@ private extension KeyShortcut {
         guard !browsers.isEmpty else { return }
         let waiting = browsers
         browsers = []
-        for entry in waiting { entry.browser?.handOffKeys() }
+        for entry in waiting where entry.browser?.handOffKeys() == true {
+            // UI tests read it: the key itself ran the hand-off (GestureTests).
+            TestIsolation.note("keyHandoffBeforeKey")
+        }
     }
 }
 #endif

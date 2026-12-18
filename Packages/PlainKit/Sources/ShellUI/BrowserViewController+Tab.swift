@@ -439,6 +439,7 @@ extension BrowserViewController {
         let focusBefore = session.tabs.focusedPane
         // The page that leaves held the keys (a hardware keyboard): they pass straight on below.
         var keysWait = false
+        var keysLeft: UIView?
         // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
         // the strip must not slip under the band); a tucked one stays tucked.
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
@@ -461,6 +462,7 @@ extension BrowserViewController {
             if !isShownInOtherPane(current.id) {
                 keepPreview(of: current, beside: tab)
                 keysWait = pageHoldsTheKeys(current)
+                if keysWait { keysLeft = session.pool.webView(for: current) }
                 session.pool.detach(current, keepingKeys: keysWait)
                 forgetAttachment(of: current.id)
             } else {
@@ -534,7 +536,7 @@ extension BrowserViewController {
         // page is attached, so a change of mode fades the list without touching the page's show.
         updatePageTabCount()
         // The last tab's web view may have held the keys; the new page takes them.
-        if keysWait { passKeysOn(fieldFollows: keysGoToField) }
+        if keysWait { passKeysOn(fieldFollows: keysGoToField, from: keysLeft) }
         claimKeyFocusIfFree()
         // A refresh spinning for the tab left behind ends with it.
         pullIndicator.endRefreshing()

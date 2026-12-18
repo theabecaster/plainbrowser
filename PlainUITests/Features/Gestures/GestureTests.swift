@@ -39,31 +39,48 @@ final class GestureTests: XCTestCase {
     /// A hardware key typed right after a bar swipe lands on the page now on screen (perf pass
     /// 2026-12-18; docs/decisions.md, "Safari's gestures and keys"). Space scrolls the long page.
     func testSpaceRightAfterABarSwipeScrollsThePageOnScreen() throws {
-        try spaceAfterABarSwipeScrollsThePageOnScreen(try launch())
+        let app = try launch()
+        try keysRightAfterABarSwipe(app)
     }
 
-    /// The same key while the switch's key hand-off still waits (held 5 s by
-    /// `-PlainTestSlowKeyHandoff`): the app runs the hand-off before it dispatches the key, so it
-    /// lands on the page on screen, never on the page the switch took off screen.
-    func testSpaceWhileTheKeyHandOffWaitsScrollsThePageOnScreen() throws {
-        try spaceAfterABarSwipeScrollsThePageOnScreen(try launch(["-PlainTestSlowKeyHandoff"]))
+    /// The same keys while the switch's key hand-off still waits (held 8 s by
+    /// `-PlainTestSlowKeyHandoff`): the key itself runs the hand-off before UIKit dispatches it
+    /// (`ev:keyHandoffBeforeKey`), so Space scrolls the page on screen, and the page the switch
+    /// took off screen never receives a key (its own count stays at 0).
+    func testKeysWhileTheKeyHandOffWaitsGoToThePageOnScreen() throws {
+        let app = try launch(["-PlainTestSlowKeyHandoff"])
+        try keysRightAfterABarSwipe(app, handOffWaits: true)
     }
 
-    private func spaceAfterABarSwipeScrollsThePageOnScreen(_ app: XCUIApplication) throws {
+    private func keysRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
         app.go(to: server.address("/long"), heading: "Long Read")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        app.go(to: server.address("/a"), heading: "Page A")
+        app.go(to: server.address("/key-count"), heading: "Key Count")
+        // The counting page holds the keys, as the claim gives a page them with a hardware keyboard.
+        let count = app.webViews.staticTexts["Keys 0"].firstMatch
+        XCTAssertTrue(count.waitFor(timeout: 5))
         let pill = app.buttons["addressPill"].firstMatch
         pill.swipeRight(velocity: .fast)
         let heading = app.webViews.staticTexts["Long Read"].firstMatch
-        XCTAssertTrue(heading.waitFor(timeout: 5), "the swipe did not bring the long page back")
+        XCTAssertTrue(heading.waitFor(timeout: 3), "the swipe did not bring the long page back")
+        let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
         let top = heading.frame.minY
         // At once: no tap on the page first, nothing that would hand it the keys itself.
         try app.typeKeyReachingPlain(" ", modifierFlags: [])
+        if handOffWaits {
+            XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),
+                          "the key did not run the waiting hand-off itself")
+        }
         wait({ !heading.exists || heading.frame.minY < top - 100 }, "Space did not scroll the page on screen")
+        app.typeKey("x", modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        // Back on the counting page: it received none of them.
+        pill.swipeLeft(velocity: .fast)
+        XCTAssertTrue(app.webViews.staticTexts["Key Count"].firstMatch.waitFor(timeout: 5))
+        XCTAssertTrue(count.waitFor(timeout: 3), "a key typed after the swipe reached the page that left")
     }
 
     func testKeyboardShortcutsMoveThroughHistoryAndTabs() throws {

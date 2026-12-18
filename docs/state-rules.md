@@ -779,7 +779,7 @@ A pane with the whole width steps down to Narrow before a page's place opens. Si
 
 When a place can't open now, one line stands in for where it is on the card (`HelpPlaceAvailability`),
 checked when the card shows and again at the tap. A row showing a line is disabled (VoiceOver:
-the line as its hint); a place that could open when shown and can't by the tap plays the "nothing
+its name and the line); a place that could open when shown and can't by the tap plays the "nothing
 there" haptic, and the chat says the line for a moment. The card is measured for its longest line, so it never
 changes size when the answer changes under it.
 

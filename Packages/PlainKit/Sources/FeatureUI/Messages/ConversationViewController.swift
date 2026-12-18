@@ -1765,6 +1765,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A move asked for (Show, Hide) is this change's only: rows that come or go reload instead.
         let animates = animateNextLayout
         animateNextLayout = false
+        // A Plain Team card's fold is this change's only, as the move it rides on.
+        let teamCardFolds = teamFolds
+        teamFolds = false
         // Someone's message comes in while the message the user just showed or hid stays where
         // it is: the view reads on from there, and Jump to Latest counts it. The user's own
         // message is followed.
@@ -1905,8 +1908,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
-            let folds = teamFolds && moves.isEmpty
-            teamFolds = false
+            let folds = teamCardFolds && moves.isEmpty
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
                 // same change too: no crossfade ever draws a covered message).
@@ -1934,6 +1936,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.cancelAutomaticOffsetAnimation()
                     settle()
                 }
+                // Kept cells off screen take their new shape too (a report folded while scrolled
+                // away never comes back with its buttons).
+                reconfigureKept(reshaped)
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
                 // "Hidden messages"), from the row's shape before this layout.

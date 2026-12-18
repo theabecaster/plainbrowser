@@ -42,11 +42,23 @@ import UIKit
     /// is its name and that line tall (the old card kept room for a wrapped Open corner).
     @Test func aPlaceRowHasNoDeadSpace() {
         let fonts = ChatFonts(category: .large)
-        let place = HelpPlace.history
-        let frames = TeamCardMetrics.place(title: place.title, line: TeamCardMetrics.placeDetail(place, value: nil), width: 300, fonts: fonts)
-        #expect(TeamCardMetrics.placeHeight(place, width: 300, fonts: fonts) == frames.height)
-        let oneLine = ceil(fonts.cardMeta.lineHeight) + 1
-        #expect(frames.detail.height <= oneLine)
+        // Downloads: "Downloads" over "More", or "Not available here." in its place; each fits one
+        // line at 300 pt, so the row is one title line, 2 pt, one line, and its padding: nothing
+        // kept for a corner that wraps (the old card was a line taller).
+        let height = TeamCardMetrics.placeHeight(.downloads, width: 300, fonts: fonts)
+        let expected = ceil(TeamCardMetrics.titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight) + TeamCardMetrics.rowPad * 2
+        #expect(abs(height - expected) <= 2, "\(height) vs \(expected)")
+        // Its second line says why it can't open, in words, when it can't.
+        #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: "Not available here.") == "Not available here.")
+        #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: nil) == "More")
+    }
+
+    /// A disabled place row says what it shows: its name and why it can't open, in its label.
+    @Test func aDisabledPlaceRowSaysWhy() {
+        let row = TeamPlaceRow(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
+        row.show(.downloads, availability: .notHere, value: nil, fonts: ChatFonts(category: .large))
+        #expect(row.accessibilityLabel?.contains("Not available here.") == true)
+        #expect(!row.isEnabled)
     }
 
     @Test func aLongNameWrapsOnANarrowCard() {
@@ -66,6 +78,7 @@ import UIKit
             #expect(folded.height < ready.height, "\(state)")
             #expect(folded.capsule.frame.minY >= folded.words.maxY && folded.capsule.frame.maxY <= folded.height - TeamCardMetrics.pad + 0.5)
             #expect((folded.capsule.glyph.width > 0) == (state == .sent))
+            #expect(TeamCardMetrics.reportState(state) == (state == .sent ? "Sent" : "Sending…"))
             #expect(folded.buttons.height == 0)
         }
     }

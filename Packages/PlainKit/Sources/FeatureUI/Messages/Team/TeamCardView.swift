@@ -439,8 +439,8 @@ final class TeamPlaceRow: UIControl {
         if effectiveUserInterfaceLayoutDirection == .rightToLeft {
             for view in [glyph, title, detail, chevron] as [UIView] { view.frame.origin.x = bounds.width - view.frame.maxX }
         }
-        accessibilityLabel = [place.title, whereLine].filter { !$0.isEmpty }.joined(separator: ", ")
-        accessibilityHint = line
+        // What the row shows: its name and its second line (where it is, or why it can't open).
+        accessibilityLabel = [place.title, detail.text ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityTraits = line == nil ? .button : [.button, .notEnabled]
     }
 
@@ -618,7 +618,11 @@ final class TeamReportCard: UIView {
             layoutPair(quiet: edit, quietTitle: TeamWording.edit, filled: send, filledTitle: sendTitle, in: metrics.buttons, fonts: fonts)
         } else {
             // On its way, then sent: the card's own capsule, as the device card's after a choice.
-            state.show(TeamCardMetrics.reportState(value), check: value == .sent, metrics: metrics.capsule, rtlWidth: rtl ? bounds.width : nil, fonts: fonts)
+            // Its own shape at once, inside any move of the chat around it: it fades in where it
+            // stands, never grows from a corner.
+            UIView.performWithoutAnimation {
+                state.show(TeamCardMetrics.reportState(value), check: value == .sent, metrics: metrics.capsule, rtlWidth: rtl ? bounds.width : nil, fonts: fonts)
+            }
         }
         // A state change in the same place (ui-motion §4.2): a crossfade, nothing moves.
         let changes = { [self] in

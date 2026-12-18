@@ -18927,3 +18927,34 @@ Late and Can't (the vote reached the chat), but the card never changed: no chose
 - **Considered:** the answer itself in the content state (the record already has it, and every
   other record change would still not redraw); a timestamp above the server's stamp (a server
   update could then be older than Plain's and be dropped).
+||||||| parent of 5771199f0 (Decisions: package tracking codes)
+
+## Package tracking codes (2026-12-18, tracking-codes)
+
+Owner: recognize tracking codes in messages, tap to track on the carrier's own page, save with a
+name, a Packages place, live status, synced. Design brief: `docs/research/tracking-codes.md`; the
+owner's decisions below override it where they differ.
+
+- **Recognition is Plain's own rules plus Apple's.** Strong forms are recognized anywhere because
+  their check digit makes a false match rare: UPS `1Z` (mod 10 over 15 characters), USPS IMpb
+  (92-95 + 20 digits, mod 10 with weights 3,1), UPU S10 (`AA123456785US`, weights 8,6,4,2,3,5,9,7)
+  for posts with a known page (US, ES, MX, CA, GB, DE, FR, AR), Amazon `TBA/TBC/TBM` + 12 digits,
+  Correos `PQ`. Weak forms are digits only (FedEx 12 and 15, DHL 10, Estafeta 22): they need
+  Apple's DataDetector (`.shipmentTrackingNumber`, iOS 26) to agree and a cue word in the message
+  (`FixedChoices.packageCueWords`), so phone numbers, IBANs, cards and order numbers stay text.
+  Canada Post's 16 digits and FedEx's 96 form are left out: they clash with card numbers.
+  The check-digit rules follow jkeen/tracking_number_data (MIT, compatible with AGPL-3.0-only);
+  the rules were written again in Swift and checked with known codes, no file was copied.
+- **Apple's detector is async, the chat measurer is sync.** Apple's answer is cached by message
+  text (`PackageAgreements`); a row measured before it is marked pending, asked off the main
+  actor after the rows apply, and measured once more only when the answer is new.
+- **The carrier's own page, never Apple's.** `trackingURL` from DataDetector goes through
+  Apple's redirect; Plain builds the carrier's address itself (`PackageCarrier.trackingURL`).
+  Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
+  the code, say "Code copied" and open their tracking page.
+- **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
+  two (`FixedChoices.packageStripsPerMessage`), then "+N more". Codes are not recognized in
+  messages still sending or failed, nor in automatic answers.
+- **Saved packages are browser data, not Messages data.** They live in the profile's database
+  (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
+  does not clear them, as it does not clear the reading list.

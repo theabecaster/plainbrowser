@@ -207,6 +207,52 @@ final class ChatFullScreenTests: ChatFullScreenBase {
     }
 }
 
+/// The Duo's outer screen: Messages fills the window beside the vertical bar, whose page buttons
+/// work (design lead, 2026-12-18): each brings the page forward, then acts; Tabs opens the
+/// switcher over Messages and Done comes back to it. Elsewhere (no vertical bar) they skip.
+@MainActor
+final class ChatFullScreenOuterTests: ChatFullScreenBase {
+    private func enterOuter() throws -> XCUIApplication {
+        let app = try enterFullScreenChat(wideOnly: false)
+        let narrow = app.windows.firstMatch.frame.width < 600
+        try XCTSkipUnless(narrow && app.tabsButton.exists, "needs the Duo's vertical bar (the outer screen)")
+        return app
+    }
+
+    func testBackBesideMessagesShowsThePageItMoves() throws {
+        let app = try enterOuter()
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 3) { back.isEnabled }, "Back works beside Messages")
+        tap(app, back)
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForAbsence(timeout: 5), "Messages went down")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForHittable(5), "the page went back, in view")
+        app.terminate()
+    }
+
+    func testTabsBesideMessagesShowsTheSwitcherAndDoneComesBack() throws {
+        let app = try enterOuter()
+        XCTAssertTrue(waitUntil(timeout: 3) { app.tabsButton.isEnabled }, "Tabs works beside Messages")
+        tap(app, app.tabsButton)
+        let done = app.buttons["galleryDone"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 3), "the switcher")
+        pause(1)
+        tap(app, done)
+        XCTAssertTrue(done.waitForAbsence(timeout: 3), "Done took the touch: the switcher was on top")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForHittable(3), "back on the chat")
+        app.terminate()
+    }
+
+    func testNewTabBesideMessagesOpensIt() throws {
+        let app = try enterOuter()
+        let newTab = app.buttons["newTab"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 3) { newTab.isEnabled }, "New Tab works beside Messages")
+        tap(app, newTab)
+        XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5), "the new tab's field opens")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.conversation"].firstMatch.isHittable, "Messages went down")
+        app.terminate()
+    }
+}
+
 /// The audit's captures (on request only): each control and gesture from a chat filling the window.
 @MainActor
 final class ChatFullScreenCaptureTests: ChatFullScreenBase {

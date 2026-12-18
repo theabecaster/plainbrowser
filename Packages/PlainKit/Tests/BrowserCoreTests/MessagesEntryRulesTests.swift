@@ -89,7 +89,8 @@ import Testing
     }
 
     /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
-    /// Beside the Duo's vertical bar the page's buttons rest meanwhile.
+    /// The page's buttons never rest meanwhile: they bring the page forward, then act (design
+    /// lead, 2026-12-18): no rule of theirs reads Messages.
     @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
         var pane = Self.page()
         pane.usesTopBar = true
@@ -97,12 +98,10 @@ import Testing
         pane.isSidePaneOpen = true
         pane.isMessagesInPane = true
         #expect(ControlRules(pane).messagesButtonSelected)
-        #expect(!ControlRules(pane).barRestsForMessages, "the top bar's buttons still act on the page beside")
         var surface = Self.page()
         surface.usesVerticalBar = true
         surface.isMessagesSurfaceOpen = true
         #expect(ControlRules(surface).messagesButtonSelected)
-        #expect(ControlRules(surface).barRestsForMessages)
         #expect(!ControlRules(Self.page()).messagesButtonSelected)
     }
 

@@ -148,18 +148,16 @@ extension BrowserViewController {
         let onPage = !isShowingGallery
         // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
         let tabsSlot = rules.tabsButton
-        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: dim
-        // in their places, so the Messages button, selected, stays where it was and is the way
-        // back to the page (design review: a lone button jumped to the bar's end).
-        let rests = rules.barRestsForMessages
-        func resting(_ rule: ControlVisibility) -> ControlVisibility { rests && rule.isVisible ? .dimmed : rule }
+        // Beside the Duo's vertical bar, Messages filling the window rests nothing: each page
+        // button brings the page forward, then acts (`bringPageForwardForItsBar`; design lead,
+        // 2026-12-18, pending the owner). Until then they rested, dim.
         let visibility: [PageButton: ControlVisibility] = [
-            .back: resting(rules.back),
-            .forward: resting(rules.forward),
+            .back: rules.back,
+            .forward: rules.forward,
             .messages: rules.messagesButton,
-            .tabs: resting(tabsSlot),
-            .newTab: resting(rules.newTab),
-            .more: resting(rules.more),
+            .tabs: tabsSlot,
+            .newTab: rules.newTab,
+            .more: rules.more,
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden

@@ -251,7 +251,8 @@
         "SidePaneDividerTests",
         "SidePaneMessagesLaunchTests",
         "SidePaneSheetTapTests",
-        "ChatFullScreenTests"
+        "ChatFullScreenTests",
+        "ChatFullScreenOuterTests"
       ]
     },
     "layout": {

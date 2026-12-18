@@ -1428,7 +1428,11 @@ extension DarkPages {
         // Decoded off the main thread first, so the draw below only scales it.
         try { await img.decode(); } catch (e) {}
         await idleTime();
-        try { data = pixels(img, ...sample(img.naturalWidth, img.naturalHeight)); } catch (e) {}
+        // Drawn only while it still shows `src`: a picture swapped meanwhile (one already loaded
+        // shows at once) would give its verdict to this address. Else a copy of `src` is read.
+        if ((img.currentSrc || img.src) === src) {
+          try { data = pixels(img, ...sample(img.naturalWidth, img.naturalHeight)); } catch (e) {}
+        }
       }
       if (!data) {
         const copy = new Image();

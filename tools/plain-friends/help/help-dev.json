@@ -14867,6 +14867,18 @@
      "text": "Two quick edits to your own message no longer bring back the older words."
     }
    ]
+  },
+  {
+   "build": 2612180401,
+   "order": 2612180401,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "Tapping an answer on a countdown on your Lock Screen sends it again."
+    }
+   ]
   }
  ]
 }

@@ -10,6 +10,10 @@ import os
 struct CountdownAnswerIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer a Countdown"
     static let isDiscoverable = false
+    /// Only the app's process: the intent is compiled into the widget extension too, and with no
+    /// target named iOS 27 may perform it there ("any available target"), where no handler is set
+    /// and the answer goes nowhere (owner, 2026-12-18: In did nothing on a locked phone).
+    static var allowedExecutionTargets: IntentExecutionTargets { [.main] }
 
     @Parameter(title: "Countdown")
     var key: String

@@ -2,6 +2,7 @@ package packages
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -17,6 +18,22 @@ import (
 type Fake struct {
 	// Now is the clock the event and estimate times hang from.
 	Now func() time.Time
+	// Key keys the hash in the fake's ids (the app passes PLAIN_RATE_KEY),
+	// so a stored id can't be tested against guessed codes. Nil: a fixed
+	// test key.
+	Key []byte
+}
+
+// fakeHint keeps a carrier hint only when it is one of Plain's ids, so the
+// fake never stores what a client sent as a hint.
+func fakeHint(c string) string {
+	if _, ok := fakeNames[c]; ok {
+		return c
+	}
+	if len(c) == 8 && strings.HasPrefix(c, "post(") && c[7] == ')' && c[5] >= 'A' && c[5] <= 'Z' && c[6] >= 'A' && c[6] <= 'Z' {
+		return c
+	}
+	return ""
 }
 
 // FakeName is the provider name rows of the fake carry.
@@ -63,13 +80,17 @@ func (f *Fake) Register(_ context.Context, code, carrier string) (Result, error)
 	if len(code) == 0 {
 		return Result{Status: NotFound}, nil
 	}
-	if strings.Contains(carrier, ".") {
-		carrier = "" // the id's separator
-	}
+	carrier = fakeHint(carrier)
 	if carrier == "" && strings.HasPrefix(code, "1Z") {
 		carrier = "ups"
 	}
-	sum := sha256.Sum256([]byte("plain.packages.fake.v1\x00" + code))
+	key := f.Key
+	if key == nil {
+		key = []byte("plain.packages.fake.test-key.v1")
+	}
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("plain.packages.fake.v1\x00" + code))
+	sum := m.Sum(nil)
 	st := fakeStatus(code[len(code)-1])
 	if st == NotFound {
 		// As an aggregator that refuses a code: nothing registered.

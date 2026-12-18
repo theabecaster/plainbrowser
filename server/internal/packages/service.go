@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,8 @@ type Service struct {
 	RateKey []byte
 	// DailyBudget is new codes a UTC day for everyone; 0 is the default.
 	DailyBudget int
+
+	locks keyLocks
 }
 
 // CodeKey is the stored key of a code: HMAC-SHA256 under a key derived from
@@ -152,6 +155,117 @@ type row struct {
 	checkedAt   time.Time
 	updatedAt   time.Time
 	stopPending bool
+	// unreadable: an entry this build can't read, asked again.
+	unreadable bool
+}
+
+// usable reports whether the row answers for provider name.
+func (rw *row) usable(name string) bool {
+	return rw != nil && rw.provider == name && !rw.stopPending && !rw.unreadable
+}
+
+// codeMark stands for the code in a stored entry: a carrier's link or
+// words may hold the code, and the row must not (wire §16b). The answer
+// puts the asked code back. U+E000 is a private-use character no carrier
+// writes.
+const codeMark = "\ue000"
+
+// scrub replaces the code, in any case, with codeMark.
+func scrub(v, code string) string {
+	if v == "" {
+		return v
+	}
+	lv, lc := strings.ToLower(v), strings.ToLower(code)
+	if !strings.Contains(lv, lc) {
+		return v
+	}
+	var b strings.Builder
+	for {
+		j := strings.Index(lv, lc)
+		if j < 0 {
+			b.WriteString(v)
+			return b.String()
+		}
+		b.WriteString(v[:j])
+		b.WriteString(codeMark)
+		v, lv = v[j+len(code):], lv[j+len(code):]
+	}
+}
+
+// scrubbed is e with every copy of code replaced by codeMark.
+func scrubbed(e stored, code string) stored {
+	sp := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		v := scrub(*p, code)
+		return &v
+	}
+	e.TrackingURL = sp(e.TrackingURL)
+	if e.LastEvent != nil {
+		ev := *e.LastEvent
+		ev.Text = scrub(ev.Text, code)
+		ev.Place = sp(ev.Place)
+		e.LastEvent = &ev
+	}
+	return e
+}
+
+// restored is a stored entry with the asked code put back.
+func restored(e stored, code string) stored {
+	sp := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		v := strings.ReplaceAll(*p, codeMark, code)
+		return &v
+	}
+	e.TrackingURL = sp(e.TrackingURL)
+	if e.LastEvent != nil {
+		ev := *e.LastEvent
+		ev.Text = strings.ReplaceAll(ev.Text, codeMark, code)
+		ev.Place = sp(ev.Place)
+		e.LastEvent = &ev
+	}
+	return e
+}
+
+// keyLocks serializes the work on one code in this process (the service
+// runs one replica; operations 9.7): one registration per code, and
+// forget, refresh and sweep never cross. Across a deploy's overlap two
+// processes may each register a code once; AfterShip answers the second
+// with the first's tracking (4003).
+type keyLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyLock
+}
+
+type keyLock struct {
+	sync.Mutex
+	n int
+}
+
+func (k *keyLocks) lock(key []byte) func() {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[string]*keyLock{}
+	}
+	l := k.m[string(key)]
+	if l == nil {
+		l = &keyLock{}
+		k.m[string(key)] = l
+	}
+	l.n++
+	k.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		k.mu.Lock()
+		if l.n--; l.n == 0 {
+			delete(k.m, string(key))
+		}
+		k.mu.Unlock()
+	}
 }
 
 func (s *Service) budget() int {
@@ -217,7 +331,7 @@ func refreshAfter(e stored, checked, now time.Time) int {
 // HandleStatus is POST /v1/packages/status (wire §16b).
 func (s *Service) HandleStatus(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedAccount)
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
 	if err != nil {
 		return err
 	}
@@ -248,10 +362,12 @@ func (s *Service) HandleStatus(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// New codes: every code that would need a registration (no usable row,
+	// or a cached not_found with nothing registered).
 	name := s.Provider.Name()
 	misses := 0
 	for i := range keys {
-		if rw, ok := rows[string(keys[i])]; !ok || rw.provider != name || rw.stopPending {
+		if rw, ok := rows[string(keys[i])]; !ok || !rw.usable(name) || (rw.trackingID == "" && !s.fresh(rw, now)) {
 			misses++
 		}
 	}
@@ -261,7 +377,6 @@ func (s *Service) HandleStatus(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := make([]any, n)
-	var hits [][]byte
 	callCtx, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -269,42 +384,32 @@ func (s *Service) HandleStatus(w http.ResponseWriter, r *http.Request) error {
 	var mu sync.Mutex
 	var firstErr error
 	for i, p := range body.Packages {
-		rw, ok := rows[string(keys[i])]
-		if ok && rw.provider == name && !rw.stopPending && (freshFor(rw.entry) == 0 || now.Before(rw.checkedAt.Add(freshFor(rw.entry)))) {
-			out[i] = Entry{Code: p.Code, stored: rw.entry, UpdatedAt: rw.updatedAt.UnixMilli(),
-				CheckedAt: rw.checkedAt.UnixMilli(), RefreshAfterS: refreshAfter(rw.entry, rw.checkedAt, now)}
-			hits = append(hits, keys[i])
-			continue
-		}
-		var prev *row
-		if ok {
-			prev = &rw
-		}
 		wg.Add(1)
-		go func(i int, code, carrier string, key []byte, prev *row) {
+		go func(i int, code, carrier string, key []byte) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			v, err := s.answer(callCtx, now, code, carrier, key, prev)
+			v, err := s.one(ctx, callCtx, now, code, carrier, key)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil && firstErr == nil {
 				firstErr = err
 			}
 			out[i] = v
-		}(i, p.Code, p.Carrier, keys[i], prev)
+		}(i, p.Code, p.Carrier, keys[i])
 	}
 	wg.Wait()
 	if firstErr != nil {
 		return firstErr
 	}
-	if len(hits) > 0 {
-		if _, err := s.Pool.Exec(ctx, `UPDATE package_status SET asked_at = $2 WHERE key = ANY($1) AND asked_at < $2`, hits, now); err != nil {
-			return err
-		}
-	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"packages": out})
 	return nil
+}
+
+// fresh reports whether a usable row still answers from the cache.
+func (s *Service) fresh(rw row, now time.Time) bool {
+	f := freshFor(rw.entry)
+	return f == 0 || now.Before(rw.checkedAt.Add(f))
 }
 
 func (s *Service) read(ctx context.Context, keys [][]byte) (map[string]row, error) {
@@ -322,20 +427,41 @@ func (s *Service) read(ctx context.Context, keys [][]byte) (map[string]row, erro
 			return nil, err
 		}
 		if err := json.Unmarshal(entry, &rw.entry); err != nil || !Known(rw.entry.Status) {
-			// A row this build can't read is a miss: asked again.
-			rw.stopPending = true
+			rw.unreadable = true
 		}
 		out[string(key)] = rw
 	}
 	return out, rs.Err()
 }
 
-// answer refreshes a stale row or registers a new code. Aggregator failures
-// become entries (unavailable, quota); only database errors are returned.
-func (s *Service) answer(ctx context.Context, now time.Time, code, carrier string, key []byte, prev *row) (any, error) {
+// one answers one code under its lock: from the cache, by a refresh, or by
+// a registration. Aggregator failures become entries (unavailable, quota);
+// only database errors are returned. ctx is the request's; callCtx bounds
+// the aggregator calls.
+func (s *Service) one(ctx, callCtx context.Context, now time.Time, code, carrier string, key []byte) (any, error) {
+	unlock := s.locks.lock(key)
+	defer unlock()
+	unavailable := Failed{Code: code, Error: "unavailable", RetryAfterS: UnavailableRetry}
+	rows, err := s.read(ctx, [][]byte{key})
+	if err != nil {
+		return nil, err
+	}
+	var prev *row
+	if rw, ok := rows[string(key)]; ok {
+		prev = &rw
+	}
 	name := s.Provider.Name()
-	if prev != nil && prev.provider == name && !prev.stopPending && prev.trackingID != "" {
-		res, err := s.Provider.Get(ctx, prev.trackingID)
+	if prev.usable(name) && s.fresh(*prev, now) {
+		if _, err := s.Pool.Exec(ctx, `UPDATE package_status SET asked_at = $2 WHERE key = $1 AND asked_at < $2`, key, now); err != nil {
+			return nil, err
+		}
+		return s.entry(code, prev.entry, prev.updatedAt, prev.checkedAt, refreshAfter(prev.entry, prev.checkedAt, now)), nil
+	}
+	if callCtx.Err() != nil {
+		return unavailable, nil
+	}
+	if prev.usable(name) && prev.trackingID != "" {
+		res, err := s.Provider.Get(callCtx, prev.trackingID)
 		switch {
 		case err == nil:
 			return s.save(ctx, now, code, key, res, prev, false)
@@ -343,8 +469,17 @@ func (s *Service) answer(ctx context.Context, now time.Time, code, carrier strin
 			// The aggregator dropped it: register again below.
 		default:
 			// Serve what the cache has, and ask again soon.
-			return Entry{Code: code, stored: prev.entry, UpdatedAt: prev.updatedAt.UnixMilli(),
-				CheckedAt: prev.checkedAt.UnixMilli(), RefreshAfterS: UnavailableRetry}, nil
+			return s.entry(code, prev.entry, prev.updatedAt, prev.checkedAt, UnavailableRetry), nil
+		}
+	}
+	if _, none := s.Provider.(Unconfigured); none {
+		return unavailable, nil
+	}
+	// A forgotten row whose stop failed: stop it first, so its id is
+	// never lost under a new registration.
+	if prev != nil && prev.stopPending && prev.trackingID != "" {
+		if err := s.stop(callCtx, prev.provider, prev.trackingID); err != nil {
+			return unavailable, nil
 		}
 	}
 	ok, retry, err := ratelimit.Take(ctx, s.Pool, now, ids.ID{}, "packages_budget", "", s.budget(), ratelimit.Day)
@@ -354,22 +489,36 @@ func (s *Service) answer(ctx context.Context, now time.Time, code, carrier strin
 	if !ok {
 		return Failed{Code: code, Error: "quota", RetryAfterS: retry}, nil
 	}
-	res, err := s.Provider.Register(ctx, code, carrier)
+	res, err := s.Provider.Register(callCtx, code, carrier)
 	if err != nil {
-		return Failed{Code: code, Error: "unavailable", RetryAfterS: UnavailableRetry}, nil
+		return unavailable, nil
 	}
-	if prev != nil && prev.provider != name {
-		prev = nil // another provider's row: its history says nothing here
+	if prev != nil && !prev.usable(name) {
+		prev = nil // another provider's or a forgotten row: its history says nothing here
 	}
-	return s.save(ctx, now, code, key, res, prev, true)
+	// The registration happened: record it even if the request went away,
+	// and stop it if it can't be recorded, so no tracking is left behind.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	v, err := s.save(saveCtx, now, code, key, res, prev, true)
+	if err != nil && res.ID != "" {
+		_ = s.Provider.Stop(saveCtx, res.ID)
+	}
+	return v, err
 }
 
-// save writes the row and answers the entry.
+// entry is the answer of a stored entry for the asked code.
+func (s *Service) entry(code string, e stored, updated, checked time.Time, refresh int) Entry {
+	return Entry{Code: code, stored: restored(e, code), UpdatedAt: updated.UnixMilli(),
+		CheckedAt: checked.UnixMilli(), RefreshAfterS: refresh}
+}
+
+// save writes the row (with the code scrubbed out) and answers the entry.
 func (s *Service) save(ctx context.Context, now time.Time, code string, key []byte, res Result, prev *row, registered bool) (any, error) {
 	if !Known(res.Status) {
 		res.Status = Pending
 	}
-	e := storedOf(res)
+	e := scrubbed(storedOf(res), code)
 	if prev != nil && e.Carrier == nil {
 		e.Carrier, e.CarrierName = prev.entry.Carrier, prev.entry.CarrierName
 	}
@@ -402,15 +551,14 @@ func (s *Service) save(ctx context.Context, now time.Time, code string, key []by
 	if err != nil {
 		return nil, err
 	}
-	return Entry{Code: code, stored: e, UpdatedAt: updated.UnixMilli(), CheckedAt: now.UnixMilli(),
-		RefreshAfterS: refreshAfter(e, now, now)}, nil
+	return s.entry(code, e, updated, now, refreshAfter(e, now, now)), nil
 }
 
 // HandleForget is POST /v1/packages/forget (wire §16b): stop tracking each
 // code now, whoever asked for it.
 func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedAccount)
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
 	if err != nil {
 		return err
 	}
@@ -436,37 +584,10 @@ func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 	if err := s.count(ctx, sess.Account, s.Clock.Now(), limit{"packages_forget", ForgetPerHour, n, ratelimit.Hour}); err != nil {
 		return err
 	}
-	// Mark first: the entry is gone at once, and a stop that fails is
-	// tried again by the sweep.
-	rs, err := s.Pool.Query(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb, status = 'forgotten'
-		WHERE key = ANY($1) RETURNING key, provider, tracking_id`, keys)
-	if err != nil {
-		return err
-	}
-	type target struct {
-		key          []byte
-		provider, id string
-	}
-	var ts []target
-	for rs.Next() {
-		var t target
-		if err := rs.Scan(&t.key, &t.provider, &t.id); err != nil {
-			rs.Close()
-			return err
-		}
-		ts = append(ts, t)
-	}
-	rs.Close()
-	if err := rs.Err(); err != nil {
-		return err
-	}
 	callCtx, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
-	for _, t := range ts {
-		if err := s.stop(callCtx, t.provider, t.id); err != nil {
-			continue // stop_pending stays: the sweep retries
-		}
-		if _, err := s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND stop_pending`, t.key); err != nil {
+	for _, key := range keys {
+		if err := s.forget(ctx, callCtx, key); err != nil {
 			return err
 		}
 	}
@@ -474,65 +595,109 @@ func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// stop ends a row's tracking at the aggregator. A row of another provider,
-// or with no tracking, has nothing this build can stop.
-func (s *Service) stop(ctx context.Context, provider, id string) error {
-	if id == "" || provider != s.Provider.Name() {
+// forget clears one code's entry at once and stops its tracking; a stop
+// that fails stays marked for the sweep.
+func (s *Service) forget(ctx, callCtx context.Context, key []byte) error {
+	unlock := s.locks.lock(key)
+	defer unlock()
+	var provider, id string
+	err := s.Pool.QueryRow(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb, status = 'forgotten'
+		WHERE key = $1 RETURNING provider, tracking_id`, key).Scan(&provider, &id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
-	return s.Provider.Stop(ctx, id)
+	if err != nil {
+		return err
+	}
+	if callCtx.Err() != nil || s.stop(callCtx, provider, id) != nil {
+		return nil // stop_pending stays: the sweep retries
+	}
+	_, err = s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND stop_pending`, key)
+	return err
+}
+
+// stop ends a row's tracking at the aggregator. A row with no tracking, or
+// of the fake or of no provider, has nothing to stop. A row of another real
+// aggregator (after a switch) can't be stopped by this one: it stays until
+// GiveUp.
+func (s *Service) stop(ctx context.Context, provider, id string) error {
+	switch {
+	case id == "":
+		return nil
+	case provider == s.Provider.Name():
+		return s.Provider.Stop(ctx, id)
+	case provider == FakeName || provider == (Unconfigured{}).Name():
+		return nil
+	}
+	return ErrUnavailable
 }
 
 // Sweep is the packages_sweep job (wire §16b "What the server keeps"):
-// every row past its life has its aggregator tracking stopped and is deleted.
+// every row past its life has its aggregator tracking stopped and is
+// deleted. Each eligible row is tried once a run.
 func (s *Service) Sweep(ctx context.Context) error {
 	now := s.Clock.Now()
+	var afterAt time.Time
+	afterKey := []byte{}
 	for {
-		rs, err := s.Pool.Query(ctx, `SELECT key, provider, tracking_id, registered_at FROM package_status
-			WHERE stop_pending OR delivered_at < $1 OR asked_at < $2 OR registered_at < $3
-			ORDER BY registered_at LIMIT 200`,
-			now.Add(-KeepDelivered), now.Add(-KeepIdle), now.Add(-KeepMax))
+		rs, err := s.Pool.Query(ctx, `SELECT key, registered_at FROM package_status
+			WHERE (stop_pending OR delivered_at < $1 OR asked_at < $2 OR registered_at < $3)
+				AND (registered_at, key) > ($4, $5)
+			ORDER BY registered_at, key LIMIT 200`,
+			now.Add(-KeepDelivered), now.Add(-KeepIdle), now.Add(-KeepMax), afterAt, afterKey)
 		if err != nil {
 			return err
 		}
-		type target struct {
-			key          []byte
-			provider, id string
-			registered   time.Time
-		}
-		var ts []target
+		var keys [][]byte
 		for rs.Next() {
-			var t target
-			if err := rs.Scan(&t.key, &t.provider, &t.id, &t.registered); err != nil {
+			var key []byte
+			if err := rs.Scan(&key, &afterAt); err != nil {
 				rs.Close()
 				return err
 			}
-			ts = append(ts, t)
+			keys = append(keys, key)
 		}
 		rs.Close()
 		if err := rs.Err(); err != nil {
 			return err
 		}
-		done := 0
-		for _, t := range ts {
-			callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := s.stop(callCtx, t.provider, t.id)
-			cancel()
-			if err != nil && now.Sub(t.registered) < GiveUp {
-				// Keep it marked, entry cleared; the next run tries again.
-				if _, err := s.Pool.Exec(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb,
-					status = 'forgotten', asked_at = $2 WHERE key = $1`, t.key, now); err != nil {
-					return err
-				}
-				continue
-			}
-			if _, err := s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND tracking_id = $2`, t.key, t.id); err != nil {
+		for _, key := range keys {
+			if err := s.sweepOne(ctx, now, key); err != nil {
 				return err
 			}
-			done++
 		}
-		if len(ts) < 200 || done == 0 {
+		if len(keys) < 200 {
 			return nil
 		}
+		afterKey = keys[len(keys)-1]
 	}
+}
+
+// sweepOne ends one row under its lock, reading it again: a request may
+// have renewed it since the list was read.
+func (s *Service) sweepOne(ctx context.Context, now time.Time, key []byte) error {
+	unlock := s.locks.lock(key)
+	defer unlock()
+	var provider, id string
+	var registered time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT provider, tracking_id, registered_at FROM package_status
+		WHERE key = $1 AND (stop_pending OR delivered_at < $2 OR asked_at < $3 OR registered_at < $4)`,
+		key, now.Add(-KeepDelivered), now.Add(-KeepIdle), now.Add(-KeepMax)).Scan(&provider, &id, &registered)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err = s.stop(callCtx, provider, id)
+	cancel()
+	if err != nil && now.Sub(registered) < GiveUp {
+		// Keep it marked, entry cleared; the next run tries again.
+		_, err := s.Pool.Exec(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb,
+			status = 'forgotten' WHERE key = $1`, key)
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1`, key)
+	return err
 }

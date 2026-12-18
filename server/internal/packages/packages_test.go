@@ -88,9 +88,12 @@ func TestFakeDeterminism(t *testing.T) {
 			t.Errorf("%s: event %v", code, a.Last)
 		}
 	}
-	// The carrier hint wins.
+	// A known carrier hint wins; an unknown one is dropped, never stored.
 	if r, _ := f.Register(ctx, "RB123456785US", "post(US)"); r.Carrier != "post(US)" {
 		t.Errorf("hint lost: %q", r.Carrier)
+	}
+	if r, _ := f.Register(ctx, "RB123456785US", "RB123456785US"); r.Carrier != "" || strings.Contains(r.ID, "RB123456785US") {
+		t.Errorf("an unknown hint was kept: %+v", r)
 	}
 	if _, err := f.Get(ctx, "nonsense"); !errors.Is(err, ErrGone) {
 		t.Errorf("bad id: %v", err)
@@ -290,5 +293,29 @@ func TestAfterShip(t *testing.T) {
 	_, err = b.find(ctx, "1Z999AA10123456784", "")
 	if err != ErrUnavailable || strings.Contains(err.Error(), "1Z999") {
 		t.Fatalf("unreachable: %v", err)
+	}
+}
+
+// A carrier's link or words may hold the code: the stored entry never does,
+// and the answer puts it back.
+func TestScrub(t *testing.T) {
+	code := "1Z999AA10123456784"
+	url := "https://www.ups.com/track?tracknum=" + strings.ToLower(code) + "&x=" + code
+	place := "Hub " + code
+	e := stored{Status: InTransit, TrackingURL: &url, LastEvent: &Event{Text: "Label " + code + " scanned", Place: &place, At: 1}}
+	sc := scrubbed(e, code)
+	raw, _ := json.Marshal(sc)
+	if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(code)) {
+		t.Fatalf("scrubbed entry holds the code: %s", raw)
+	}
+	if *e.TrackingURL != url || e.LastEvent.Text != "Label "+code+" scanned" {
+		t.Fatal("scrubbing changed the original")
+	}
+	back := restored(sc, code)
+	if *back.TrackingURL != "https://www.ups.com/track?tracknum="+code+"&x="+code || back.LastEvent.Text != "Label "+code+" scanned" || *back.LastEvent.Place != place {
+		t.Fatalf("restored: %v %v", *back.TrackingURL, back.LastEvent)
+	}
+	if scrub("no code here", code) != "no code here" || scrub("", code) != "" {
+		t.Fatal("scrub changed text without the code")
 	}
 }

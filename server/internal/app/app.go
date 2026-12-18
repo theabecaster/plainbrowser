@@ -685,7 +685,7 @@ func packageProvider(cfg config.Config, deps Deps) packages.Provider {
 	case cfg.Packages.Provider == "aftership":
 		return &packages.AfterShip{Key: cfg.Packages.APIKey}
 	case cfg.Packages.Provider == "fake" || cfg.Env == "dev":
-		return &packages.Fake{Now: deps.Clock.Now}
+		return &packages.Fake{Now: deps.Clock.Now, Key: cfg.RateKey}
 	}
 	return packages.Unconfigured{}
 }

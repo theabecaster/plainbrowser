@@ -27,7 +27,13 @@ func (c *countingProvider) Register(ctx context.Context, code, carrier string) (
 	if down {
 		return packages.Result{}, packages.ErrUnavailable
 	}
-	return c.Fake.Register(ctx, code, carrier)
+	r, err := c.Fake.Register(ctx, code, carrier)
+	if err == nil && r.Last != nil {
+		// As carriers do: the code in the link (lowercased) and the words.
+		r.TrackingURL = "https://carrier.example/track?n=" + strings.ToLower(code)
+		r.Last.Text += " (" + code + ")"
+	}
+	return r, err
 }
 
 func (c *countingProvider) Get(ctx context.Context, id string) (packages.Result, error) {
@@ -121,11 +127,14 @@ func TestPackagesStatus(t *testing.T) {
 			}
 		}
 	}
-	if got[0]["carrier"] != "ups" || got[0]["carrier_name"] != "UPS" || got[5]["carrier"] != "a-carrier-from-the-future" {
+	if got[0]["carrier"] != "ups" || got[0]["carrier_name"] != "UPS" || got[5]["carrier"] != nil {
 		t.Fatalf("carriers: %v %v", got[0], got[5])
 	}
-	if ev, _ := got[0]["last_event"].(map[string]any); ev == nil || ev["text"] == "" || ev["at"] == nil {
+	if ev, _ := got[0]["last_event"].(map[string]any); ev == nil || !strings.Contains(ev["text"].(string), codes[0]) || ev["at"] == nil {
 		t.Fatalf("event: %v", got[0])
+	}
+	if got[0]["tracking_url"] != "https://carrier.example/track?n="+codes[0] {
+		t.Fatalf("link: %v", got[0]["tracking_url"])
 	}
 	if got[2]["refresh_after_s"] != float64(0) || got[1]["refresh_after_s"] != float64(600) || got[0]["refresh_after_s"] != float64(1800) {
 		t.Fatalf("refresh: %v %v %v", got[0]["refresh_after_s"], got[1]["refresh_after_s"], got[2]["refresh_after_s"])
@@ -206,8 +215,9 @@ func TestPackagesCache(t *testing.T) {
 	if rows != 2 {
 		t.Fatalf("%d rows", rows)
 	}
+	// (The provider puts each code in its link and words; the rows must not.)
 	for _, c := range []string{inTransit, delivered, fresh} {
-		if e.count(`SELECT count(*) FROM package_status WHERE position($1 in (key::text || provider || tracking_id || entry::text)) > 0`, c) != 0 {
+		if e.count(`SELECT count(*) FROM package_status WHERE position(lower($1) in lower(key::text || provider || tracking_id || entry::text)) > 0`, c) != 0 {
 			t.Fatalf("a row holds %s", c)
 		}
 	}
@@ -270,7 +280,8 @@ func TestPackagesLimits(t *testing.T) {
 // rows past their life (wire §16b "What the server keeps").
 func TestPackagesForgetAndSweep(t *testing.T) {
 	e, p := packagesEnv(t)
-	_, _, ana := e.signUp("ana")
+	person, _, ana := e.signUp("ana")
+	person.first(ana) // a bound session, kept alive across the clock's jumps
 	a, b, c, d := e.secret("SWEEPCODE1"), e.secret("SWEEPCODE2"), e.secret("SWEEPCODE5"), e.secret("SWEEPCODE3")
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a, b, c, d)), 200, "")
 	if n := e.count(`SELECT count(*) FROM package_status`); n != 4 {
@@ -301,6 +312,7 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a)), 200, "")
 	// 7 days after delivery, c goes; d and a, asked within 14 days, stay.
 	e.clock.Advance(7*24*time.Hour + time.Minute)
+	e.bindAlive(ana)
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a, d)), 200, "")
 	e.run("packages_sweep")
 	if e.count(`SELECT count(*) FROM package_status`) != 2 {
@@ -308,6 +320,7 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	}
 	// 14 days with nobody asking: both go.
 	e.clock.Advance(14*24*time.Hour + time.Minute)
+	e.bindAlive(ana)
 	e.run("packages_sweep")
 	if e.count(`SELECT count(*) FROM package_status`) != 0 {
 		t.Fatalf("idle: %d rows", e.count(`SELECT count(*) FROM package_status`))
@@ -316,6 +329,7 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(d)), 200, "")
 	for i := 0; i < 6; i++ {
 		e.clock.Advance(10*24*time.Hour + time.Minute)
+		e.bindAlive(ana)
 		e.want(e.call("POST", "/v1/packages/status", ana, pkgs(d)), 200, "")
 		e.run("packages_sweep")
 	}

@@ -1586,8 +1586,9 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     /// `FixedChoices.messagesPinMoveHold` the model's order shows again, asked or not.
     private var dropped: (order: [UUID], turn: Int)?
     private var droppedTurn = 0
-    /// The drag under way: the lifted chat, and the model's order (the one a cancel goes back to).
-    private var drag: (id: UUID, home: [UUID])?
+    /// The drag under way (also the session's `localContext`, so a callback of an earlier
+    /// drag, this cell's in an earlier use, never touches it).
+    private var drag: PinDrag?
     /// What the model gave last, to show again when a held drop order lapses.
     private var latest: (pinned: [ChatSummary], open: (UUID) -> Void, menu: (UUID) -> UIMenu?)?
 
@@ -1607,11 +1608,12 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             if Set(held.order) == Set(ids), ids != held.order { ids = held.order } else { dropped = nil }
         }
         if let current = drag {
-            // Mid-drag: a cancel goes back to the model's order as it is now. With the same chats
-            // the dragged order stands; with others (pinned or unpinned elsewhere) the model's
-            // shows, the lifted chat's tile still hidden while it is pinned.
-            drag = (current.id, ids)
-            if Set(grid.order) == Set(ids) { ids = grid.order }
+            // Mid-drag: a cancel goes back to the model's order as it is now. Once the lifted chat
+            // has moved, with the same chats the dragged order stands; else (not moved yet, or
+            // other chats pinned or unpinned elsewhere) the model's shows, the lifted chat's tile
+            // still hidden while it is pinned.
+            current.home = ids
+            if current.moved, Set(grid.order) == Set(ids) { ids = grid.order }
         }
         let before = grid.order
         let canDrag = ids.count > 1 && !TestIsolation.disablesMenuDrag
@@ -1695,14 +1697,15 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         return id
     }
 
-    /// A drag this cell began, as UIKit hands it back.
-    private func owns(_ session: (any UIDragSession)?) -> Bool {
-        (session?.localContext as? PinnedCell) === self
+    /// The drag under way, when `session` is it.
+    private func current(_ session: (any UIDragSession)?) -> PinDrag? {
+        guard let drag, (session?.localContext as? PinDrag) === drag else { return nil }
+        return drag
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
         guard drag == nil, window != nil, let id = tileID(interaction), grid.order.count > 1 else { return [] }
-        session.localContext = self
+        session.localContext = PinDrag(id: id, home: grid.order)
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = id as NSUUID
         return [item]
@@ -1722,9 +1725,10 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
-        guard let id = tileID(interaction) else { return }
+        guard drag == nil, let started = session.localContext as? PinDrag, let id = tileID(interaction), started.id == id else { return }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "lift")
-        drag = (id, grid.order)
+        started.home = grid.order
+        drag = started
         // The lifted face stands in for the tile while it moves; its place is the gap.
         grid.tiles[id]?.alpha = 0
         // The lift played the system's haptic; ours are the places and the drop.
@@ -1736,7 +1740,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         -> UITargetedDragPreview? {
         // Let go away from the grid: every tile goes back, and the face flies home (or fades,
         // when the grid has left the screen meanwhile).
-        guard let current = drag else { return defaultPreview }
+        guard let current = drag, (item.localObject as? NSUUID).map({ $0 as UUID }) == current.id else { return defaultPreview }
         restore(current.home)
         guard grid.window != nil, let center = grid.avatarCenter(of: current.id) else { return nil }
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
@@ -1749,7 +1753,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
         // After the drop's or the cancel's animation: whatever happened, the tile shows again.
-        guard let current = drag else { return }
+        guard let current = current(session) else { return }
         drag = nil
         grid.tiles[current.id]?.alpha = 1
         guard operation != .move else { return }
@@ -1769,11 +1773,11 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     // MARK: Drop
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
-        drag != nil && owns(session.localDragSession)
+        current(session.localDragSession) != nil
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
-        guard let current = drag, owns(session.localDragSession), grid.tiles[current.id] != nil else {
+        guard let current = current(session.localDragSession), grid.tiles[current.id] != nil else {
             return UIDropProposal(operation: .forbidden)
         }
         let location = session.location(in: grid)
@@ -1782,6 +1786,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             order.remove(at: from)
             order.insert(current.id, at: target)
             grid.order = order
+            current.moved = true
             // The others make room on the reflow spring; a tick per place, as in the tab gallery.
             Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
             Haptic.selection.play(in: self, at: session.location(in: self))
@@ -1790,10 +1795,13 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
-        guard let current = drag, owns(session.localDragSession) else { return }
-        // Only the chats pinned now, in the order the drop left them.
+        guard let current = current(session.localDragSession) else { return }
+        // Only the chats pinned now, in the order the drop left them, and only after a move:
+        // a lift let go where it started writes nothing (not even over another phone's order
+        // that came meanwhile).
         let order = grid.order.filter { grid.tiles[$0] != nil }
-        let moved = order != current.home
+        let moved = current.moved && order != current.home
+        if !current.moved { restore(current.home) }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "\(moved ? "moved" : "home")")
         bindMoves()
         if moved {
@@ -1814,6 +1822,18 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem, willAnimateDropWith animator: any UIDragAnimating) {
         guard let id = (item.localObject as? NSUUID).map({ $0 as UUID }) else { return }
         animator.addCompletion { _ in self.grid.tiles[id]?.alpha = 1 }
+    }
+}
+
+/// One drag of a pinned tile: the lifted chat, the model's order (the one a cancel goes back to),
+/// and whether it has moved from its place yet.
+final class PinDrag {
+    let id: UUID
+    var home: [UUID]
+    var moved = false
+    init(id: UUID, home: [UUID]) {
+        self.id = id
+        self.home = home
     }
 }
 

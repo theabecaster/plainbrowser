@@ -51,6 +51,17 @@ import Testing
         #expect(record["pins"] as? [String] == ["c", "a", "b"])
     }
 
+    /// Orders as the engine keeps them (each names every chat pinned when it is written) replay
+    /// to the last one, however many times the pending list goes on the record.
+    @Test func fullOrdersReplayToTheLast() {
+        let pending: [MessagesEngine.SettingsOp] = [.pinOrder(["b", "a", "c"]), .pin("d", true), .pinOrder(["c", "d", "b", "a"])]
+        var record: [String: Any] = ["pins": ["a", "b", "c"]]
+        for _ in 0..<3 {
+            for op in pending { MessagesEngine.apply(op, to: &record) }
+            #expect(record["pins"] as? [String] == ["c", "d", "b", "a"])
+        }
+    }
+
     /// The record's merge: two phones saw [a, b, c, d]; one reordered and wrote, the other lost
     /// the race, read the record again and applied its order on top: the later order wins for the
     /// chats it names; a pin made meanwhile on the first phone keeps its place.
@@ -133,9 +144,14 @@ import Testing
         // A pin goes last.
         await ana2.engine.setPinned(true, conversationID: c5)
         try await eventually("the new pin is last on ana1") { await pinned(ana1) == [c2, c1, c3, c4, c5] }
-        // A reorder naming a chat that is not pinned pins nothing.
+        // A reorder naming a chat that is not pinned pins nothing; one naming some of the pinned
+        // is kept naming all of them, in the order it leaves them, so a later order always names
+        // what an earlier one did (a sync pass may replay the pending list).
+        await server.hold(path)
         await ana1.engine.setPinned(false, conversationID: c3)
         await ana1.engine.setPinOrder([c3, c5, c2])
+        #expect(await pendingOrders(ana1) == [[c5, c1, c4, c2]])
+        await server.release(path)
         try await eventually("written") { await !settingsPending(ana1) }
         #expect(await pinned(ana1) == [c5, c1, c4, c2])
         try await eventually("ana2 follows") { await pinned(ana2) == [c5, c1, c4, c2] }
@@ -205,6 +221,14 @@ import Testing
         return ((try? await store?.read { db in
             try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
         }) ?? nil) ?? []
+    }
+
+    /// The orders waiting to be written, as kept.
+    private func pendingOrders(_ d: TestDevice) async -> [[String]] {
+        let store = await d.engine.store
+        let data: Data? = (try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil
+        let ops = data.flatMap { try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: $0) } ?? []
+        return ops.compactMap { if case .pinOrder(let order) = $0 { order } else { nil } }
     }
 
     private func settingsPending(_ d: TestDevice) async -> Bool {

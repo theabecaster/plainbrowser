@@ -331,9 +331,23 @@ extension MessagesEngine {
     /// `noteSettings`' writes, in the caller's transaction.
     nonisolated static func keepSettings(_ ops: [SettingsOp], in db: Database) throws {
         var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
-        pending += ops
+        for op in ops {
+            // An order names every chat pinned here as it is written, so an order written later
+            // names all an earlier one did: replayed together (a sync pass may put the pending
+            // list on a record twice), the last one decides, as on the first pass (Codex r2).
+            var op = op
+            if case .pinOrder(let order) = op {
+                op = .pinOrder(orderedPins(try localPins(in: db), by: order))
+            }
+            pending.append(op)
+            try applyLocally([op], in: db)
+        }
         try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
-        try applyLocally(ops, in: db)
+    }
+
+    /// The chats pinned on this device, in their order.
+    private nonisolated static func localPins(in db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
     }
 
     /// The parts of an operation this device shows before the account has it.
@@ -354,7 +368,7 @@ extension MessagesEngine {
                     try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
                 }
             case .pinOrder(let order):
-                let pins = try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
+                let pins = try localPins(in: db)
                 let moved = orderedPins(pins, by: order)
                 guard moved != pins else { break }
                 // `pin_order` is unique: every pin leaves its place before any takes a new one.

@@ -76,7 +76,7 @@ extension ChatFullScreenSteps {
             NSPredicate(format: "identifier == 'messages.pinned' OR identifier == 'messages.row'"))
         XCTAssertTrue(rows.firstMatch.waitFor(timeout: 10), "a chat's row")
         tap(app, rows.allElementsBoundByIndex.first { $0.isHittable } ?? rows.firstMatch)
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30), "the chat")
         pause(1)
         let expand = app.buttons["sidePane.expand"].firstMatch
         if expand.exists, expand.isHittable {

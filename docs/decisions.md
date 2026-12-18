@@ -18824,7 +18824,9 @@ on something the user can't see; none rests.
   (they rested, dim, since 2026-12-07).
 - **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
   More goes to the overflow first.
-- **The selected Messages button** never wears the unread dot (it did on the outer screen).
+- **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
+  it still does: clearing the item's badge before it turns selected did not take it away (the
+  lane's after frames). Open.
 - Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
   and dimming the pill (it is the only sign of what is behind the chat).
 

@@ -87,10 +87,13 @@ extension BrowserViewController {
         // With nothing to switch to, the gallery has no cards and stays shut: the search
         // field, where Plain starts, is what shows, once the page has its room again (the field
         // never takes the keyboard under the full-screen Messages, fix-hold-keyboard).
-        // A gallery that fades in (over Messages, or with no card to zoom into) returns no
-        // transition: whether it is up is what says there were cards.
-        _ = presentGallery(source: "system")
-        let noCards = !isShowingGallery
+        // Dev's fallback is kept: no transition (a fade) opens the field too. Over Messages the
+        // switcher always fades (`presentGallery`), so there it counts as a fade only where the
+        // page had no picture to zoom from, as before (PaneGateTests' Show Tabs cases).
+        let transition = presentGallery(source: "system")
+        let fadedOverCover = tabsUI.gallery?.leavesToWhatItCovered == true
+            && webContainer.snapshotView(afterScreenUpdates: false) != nil
+        let noCards = transition == nil && !fadedOverCover
         if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
             givePageItsRoom(for: .outside, animated: false, cause: cause)
         }

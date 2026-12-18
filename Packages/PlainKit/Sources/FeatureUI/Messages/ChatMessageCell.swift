@@ -14,7 +14,7 @@ import UIKit
 /// fades in without the screen asking. Plain Team wears the app icon the person chose, as an icon:
 /// a rounded square in the same frame (`PlainTeamPicture`), following a change of icon.
 final class ChatAvatarView: UIView {
-    private let imageView = UIImageView()
+    private let imageView = AvatarImageView()
     private let label = UILabel()
     private let glyph = UIImageView()
     private var shown: UUID?
@@ -168,6 +168,11 @@ final class ChatAvatarView: UIView {
     }
 
     var initialForTest: String? { label.isHidden ? nil : label.text }
+    #if DEBUG
+    /// Every change of the picture, in order (tests): "photo" or "clear", with " fade" when it
+    /// crossfades.
+    var drawsForTest: [String] { imageView.drawsForTest }
+    #endif
     var photoKeyForTest: String? { shownPhoto }
     var imageForTest: UIImage? { imageView.image }
 
@@ -211,6 +216,20 @@ final class ChatAvatarView: UIView {
         label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
         glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(bounds.width)).configuration
     }
+}
+
+/// The avatar's photo layer.
+final class AvatarImageView: UIImageView {
+    #if DEBUG
+    var drawsForTest: [String] = []
+    override var image: UIImage? {
+        didSet {
+            guard image !== oldValue else { return }
+            let fades = layer.animationKeys()?.isEmpty == false || UIView.inheritedAnimationDuration > 0
+            drawsForTest.append((image == nil ? "clear" : "photo") + (fades ? " fade" : ""))
+        }
+    }
+    #endif
 }
 
 /// A label with room around its text: the reaction pill.

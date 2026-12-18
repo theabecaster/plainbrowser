@@ -2027,6 +2027,7 @@ final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
     /// The face: what lifts in a drag.
     var avatarView: UIView { avatar }
+    var avatarForTest: ChatAvatarView { avatar }
     /// The name under the face, for VoiceOver's Move Before and Move After.
     private(set) var shortName = ""
     private let name = UILabel()

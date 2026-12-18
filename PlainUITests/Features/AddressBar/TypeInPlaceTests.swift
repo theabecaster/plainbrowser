@@ -114,14 +114,18 @@ final class TypeInPlaceTests: XCTestCase {
         openPageA(app)
         UIPasteboard.general.string = "http://" + server.address("/b")
         let field = focus(app)
+        let keysBefore = app.keyEventsReached
         field.typeKey("v", modifierFlags: .command)
         let pasted = NSPredicate { _, _ in (field.value as? String) == "http://" + self.server.address("/b") }
         if fastWait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 2) != .completed {
-            // No hardware keyboard path: the edit menu's Paste over the selection.
-            field.press(forDuration: 0.8)
-            let paste = app.menuItems["Paste"].firstMatch
-            XCTAssertTrue(paste.waitFor(timeout: 3), "the edit menu offers Paste")
-            paste.tap()
+            // ⌘V never reached Plain: the simulator's key drop for launches after a run's first key
+            // test (docs/decisions.md, "⌘-key UI tests on the Duo simulator"). The edit menu does
+            // not come up then either, so the test can check nothing. A ⌘V that arrived and pasted
+            // nothing fails below.
+            if let keysBefore, (app.keyEventsReached ?? 0) <= keysBefore {
+                throw XCTSkip("the simulator delivered no key event to Plain (keys:\(keysBefore) before and after; "
+                    + "docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")
+            }
         }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: pasted, object: nil)], timeout: 3), .completed,
                        "the paste replaced the address: \(String(describing: field.value))")

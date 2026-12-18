@@ -508,13 +508,23 @@ private extension KeyShortcut {
 
     private struct WeakBrowser { weak var browser: BrowserViewController? }
 
+    #if DEBUG
+    /// The window whose switch last passed a page's keys on: isolated test runs say where each key
+    /// goes from there (`noteKeyHolder`).
+    private static weak var lastBrowser: BrowserViewController?
+    #endif
+
     static func waiting(_ browser: BrowserViewController) {
         browsers.removeAll { $0.browser == nil || $0.browser === browser }
         browsers.append(WeakBrowser(browser: browser))
+        #if DEBUG
+        lastBrowser = browser
+        #endif
     }
 
     /// Runs every waiting hand-off now. Cheap when none waits.
     public static func settleBeforeKey() {
+        defer { noteKeyHolder() }
         guard !browsers.isEmpty else { return }
         let waiting = browsers
         browsers = []
@@ -522,6 +532,22 @@ private extension KeyShortcut {
             // UI tests read it: the key itself ran the hand-off (GestureTests).
             TestIsolation.note("keyHandoffBeforeKey")
         }
+    }
+
+    /// Isolated Debug runs: where a key is about to go, as UIKit dispatches it after this (the
+    /// page on screen, or a page a switch took off screen). The simulator delivers no typed key
+    /// to a page's own scripts, so the UI tests read this instead (GestureTests).
+    private static func noteKeyHolder() {
+        #if DEBUG
+        guard TestIsolation.isActive, let browser = lastBrowser,
+              let holder = KeyFocusProbe.current() as? UIView else { return }
+        let pool = browser.session.pool
+        if pool.isHiddenKeyHolder(holder) || holder.window == nil {
+            TestIsolation.note("keyToPageLeft")
+        } else if let tab = browser.currentTab, let page = pool.webView(for: tab), holder.isDescendant(of: page) {
+            TestIsolation.note("keyToPageOnScreen")
+        }
+        #endif
     }
 }
 #endif

@@ -37,8 +37,8 @@ final class GestureTests: XCTestCase {
     // MARK: Keys
 
     /// A hardware key typed right after a bar swipe lands on the page now on screen, never on the
-    /// page that left (perf pass 2026-12-18; docs/decisions.md, "Safari's gestures and keys"). Both
-    /// pages count the keys they receive.
+    /// page that left (perf pass 2026-12-18; docs/decisions.md, "Safari's gestures and keys"), as
+    /// the app sees the key's holder when UIKit dispatches it (`ev:keyToPageOnScreen`).
     func testAKeyRightAfterABarSwipeReachesThePageOnScreen() throws {
         let app = try launch()
         try keyRightAfterABarSwipe(app)
@@ -46,7 +46,7 @@ final class GestureTests: XCTestCase {
 
     /// The same key while the switch's key hand-off still waits (held 8 s by
     /// `-PlainTestSlowKeyHandoff`): the key itself runs the hand-off before UIKit dispatches it
-    /// (`ev:keyHandoffBeforeKey`), so it reaches the page on screen, not the one that left.
+    /// (`ev:keyHandoffBeforeKey`), so it goes to the page on screen, not the one that left.
     func testAKeyWhileTheKeyHandOffWaitsReachesThePageOnScreen() throws {
         let app = try launch(["-PlainTestSlowKeyHandoff"])
         try keyRightAfterABarSwipe(app, handOffWaits: true)
@@ -67,19 +67,18 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].firstMatch.waitFor(timeout: 3),
                       "the swipe did not bring the first page back")
         let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
+        let onScreenBefore = app.noted("keyToPageOnScreen") ?? 0
         // At once: no tap on the page first, nothing that would hand it the keys itself.
         try app.typeKeyReachingPlain("x", modifierFlags: [])
         if handOffWaits {
             XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),
                           "the key did not run the waiting hand-off itself")
         }
-        XCTAssertTrue(app.webViews.staticTexts["Keys 1"].firstMatch.waitFor(timeout: 3),
-                      "the key did not reach the page on screen")
-        // Back on the page that left: it received none.
-        pill.swipeLeft(velocity: .fast)
-        XCTAssertTrue(app.webViews.staticTexts["Key Count"].firstMatch.waitFor(timeout: 5))
-        XCTAssertTrue(app.webViews.staticTexts["Keys 0"].firstMatch.waitFor(timeout: 3),
-                      "a key typed after the swipe reached the page that left")
+        // Where UIKit sent the key, as the app saw its holder at dispatch (the simulator gives a
+        // page's scripts no typed key, so the pages' own counts can't say).
+        XCTAssertTrue(app.waitForNote("keyToPageOnScreen", after: onScreenBefore, timeout: 3),
+                      "the key did not go to the page on screen")
+        XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")
     }
 
     func testKeyboardShortcutsMoveThroughHistoryAndTabs() throws {

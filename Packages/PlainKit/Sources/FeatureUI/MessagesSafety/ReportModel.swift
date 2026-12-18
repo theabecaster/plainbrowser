@@ -95,7 +95,7 @@ public final class ReportModel {
         // A hidden message never shows here, nor around a chosen one: the report's sheet and its
         // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
         // messages"). Unhide it first to report it.
-        let hidden = hiddenNow
+        let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
         candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id.lowercased()) }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
@@ -116,10 +116,7 @@ public final class ReportModel {
     /// Ids lowercased; a Hide set on this device that is not published yet counts.
     public var hiddenNow: Set<String> {
         guard let thread, let conversationID = target.conversationID else { return [] }
-        let hidesMedia = engine.mediaHiddenAhead(in: conversationID)
-            ?? engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
-        return Set(thread.messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map { $0.id.lowercased() })
-            .union(engine.hiddenAheadIDs(in: conversationID))
+        return engine.hiddenIDs(in: conversationID, among: thread.messages)
     }
 
     /// Takes messages hidden since the sheet loaded out of the choices and the nearby messages.

@@ -168,7 +168,7 @@ func TestCheckFlow(t *testing.T) {
 		t.Errorf("no flow, asked back again: %+v", c)
 	}
 	// An open flow with questions left: it may ask.
-	req := Request{Lang: "en", Turns: asked, Articles: []HelpArticle{flow}, Flow: &Flow{ID: "fix-downloads", Asked: 2}}
+	req := Request{Lang: "en", Turns: asked, Articles: []Article{flow.forModel("en")}, Flow: &Flow{ID: "fix-downloads", Asked: 2}}
 	if c := Check(clarify, req, h); !c.Send || c.Kind != KindClarify || !c.Model {
 		t.Errorf("open flow: %+v", c)
 	}
@@ -190,12 +190,12 @@ func TestCheckFlow(t *testing.T) {
 		t.Errorf("device ask: %+v", nf)
 	}
 	// A flow among the articles opens at 1 with the model's question.
-	open := Request{Lang: "en", Articles: []HelpArticle{flow}}
+	open := Request{Lang: "en", Articles: []Article{flow.forModel("en")}}
 	if nf := nextFlow(open, Checked{Send: true, Kind: KindClarify, Model: true}); nf == nil || nf.ID != "fix-downloads" || nf.Asked != 1 {
 		t.Errorf("open: %+v", nf)
 	}
 	// Never a flow on a broad question.
-	if flowMayAsk(Request{Lang: "en", Articles: []HelpArticle{{ID: TourArticle}}}) {
+	if flowMayAsk(Request{Lang: "en", Articles: []Article{{ID: TourArticle}}}) {
 		t.Error("a broad question may ask")
 	}
 }

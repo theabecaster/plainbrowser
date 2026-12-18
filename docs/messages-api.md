@@ -95,6 +95,7 @@ The server checks, on every request, after the session (auth spec):
 | Site Comments reads (`read`, `replies`, `get`, `one`; §16a) | Anyone: no session, and `Authorization` is never read |
 | Site Comments writes (§16a) | A bound session; delete for the comment's author only |
 | Moderation notices (§12b) | Any session of the account, banned, unbound or without a handle too; its own entries only |
+| Package status (§16b) | Any session of an active, unbanned account, bound or not |
 
 Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
 and attachments to non-members).
@@ -1269,6 +1270,7 @@ bundle (protocol §14), so the dedup key answers.
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
 | Queue rows | 30 days |
 | Dedup keys | 37 days; idempotency keys 24 h |
+| Package status (§16b) | 20 codes a request, 600 codes an hour and 50 new codes a UTC day per account; `forget` 100 codes a request and 600 an hour |
 | Invites, reports | moderation spec |
 
 ## 16. Fixtures
@@ -1382,6 +1384,143 @@ milliseconds; ids are lowercase UUID strings.
 
 Fixtures: `comment-hosts.json`, `comment-links.json`, `comment-index.json`,
 `comment-read-response.json`, `comment-one-response.json`, `comment-post-request.json`.
+
+## 16b. Package status (2026-12-18, branch `package-status-server`)
+
+Saved packages (`docs/research/tracking-codes.md`) show a live status: in transit, out for
+delivery, delivered, exception. The phone can't ask a tracking service itself (every service
+needs a secret key), so Plain's server asks one aggregator for it. The server never logs a code
+and keeps no list of who tracks what: only a short-lived cache row per code, keyed by a hash.
+
+**Who may call.** Any session of an active, unbanned account: an unbound session too (no Messages
+device is needed). No session is 401 `session_invalid`; a banned account 403 `account_banned`.
+Codes travel only in request bodies, never in a path or query, so no access log holds one.
+
+### Endpoints
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/packages/status` | `{"packages": [{"code", "carrier"?}]}`, 1 to 20 entries | 200 `{"packages": [...]}`, one entry per asked code, in the asked order |
+| `POST /v1/packages/forget` | `{"codes": [...]}`, 1 to 100 codes | 204. The server stops tracking each code with the aggregator and deletes its cache row now, whoever asked for it. A code it doesn't track is the same 204 |
+
+- `code`: the package's `key` as the app stores it (`docs/research/tracking-codes.md` §8.1): uppercase ASCII letters
+  and digits only, 6 to 40 of them. Anything else, an empty list, a list over its cap or the same
+  code twice in one request is 400 `malformed`.
+- `carrier` (optional): Plain's carrier id, a hint for the aggregator's carrier detection: `ups`,
+  `usps`, `fedex`, `dhl`, `amazon`, `correos`, `correosMX`, `estafeta`, `canadaPost`, or `post(XX)`
+  with a two-letter country (S10 codes). An unknown id is ignored, not refused, so the app can
+  learn carriers before the server does. The hint is used only the first time the server sees a
+  code; later answers keep the carrier found then.
+
+### A package entry
+
+```json
+{"code": "1Z999AA10123456784",
+ "status": "in_transit",
+ "carrier": "ups", "carrier_name": "UPS",
+ "tracking_url": "https://www.ups.com/track?tracknum=1Z999AA10123456784",
+ "last_event": {"text": "Departed from facility", "place": "Louisville, KY, US", "at": 1797600000000},
+ "estimated_delivery": {"date": "2026-12-21", "from": null, "to": null},
+ "updated_at": 1797600000000, "checked_at": 1797601200000, "refresh_after_s": 1800}
+```
+
+- `status`, one of:
+
+| `status` | Means | App shows |
+|---|---|---|
+| `pending` | The code is known to the aggregator but no carrier scan yet (label created, or just registered) | No word, or "Label Created" when `last_event` is set |
+| `in_transit` | Moving | "In Transit" |
+| `out_for_delivery` | On the vehicle today | "Out for Delivery" |
+| `delivered` | Delivered (or ready to pick up, for a pickup point: the aggregators call it delivered or "available for pickup", both map here) | "Delivered"; the app marks the package Received |
+| `exception` | Failed attempt, returned, held, damaged, lost, customs hold | "Problem" with `last_event.text` |
+| `not_found` | The carrier has no record of the code (yet, or a mistyped code) | No word |
+
+  A status the app doesn't know (a later server) is shown as no word.
+- `carrier`: Plain's carrier id when the server knows the mapping, else `null`; `carrier_name`
+  the carrier's display name from the aggregator, or `null`.
+- `tracking_url`: the carrier's own tracking page for the code when the aggregator gives one,
+  else `null` (the app then uses its own template table). Never an aggregator's page.
+- `last_event`: the newest carrier event, or `null`. `text` is the carrier's words as the
+  aggregator gives them, up to 200 characters, in the carrier's language; `place` a short
+  "City, Region, CC" or `null`; `at` Unix milliseconds.
+- `estimated_delivery`: `null`, or `{"date", "from", "to"}`: `date` the expected day
+  (`YYYY-MM-DD`, the carrier's local date), `from` and `to` a delivery window in Unix
+  milliseconds when the carrier gives one, else `null`.
+- `updated_at`: when the status last changed, as far as the server saw (ms). `checked_at`: when
+  the server last asked the aggregator (ms).
+- `refresh_after_s`: how long the app waits before asking about this code again; `0` means never
+  (delivered). Values are in the table below.
+
+An entry the server can't answer carries `error` instead of the members above:
+`{"code", "error": "quota" | "unavailable", "retry_after_s"}`. `quota`: the service's daily
+budget of new codes is spent; retry after `retry_after_s` (the next UTC day). `unavailable`:
+the aggregator didn't answer, or no aggregator is configured; retry after `retry_after_s`. The
+rest of the batch still answers.
+
+### Caching and refresh
+
+The server keeps one cache row per code and asks the aggregator only when the row is older than
+the status's freshness below; otherwise it answers from the row. Many people asking about one code
+cost one aggregator call per freshness window.
+
+| Status | Server freshness and `refresh_after_s` |
+|---|---|
+| just registered, `pending` with no event | 120 s |
+| `pending`, `in_transit`, `not_found` | 1,800 s (30 minutes) |
+| `out_for_delivery` | 600 s (10 minutes) |
+| `exception` | 3,600 s (1 hour) |
+| `delivered` | final: never asked again, `refresh_after_s` 0 |
+
+**The app's refresh rule.** No push for status in v1: push would need the server to keep each
+package's device tokens and a webhook from the aggregator, which is the per-person list this
+design avoids. So the app refreshes when it is opened and in the background:
+
+- When the Packages place opens, when a saved package's strip or detail shows, and in a
+  `BGAppRefreshTask` (iOS picks the times), the app asks for every open package whose last answer
+  is older than its `refresh_after_s`, in one request (20 a request; more in sequence).
+- Never for a package marked Received, never for a `delivered` one, never more often than
+  `refresh_after_s`, and never for codes that are only in chats (unsaved).
+- `unavailable`: back off `retry_after_s`, doubling up to 1 hour. `quota`: wait the given time.
+- When a package is marked Received or deleted, and when the Received list drops it after 30
+  days, the app sends `forget` with its code (batched; failures retried on the next open).
+
+### Limits
+
+| What | Limit |
+|---|---|
+| Status | 20 codes a request; 600 codes an hour per account (a cached answer counts too) |
+| New codes | 50 a UTC day per account: codes the server was not already tracking (each costs the service an aggregator registration) |
+| Service budget | `PLAIN_PACKAGES_DAILY_BUDGET` new codes a UTC day for everyone (default 500); over it, entries answer `quota` |
+| Forget | 100 codes a request; 600 codes an hour per account |
+
+Over an account limit the whole request is 429 `rate_limited` with `retry_after_s` (§14).
+
+### What the server keeps, and for how long
+
+One row per code (`package_status`): HMAC-SHA256 of the code under a key derived from the
+service's rate key (never the plain code as a key), the code sealed with AES-GCM under another
+derived key (used only to tell the aggregator to stop tracking it), the carrier, the aggregator's
+own id for the tracking, the last normalized entry and three times (registered, last asked, last
+checked). No account id, no device id, no address. The row and the aggregator's tracking end at
+the first of:
+
+- `forget` for the code;
+- 7 days after `delivered`;
+- 14 days with nobody asking;
+- 60 days after the server first registered it.
+
+A daily job (`packages_sweep`) stops the aggregator's tracking and deletes those rows. The request
+log has the route, status and duration only (operations 9.4), never a body.
+
+### Without an aggregator key
+
+In the `dev` environment with no key (and in Go tests) a deterministic fake provider answers:
+the same code at the same time always gets the same entry, and no network is used. Its status
+comes from the code's last character: `0` `pending`; `1`, `2`, `3`, `9` `in_transit`; `4`
+`out_for_delivery`; `5`, `6` `delivered`; `7` `exception`; `8` `not_found`; a letter counts as
+its position in the alphabet mod 10 (`A` = 1). Its `carrier` is the hint, or `ups` for `1Z…`
+codes, else `null`. In `prod` with no key, every entry answers `unavailable` (the routes exist,
+so a build that ships first keeps working once the key is set).
 
 ## 17. Failure handling
 

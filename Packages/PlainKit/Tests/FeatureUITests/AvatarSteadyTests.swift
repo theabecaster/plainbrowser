@@ -77,7 +77,8 @@ import UIKit
 
             let action = try #require(controller.pinnedTilesForTest[0].accessibilityCustomActions?.first)
             #expect(action.actionHandler?(action) == true)
-            // The model's answer, then the drop's hold lapsing (`messagesPinMoveHold`).
+            // The model's answer, then the drop's hold lapsing (`messagesPinMoveHold`, the
+            // product's own window: nothing reports its end, and the check is that nothing redraws).
             await Self.settle()
             try await Task.sleep(for: .seconds(FixedChoices.messagesPinMoveHold + 0.5))
             await Self.settle()
@@ -139,7 +140,8 @@ import UIKit
         return view.subviews.flatMap(avatars(in:))
     }
 
-    /// A few main turns and a little time: decodes, crossfades and the model's answers land.
+    /// A few main turns and a little time: decodes, crossfades and the model's answers land. Only
+    /// before checks that nothing redrew: a slow Mac makes them pass, never fail.
     private static func settle() async {
         for _ in 0..<4 {
             try? await Task.sleep(for: .milliseconds(150))

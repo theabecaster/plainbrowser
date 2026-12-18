@@ -74,6 +74,16 @@ summary=build/test/summary.txt
 note() { print -r -- "$*" | tee -a $summary; }
 failed=0
 results=$ROOT/scripts/lib/test_results.py
+# Names the UI tests that skipped because the simulator delivered no key to their launch
+# (`typeKeyReachingPlain`, docs/decisions.md, "⌘-key UI tests on the Duo simulator"), so a key test
+# that skips in every run is seen in the summary, as a FLAKY one is, never only counted.
+note_key_skips() {
+  local log=$1 label=$2 ids
+  ids=(${(f)"$(sed -nE "s/.*-\[PlainUITests\.([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\] : Test skipped - the simulator delivered no key event.*/PlainUITests\/\1\/\2/p" $log 2>/dev/null | sort -u)"})
+  (( ${#ids} )) || return 0
+  note "KEY-SKIPPED $label: ${#ids} key tests skipped, the simulator delivered no key to their launch"
+  print -l -- ${ids/#/  } | tee -a $summary
+}
 crashes=$ROOT/scripts/lib/test_crashes.py
 
 # Discovers every *CostTests suite or class under Packages/PlainKit/Tests/<Target>/, printing
@@ -388,6 +398,7 @@ run_tests() {
     else
       note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
     fi
+    if (( s )); then note_key_skips $log $label; fi
     return
   fi
   if (( ! retry || crashed )); then

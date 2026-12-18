@@ -107,7 +107,7 @@ final class BarScrollMotionTests: XCTestCase {
                 webView.swipeUp(velocity: .fast)
             }
             let start = CACurrentMediaTime()
-            app.typeKey("l", modifierFlags: .command)
+            try app.typeKeyReachingPlain("l", modifierFlags: .command)
             XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
             let all = samples(probe)
             let reveal = all.filter { $0.time >= start }

@@ -18712,3 +18712,39 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
 - **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
   is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.
+
+## Plain Team troubleshooting flows and known problems (2026-12-18, team-fix-flows)
+
+Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decisions of 2026-12-17
+(1-3 and 5-8 the recommended defaults) and the lead's brief: Plain Team is AI-only and says
+"the team", never a person; the provider is never named.
+
+- **Flows are help articles of `kind: fix`** (`docs/help/fix-*.md`, 12): an answer paragraph,
+  then at most 4 numbered steps, each one check that goes on to a later step or ends with
+  `[design]`, `[likely]` or `[bug]`. `[design: ref]` names a by-design map row or a non-flow
+  article; the build keeps the bare mark for the model. help-lint rule 10 checks the shape, the
+  Spanish shape against the English, reachability, a `[bug]` end in every flow, and the
+  references. The phone shows a fix article as a problem article (`HelpArticle.Kind.fix`).
+- **Retrieval: a flow rides along.** The bot sends the three best articles that are not flows,
+  plus the best flow when it ranks among the top three of all. Flows stay out of BM25's
+  statistics (document frequencies, average length, count) and are indexed by title, keys and
+  answer only. Why: counted in, or indexed with their steps, they pushed how-to articles out
+  (96.5 % against 98.2 %); this way the existing cases score exactly as before (935/952), and
+  the flow rows reach their flow 62 of 63 times.
+- **The open flow is kept with the thread**: two columns on `assist_turns` (`flow`,
+  `flow_asked`), so it goes with the rows (24 hours, a withdrawal, a deleted chat or account).
+  While a flow is open its article is pinned first. The server, not the model, ends a flow after
+  4 questions: a fifth question becomes the fixed `flowEnd` line with the report offer. A
+  question in an open flow may follow the model's own question (the one exception to "never ask
+  back twice"); a broad question never opens one.
+- **Every flow question offers the report** (offer report), so sending it to the team stays one
+  tap away at each step (the plan's mitigation for a flow that talks someone out of a real bug).
+  `[design]` ends carry no offer; `[likely]` and `[bug]` ends do.
+- **Known problems:** the owner titles a confirmed report group (`feedback group confirm
+  --title`, `feedback group title`); open, unfixed, titled groups' titles (at most 10) go to the
+  model as `<known>`, never a reporter, words or count. They sit outside every hash, so they get
+  the release notes' treatment: production tells a title only when `last-known.json` (made by
+  `plain-team-eval -suite known -known-titles <file> -record-known` on dev) checked that title at
+  this answer and bot hash. The dev bot tells every open title.
+- **Hashes:** prompt, answer and bot hashes all move; production's AI gate stays shut until
+  smoke, retrieval and notes are recorded again (plus `last-known.json` once a title exists).

@@ -149,7 +149,8 @@ New items go under "Open" or "New".
   closeTab button in gallery"), and every attachment is black. Fix: give Device Hub what it needs
   there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
   the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
-  (`matrix.sh --host local --rows duo-inner`).
+  (`matrix.sh --host fold --rows duo-inner`). Since 2026-12-17 the matrix and the queue's `fold`
+  host send those rows only to this Mac and the test Macs in `PLAIN_FOLD_HOSTS` (none yet).
 - **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
   perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
   reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),

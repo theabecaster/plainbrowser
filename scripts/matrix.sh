@@ -15,8 +15,11 @@
 #                from the repo root). Emptied first.
 #   --host       run on this test Mac (scripts/lib/remote.zsh) and bring the results back to
 #                --out. `local`: a slot of this Mac's shared ones (waits for it). `auto:<name>`:
-#                this Mac's slot when one is free, else <name>. Default: PLAIN_TEST_HOST, from the
-#                environment or scripts/local.env.
+#                this Mac's slot when one is free, else <name> (only this Mac's, for rows that
+#                need Device Hub, unless <name> is in PLAIN_FOLD_HOSTS). `fold`: a host whose Device Hub
+#                can be driven, for the Duo's inner rows (this Mac, or the first test Mac of
+#                PLAIN_FOLD_HOSTS). Default: PLAIN_TEST_HOST, from the environment or
+#                scripts/local.env.
 #   --local      run on this Mac even when PLAIN_TEST_HOST is set.
 #   --no-build   reuse the last scripts/build.sh output (build/sim).
 #   --resizable  skip Device Hub: the Duo's inner rows use the resizable window stand-in.
@@ -39,7 +42,11 @@
 # resets the set's device before every row to its saved clean copy, boots it alone, and shuts it
 # down after the row; the exit trap shuts down any device this run used. Nothing is deleted and
 # no other simulator is touched.
-# The Duo's fold comes from scripts/duo-fold.sh (Device Hub). When Device Hub can't be driven
+# The Duo's fold comes from scripts/duo-fold.sh (Device Hub). The rows that fold it open run only
+# where Device Hub can be driven: this Mac, and the test Macs named in PLAIN_FOLD_HOSTS (the
+# environment or scripts/local.env; none by default). Asked of another test Mac, the run stops at
+# once and says so; on the Mac that runs it, `duo-fold.sh --probe` checks Device Hub before the
+# build, and a Mac that can't drive it ends the run there. When Device Hub fails later
 # (Mac locked, no Accessibility access), an inner row is NOT captured: the summary says so, with
 # the reason, and the run exits 1. Only --resizable uses the resizable window
 # (devicectl appResize at the inner screen's size) and summary.txt says so.
@@ -262,9 +269,41 @@ xcb_idle_env=""
 # test Mac: sync this checkout there, run the same matrix in one of its job slots, bring the
 # shots, sheets, logs and summary back (not the result bundles), and make the sheets here if the
 # host could not.
+# The rows that need Device Hub to fold the Duo open (every Duo row but the closed ones), unless
+# --resizable stands in for it; and the test Macs whose Device Hub can be driven.
+hub_rows=()
+if (( ! resizable )); then
+  for row in $rows; do
+    IFS='|' read -r rid rtype rscreen _ <<<"$row"
+    [[ $rtype == iPhone-Duo && $rscreen != Closed ]] && hub_rows+=$rid
+  done
+fi
+# The same source as the queue's fold host: the environment, else the main checkout's local.env.
+fold_hosts=${PLAIN_FOLD_HOSTS-}
+main_env=$(git -C $ROOT rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main_env=${main_env:h}/scripts/local.env
+[[ -z ${PLAIN_FOLD_HOSTS+x} && -n $main_env && -f $main_env ]] \
+  && fold_hosts=$(source $main_env >/dev/null 2>&1; print -r -- ${PLAIN_FOLD_HOSTS:-})
+fold_aliases=(${=fold_hosts})
 if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
   source scripts/lib/remote.zsh
   [[ -n $host ]] || host=$(remote_default_host)
+  if [[ $host == fold ]]; then
+    host=local
+    for h in $fold_aliases; do host=auto:$h; break; done
+  fi
+  # A test Mac whose Device Hub can't be driven never gets the rows that need it: auto: waits for
+  # this Mac's slot instead; a test Mac named outright stops the run now, not after a sync, a
+  # wait in the queue and a build.
+  if (( ${#hub_rows} )) && [[ -n $host && $host != local ]]; then
+    target=$(build_host ${host#auto:} 2>/dev/null) && target=${target%% *} || target=${host#auto:}
+    if (( ! ${fold_aliases[(Ie)$target]} )) && [[ $host == auto:* ]]; then
+      print "matrix: ${(j:, :)hub_rows} need Device Hub, which $target can't drive: waiting for this Mac's slot"
+      host=local
+    elif (( ! ${fold_aliases[(Ie)$target]} )); then
+      print -u2 -r -- "matrix: ${(j:, :)hub_rows} need Device Hub to fold the Duo, and it can't be driven on $target (PLAIN_FOLD_HOSTS: ${fold_hosts:-none}). Run them with --host fold (this Mac), or leave them out of --rows."
+      exit 2
+    fi
+  fi
   if [[ $host == local || $host == auto:* ]]; then
     here="${sim_reset_env}${xcb_idle_env}PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh ${(j: :)${(@q)forward}} --out ${(q)out}; r=\$?; rm -rf build/sim build/build.log; exit \$r"
     rc=0
@@ -292,7 +331,8 @@ if [[ ${PLAIN_MATRIX_ON_HOST:-0} != 1 ]] && (( ! local_run )); then
     rm -rf $out
     mkdir -p $out
     remote_pull $host $lane $remote_out/ $out/ --exclude '*.xcresult' || true
-    [[ -f $out/summary.txt ]] || { print -u2 "no results came back from $host"; exit 1; }
+    # No summary: the run stopped before its rows (a host that can't drive Device Hub exits 2).
+    [[ -f $out/summary.txt ]] || { print -u2 "no results came back from $host"; exit $(( rc ? rc : 1 )); }
     failed=0
     [[ -d $out/sheets ]] || make_sheets
     (( failed && ! rc )) && rc=1
@@ -310,6 +350,13 @@ if (( ! ${#tests} )) || [[ "${tests[*]}" != *Capture* ]]; then
   else
     tests+=(-only-testing:PlainUITests/FocusCaptureTests/testCaptureAddressFocus)
   fi
+fi
+
+# The Mac that runs the rows: Device Hub must answer before anything is built (test Macs on
+# 2026-12-17: -1712 on every Duo inner row, found only after the build and the phone rows).
+if (( ${#hub_rows} )) && ! probe=$(scripts/duo-fold.sh --probe 2>&1); then
+  print -u2 -r -- "matrix: ${(j:, :)hub_rows} need Device Hub to fold the Duo, and it can't be driven on this Mac: ${probe##*duo-fold: }. Run them with --host fold, or leave them out of --rows."
+  exit 2
 fi
 
 # Every launch is isolated from the owner's data (docs/development.md, "Test isolation").

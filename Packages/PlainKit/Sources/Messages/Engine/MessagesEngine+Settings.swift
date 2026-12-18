@@ -177,14 +177,11 @@ extension MessagesEngine {
     /// `pins` with the chats `order` names in `order`'s order, in the places they hold in `pins`;
     /// every other pin keeps its place, and nothing is added. Idempotent.
     nonisolated static func orderedPins(_ pins: [String], by order: [String]) -> [String] {
+        // The pinned chats it names, each once, in its order; they take the places those chats hold.
         let pinned = Set(pins)
-        var named = order.filter { pinned.contains($0) }.makeIterator()
         var seen = Set<String>()
-        let wanted = Set(order)
-        return pins.map { pin in
-            guard wanted.contains(pin), let next = named.next(), seen.insert(next).inserted else { return pin }
-            return next
-        }
+        var named = order.filter { pinned.contains($0) && seen.insert($0).inserted }.makeIterator()
+        return pins.map { pin in seen.contains(pin) ? (named.next() ?? pin) : pin }
     }
 
     /// How many hidden marks a record holds, every chat's.

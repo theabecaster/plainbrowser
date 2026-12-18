@@ -1275,10 +1275,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func setPinOrder(_ conversations: [UUID]) {
+        // As the engine's `orderedPins`: the pinned chats it names, each once, take their places in its order.
         let pinned = pinnedInOrder()
-        let wanted = Set(conversations)
-        var named = conversations.filter { pinned.contains($0) }.makeIterator()
-        keepPinOrder(pinned.map { wanted.contains($0) ? (named.next() ?? $0) : $0 })
+        var seen = Set<UUID>()
+        var named = conversations.filter { pinned.contains($0) && seen.insert($0).inserted }.makeIterator()
+        keepPinOrder(pinned.map { seen.contains($0) ? (named.next() ?? $0) : $0 })
     }
 
     /// The pinned chats in the grid's order: the kept order, then the rest in the list's order

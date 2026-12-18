@@ -758,7 +758,7 @@ one toast for the batch, nothing in private.
 
 ### Plain Team's places (2026-12-09, team-friend-places)
 
-A card's Open (docs/research/team-friend-design.md §6; docs/decisions.md, "Plain Team's places").
+A card's row (docs/research/team-friend-design.md §6; docs/decisions.md, "Plain Team's places").
 Availability is `HelpPlace.availability(in:)`, read when the card shows and again at the tap.
 
 | Place | Phone | Wide (Duo inner, iPad: Messages in the pane) | Marked |
@@ -777,9 +777,9 @@ Availability is `HelpPlace.availability(in:)`, read when the card shows and agai
 A pane with the whole width steps down to Narrow before a page's place opens. Signpost:
 `team.place.open`.
 
-When Open can't open now, one line stands in its place on the card (`HelpPlaceAvailability`),
+When a place can't open now, one line stands in for where it is on the card (`HelpPlaceAvailability`),
 checked when the card shows and again at the tap. A row showing a line is disabled (VoiceOver:
-the line as its hint); a place that showed Open and can't open by the tap plays the "nothing
+the line as its hint); a place that could open when shown and can't by the tap plays the "nothing
 there" haptic, and the chat says the line for a moment. The card is measured for its longest line, so it never
 changes size when the answer changes under it.
 
@@ -1495,8 +1495,9 @@ Design: `docs/research/team-friend-design.md` §2 (owner decisions at its top).
 | "Answers with AI" under the name | always in Plain Team's chat (owner, 2026-12-17: every question goes to the AI, no card to accept) | "Automatic answers" while Plain Team cannot be reached safely |
 | "Automatic" / "AI" under a run | under the last message of each run of Plain Team's automatic answers / answers the AI wrote | only while Plain Team's key is the shipped one; never under the person's own questions, never under anything Abe wrote (no label means Abe; owner, 2026-12-10) |
 | Composer | always (not read-only) | "Ask about Plain…"; no + button, no link cards, no typing signal |
-| Place card (Open ›) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." in place of Open when it can't open now; checked again at the tap |
-| Send to the Team card | a problem with no article, "tell the team", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to the Team while ready; "Sending…" until the server takes it, then "Sent" |
+| Place card (a list row: glyph, name, where it is, chevron; the whole row opens it; team-chat-ui 2026-12-18) | an answer that names a place this build has | "Open a page first.", "Not on this page.", "Sign in to Messages first." or "Not available here." as its second line, with no chevron and the glyph and name quiet, when it can't open now; checked again at the tap |
+| Send to the Team card (no title: the bubble and the button say it; team-chat-ui 2026-12-18) | a problem with no article, "tell the team", not sure, a problem with an article (after it), the cloud's `offer: report` | Edit and Send to the Team while ready; once tapped the card folds to its words and a capsule, "Sending…" until the server takes it, then a check and "Sent" (the device card's capsule) |
+| Plain Team's picture in the middle of the chat (team-chat-ui 2026-12-18) | the chat holds no message: opened before its welcome came (the typing dots show too), or started again after a delete | it fades out with the first message; no words |
 | Device card (2026-12-10, tfd-device-ask; `docs/research/team-assistant-next.md` §2) | Plain Team's cloud answer asks for the device details (kind `device`), cloud answers on, this build's card | The fixed ask line, the rows Share would send, Not Now and Share until one is tapped; then a capsule, a check and "Shared", or "Not shared". Never right after a choice; nothing goes before Share |
 | Message menu | any message in this chat | Copy; Report… on Plain Team's own messages from the server (never the phone's own help answers, never the person's own); no reply, reaction, swipe or tapback |
 | Info: Hide Media | never in this chat | nothing in it to hide |

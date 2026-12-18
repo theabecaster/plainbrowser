@@ -853,7 +853,8 @@
         "CountdownActivityProbeTests",
         "PhoneCheckTests",
         "CountdownActivityShotsTests",
-        "CountdownCardButtonsTests"
+        "CountdownCardButtonsTests",
+        "CountdownCardDeviceTapTests"
       ]
     },
     "notices": {

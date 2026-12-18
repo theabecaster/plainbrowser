@@ -345,7 +345,8 @@ extension MessagesEngine {
                     summary.readOnlyReason = (r["self_acted_last"] as Int64?) == 1 ? .left : .removed
                 }
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
-                summary.isPinned = (r["pin_order"] as Int64?) != nil
+                summary.pinOrder = (r["pin_order"] as Int64?).map(Int.init)
+                summary.isPinned = summary.pinOrder != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
                 summary.unreadMentions = Int(r["unread_mentions"] as Int64)
                 if let draft = r["draft"] as String?, !draft.isEmpty {

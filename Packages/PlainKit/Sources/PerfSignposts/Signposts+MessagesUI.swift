@@ -11,6 +11,10 @@ extension Signposts {
     /// Event: the list's order changed under the person: a conversation moved up with new
     /// activity (message: how many rows moved), or the move waited for a scroll or swipe to end.
     public static let messagesListReorder: StaticString = "messages.listReorder"
+    /// Event: a pinned chat held and moved among the pinned (owner, 2026-12-18): "lift", then
+    /// "moved" (dropped in a new place), "home" (dropped where it was) or "cancel" (let go away
+    /// from the grid); "voiceOver" for a VoiceOver Move Before or Move After.
+    public static let messagesPinReorder: StaticString = "messages.pinReorder"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
     /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.

@@ -863,6 +863,13 @@ public final class WebViewPool {
         slot.container = container
         slot.lastUse = tick()
         let webView = slot.webView
+        if slot.holdsKeysHidden {
+            // Back before its keys moved on (a switch and back in one turn): shown again, on top
+            // of its container as an attach puts it.
+            slot.holdsKeysHidden = false
+            webView.isHidden = false
+            if webView.superview === container { container.bringSubviewToFront(webView) }
+        }
         if webView.superview !== container {
             WebViewPool.contentModeLogger.notice("web view attach: \(Int(container.bounds.width))x\(Int(container.bounds.height))")
             cancelSwitch(slot)
@@ -898,6 +905,17 @@ public final class WebViewPool {
         signposter.endInterval(Signposts.tabAttach, interval)
     }
 
+    /// Takes the web views `detach(_:keepingKeys:)` left hidden in the window out of it, once
+    /// the keys have moved on (to the next page, the field): none holds them any more, so leaving
+    /// costs nothing. One still holding them (nothing took them) gives them up here.
+    public func releaseKeyHolders() {
+        for slot in slots.values where slot.holdsKeysHidden {
+            slot.holdsKeysHidden = false
+            slot.webView.isHidden = false
+            if slot.container == nil { slot.webView.removeFromSuperview() }
+        }
+    }
+
     /// `tab`'s web view moved to another parent of the same size (two panes trading places):
     /// WebKit tells accessibility where the page is only when the web view's own geometry
     /// changes, which such a move never does, so VoiceOver would find the page where it was.
@@ -913,14 +931,25 @@ public final class WebViewPool {
 
     /// Takes `tab` off screen: stores a thumbnail and applies the tier limits. It stays live until
     /// newer tabs push it down.
-    public func detach(_ tab: Tab) {
+    /// - Parameter keepingKeys: the page holds the keys (a hardware keyboard). Its web view only
+    ///   hides, still in the window, until the shell has passed the keys straight to their next
+    ///   holder in the same turn (the next page, the address field), then `releaseKeyHolders`.
+    ///   Taken out of the window it would give them up on the spot, a WebKit and keyboard round
+    ///   trip (about 30 ms of the main thread on the simulator), and the next page would pay as
+    ///   much again to take them (perf pass, 2026-12-18).
+    public func detach(_ tab: Tab, keepingKeys: Bool = false) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         captureThumbnail(of: slot, for: tab)
         restPostFrame(of: tab)
         endReveal(slot)
         WebViewPool.contentModeLogger.notice("web view detach")
         cancelSwitch(slot)
-        slot.webView.removeFromSuperview()
+        if keepingKeys, slot.webView.window != nil {
+            slot.webView.isHidden = true
+            slot.holdsKeysHidden = true
+        } else {
+            slot.webView.removeFromSuperview()
+        }
         slot.container = nil
         // Protected until WebKit says whether media is playing; then the limits apply again.
         slot.media = .unknown
@@ -1951,6 +1980,8 @@ public final class WebViewPool {
         forgetPlace(of: slot)
         slot.invalidate()
         let webView = slot.webView
+        slot.holdsKeysHidden = false
+        webView.isHidden = false
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -2371,6 +2402,9 @@ extension WebViewPool {
         let controller: WKUserContentController
         let handler: TabWebViewHandler
         weak var container: UIView?
+        /// Detached while it held the keys: hidden, still in the window, until they move on
+        /// (`WebViewPool.releaseKeyHolders`).
+        var holdsKeysHidden = false
         var lastUse: UInt64 = 0
         var isDiscarding = false
         /// The state being restored until its `interactionState` is applied.

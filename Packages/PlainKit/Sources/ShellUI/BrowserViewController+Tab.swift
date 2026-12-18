@@ -380,8 +380,10 @@ extension BrowserViewController {
     /// comes into view under Full Width or in a split's half under the pane (owner, 2026-12-10,
     /// "Show the page"). A tab that changes by itself (one closed, the switcher closing all, a
     /// sync) uses `show` alone.
-    func showPicked(_ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
-        show(tab, pickingProfile: pickingProfile, keepingSwipeQueue: keepingSwipeQueue)
+    func showPicked(
+        _ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false, keysGoToField: Bool = false, cause: PaneCause = .user
+    ) {
+        show(tab, pickingProfile: pickingProfile, keepingSwipeQueue: keepingSwipeQueue, keysGoToField: keysGoToField)
         // Refused (another profile's tab): nothing was asked to show.
         guard currentTab === tab else { return }
         givePageItsRoom(for: .requestedTab, cause: cause)
@@ -397,7 +399,12 @@ extension BrowserViewController {
     /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
     ///   post open beside the chat stays.
     /// - Parameter keepingSwipeQueue: handoff from a finished swipe, so queued tab-switch presses stay.
-    func show(_ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, keepingSwipeQueue: Bool = false) {
+    /// - Parameter keysGoToField: the caller opens the address field right after (New Tab): keys
+    ///   the page that leaves holds wait for it (`passKeysOn(fieldFollows:)`).
+    func show(
+        _ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, keepingSwipeQueue: Bool = false,
+        keysGoToField: Bool = false
+    ) {
         guard self.currentTab !== tab else { return }
         // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
         // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
@@ -430,6 +437,8 @@ extension BrowserViewController {
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry
         // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).
         let focusBefore = session.tabs.focusedPane
+        // The page that leaves held the keys (a hardware keyboard): they pass straight on below.
+        var keysWait = false
         // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
         // the strip must not slip under the band); a tucked one stays tucked.
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
@@ -451,7 +460,8 @@ extension BrowserViewController {
             engineUI.corrections.checks.removeValue(forKey: current.id)?.cancel()
             if !isShownInOtherPane(current.id) {
                 keepPreview(of: current, beside: tab)
-                session.pool.detach(current)
+                keysWait = pageHoldsTheKeys(current)
+                session.pool.detach(current, keepingKeys: keysWait)
                 forgetAttachment(of: current.id)
             } else {
                 // It stays on screen in the other pane, which keeps the expanded bar's reserve.
@@ -524,6 +534,7 @@ extension BrowserViewController {
         // page is attached, so a change of mode fades the list without touching the page's show.
         updatePageTabCount()
         // The last tab's web view may have held the keys; the new page takes them.
+        if keysWait { passKeysOn(fieldFollows: keysGoToField) }
         claimKeyFocusIfFree()
         // A refresh spinning for the tab left behind ends with it.
         pullIndicator.endRefreshing()

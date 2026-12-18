@@ -274,7 +274,7 @@ extension BrowserViewController {
                   !isEditingAddress else { return }
             let holder = KeyFocusProbe.current()
             guard holder == nil || holder === self else { return }
-            if GCKeyboard.coalesced != nil, pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
+            if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
                 return
@@ -282,6 +282,36 @@ extension BrowserViewController {
             becomeFirstResponder()
         }
     }
+
+    /// A tab switch took off screen the page that held the keys, still holding them, hidden
+    /// (`WebViewPool.detach(_:keepingKeys:)`): they pass straight to their next holder in the
+    /// same turn, so no key acts on the page that left, and neither page pays for giving them up
+    /// and taking them back from nothing (about 30 ms of the main thread each way on the
+    /// simulator, perf pass 2026-12-18). The new page takes them where the claim would give it
+    /// them. Else, when the switch opens the field next (New Tab), the field takes them from the
+    /// page and the caller lets the old page go; else the old page goes now and gives them up, and
+    /// the claim finds them a home as before.
+    func passKeysOn(fieldFollows: Bool) {
+        let pool = session.pool
+        if view.window?.isKeyWindow == true, presentedViewController == nil, !isEditingAddress,
+           Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
+           let page = engineUI.reader.webView ?? pool.webView(for: tab), page.window != nil,
+           page.becomeFirstResponder() {
+            pool.releaseKeyHolders()
+            return
+        }
+        if fieldFollows { return }
+        pool.releaseKeyHolders()
+    }
+
+    /// `tab`'s page (its web view) holds the keys now.
+    func pageHoldsTheKeys(_ tab: Tab) -> Bool {
+        guard let page = session.pool.webView(for: tab), let holder = KeyFocusProbe.current() as? UIView else { return false }
+        return holder.isDescendant(of: page)
+    }
+
+    /// A hardware keyboard is attached (GameController's, read only here). Tests stand one in.
+    static var hardwareKeyboardAttached: () -> Bool = { GCKeyboard.coalesced != nil }
 
     /// Nothing over the focused page: the one test of whether a key may reach it
     /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom

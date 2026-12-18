@@ -18,6 +18,11 @@ final class DarkPagesUIState {
     /// The suggestion's moment, waiting `FixedChoices.darkPagesSuggestionDelay` after its page
     /// said it could be converted.
     var pending: Task<Void, Never>?
+    /// The page whose moment is pending, or held while Messages (a chat, Plain Team) or a side
+    /// pane with the whole width covers it: the card is the page's, so it waits for the page to
+    /// be in front again (`darkPagesFollowCover`).
+    weak var momentTab: Tab?
+    var momentDocument: String?
     /// The snapshot over each pane's page while it crossfades, by container.
     var fades: [ObjectIdentifier: UIView] = [:]
     var fadeGeneration = 0
@@ -300,6 +305,8 @@ extension BrowserViewController {
         guard !tab.isPrivate, let site = tab.siteKey,
               store.state.mayShow(onSite: site, session: store.session) else { return }
         darkPagesUI.pending?.cancel()
+        darkPagesUI.momentTab = tab
+        darkPagesUI.momentDocument = document
         darkPagesUI.pending = Task { [weak self, weak tab] in
             try? await Task.sleep(for: FixedChoices.darkPagesSuggestionDelay)
             guard !Task.isCancelled, let self, let tab else { return }
@@ -312,6 +319,11 @@ extension BrowserViewController {
     /// screen, still `available`, nothing else up), else not for this page load.
     private func showDarkPagesSuggestion(for tab: Tab, document: String, site: String) {
         guard tab === currentTab, tab.darkPagesDocument == document, tab.siteKey == site else { return }
+        // Messages or a side pane covers the page: a page's card never shows over a chat. Not
+        // counted; the moment is held, and the page gets it whole once it is in front.
+        if isPageCovered { return }
+        darkPagesUI.momentTab = nil
+        darkPagesUI.momentDocument = nil
         // A menu is open (a sidebar row's, a button's): the card would show behind it. It waits
         // until the menu ends, then gets its whole moment again, the page read first.
         if MenuPresence.isOpen {
@@ -364,11 +376,39 @@ extension BrowserViewController {
         card.show()
     }
 
-    /// Takes the suggestion away unanswered (it stays ignored), and drops a pending one.
+    /// Takes the suggestion away unanswered (it stays ignored), and drops a pending one. While
+    /// the page is covered (a chat's keyboard, a rotation under Messages) its moment is held.
     func hideDarkPagesSuggestion() {
         darkPagesUI.pending?.cancel()
         darkPagesUI.pending = nil
+        if !isPageCovered {
+            darkPagesUI.momentTab = nil
+            darkPagesUI.momentDocument = nil
+        }
         darkPagesUI.suggestion?.hide()
+    }
+
+    /// The page is out of sight under Messages (its full-window surface, up or still drawn) or
+    /// under a side pane with the whole width.
+    var isPageCovered: Bool {
+        isMessagesSurfaceOpen || messagesSurfaceHoldsMessages
+            || (sidePaneUI.isRequested && duo.layout?.sidePaneTakesOver == true && !sidePaneUI.revealsPage)
+    }
+
+    /// Messages or a side pane came over the page or left it. Over it, a card already up goes (it
+    /// was seen: still counted) and a pending moment is held (`showDarkPagesSuggestion`); with the
+    /// page in front again, the page that waited gets its whole moment, the page read first.
+    func darkPagesFollowCover() {
+        if isPageCovered {
+            if darkPagesUI.suggestion?.isShowing == true { darkPagesUI.suggestion?.hide() }
+            return
+        }
+        guard darkPagesUI.pending == nil, darkPagesUI.suggestion?.isShowing != true,
+              let tab = darkPagesUI.momentTab, let document = darkPagesUI.momentDocument else { return }
+        darkPagesUI.momentTab = nil
+        darkPagesUI.momentDocument = nil
+        guard tab === currentTab, tab.darkPagesDocument == document else { return }
+        scheduleDarkPagesSuggestion(for: tab, document: document)
     }
 
     /// The keyboard is up (a page's form): the card never shows over it.

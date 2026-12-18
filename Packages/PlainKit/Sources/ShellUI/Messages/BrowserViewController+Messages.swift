@@ -640,6 +640,7 @@ extension BrowserViewController {
         // Before the first layout nothing is on screen to draw; that layout draws it.
         guard isViewLoaded, duo.layout != nil else { return }
         renderMessagesSurface()
+        darkPagesFollowCover()
         if messagesShowsInPane {
             // Messages left the pane (another section, the pane closed): a post beside it goes.
             if !isMessagesOpen, isShowingPostViewer { postViewerLeavesWithMessages() }
@@ -877,6 +878,7 @@ extension BrowserViewController {
         layoutMessagesSurface()
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
         runAfterSurfaceRest()
+        darkPagesFollowCover()
     }
 
     /// Runs what waited for the surface to come to rest (`hideMessagesSurface(completion:)`).
@@ -1600,6 +1602,7 @@ extension BrowserViewController {
                 surface.view.isHidden = true
             }
             setChromeHiddenForGallery(false, animated: true)
+            darkPagesFollowCover()
         }
     }
 

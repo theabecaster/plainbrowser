@@ -209,6 +209,29 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "once a session")
     }
 
+    /// A page's card never shows over Messages (team-chat-polish, 2026-12-18: the dark-pages card
+    /// showed over the Plain Team chat in dark colors). Messages open over the window while the
+    /// page's moment comes: nothing; Done, the page in front: its whole moment, the card shows.
+    /// Phones only: beside the page (a wide window) the page stays in front.
+    func testSuggestionWaitsWhileMessagesFillsTheWindow() throws {
+        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        try XCTSkipIf(app.windows.firstMatch.frame.width >= 700, "Messages shows beside the page here")
+        chooseAppearance(app, "Dark")
+        app.terminate()
+        app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainTestStore", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
+            "-PlainOpen", "http://" + server.address("/light-site"),
+        ]
+        app.launch()
+        let done = app.buttons["messages.done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 30), "Messages is open over the page")
+        XCTAssertFalse(suggestion(app).waitFor(timeout: suggestionWait), "no page card over Messages")
+        done.tap()
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the page in front: its moment comes")
+        attachEveryScreen("dp-after-messages")
+    }
+
     func testLightColorsSuggestNothing() throws {
         let app = try launch()
         // Appearance starts on System, so on a dark simulator Plain is dark and the suggestion is

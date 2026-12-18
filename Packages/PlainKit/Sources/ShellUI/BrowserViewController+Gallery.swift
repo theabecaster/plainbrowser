@@ -449,6 +449,8 @@ extension BrowserViewController: GalleryHost {
         gallery.view.isHidden = true
         gallery.view.alpha = 1
         tabsUI.gallery = nil
+        // Left without a pick while another window's change took the tab under it.
+        showStoreChoiceIfCurrentLeft()
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery

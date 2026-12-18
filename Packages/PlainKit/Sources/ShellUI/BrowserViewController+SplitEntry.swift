@@ -245,11 +245,22 @@ extension BrowserViewController {
     /// shows the store's panes, the focused page sits in the focused pane's slot (its web view
     /// changes parent, no reload), and pages no pane shows leave the screen. Cheap when nothing
     /// changed: the layout compares, and the slots already match.
+    /// The tab on screen left the store by a change made in another window (a Reopen there
+    /// showed a tab here in place of this window's fallback, which went with no trace): the
+    /// store's choice shows, never a tab whose web view the pool let go. Under the switcher it
+    /// waits for the switcher to go (`removeGallery`).
+    func showStoreChoiceIfCurrentLeft() {
+        guard session.tabs.isSessionLoaded, !isShowingGallery, let current = currentTab, session.tabs.entry(current.id) == nil,
+              let id = session.tabs.selectedID else { return }
+        show(session.tabs.tab(id))
+    }
+
     func settlePanesWithStore() {
         guard isViewLoaded else { return }
         // Every change of the store comes here (a title, a load's progress): a pass only when the
         // panes changed in what the layout reads.
         if needsPaneLayout { updateDuoLayout() }
+        showStoreChoiceIfCurrentLeft()
         // A split the store brought back by itself (the tab a closed tab handed its pane to was
         // a half of one): its focused half is the page the bar acts on.
         if session.tabs.isSessionLoaded, session.tabs.shownSplit != nil, let id = session.tabs.selectedID,

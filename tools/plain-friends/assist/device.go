@@ -357,7 +357,7 @@ func (s *Service) deviceThread(ctx context.Context, account string, now time.Tim
 // rememberAsk keeps the question and the ask in the thread, and the ask
 // itself, only while the consent still stands and the chat was not deleted
 // since (as remember).
-func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line string, now time.Time) (bool, error) {
+func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line string, flow *Flow, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
@@ -366,8 +366,13 @@ func (s *Service) rememberAsk(ctx context.Context, q Question, reason, line stri
 		}
 		var ids [2]int64
 		for i, t := range []Turn{{"user", q.Text}, {"assistant", line}} {
-			res, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
-				q.Account, q.Epoch, t.Role, t.Text, now.Unix())
+			// The ask keeps the open flow as it was (flow.go, nextFlow).
+			id, asked := "", 0
+			if t.Role == "assistant" {
+				id, asked = flowCols(flow)
+			}
+			res, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				q.Account, q.Epoch, t.Role, t.Text, now.Unix(), id, asked)
 			if err != nil {
 				return err
 			}
@@ -533,7 +538,7 @@ func (s *Service) followUp(ctx context.Context, q Question, now time.Time) (text
 // rememberFollowUp keeps the follow-up's answer in the thread and marks the
 // ask answered, only while the consent still stands and the chat was not
 // deleted since.
-func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer string, now time.Time) (bool, error) {
+func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer string, flow *Flow, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
@@ -547,8 +552,9 @@ func (s *Service) rememberFollowUp(ctx context.Context, q Question, answer strin
 		if n, _ := res.RowsAffected(); n != 1 {
 			return nil // answered already
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, 'assistant', ?, ?)`,
-			q.Account, q.Epoch, answer, now.Unix()); err != nil {
+		id, asked := flowCols(flow)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
+			q.Account, q.Epoch, answer, now.Unix(), id, asked); err != nil {
 			return err
 		}
 		stored = true
@@ -572,7 +578,7 @@ type EvalTurn struct {
 }
 
 // evalRoles are the role-form history's first members.
-var evalRoles = map[string]bool{"user": true, "assistant": true, "ask": true, "shared": true, "declined": true}
+var evalRoles = map[string]bool{"user": true, "assistant": true, "ask": true, "shared": true, "declined": true, "flow": true}
 
 // EvalHistory reads a case row's history: [role, text] turns (the case files'
 // form, docs in tools/plain-friends/eval/check_cases.py), with the device
@@ -602,6 +608,14 @@ func EvalHistory(h [][]string) ([]EvalTurn, [][2]string, error) {
 			t.Text = e[1]
 		case t.Role == "ask" && len(e) == 2:
 			t.Reason = e[1]
+		case t.Role == "flow" && len(e) == 3:
+			// The flow the assistant turn before it left open (flow.go):
+			// ["flow", article, asked].
+			n, ok := parseAsked(e[2])
+			if !ok || e[1] == "" {
+				return nil, nil, errors.New("history")
+			}
+			t.Text, t.Asked = e[1], n
 		case t.Role == "declined" && len(e) == 1:
 		case t.Role == "shared" && len(e) == 7:
 			b, err := strconv.ParseInt(e[2], 10, 64)

@@ -120,7 +120,16 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Kind == KindAnswer && broadAsked(req) {
 		r.Text = closeTour(dropLeadingQuestion(r.Text), req.Lang) // a tour never opens with a question back, and ends with its invitation
 	}
-	if r.Kind == KindClarify && askedBackAlready(req, h) {
+	if r.Kind == KindClarify && flowSpent(req) {
+		// The open flow asked its MaxFlowQuestions questions: the server ends
+		// it with the report offer, never a fifth question (flow.go).
+		line := h.Line("flowEnd", req.Lang)
+		if line == "" {
+			return Checked{Reason: "no fixed line for flowEnd"}
+		}
+		return Checked{Send: true, Kind: KindReport, Text: line, Offer: OfferReport, Reason: reasonFlowEnd}
+	}
+	if r.Kind == KindClarify && !flowMayAsk(req) && askedBackAlready(req, h) {
 		// Never two questions back in a row, and never one on a broad
 		// question the tour answers (owner, 2026-12-17: "What are you trying
 		// to use in Plain?" to "what can you do"): the fixed not-sure line,

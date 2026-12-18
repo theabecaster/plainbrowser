@@ -28,6 +28,9 @@ const KindFix = "fix"
 // asked; the flow ends with the report offer instead.
 const MaxFlowQuestions = 4
 
+// reasonFlowEnd is Checked.Reason when the server ended a flow (Check).
+const reasonFlowEnd = "flow ended"
+
 // Flow is a troubleshooting flow open in the thread: its article and how many
 // questions were asked in it.
 type Flow struct {
@@ -45,8 +48,9 @@ func (req *Request) flowArticle() string {
 	return ""
 }
 
-// pinFlow puts the open flow's article first in the request, keeping
-// TopArticles: a short reply ("no") must not lose the flow it answers. A flow
+// pinFlow puts the open flow's article first in the request, beside at most
+// TopArticles others that are not flows (a flow rides along, as in
+// Retrieve): a short reply ("no") must not lose the flow it answers. A flow
 // whose article this build's help lacks is dropped.
 func (req *Request) pinFlow(h *Help, question string) {
 	if req.Flow == nil {
@@ -68,7 +72,7 @@ func (req *Request) pinFlow(h *Help, question string) {
 	}
 	arts := []HelpArticle{*pinned}
 	for _, a := range req.Articles {
-		if a.ID == pinned.ID || len(arts) == TopArticles {
+		if a.Kind == KindFix || len(arts) == TopArticles+1 {
 			continue
 		}
 		for i := range h.Articles {
@@ -157,12 +161,13 @@ func (s *Service) openFlow(ctx context.Context, account string, now time.Time) (
 
 // evalFlow is the flow the scripted turns leave open: a ["flow", article,
 // asked] turn marks the assistant turn before it; any later assistant turn
-// without one ends it, as a stored row would.
+// without one ends it, as a stored row would. A device ask keeps it, as the
+// stored ask does (nextFlow).
 func evalFlow(turns []EvalTurn) *Flow {
 	var f *Flow
 	for _, t := range turns {
 		switch t.Role {
-		case "assistant", "ask":
+		case "assistant":
 			f = nil
 		case "flow":
 			f = &Flow{ID: t.Text, Asked: t.Asked}
@@ -175,4 +180,12 @@ func evalFlow(turns []EvalTurn) *Flow {
 func parseAsked(s string) (int, bool) {
 	n, err := strconv.Atoi(s)
 	return n, err == nil && n >= 1 && n <= MaxFlowQuestions
+}
+
+// flowTrace is a flow as the eval trace names it: "<article> <asked>", "" for none.
+func flowTrace(f *Flow) string {
+	if f == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %d", f.ID, f.Asked)
 }

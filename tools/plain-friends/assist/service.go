@@ -25,6 +25,11 @@ type Config struct {
 	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
 	// NoteAllowed: the production AI gate's notes records (DirSource.NoteAllowed).
 	NoteAllowed func(build int64, hash string) bool
+	// Known lists the titles of the open, confirmed, titled report groups
+	// (known.go; the bot's store); KnownAllowed, when set, keeps only the
+	// titles the production gate's known record checked. Nil Known: none.
+	Known        func(ctx context.Context) []string
+	KnownAllowed func(title string) bool
 	// Dev is PLAIN_TEAM_ENV=dev, exactly: the dev server's bot. Only then does a
 	// build with no help of its own (a Plain Dev build) get help-dev.json, the
 	// committed bundle. Unset or anything else is production.
@@ -503,7 +508,9 @@ func (s *Service) migrate(ctx context.Context) error {
 			epoch INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			text TEXT NOT NULL,
-			at INTEGER NOT NULL)`,
+			at INTEGER NOT NULL,
+			flow TEXT NOT NULL DEFAULT '',
+			flow_asked INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE INDEX IF NOT EXISTS assist_turns_account ON assist_turns(account, at)`,
 		`CREATE TABLE IF NOT EXISTS assist_calls (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -559,6 +566,19 @@ func (s *Service) migrate(ctx context.Context) error {
 	if has == 0 {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_calls ADD COLUMN ms INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// And the troubleshooting flow an answer left open (flow.go), made before
+	// flows were kept.
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_turns') WHERE name = 'flow'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		for _, q := range []string{`ALTER TABLE assist_turns ADD COLUMN flow TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE assist_turns ADD COLUMN flow_asked INTEGER NOT NULL DEFAULT 0`} {
+			if _, err := s.db.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("assist: create tables: %w", err)
+			}
 		}
 	}
 	// And the chat generation (ChatGen), made before deletes were fenced.
@@ -766,6 +786,14 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 	}
+	// The troubleshooting flow the thread left open (flow.go): the scripted
+	// turns' for an eval question, else the newest stored answer's.
+	var flow *Flow
+	if scripted {
+		flow = evalFlow(ev.Turns)
+	} else if flow, err = s.openFlow(ctx, q.Account, start); err != nil {
+		return Outcome{}, err
+	}
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.
 	thread = maskTurns(thread)
@@ -880,6 +908,19 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// consent and moderation. The eval's retrieval fault stops here.
 	retrieveStart := time.Now()
 	stopped := s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline)
+	// The open flow's article is pinned first, whatever the search found: a
+	// short reply ("no") must not lose the flow it answers.
+	req.Flow = flow
+	req.pinFlow(h, q.Text)
+	req.Known = s.knownFor(ctx, ev)
+	if tr != nil {
+		tr.Articles, tr.Places = []string{}, append([]string{}, req.Places...)
+		for _, a := range req.Articles {
+			tr.Articles = append(tr.Articles, a.ID)
+		}
+		tr.FlowIn = flowTrace(req.Flow)
+		tr.Known = len(req.Known)
+	}
 	tr.timed(timeRetrieval, retrieveStart)
 	if stopped {
 		return Outcome{}, nil
@@ -1132,13 +1173,14 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 	}
 	var stored bool
 	var err error
+	next := nextFlow(req, c)
 	switch {
 	case q.FollowUp != "":
-		stored, err = s.rememberFollowUp(ctx, q, c.Text, start)
+		stored, err = s.rememberFollowUp(ctx, q, c.Text, next, start)
 	case c.Kind == KindDevice:
-		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, start)
+		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, next, start)
 	default:
-		stored, err = s.remember(ctx, q, q.Text, c.Text, start)
+		stored, err = s.remember(ctx, q, q.Text, c.Text, next, start)
 	}
 	if err != nil {
 		return Outcome{}, err
@@ -1149,7 +1191,13 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		return Outcome{}, nil // consent withdrawn or account forgotten during the call
 	}
 	tr.at(StageSent, "")
+	if tr != nil {
+		tr.FlowOut = flowTrace(next)
+	}
 	s.count(ctx, start, CountSent)
+	if c.Reason == reasonFlowEnd {
+		s.count(ctx, start, CountFlowEnd)
+	}
 	if c.Kind == KindDevice {
 		s.count(ctx, start, CountDeviceAsk)
 	}
@@ -1490,18 +1538,21 @@ func trimThread(newest []Turn) []Turn {
 // (ChatCurrent); it reports whether it did. A false means the consent changed,
 // the chat was deleted or the account was forgotten during the call, and the
 // answer must not be sent.
-func (s *Service) remember(ctx context.Context, q Question, question, answer string, now time.Time) (bool, error) {
+func (s *Service) remember(ctx context.Context, q Question, question, answer string, flow *Flow, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}
-		for _, t := range []Turn{{"user", question}, {"assistant", answer}} {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
-				q.Account, q.Epoch, t.Role, t.Text, now.Unix()); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, 'user', ?, ?)`,
+			q.Account, q.Epoch, question, now.Unix()); err != nil {
+			return err
+		}
+		id, asked := flowCols(flow)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
+			q.Account, q.Epoch, answer, now.Unix(), id, asked); err != nil {
+			return err
 		}
 		stored = true
 		return nil

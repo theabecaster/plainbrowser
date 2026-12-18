@@ -194,9 +194,11 @@ func (h *Help) Search(query string, k int) []HelpArticle {
 // Retrieve picks the articles for a question: the top three for the question
 // itself (a broad question gets the tour first, tour.go); when the thread has an earlier question, its best article takes the
 // third slot if it is not already there, so a follow-up ("and just for this
-// one site?") still sees the article it follows up on.
+// one site?") still sees the article it follows up on. A troubleshooting flow
+// that ranks among the top three rides along as one more article
+// (searchRiding), so a flow never pushes a how-to out.
 func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
-	arts := h.withTour(h.Search(question, TopArticles), question, previousQuestion)
+	arts := h.withTour(h.searchRiding(question, TopArticles), question, previousQuestion)
 	if previousQuestion == "" {
 		return arts
 	}
@@ -204,15 +206,51 @@ func (h *Help) Retrieve(question, previousQuestion string) []HelpArticle {
 	if len(prev) == 0 {
 		return arts
 	}
+	plain := 0
 	for _, a := range arts {
-		if a.ID == prev[0].ID {
+		if a.ID == prev[0].ID || (a.Kind == KindFix && prev[0].Kind == KindFix) {
 			return arts
 		}
+		if a.Kind != KindFix {
+			plain++
+		}
 	}
-	if len(arts) == TopArticles {
-		arts = arts[:TopArticles-1]
+	if plain == TopArticles && prev[0].Kind != KindFix {
+		// The last article that is not a flow makes room.
+		for i := len(arts) - 1; i >= 0; i-- {
+			if arts[i].Kind != KindFix {
+				arts = append(arts[:i:i], arts[i+1:]...)
+				break
+			}
+		}
 	}
 	return append(arts, prev[0])
+}
+
+// searchRiding is Search for k articles that are not flows, best first, with
+// the best flow (flow.go) in its place when it ranks among the top k of all.
+func (h *Help) searchRiding(query string, k int) []HelpArticle {
+	var out []HelpArticle
+	plain, flow := 0, false
+	for pos, hit := range h.index.search(query) {
+		a := h.Articles[hit.Index]
+		if a.Kind == KindFix {
+			if !flow && pos < k {
+				out = append(out, a)
+				flow = true
+			}
+			continue
+		}
+		if plain == k {
+			if flow || pos >= k {
+				break
+			}
+			continue
+		}
+		out = append(out, a)
+		plain++
+	}
+	return out
 }
 
 // firstParagraph is text up to its first blank line.

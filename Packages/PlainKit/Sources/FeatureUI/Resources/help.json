@@ -10924,7 +10924,8 @@
    "privacy": "That's in the Privacy Policy: Settings › About.",
    "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
    "othersChats": "I can't see other people's chats, only what you write to me here.",
-   "unavailable": "Can't answer right now, sorry. You can still send it to the team:"
+   "unavailable": "Can't answer right now, sorry. You can still send it to the team:",
+   "flowEnd": "Best to send this one to the team. Check this and tap Send to the Team."
   },
   "es": {
    "welcome": "Hola, esto es Plain Team. Pregunta lo que quieras de Plain y la IA de Plain te responde al momento.",
@@ -10955,7 +10956,8 @@
    "privacy": "Está en la Privacy Policy: Settings › About.",
    "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
    "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
-   "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:"
+   "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:",
+   "flowEnd": "Mejor mandárselo al equipo. Revisa esto y toca Send to the Team."
   }
  }
 }

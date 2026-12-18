@@ -98,6 +98,10 @@ type Eval struct {
 	// moderation, so the routing is proven offline; a bot with a moderator
 	// ignores them and calls it.
 	Flag []string
+	// Known stands in for the problems the team knows about (known.go, the
+	// <known> block): at most MaxKnown titles, each at most MaxKnownChars.
+	// An eval question never gets the bot's own titles.
+	Known []string
 }
 
 // ModerationCategories are the moderation endpoint's category names (the
@@ -135,6 +139,14 @@ func (e *Eval) Validate() error {
 	for _, c := range e.Flag {
 		if !ModerationCategories[c] {
 			return errors.New("flag")
+		}
+	}
+	if len(e.Known) > MaxKnown {
+		return errors.New("known")
+	}
+	for _, k := range e.Known {
+		if KnownTitle(k) == "" {
+			return errors.New("known")
 		}
 	}
 	for _, a := range e.Abe {
@@ -256,6 +268,12 @@ type Trace struct {
 	// takes no other number (protocol §9), so a fraction would make the
 	// whole trace unreadable to the eval client (dev, 2026-12-16).
 	ModerationScores map[string]map[string]int `json:"moderation_scores,omitempty"`
+	// The troubleshooting flow open before the answer (FlowIn) and the one it
+	// left open (FlowOut): "<article> <asked>", "" for none (flow.go). Known
+	// is how many titles the <known> block held, never the titles.
+	FlowIn  string `json:"flow_in,omitempty"`
+	FlowOut string `json:"flow_out,omitempty"`
+	Known   int    `json:"known,omitempty"`
 }
 
 // Trace timing parts (timed).

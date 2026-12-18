@@ -13,7 +13,9 @@ package main
 //	plain-team feedback show <num> [--json]
 //	plain-team feedback reply <num> --text <base64url> [--place <id>] [--json]
 //	plain-team feedback close <num> [--fixed-in <build>] [--version <name>] [--json]
-//	plain-team feedback group confirm <num> <num>... [--json]
+//	plain-team feedback group confirm <num> <num>... [--title <base64url>] [--json]
+//	plain-team feedback group title <group> --title <base64url> | --clear [--json]
+//	plain-team feedback group list [--json]
 //	plain-team chats list [--json]
 //	plain-team chats show <account> [--json]
 //	plain-team chats reply <account> --text <base64url> [--operator <name>] [--json]
@@ -52,7 +54,7 @@ type cliArgs struct {
 
 func parseCLI(args []string) (cliArgs, error) {
 	c := cliArgs{flags: map[string]string{}}
-	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true}
+	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true, "title": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") || a == "-" {
@@ -71,9 +73,9 @@ func parseCLI(args []string) (cliArgs, error) {
 			val = args[i]
 		}
 		switch name {
-		case "json", "all":
+		case "json", "all", "clear":
 			val = "1"
-		case "text", "place", "fixed-in", "version", "db", "operator", "cases":
+		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title":
 		default:
 			return c, fmt.Errorf("unknown flag --%s", name)
 		}
@@ -354,7 +356,7 @@ func reportJSON(r Report) map[string]any {
 
 func (t *Team) cmdFeedback(o *cliOut, c cliArgs) error {
 	if len(c.pos) < 2 {
-		return errors.New("feedback list | show <num> | reply <num> --text <base64url> [--place <id>] | close <num> [--fixed-in <build>] | group confirm <num>...")
+		return errors.New("feedback list | show <num> | reply <num> --text <base64url> [--place <id>] | close <num> [--fixed-in <build>] | group confirm <num>... [--title <base64url>] | group title <group> --title <base64url> | --clear | group list")
 	}
 	num := func(i int) (int64, error) {
 		if len(c.pos) <= i {
@@ -491,23 +493,72 @@ func (t *Team) cmdFeedback(o *cliOut, c cliArgs) error {
 			fmt.Sprintf("closed %s; %d fixed lines queued\n", joinNums(closed), len(fixed)))
 		return nil
 	case "group":
-		if len(c.pos) < 3 || c.pos[2] != "confirm" {
-			return errors.New("feedback group confirm <num> <num>...")
+		// A group's title is the owner's public-safe words for the problem: told
+		// to people as one the team knows about while the group is open
+		// (team_known.go), once a known record checked it (team_aigate.go).
+		title := func() (string, error) {
+			raw, ok := c.flags["title"]
+			if !ok {
+				return "", nil
+			}
+			b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(raw, "="))
+			if err != nil || raw == "" {
+				return "", errors.New("--title must be base64url")
+			}
+			return string(b), nil
 		}
-		var nums []int64
-		for i := 3; i < len(c.pos); i++ {
-			n, err := num(i)
+		switch {
+		case len(c.pos) >= 3 && c.pos[2] == "confirm":
+			var nums []int64
+			for i := 3; i < len(c.pos); i++ {
+				n, err := num(i)
+				if err != nil {
+					return err
+				}
+				nums = append(nums, n)
+			}
+			tt, err := title()
 			if err != nil {
 				return err
 			}
-			nums = append(nums, n)
+			id, err := t.confirmGroup(nums, tt)
+			if err != nil {
+				return err
+			}
+			o.emit(map[string]any{"ok": true, "group": id, "reports": nums}, fmt.Sprintf("group %d: %s\n", id, joinNums(nums)))
+			return nil
+		case len(c.pos) == 4 && c.pos[2] == "title":
+			id, err := num(3)
+			if err != nil {
+				return err
+			}
+			_, clear := c.flags["clear"]
+			_, has := c.flags["title"]
+			if clear == has {
+				return errors.New("feedback group title <group> --title <base64url> | --clear")
+			}
+			tt, err := title()
+			if err != nil {
+				return err
+			}
+			if err := t.setGroupTitle(id, tt); err != nil {
+				return err
+			}
+			o.emit(map[string]any{"ok": true, "group": id, "titled": tt != ""}, fmt.Sprintf("group %d: title %s\n", id, map[bool]string{true: "set", false: "cleared"}[tt != ""]))
+			return nil
+		case len(c.pos) == 3 && c.pos[2] == "list":
+			gs, err := t.groups()
+			if err != nil {
+				return err
+			}
+			var b strings.Builder
+			for _, g := range gs {
+				fmt.Fprintf(&b, "group %d: %d open, fixed in %d, known %v: %s\n", g.ID, g.Open, g.FixedIn, g.Known, safe(g.Title))
+			}
+			o.emit(map[string]any{"ok": true, "groups": gs}, b.String())
+			return nil
 		}
-		id, err := t.confirmGroup(nums)
-		if err != nil {
-			return err
-		}
-		o.emit(map[string]any{"ok": true, "group": id, "reports": nums}, fmt.Sprintf("group %d: %s\n", id, joinNums(nums)))
-		return nil
+		return errors.New("feedback group confirm <num> <num>... [--title <base64url>] | group title <group> --title <base64url> | --clear | group list")
 	}
 	return fmt.Errorf("unknown feedback command %q", c.pos[1])
 }
@@ -623,6 +674,7 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 		cfg.AIOff = true
 	}
 	cfg.NoteAllowed = gate.NoteAllowed()
+	cfg.KnownAllowed = gate.KnownAllowed()
 	logger.Print("plain-team: ", gate.line())
 	db, err := openDB(path)
 	if err != nil {

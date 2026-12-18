@@ -253,10 +253,13 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1.2)
-        // The sheet opens at its medium height: drag it up by its title to see every row.
-        let title = app.staticTexts["Info"].firstMatch
-        if title.waitFor(timeout: 5) {
-            let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // The sheet opens at its medium height: drag it up by its bar (no title at rest, the
+        // middle of Done's line) to see every row.
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 5) {
+            let window = app.windows.firstMatch.frame
+            let from = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: window.midX, dy: done.frame.midY))
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }

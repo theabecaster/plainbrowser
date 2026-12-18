@@ -13,7 +13,7 @@ import os
 final class ChatHeaderView: UIView {
     private let titleLabel = UILabel()
     private var titleView: UIView?
-    private let leading = UIButton(type: .system)
+    private let leading = HeaderButton(type: .system)
     private let trailing = UIButton(type: .system)
     private let hairline = UIView()
     private let row = UIView()
@@ -102,25 +102,42 @@ final class ChatHeaderView: UIView {
         })
     }
 
-    /// A view in the title's place (the conversation's avatar and name).
+    /// A view in the title's place (the conversation's avatar and name), at the row's leading
+    /// end, right after Back: "back" and "who" read as one unit, as the system's toolbar puts the
+    /// view's title after the way back (HIG, Toolbars), and on a wide window the name never floats
+    /// half a screen from Back (owner, 2026-12-18; docs/research/chat-details-design.md §2). Back
+    /// draws only its chevron's width (`backSlot`), its tap target grows into the margin instead,
+    /// so the picture sits one chevron away. Without Back (none to go to) the title takes Back's
+    /// edge, the cards' edge.
     func setTitleView(_ view: UIView) {
         titleLabel.isHidden = true
         titleView?.removeFromSuperview()
         titleView = view
         view.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(view)
-        let centered = view.centerXAnchor.constraint(equalTo: row.centerXAnchor)
-        centered.priority = Self.centring
         let beforeTrailing = view.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s)
         titleBeforeTrailing = beforeTrailing
         beforeTrailing.isActive = !trailing.isHidden && trailing.isUserInteractionEnabled
+        let start = leading.isHidden
+            ? view.leadingAnchor.constraint(equalTo: row.leadingAnchor)
+            : view.leadingAnchor.constraint(equalTo: leading.trailingAnchor, constant: Spacing.xs)
+        if !leading.isHidden { leading.fitsChevron() }
         NSLayoutConstraint.activate([
-            centered,
+            start,
             view.topAnchor.constraint(equalTo: row.topAnchor),
             view.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            view.leadingAnchor.constraint(greaterThanOrEqualTo: leading.trailingAnchor, constant: Spacing.s),
             view.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor),
         ])
+    }
+
+    /// Back's tap target reaches into the margin before it (`HeaderButton.fitsChevron`), outside
+    /// the row that holds it: the header hands it those touches itself.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if !leading.isHidden, leading.isUserInteractionEnabled, row.alpha > 0.01, isUserInteractionEnabled,
+           leading.point(inside: convert(point, to: leading), with: event) {
+            return leading
+        }
+        return super.hitTest(point, with: event)
     }
 
     func setLeading(symbol: String, label: String, identifier: String, action: @escaping () -> Void) {
@@ -321,6 +338,39 @@ final class ChatHeaderView: UIView {
     func setSeparated(_ separated: Bool) {
         guard (hairline.alpha > 0.5) != separated else { return }
         hairline.alpha = separated ? 1 : 0
+    }
+}
+
+/// A header control. Back before a leading title (`fitsChevron`) draws only its chevron's width,
+/// so the title sits one chevron away, and its tap target grows into the margin before it to stay
+/// 44 points wide (docs/ui-reference.md: the tappable area, not only the frame).
+final class HeaderButton: UIButton {
+    /// How far the tap target reaches past the frame's leading edge.
+    private var leadingReach: CGFloat = 0
+    private var slot: NSLayoutConstraint?
+
+    /// Back's width beside a leading title: the chevron and a hair of room.
+    static let backSlot: CGFloat = 28
+
+    func fitsChevron() {
+        guard slot == nil else { return }
+        // The minimum width `configure` gave every control gives way to the slot.
+        for constraint in constraints where constraint.firstAttribute == .width && constraint.relation == .greaterThanOrEqual {
+            constraint.isActive = false
+        }
+        let width = widthAnchor.constraint(equalToConstant: Self.backSlot)
+        width.isActive = true
+        slot = width
+        leadingReach = Metrics.tapTarget - Self.backSlot
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard leadingReach > 0 else { return super.point(inside: point, with: event) }
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        var area = bounds
+        area.size.width += leadingReach
+        if !rtl { area.origin.x -= leadingReach }
+        return area.contains(point)
     }
 }
 

@@ -81,7 +81,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case header, name, members, mute, hideMedia, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
+        case header, name, members, actions, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -254,6 +254,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }()
     private var lastRowMargins: (leading: CGFloat, trailing: CGFloat)?
     private var lastHeaderText: ChatGalleryHeightCache.HeaderText?
+    private var barTitleCheckQueued = false
 
     /// What decides the list's sections, apart from the gallery's items.
     nonisolated struct Structure: Equatable, Sendable {
@@ -399,19 +400,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Decided before the first rows are measured, from the window it opens in: a header first
+        // measured tall kept the tall row around the short one (chat-details-design audit).
+        updateCompactHeader()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The window's height, never the device: the sheet's own changes with its detent, and the
-        // header would change shape while the sheet is dragged.
-        let height = view.window?.bounds.height ?? 0
-        let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
-        if state.compactHeader != compact {
-            state.compactHeader = compact
-            if collectionView.collectionViewLayout === gridLayout {
-                gridLayout.clearUpdateHint()
-                gridLayout.invalidateLayout()
-            }
-        }
+        updateCompactHeader()
         let margins = rowHorizontalInsets()
         if lastRowMargins?.leading != margins.leading || lastRowMargins?.trailing != margins.trailing {
             let hadMargins = lastRowMargins != nil
@@ -423,7 +421,42 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         if warmUpObserver != nil { syncWarmUpTouchObserver() }
         placeTabs()
+        // A resize or a new text size moves the header without a scroll: checked on the next
+        // turn, never inside this layout pass (reading the layout here ran the grid's prepare in
+        // the middle of the pass, and a rename's re-measure went missing).
+        if !barTitleCheckQueued {
+            barTitleCheckQueued = true
+            DispatchQueue.main.async { [weak self] in
+                self?.barTitleCheckQueued = false
+                self?.placeBarTitle()
+            }
+        }
         reportFold()
+    }
+
+    /// The window's height, never the device: the sheet's own changes with its detent, and the
+    /// header would change shape while the sheet is dragged.
+    private func updateCompactHeader() {
+        let height = view.window?.bounds.height ?? 0
+        let compact = height > 0 && height < FixedChoices.messagesInfoCompactHeaderBelowHeight
+        guard state.compactHeader != compact else { return }
+        state.compactHeader = compact
+        if collectionView.collectionViewLayout === gridLayout {
+            gridLayout.clearUpdateHint()
+            // A plain invalidation re-measures nothing in the grid (it re-reads only the sections
+            // named dirty): the header kept the tall header's height around the short one
+            // (chat-details-design audit). Name the header's section.
+            if let section = (0..<collectionView.numberOfSections).first(where: { dataSource?.sectionIdentifier(for: $0) == .header }),
+               collectionView.numberOfItems(inSection: section) > 0 {
+                let context = UICollectionViewLayoutInvalidationContext()
+                context.invalidateItems(at: [IndexPath(item: 0, section: section)])
+                gridLayout.invalidateLayout(with: context)
+            } else {
+                gridLayout.invalidateLayout()
+            }
+        } else {
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
@@ -2262,7 +2295,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         snapshot.appendSections([.settings, .tabs])
         snapshot.appendItems(
-            structure.isHelpChat ? [.mute] : [.mute, .hideMedia], toSection: .settings
+            [.actions], toSection: .settings
         )
         var byID = [String: ChatGalleryItem]()
         let tab = inputs.tab
@@ -4000,7 +4033,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             s.contentInsets.bottom = 0
             return s
         case .group, .settings:
-            let s = list(header: false)
+            // The chat's options are a row of tiles, each its own card (`ChatInfoActionsRow`).
+            let s = list(header: false, separators: section == .group)
             s.contentInsets.top = Spacing.m
             s.contentInsets.bottom = section == .settings ? Spacing.m : 0
             return s
@@ -4140,8 +4174,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .header: ChatInfoHeaderRow(state: state)
         case .name: ChatInfoNameRow(state: state)
         case .members: ChatInfoMembersRow(state: state)
-        case .mute: ChatInfoMuteRow(state: state)
-        case .hideMedia: ChatInfoHideMediaRow(state: state)
+        case .actions: ChatInfoActionsRow(state: state)
         default: EmptyView()
         }
     }
@@ -4169,15 +4202,29 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .leftToRight: .leftToRight
         default: nil
         }
-        return UIHostingConfiguration {
+        return Self.rowMargins(UIHostingConfiguration {
             Self.rowContentView(for: item, state: state)
                 .transformEnvironment(\.dynamicTypeSize) { if let dynamicTypeSize { $0 = dynamicTypeSize } }
                 .transformEnvironment(\.horizontalSizeClass) { if let horizontalSizeClass { $0 = horizontalSizeClass } }
                 .transformEnvironment(\.verticalSizeClass) { if let verticalSizeClass { $0 = verticalSizeClass } }
                 .transformEnvironment(\.legibilityWeight) { if let legibilityWeight { $0 = legibilityWeight } }
                 .transformEnvironment(\.layoutDirection) { if let layoutDirection { $0 = layoutDirection } }
+        }, item)
+    }
+
+    /// Words in a card sit 16 pt inside it; the header and the tiles have no card around them, so
+    /// their edges are the cards' own edges. The tiles are their own cards: no air above or below
+    /// them but the sections' 12 pt.
+    private static func rowMargins<Content: View>(
+        _ configuration: UIHostingConfiguration<Content, EmptyView>, _ item: Item
+    ) -> UIHostingConfiguration<Content, EmptyView> {
+        switch item {
+        case .actions: configuration.margins(.all, 0)
+        // The header draws its own air (`ChatInfoHeaderRow`): the cell's default 15 pt above and
+        // below it was empty paper on top of it (chat-details-design audit).
+        case .header: configuration.margins(.all, 0)
+        default: configuration.margins(.horizontal, Spacing.l)
         }
-        .margins(.horizontal, Spacing.l)
     }
 
     private func rowHorizontalInsets() -> (leading: CGFloat, trailing: CGFloat) {
@@ -4239,7 +4286,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func configureRowBackground(_ cell: UICollectionViewListCell, item: Item) {
-        if item == .header || collectionView.collectionViewLayout === gridLayout {
+        if item == .header || item == .actions || collectionView.collectionViewLayout === gridLayout {
             cell.backgroundConfiguration = .clear()
         } else {
             var background = UIBackgroundConfiguration.listCell()
@@ -4253,7 +4300,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell,
                   let item = dataSource.itemIdentifier(for: indexPath) else { continue }
             switch item {
-            case .header, .name, .members, .mute, .hideMedia:
+            case .header, .name, .members, .actions:
                 configureRowBackground(cell, item: item)
             default:
                 break
@@ -4268,10 +4315,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let self else { return }
             let state = self.state
             self.configureRowBackground(cell, item: item)
-            cell.contentConfiguration = UIHostingConfiguration {
+            cell.contentConfiguration = Self.rowMargins(UIHostingConfiguration {
                 Self.rowContentView(for: item, state: state)
-            }
-            .margins(.horizontal, Spacing.l)
+            }, item)
         }
         let spacer = UICollectionView.CellRegistration<UICollectionViewCell, Item> { cell, _, _ in
             cell.isAccessibilityElement = false
@@ -4299,7 +4345,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
             @MainActor func dequeueCell() -> UICollectionViewCell {
                 switch item {
-                case .header, .name, .members, .mute, .hideMedia:
+                case .header, .name, .members, .actions:
                     return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
                 case .tabs:
                     return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
@@ -4636,6 +4682,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeTabs()
+        placeBarTitle()
         // Back above the tabs by hand: the room below a short tab goes at the next change.
         if keepsPinned, scrollView.isDragging, let offset = galleryOffset, offset < 0 { keepsPinned = false }
         // Near the end, the next page: also past a run of covered pages, where no new cell
@@ -4650,6 +4697,30 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
            scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height) < ahead {
             loadMore(selectedTab)
         }
+    }
+
+    /// The sheet's bar names the chat once its name has scrolled under the bar, and says nothing
+    /// while the header shows it (a large title's way; chat-details-design §4): one name on screen.
+    private func placeBarTitle() {
+        // The header's cell as laid out, never the layout asked (that ran the grid's prepare in
+        // the middle of an update, and a rename's re-measure went missing). Not on screen: the
+        // header is far under the bar.
+        guard dataSource?.sectionIdentifier(for: 0) == .header else { return }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let headerBottom = collectionView.indexPathsForVisibleItems.contains(IndexPath(item: 0, section: 0))
+            ? collectionView.cellForItem(at: IndexPath(item: 0, section: 0))?.frame.maxY
+            : nil
+        // Once the whole header (its name and the line under it, at any text size) is under the
+        // bar: never two names on screen.
+        let shows = headerBottom.map { $0 < top } ?? (top > 0)
+        guard state.barShowsName != shows else { return }
+        var fade = Animation.linear(duration: Motion.crossfadeDuration)
+        #if DEBUG
+        // Frame strips (`-PlainAnimationSpeed`): the window layer's speed does not slow a SwiftUI
+        // animation, so the fade takes the same share of its speed (as `Motion.animate`).
+        if SpringDriver.debugTimeScale != 1 { fade = fade.speed(SpringDriver.debugTimeScale) }
+        #endif
+        withAnimation(fade) { state.barShowsName = shows }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -4697,7 +4768,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // and one removed since the applied list clears its picture.
         if let cell = cell as? UICollectionViewListCell, let item = dataSource.itemIdentifier(for: indexPath) {
             switch item {
-            case .header, .name, .members, .mute, .hideMedia:
+            case .header, .name, .members, .actions:
                 configureRowBackground(cell, item: item)
             case .gallery(let intID):
                 if let id = galleryIDs.string(for: intID), let galleryItem = byID[id] {
@@ -6699,7 +6770,9 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
                 top: Spacing.m, leading: margins.leading, bottom: section == .settings ? Spacing.m : 0, trailing: margins.trailing
             )
             let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets)
-            return .rows(heights: heights, card: true, separators: true, insets: insets)
+            // The chat's options are a row of tiles, each its own card: no card around them.
+            let card = section == .group
+            return .rows(heights: heights, card: card, separators: card, insets: insets)
         case .tabs:
             guard count > 0 else { return .empty }
             return .fixed(height: ChatGalleryTabsBar.height, insets: .zero)

@@ -524,7 +524,9 @@ private extension KeyShortcut {
 
     /// Runs every waiting hand-off now. Cheap when none waits.
     public static func settleBeforeKey() {
+        #if DEBUG
         defer { noteKeyHolder() }
+        #endif
         guard !browsers.isEmpty else { return }
         let waiting = browsers
         browsers = []
@@ -537,8 +539,8 @@ private extension KeyShortcut {
     /// Isolated Debug runs: where a key is about to go, as UIKit dispatches it after this (the
     /// page on screen, or a page a switch took off screen). The simulator delivers no typed key
     /// to a page's own scripts, so the UI tests read this instead (GestureTests).
+    #if DEBUG
     private static func noteKeyHolder() {
-        #if DEBUG
         guard TestIsolation.isActive, let browser = lastBrowser,
               let holder = KeyFocusProbe.current() as? UIView else { return }
         let pool = browser.session.pool
@@ -547,7 +549,7 @@ private extension KeyShortcut {
         } else if let tab = browser.currentTab, let page = pool.webView(for: tab), holder.isDescendant(of: page) {
             TestIsolation.note("keyToPageOnScreen")
         }
-        #endif
     }
+    #endif
 }
 #endif

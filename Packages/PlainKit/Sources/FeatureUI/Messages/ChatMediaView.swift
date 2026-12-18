@@ -694,6 +694,8 @@ final class ChatMediaTile: UIView {
     private var playGlyph: UIImageView?
     private var duration: PaddedLabel?
     private var badge: PaddedLabel?
+    /// Both captions' font, taken when the tile is made, so the two always match.
+    private let captionFont: UIFont
     private(set) var item: ChatMedia?
     private var shownKey: String?
     /// A gallery tile (chat-gallery design §5.2): what waits on it is a glyph, not words, and a
@@ -701,6 +703,7 @@ final class ChatMediaTile: UIView {
     var isCompact = false
 
     override init(frame: CGRect) {
+        captionFont = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
         super.init(frame: frame)
         clipsToBounds = true
         layer.cornerCurve = .continuous
@@ -732,7 +735,7 @@ final class ChatMediaTile: UIView {
     /// A caption label (the length, or the badge), made on first need; the badge stays on top.
     private func makeLabel() -> PaddedLabel {
         let label = PaddedLabel()
-        label.font = Self.captionFont(for: UITraitCollection.current.preferredContentSizeCategory)
+        label.font = captionFont
         label.textColor = .white
         label.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         label.clipsToBounds = true

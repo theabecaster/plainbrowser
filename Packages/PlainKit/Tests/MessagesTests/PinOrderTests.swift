@@ -228,7 +228,8 @@ import Testing
         try await eventually("the first write's answer lost") { await server.lostAnswers["PUT /v1/account/settings"] == 0 }
         await ana.engine.syncSettings()
         try await eventually("written again") { await !settingsPending(ana) }
-        #expect(await recordPins(ana) == eight + [y], "nothing cut")
+        let pins = await recordPins(ana)
+        #expect(pins == eight + [y], "nothing cut")
         await stop(ana)
     }
 

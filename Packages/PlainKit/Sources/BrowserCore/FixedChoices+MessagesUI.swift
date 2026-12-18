@@ -107,7 +107,8 @@ extension FixedChoices {
     /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
     /// enough that the move reads as an answer to letting go, rare enough to cost nothing.
     public static let messagesReorderRecheck: TimeInterval = 0.33
-    /// How many conversations may be pinned (`messages.md` §5).
+    /// How many conversations a phone may pin (`messages.md` §5). The account's record never cuts to
+    /// it: two phones pinning at once keep both pins (docs/decisions.md, "pinned order").
     public static let messagesMaxPinned = 9
     /// How long the pinned grid keeps the order a drop made over a model that still shows the old
     /// one (seconds). The move reaches the store and comes back within a frame or two; a list

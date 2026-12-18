@@ -106,7 +106,12 @@ extension MessagesEngine {
             // again, it must not move to the end).
             if on, !pins.contains(conversation) { pins.append(conversation) }
             if !on { pins.removeAll { $0 == conversation } }
-            record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+            // Never cut to the grid's room: a phone pins at most `messagesMaxPinned` (the list
+            // refuses more), but a pending list put on a record that already has it (a lost
+            // answer) can hold one more for a moment, and two phones can pin at once. Cutting
+            // there unpinned the oldest chat (fix-pin-resend-drop); the list shows the rest first
+            // among the rows.
+            record["pins"] = pins
         case .pinOrder(let order):
             let pins = (record["pins"] as? [String]) ?? []
             record["pins"] = Self.orderedPins(pins, by: order)

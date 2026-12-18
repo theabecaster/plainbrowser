@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -113,27 +114,42 @@ func flowSpent(req Request) bool {
 	return req.Flow != nil && req.Flow.Asked >= MaxFlowQuestions
 }
 
-// asksBack reports a reply text that asks the person something: one of its
-// sentences ends in a question mark ("Try again. Does it send now?").
+// reAsks is a question mark that ends a sentence, before any closing quote
+// or bracket: "Is Wi-Fi on?", Does it say "Can't connect?" Try again.
+var reAsks = regexp.MustCompile(`\?["'”’»)\]]*(\s|$)`)
+
+// reFlowSentence ends a sentence for dropQuestions: its mark, any closing
+// quotes or brackets, then a space or the end.
+var reFlowSentence = regexp.MustCompile(`[.!?…]+["'”’»)\]]*(\s+|$)`)
+
+// asksBack reports a reply text that asks the person something: a sentence
+// in it ends with a question mark ("Try again. Does it send now?").
 func asksBack(text string) bool {
-	for _, s := range splitSentences(text) {
-		if strings.HasSuffix(strings.TrimRight(strings.TrimSpace(s), "\"'”’»)"), "?") {
-			return true
-		}
-	}
-	return false
+	return reAsks.MatchString(text)
 }
 
-// dropQuestions takes the sentences that ask something out of a text; "" when
-// nothing else is left.
+// dropQuestions takes the questions off the end of a text ("Try again. Does
+// it send now?" is "Try again."): "" when it is only questions, or when a
+// question is left before other words, which may lean on it ("Is Wi-Fi on?
+// If so, try again.").
 func dropQuestions(text string) string {
-	var rest []string
-	for _, s := range splitSentences(text) {
-		if !asksBack(s) {
-			rest = append(rest, strings.TrimSpace(s))
-		}
+	var sentences []string
+	last := 0
+	for _, m := range reFlowSentence.FindAllStringIndex(text, -1) {
+		sentences = append(sentences, text[last:m[1]])
+		last = m[1]
 	}
-	return strings.Join(rest, " ")
+	if last < len(text) {
+		sentences = append(sentences, text[last:])
+	}
+	for len(sentences) > 0 && asksBack(sentences[len(sentences)-1]) {
+		sentences = sentences[:len(sentences)-1]
+	}
+	rest := strings.TrimSpace(strings.Join(sentences, ""))
+	if asksBack(rest) {
+		return ""
+	}
+	return rest
 }
 
 // flowAsks reports a model reply that asks a question in the flow: a question
@@ -142,6 +158,17 @@ func dropQuestions(text string) string {
 // MaxFlowQuestions questions.
 func flowAsks(r Reply, req Request) bool {
 	return r.Kind == KindClarify || r.Kind == KindAnswer && req.Flow != nil && asksBack(r.Text)
+}
+
+// followFlow is the flow a device ask's one more call answers in: the ask's,
+// or the thread's open one when that is the same flow walked further since
+// (an answer stored in between), so the call never asks a question the
+// flow already used.
+func followFlow(ask, open *Flow) *Flow {
+	if ask != nil && open != nil && open.ID == ask.ID && open.Asked > ask.Asked {
+		return open
+	}
+	return ask
 }
 
 // nextFlow is the flow the sent answer leaves open: a question (Checked.Asks)
@@ -269,13 +296,17 @@ func (s *Service) askFlow(ctx context.Context, account, qid string) (*Flow, erro
 // evalFlow is the flow the scripted turns leave open: a ["flow", article,
 // asked] turn marks the assistant turn before it; any later assistant turn
 // without one ends it, as a stored row would. A device ask keeps it, as the
-// stored ask does (nextFlow).
+// stored ask does, counted as a question (nextFlow).
 func evalFlow(turns []EvalTurn) *Flow {
 	var f *Flow
 	for _, t := range turns {
 		switch t.Role {
 		case "assistant":
 			f = nil
+		case "ask":
+			if f != nil {
+				f = &Flow{ID: f.ID, Asked: f.Asked + 1} // the ask is a question (nextFlow)
+			}
 		case "flow":
 			f = &Flow{ID: t.Text, Asked: t.Asked}
 		}

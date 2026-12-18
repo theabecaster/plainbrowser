@@ -18748,3 +18748,20 @@ Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decision
   this answer and bot hash. The dev bot tells every open title.
 - **Hashes:** prompt, answer and bot hashes all move; production's AI gate stays shut until
   smoke, retrieval and notes are recorded again (plus `last-known.json` once a title exists).
+- **The server counts a flow's questions, not the model's label** (lead, 2026-12-18): an
+  answer that still asks something (a sentence ending in a question mark) and a device ask
+  each use one of the 4 questions. After the fourth, no question goes: a reply loses the
+  questions at its end, and one that is only a question, asks before other words, or is a
+  device ask becomes the `flowEnd` line.
+- **The count is atomic per thread.** The answer's write (one `BEGIN IMMEDIATE` transaction)
+  checks that the thread's open flow is still the one the answer was made from; if another
+  answer moved it (two questions at once), the reply is checked again from the new count (at
+  most 3 times), so two replies never both ask the fourth question.
+- **6 questions a minute while a flow is open** (owner, 2026-12-18): a flow is short replies
+  in quick turns, so the person's minute cap doubles while one is open in the thread
+  (`DefaultFlowPerPersonMinute`); everything else stays at 3.
+- **`flowEnd` wording** (owner, 2026-12-18): "Best to send this one to the team: tap Send to the
+  Team." / "Mejor mandárselo al equipo: toca Send to the Team."
+- **The dev bot's eval cap is $10 a month** (owner, 2026-12-18; `DefaultEvalMonthlyUSD`, was
+  $5, spent this month): the record set at the new hashes (smoke, retrieval, notes) has to run
+  before January. The per-run cap stays $1.50. The variable can only lower it.

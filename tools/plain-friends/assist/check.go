@@ -137,11 +137,12 @@ func Check(r Reply, req Request, h *Help) Checked {
 	if r.Kind == KindAnswer && broadAsked(req) {
 		r.Text = closeTour(dropLeadingQuestion(r.Text), req.Lang) // a tour never opens with a question back, and ends with its invitation
 	}
-	if flowSpent(req) && flowAsks(r, req) {
+	if flowSpent(req) && (r.Kind == KindClarify || asksBack(r.Text)) {
 		// The open flow asked its MaxFlowQuestions questions: the server ends
-		// it with the report offer, never a fifth question (flow.go). An answer
-		// that still asks something loses the question; one that is only a
-		// question ends the flow too.
+		// it with the report offer, never a fifth question (flow.go), whatever
+		// the reply's kind. A reply that still asks something at its end loses
+		// the question; one that is only a question, or asks before other
+		// words, ends the flow too.
 		if r.Kind == KindClarify {
 			return flowEnd(h, req.Lang)
 		}
@@ -208,7 +209,7 @@ func Check(r Reply, req Request, h *Help) Checked {
 		return Checked{Reason: "says " + m[2] + ": the app says Plain's AI"}
 	}
 	asks := flowAsks(r, req)
-	if asks && flowSpent(req) {
+	if flowSpent(req) && (asks || asksBack(r.Text)) {
 		return flowEnd(h, req.Lang) // a question the rewrites above put back
 	}
 	if asks && flowQuestion(req) {

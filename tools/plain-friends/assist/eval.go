@@ -24,7 +24,7 @@ import (
 // The eval ledger's default caps (§4 of the eval spec): every eval call this
 // month, graders included, and one run id.
 const (
-	DefaultEvalMonthlyUSD = 5.0
+	DefaultEvalMonthlyUSD = 10.0
 	DefaultEvalRunUSD     = 1.50
 	DefaultGraderSmoke    = "gpt-6-luna"
 	DefaultGraderRelease  = "gpt-6.1-terra"

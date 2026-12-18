@@ -461,8 +461,8 @@ var defaultLines = map[string]map[string]string{
 	// A troubleshooting flow asked its last question and nothing fit: the
 	// server ends it with the report offer (flow.go).
 	"flowEnd": {
-		"en": "Best to send this one to the team. Check this and tap Send to the Team.",
-		"es": "Mejor mandárselo al equipo. Revisa esto y toca Send to the Team.",
+		"en": "Best to send this one to the team: tap Send to the Team.",
+		"es": "Mejor mandárselo al equipo: toca Send to the Team.",
 	},
 	"notSure": {
 		"en": "Not sure on that one. Try asking how to do something, like \"how do I reopen a closed tab?\" or \"where's Reader?\" Or I can share it with the team.",

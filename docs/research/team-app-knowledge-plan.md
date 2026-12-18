@@ -225,7 +225,7 @@ checked by the owner's `--approve` read, not by a machine.
   top three. Flows are indexed by title, keys and answer only and stay out of BM25's statistics,
   so no how-to case moved (935/952 before and after); fix.jsonl's rows reach their flow 62/63.
 - Every flow question carries the report offer (one tap at each step). The fifth question is the
-  fixed line `flowEnd`: "Best to send this one to the team. Check this and tap Send to the Team."
+  fixed line `flowEnd`: "Best to send this one to the team: tap Send to the Team."
 - The "not yet read" sources: the retrieval run's misses are not in the repository (the held
   team-retrieval-98 work addressed them); the bot's counters and report subjects live only in
   the production database and were not read; TestFlight themes were skipped. The flow list is the

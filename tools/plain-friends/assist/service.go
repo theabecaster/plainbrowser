@@ -42,12 +42,15 @@ type Config struct {
 	MaxConcurrent   int // PLAIN_TEAM_AI_CONCURRENCY, 4 (1 to MaxConcurrency)
 	PerPersonDay    int // 10
 	PerPersonMinute int // 3
-	TotalDay        int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
+	// FlowPerPersonMinute is the person's minute cap while a troubleshooting
+	// flow is open in the thread (flow.go): 6. Never below PerPersonMinute.
+	FlowPerPersonMinute int
+	TotalDay            int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
 
 	// The eval path (eval.go), the dev server only. EvalAccounts is
 	// PLAIN_TEAM_EVAL_ACCOUNTS (account ids, comma-separated); production
 	// ignores it whatever it holds. The eval ledger's caps: EvalMonthlyUSD
-	// (PLAIN_TEAM_EVAL_MONTHLY_USD, default 5) and EvalRunUSD
+	// (PLAIN_TEAM_EVAL_MONTHLY_USD, default 10) and EvalRunUSD
 	// (PLAIN_TEAM_EVAL_RUN_USD, default 1.50); EvalOff when either is 0. The
 	// graders: PLAIN_TEAM_EVAL_GRADER_SMOKE and _RELEASE.
 	EvalAccounts   []string
@@ -91,7 +94,11 @@ const (
 	DefaultMaxConcurrent   = 4
 	DefaultPerPersonDay    = 10
 	DefaultPerPersonMinute = 3
-	DefaultTotalDay        = 1000
+	// A troubleshooting flow is short replies in quick turns ("no", "yes"),
+	// so while one is open the minute cap doubles (owner, 2026-12-18): up to
+	// MaxFlowQuestions questions and their answers fit in one minute.
+	DefaultFlowPerPersonMinute = 6
+	DefaultTotalDay            = 1000
 	// The host variables' ceilings: 16 calls at once carry the 10x launch
 	// burst (§8.5: 200 questions a minute at about 3 s each is 10 in flight);
 	// 20,000 answers a day is 10x the launch week's peak day, twice over.
@@ -193,6 +200,10 @@ func (c *Config) fill() {
 	if c.PerPersonMinute <= 0 {
 		c.PerPersonMinute = DefaultPerPersonMinute
 	}
+	if c.FlowPerPersonMinute <= 0 {
+		c.FlowPerPersonMinute = DefaultFlowPerPersonMinute
+	}
+	c.FlowPerPersonMinute = max(c.FlowPerPersonMinute, c.PerPersonMinute)
 	if c.TotalDay <= 0 {
 		c.TotalDay = DefaultTotalDay
 	}
@@ -803,10 +814,12 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 		flow = evalFlow(ev.Turns)
 	case q.FollowUp != "":
 		// A device ask's one more call answers the question the ask was for:
-		// the flow its ask left open, whatever came after it.
+		// the flow its ask left open, or the same flow walked further since
+		// (followFlow).
 		if flow, err = s.askFlow(ctx, q.Account, q.FollowUp); err != nil {
 			return Outcome{}, err
 		}
+		flow = followFlow(flow, base)
 	default:
 		flow = base
 	}
@@ -1204,7 +1217,12 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 			// Another answer to this person was stored since this one was
 			// made (two questions at once): the flow is checked again from
 			// the thread's, so both never count as the same question.
-			req.Flow, req.flowBase = moved.Now, moved.Now
+			if q.FollowUp != "" {
+				req.Flow = followFlow(req.Flow, moved.Now)
+			} else {
+				req.Flow = moved.Now
+			}
+			req.flowBase = moved.Now
 			req.pinFlow(h, q.Text)
 			continue
 		}
@@ -1732,6 +1750,10 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
+		minuteCap, err := s.minuteCap(ctx, tx, account, now)
+		if err != nil {
+			return err
+		}
 		if ev == nil {
 			// Embedding rows (embed.go) count in the budget, not as calls.
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COALESCE(SUM(CASE WHEN model != ? THEN 1 ELSE 0 END), 0),
@@ -1752,7 +1774,7 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 			case FaultBudgetSpent:
 				daySpend, monthSpend = usdToNano(s.cfg.DailyUSD), usdToNano(s.cfg.MonthlyUSD)
 			case FaultRatePerson:
-				personDay, personMinute = s.cfg.PerPersonDay, s.cfg.PerPersonMinute
+				personDay, personMinute = s.cfg.PerPersonDay, minuteCap
 			case FaultTotalDay:
 				dayCalls = s.cfg.TotalDay
 			}
@@ -1764,7 +1786,7 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		case dayCalls >= s.cfg.TotalDay:
 			capped = capTotal
 			return nil
-		case personDay >= s.cfg.PerPersonDay, personMinute >= s.cfg.PerPersonMinute:
+		case personDay >= s.cfg.PerPersonDay, personMinute >= minuteCap:
 			capped = capRate
 			return nil
 		}
@@ -1785,6 +1807,20 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		return 0, 0, capped, err
 	}
 	return id, perAttempt, "", nil
+}
+
+// minuteCap is the person's cap of answers a minute: FlowPerPersonMinute
+// while a troubleshooting flow is open in their thread (read in the
+// reservation's transaction), else PerPersonMinute.
+func (s *Service) minuteCap(ctx context.Context, tx Querier, account string, now time.Time) (int, error) {
+	f, err := threadFlow(ctx, tx, account, now)
+	if err != nil {
+		return 0, err
+	}
+	if f != nil {
+		return s.cfg.FlowPerPersonMinute, nil
+	}
+	return s.cfg.PerPersonMinute, nil
 }
 
 // unreserve takes back a reservation whose call was never made: its spend and

@@ -34,10 +34,14 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+# xcresulttool reads a bundle in seconds; a call that hangs fails the read (and the job says the
+# results could not be read) instead of holding the job.
+XCRESULT_TIMEOUT = 180
+
 
 def xcresult_tests(path):
     out = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", path],
-                         capture_output=True, text=True, check=True).stdout
+                         capture_output=True, text=True, check=True, timeout=XCRESULT_TIMEOUT).stdout
     cases = []
 
     def walk(node, bundle):
@@ -293,7 +297,7 @@ def main():
         cases = xcresult_tests(args[0])
         summary = json.loads(subprocess.run(
             ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", args[0]],
-            capture_output=True, text=True, check=True).stdout)
+            capture_output=True, text=True, check=True, timeout=XCRESULT_TIMEOUT).stdout)
         seconds = int((summary.get("finishTime", 0) or 0) - (summary.get("startTime", 0) or 0))
         count = lambda r: sum(1 for _, x, _ in cases if x == r)
         print(count("Passed") + count("Expected Failure"), count("Failed"), count("Skipped"), seconds)

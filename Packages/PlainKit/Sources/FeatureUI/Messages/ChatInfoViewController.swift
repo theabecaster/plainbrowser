@@ -81,7 +81,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     nonisolated enum Item: Hashable, Sendable {
-        case header, name, members, mute, hideMedia, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
+        case header, name, members, actions, tabs, gallery(Int), cover(fills: Bool), empty(ChatGalleryTab), loading
     }
 
     /// One tab's loaded items.
@@ -2262,7 +2262,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         snapshot.appendSections([.settings, .tabs])
         snapshot.appendItems(
-            structure.isHelpChat ? [.mute] : [.mute, .hideMedia], toSection: .settings
+            [.actions], toSection: .settings
         )
         var byID = [String: ChatGalleryItem]()
         let tab = inputs.tab
@@ -4000,7 +4000,8 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             s.contentInsets.bottom = 0
             return s
         case .group, .settings:
-            let s = list(header: false)
+            // The chat's options are a row of tiles, each its own card (`ChatInfoActionsRow`).
+            let s = list(header: false, separators: section == .group)
             s.contentInsets.top = Spacing.m
             s.contentInsets.bottom = section == .settings ? Spacing.m : 0
             return s
@@ -4140,8 +4141,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .header: ChatInfoHeaderRow(state: state)
         case .name: ChatInfoNameRow(state: state)
         case .members: ChatInfoMembersRow(state: state)
-        case .mute: ChatInfoMuteRow(state: state)
-        case .hideMedia: ChatInfoHideMediaRow(state: state)
+        case .actions: ChatInfoActionsRow(state: state)
         default: EmptyView()
         }
     }
@@ -4239,7 +4239,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     private func configureRowBackground(_ cell: UICollectionViewListCell, item: Item) {
-        if item == .header || collectionView.collectionViewLayout === gridLayout {
+        if item == .header || item == .actions || collectionView.collectionViewLayout === gridLayout {
             cell.backgroundConfiguration = .clear()
         } else {
             var background = UIBackgroundConfiguration.listCell()
@@ -4253,7 +4253,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell,
                   let item = dataSource.itemIdentifier(for: indexPath) else { continue }
             switch item {
-            case .header, .name, .members, .mute, .hideMedia:
+            case .header, .name, .members, .actions:
                 configureRowBackground(cell, item: item)
             default:
                 break
@@ -4299,7 +4299,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { [weak self] collectionView, indexPath, item in
             @MainActor func dequeueCell() -> UICollectionViewCell {
                 switch item {
-                case .header, .name, .members, .mute, .hideMedia:
+                case .header, .name, .members, .actions:
                     return collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: item)
                 case .tabs:
                     return collectionView.dequeueConfiguredReusableCell(using: spacer, for: indexPath, item: item)
@@ -4636,6 +4636,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         placeTabs()
+        placeBarTitle()
         // Back above the tabs by hand: the room below a short tab goes at the next change.
         if keepsPinned, scrollView.isDragging, let offset = galleryOffset, offset < 0 { keepsPinned = false }
         // Near the end, the next page: also past a run of covered pages, where no new cell
@@ -4651,6 +4652,24 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             loadMore(selectedTab)
         }
     }
+
+    /// The sheet's bar names the chat once its name has scrolled under the bar, and says nothing
+    /// while the header shows it (a large title's way; chat-details-design §4): one name on screen.
+    private func placeBarTitle() {
+        guard dataSource?.sectionIdentifier(for: 0) == .header, collectionView.numberOfSections > 0,
+              collectionView.numberOfItems(inSection: 0) > 0,
+              let header = collectionView.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))
+        else { return }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        // The name's line: the header's bottom less the line under it.
+        let shows = header.frame.maxY - Self.barTitleLine < top
+        guard state.barShowsName != shows else { return }
+        withAnimation(.linear(duration: Motion.crossfadeDuration)) { state.barShowsName = shows }
+    }
+
+    /// The header's last line (the username or member count) and a little: once the name above
+    /// it is under the bar, the bar takes the name.
+    private static let barTitleLine: CGFloat = 28
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if scrollInterval == nil { scrollInterval = Signposts.signposter.beginInterval(Signposts.messagesGalleryScroll) }
@@ -4697,7 +4716,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // and one removed since the applied list clears its picture.
         if let cell = cell as? UICollectionViewListCell, let item = dataSource.itemIdentifier(for: indexPath) {
             switch item {
-            case .header, .name, .members, .mute, .hideMedia:
+            case .header, .name, .members, .actions:
                 configureRowBackground(cell, item: item)
             case .gallery(let intID):
                 if let id = galleryIDs.string(for: intID), let galleryItem = byID[id] {
@@ -6699,7 +6718,9 @@ extension ChatInfoViewController: ChatGalleryGridLayoutDelegate {
                 top: Spacing.m, leading: margins.leading, bottom: section == .settings ? Spacing.m : 0, trailing: margins.trailing
             )
             let heights = rowHeights(in: sectionIndex, count: count, width: width, insets: insets)
-            return .rows(heights: heights, card: true, separators: true, insets: insets)
+            // The chat's options are a row of tiles, each its own card: no card around them.
+            let card = section == .group
+            return .rows(heights: heights, card: card, separators: card, insets: insets)
         case .tabs:
             guard count > 0 else { return .empty }
             return .fixed(height: ChatGalleryTabsBar.height, insets: .zero)

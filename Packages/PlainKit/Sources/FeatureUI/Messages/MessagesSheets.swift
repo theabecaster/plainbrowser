@@ -68,7 +68,9 @@ struct ChatInfoView: View {
         ChatInfoList(state: state, host: host, onFold: onFold)
             .ignoresSafeArea(.container, edges: .bottom)
             .paperSheet()
-            .sheetTitle(String(localized: "Info"), onDone: {
+            // No word for the screen: the header below names the chat, and the bar takes the
+            // name once it scrolls away (chat-details-design §4).
+            .sheetTitle(state.barShowsName ? (state.summary?.title ?? "") : "", onDone: {
                 state.rename()
                 onDone()
             }) {

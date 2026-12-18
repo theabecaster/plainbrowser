@@ -10,6 +10,7 @@ import UIKit
 /// A conversation's header gives its title the width there is: in the narrowest side pane a normal
 /// name is whole, the back control stays a chevron, and a hidden trailing control leaves its room
 /// (lead 2026-12-16: "Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane).
+/// The title sits right after Back at every width (owner, 2026-12-18).
 @Suite struct ChatHeaderTitleTests {
     #if os(iOS)
     /// The header as `ConversationViewController.viewDidLoad` builds it, laid out `width` wide.
@@ -105,14 +106,38 @@ import UIKit
         #expect(laid.title.accessibilityLabel?.hasPrefix(long) == true)
     }
 
-    /// Wide (a full-screen phone, an iPad): the title stays centred, as before.
-    @Test(arguments: [CGFloat(402), 1032])
-    @MainActor func aWideHeaderKeepsTheTitleCentred(_ width: CGFloat) {
+    /// At every width the title sits right after Back, never centred (owner, 2026-12-18: "the top
+    /// chat button should be by the back button"): one chevron and a hair from it, as on a phone
+    /// so on an iPad, where centred it floated half a screen away.
+    @Test(arguments: [Self.narrowest, 402, 1032])
+    @MainActor func theTitleSitsRightAfterBack(_ width: CGFloat) throws {
         let laid = header(width: width, summary: Self.team, helpLine: "Automatic answers")
         defer { withExtendedLifetime(laid.window) {} }
+        let back = try #require(laid.header.hitTest(CGPoint(x: Spacing.l + 4, y: laid.title.convert(laid.title.bounds, to: laid.header).midY), with: nil))
+        let backFrame = back.convert(back.bounds, to: laid.header)
         let frame = laid.title.convert(laid.title.bounds, to: laid.header)
-        #expect(abs(frame.midX - laid.header.bounds.midX) < 1, "\(frame) in \(laid.header.bounds)")
+        #expect(back.accessibilityIdentifier == "chat.back")
+        #expect(abs(frame.minX - (backFrame.maxX + Spacing.xs)) < 0.5, "\(frame) after \(backFrame)")
+        #expect(frame.minX < Spacing.l + Metrics.tapTarget, "\(frame)")
         #expect(isWhole(laid.title.labelsForTest.name))
+    }
+
+    /// Back draws only its chevron's width, and its tap target still spans 44 points: it reaches
+    /// into the margin before it. A touch just past the chevron reaches the title.
+    @Test @MainActor func backKeepsAFullTapTarget() throws {
+        let laid = header(width: 402, summary: Self.runClub)
+        defer { withExtendedLifetime(laid.window) {} }
+        let title = laid.title.convert(laid.title.bounds, to: laid.header)
+        let y = title.midY
+        let back = try #require(laid.header.hitTest(CGPoint(x: Spacing.l + 2, y: y), with: nil))
+        #expect(back.accessibilityIdentifier == "chat.back")
+        let frame = back.convert(back.bounds, to: laid.header)
+        // The leftmost touch that still reaches Back: 44 points before its end.
+        let edge = frame.maxX - Metrics.tapTarget + 0.5
+        #expect(edge >= 0, "the reach stays on screen: \(edge)")
+        #expect(laid.header.hitTest(CGPoint(x: edge, y: y), with: nil) === back, "a touch \(Metrics.tapTarget) points before Back's end reaches it")
+        let past = laid.header.hitTest(CGPoint(x: title.minX + 2, y: y), with: nil)
+        #expect(past.map { $0 === laid.title || $0.isDescendant(of: laid.title) } == true, "\(String(describing: past))")
     }
     #endif
 }

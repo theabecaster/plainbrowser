@@ -544,6 +544,8 @@ extension BrowserViewController {
         // back blank for a moment); only VoiceOver leaves them.
         let hidesPages = sidePaneUI.isRequested && layout.sidePaneTakesOver && !sidePaneUI.revealsPage
         if panes.view.accessibilityElementsHidden != hidesPages { panes.view.accessibilityElementsHidden = hidesPages }
+        // The pane with the whole width covers the page: the page's card follows (`isPageCovered`).
+        darkPagesFollowCover()
         sidePaneUI.divider?.place(column: sidePaneUI.isRequested ? column : nil, layout: layout)
     }
 

@@ -143,12 +143,18 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
         subject != Self.subject(from: words) && Self.plain(subject) != Self.plain(words)
     }
 
-    /// Letters and digits only, lowercased, words one space apart: how two texts are compared.
+    /// Lowercased, punctuation dropped ("don't" is "dont"), words one space apart: how two texts
+    /// are compared.
     static func plain(_ s: String) -> String {
-        s.lowercased().unicodeScalars
-            .split(whereSeparator: { !CharacterSet.alphanumerics.contains($0) })
-            .map { String(String.UnicodeScalarView($0)) }
-            .joined(separator: " ")
+        var kept = String.UnicodeScalarView()
+        for scalar in s.lowercased().unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                kept.append(scalar)
+            } else if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                kept.append(" ")
+            }
+        }
+        return String(kept).split(separator: " ").joined(separator: " ")
     }
 
     public static func subject(from words: String) -> String {

@@ -336,6 +336,7 @@ import Testing
         #expect(!TeamReportDraft(subject: "The page goes blank when I rotate my phone",
                                  words: "the page goes blank when I rotate my phone").showsSubject)
         #expect(!TeamReportDraft(subject: "Tabs vanish, after a restart!", words: "tabs vanish after a restart").showsSubject)
+        #expect(!TeamReportDraft(subject: "Don't load pictures", words: "dont load pictures").showsSubject)
         #expect(TeamReportDraft(subject: "The page goes blank when I rotate",
                                 words: "the page goes blank when I rotate my phone").showsSubject, "a subject the person cut shows")
     }

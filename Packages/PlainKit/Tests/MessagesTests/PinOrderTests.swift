@@ -172,6 +172,99 @@ import Testing
         for friend in friends { await stop(friend) }
     }
 
+    // MARK: No pin lost (fix-pin-resend-drop)
+
+    /// A phone with every pin used lost the server's answer and sent its changes again: the
+    /// pending list went on a record that already had them, and a pin then unpin of a chat in it
+    /// briefly held one more than the grid's room, so the oldest pin was cut (Codex on
+    /// pinned-reorder). Applied again, the pending list gives the same pins.
+    @Test func aResentPinListKeepsEveryPin() {
+        let nine = (1...9).map { "p\($0)" }
+        let pending: [MessagesEngine.SettingsOp] = [.pin("p1", false), .pin("x", true), .pin("x", false), .pin("y", true)]
+        var record: [String: Any] = ["pins": nine]
+        for op in pending { MessagesEngine.apply(op, to: &record) }
+        let once = record["pins"] as? [String]
+        #expect(once == Array(nine.dropFirst()) + ["y"])
+        for _ in 0..<2 {
+            for op in pending { MessagesEngine.apply(op, to: &record) }
+            #expect(record["pins"] as? [String] == once)
+        }
+    }
+
+    /// Two phones each pin a chat while the other's pin is on its way: the record keeps both, even
+    /// past the grid's room (the list shows the rest first among the rows); neither is cut.
+    @Test func anotherPhonesPinIsNeverCut() {
+        let eight = (1...8).map { "p\($0)" }
+        var record: [String: Any] = ["pins": eight + ["theirs"]]
+        MessagesEngine.apply(.pin("mine", true), to: &record)
+        #expect(record["pins"] as? [String] == eight + ["theirs", "mine"])
+    }
+
+    /// The same through the engine's sync: eight pinned, then a pin, its unpin and another pin
+    /// wait while the server cannot be reached; the write that takes them loses its answer, and
+    /// the next pass writes them again on top of the record that has them. Nine stay pinned.
+    @Test func aLostAnswerDropsNoPin() async throws {
+        let ana = await device()
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        let eight = (0..<8).map { _ in UUID().uuidString.lowercased() }
+        let (x, y) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
+        for chat in eight { await ana.engine.setPinned(true, conversationID: chat) }
+        try await eventually("eight pinned on the account") {
+            let settled = await !settingsPending(ana), pins = await recordPins(ana)
+            return settled && pins == eight
+        }
+        // Unreachable: the changes wait, all of them, in the pending list.
+        await server.fail("/v1/account/settings", times: 10_000)
+        await ana.engine.setPinned(true, conversationID: x)
+        await ana.engine.setPinned(false, conversationID: x)
+        await ana.engine.setPinned(true, conversationID: y)
+        #expect(await pendingPins(ana).count == 3)
+        // Reachable again; the write lands, its answer does not.
+        // (The lost answer is set first: a retry may start the moment the server answers.)
+        await server.loseAnswer("PUT /v1/account/settings", times: 1)
+        await server.fail("/v1/account/settings", times: 0)
+        await ana.engine.syncSettings()
+        try await eventually("the first write's answer lost") { await server.lostAnswers["PUT /v1/account/settings"] == 0 }
+        await ana.engine.syncSettings()
+        try await eventually("written again") { await !settingsPending(ana) }
+        let pins = await recordPins(ana)
+        #expect(pins == eight + [y], "nothing cut")
+        await stop(ana)
+    }
+
+    /// A chat unpinned and pinned again, then another pinned, while the server cannot be
+    /// reached; the write's answer is lost and the list goes again on the record that has it.
+    /// The order stays the one shown: the chat pinned again does not move behind the newer pin
+    /// (Codex on this lane: `[unpin a, pin a, pin b]` gave `[b, a]` on a replay).
+    @Test func aLostAnswerKeepsThePinOrder() async throws {
+        let ana = await device()
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        // Real chats: the order a phone sends is the one its list shows.
+        let ben = try await signUp("ben"), cy = try await signUp("cy")
+        let a = try await dm(ana, with: "ben"), b = try await dm(ana, with: "cy")
+        await ana.engine.setPinned(true, conversationID: a)
+        try await eventually("a pinned on the account") {
+            let settled = await !settingsPending(ana), pins = await recordPins(ana)
+            return settled && pins == [a]
+        }
+        await server.fail("/v1/account/settings", times: 10_000)
+        await ana.engine.setPinned(false, conversationID: a)
+        await ana.engine.setPinned(true, conversationID: a)
+        await ana.engine.setPinned(true, conversationID: b)
+        #expect(await stored(ana) == [a, b])
+        await server.loseAnswer("PUT /v1/account/settings", times: 1)
+        await server.fail("/v1/account/settings", times: 0)
+        await ana.engine.syncSettings()
+        try await eventually("the first write's answer lost") { await server.lostAnswers["PUT /v1/account/settings"] == 0 }
+        await ana.engine.syncSettings()
+        try await eventually("written again") { await !settingsPending(ana) }
+        let pins = await recordPins(ana)
+        #expect(pins == [a, b], "the order shown, after the replay")
+        await stop(ana, ben, cy)
+    }
+
     // MARK: Helpers
 
     private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {
@@ -229,6 +322,21 @@ import Testing
         let data: Data? = (try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil
         let ops = data.flatMap { try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: $0) } ?? []
         return ops.compactMap { if case .pinOrder(let order) = $0 { order } else { nil } }
+    }
+
+    /// The pins of the account's record as this phone last stored it.
+    private func recordPins(_ d: TestDevice) async -> [String] {
+        let store = await d.engine.store
+        let data: Data? = (try? await store?.read { db in try db.engineValue("settings.record") }) ?? nil
+        return (MessagesEngine.settingsJSON(data)["pins"] as? [String]) ?? []
+    }
+
+    /// The pin and unpin operations waiting to be written.
+    private func pendingPins(_ d: TestDevice) async -> [MessagesEngine.SettingsOp] {
+        let store = await d.engine.store
+        let data: Data? = (try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil
+        let ops = data.flatMap { try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: $0) } ?? []
+        return ops.filter { if case .pin = $0 { true } else { false } }
     }
 
     private func settingsPending(_ d: TestDevice) async -> Bool {

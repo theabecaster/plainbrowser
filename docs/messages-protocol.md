@@ -992,8 +992,8 @@ What a person chooses belongs to the account (owner, 2026-12-05; docs/messages-a
 of JSON, zero padding to a multiple of 1,024. At most 65,536 bytes. A blob under another `key_id`
 or that fails to open is no record (written anew); a newer version is left alone.
 
-**JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
-`FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
+**JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids; a device pins at
+most `FixedChoices.messagesMaxPinned`, the record keeps every pin and never cuts one), `unread_marks` (conversation ids), `cleared` (conversation id →
 `through_seq`), `cleared_by` (conversation id → its latest delete's `delete_id`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `gen` (the record's
 own count of writes, sealed with it). Unknown members are kept and written back.
 

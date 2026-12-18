@@ -158,11 +158,14 @@ final class ChatDetailsCaptureTests: XCTestCase {
         XCTAssertTrue(list.waitFor(timeout: 10), "Info's list")
         // A phone's sheet opens at its middle height: the first drag up grows it, and the list
         // starts scrolling only at the full height.
-        if list.frame.minY > app.windows.firstMatch.frame.height * 0.35 {
-            let grabber = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
-            grabber.press(forDuration: 0.05, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -600)), withVelocity: .fast, thenHoldForDuration: 0.2)
+        if app.windows.firstMatch.frame.width < 600 {
+            let grabber = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: app.windows.firstMatch.frame.midX, dy: list.frame.minY - 50))
+            grabber.press(forDuration: 0.05, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -500)), withVelocity: .fast, thenHoldForDuration: 0.2)
         }
         pause(4)
+        // The widest screen: the Duo's inner one when it is open, the phone's only one.
+        frameScreen = XCUIScreen.screens.max { $0.screenshot().image.size.width < $1.screenshot().image.size.width }
         shot("details-bar-rest-top")
         for step in 0..<14 {
             let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
@@ -175,12 +178,17 @@ final class ChatDetailsCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    private var frameScreen: XCUIScreen?
+
     private func timedBurst(_ name: String, seconds: TimeInterval) {
         let start = Date()
         var index = 0
         while Date().timeIntervalSince(start) < seconds {
             let ms = Int(Date().timeIntervalSince(start) * 1000)
-            attachMainScreen(String(format: "\(name)-%02d-%04dms", index, ms))
+            let attachment = XCTAttachment(screenshot: (frameScreen ?? XCUIScreen.main).screenshot())
+            attachment.name = String(format: "\(name)-%02d-%04dms", index, ms)
+            attachment.lifetime = .keepAlways
+            add(attachment)
             index += 1
         }
     }

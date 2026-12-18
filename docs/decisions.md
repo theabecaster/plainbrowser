@@ -18737,11 +18737,14 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   Favorite action in the Shortcuts app with its favorites list (an App Entity, not indexed).
   Handoff (never eligible for search or prediction). Messages' communication-notification
   donations (`INSendMessageIntent`: who wrote, never a page). TipKit events (in-app only).
-- **Cleanup once:** the first `SystemSync.follow` of a launch, 5 s after launch at background
-  priority, calls `CSSearchableIndex.deleteAllSearchableItems` and
+- **Cleanup once per build:** the first `SystemSync.follow` of a launch, 5 s after launch at
+  background priority, calls `CSSearchableIndex.deleteAllSearchableItems` and
   `NSUserActivity.deleteAllSavedUserActivities`, deletes `spotlight.json`, then writes the marker
-  `spotlight-cleared` in the App Group. A failed clear writes no marker and is tried at the next
-  launch. Clear History and Data still runs the same clear (whatever iOS kept), with nothing put
+  `spotlight-cleared` (this build's `CFBundleVersion`) in the App Group. It runs again when the
+  marker names another build or an older build's `spotlight.json` is back: an older TestFlight
+  build installed in between indexes again (Codex r1-r2). An unreachable index or a record that
+  could not be deleted writes no marker, so the next launch tries again. Cost: one call per app
+  update. Clear History and Data still runs the same clear (whatever iOS kept), with nothing put
   back.
 - **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
   activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a

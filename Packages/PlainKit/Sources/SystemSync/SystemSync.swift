@@ -46,9 +46,11 @@ public actor SystemSync {
     private lazy var file: SharedFavoritesFile? = makeFile()
     private let index: any SpotlightClearing
     private let makeFolder: @Sendable () -> URL?
-    /// Empties what builds before 2026-12-18 put in Spotlight, once per install. Made on first
-    /// use, on the actor, as `file` is: the App Group folder asks the system.
-    private lazy var oldSpotlight = OldSpotlightCleanup(index: index, folder: makeFolder())
+    /// Empties what builds before 2026-12-18 put in Spotlight, once per installed build. Made on
+    /// first use, on the actor, as `file` is: the App Group folder asks the system.
+    private lazy var oldSpotlight = OldSpotlightCleanup(index: index, folder: makeFolder(), build: build)
+    /// This app's build (`CFBundleVersion`): the clear runs again after each update.
+    private let build: String
     private let widgets: any WidgetReloading
     private let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "system")
     /// Whether this launch has checked for older builds' Spotlight items (`OldSpotlightCleanup`).
@@ -114,13 +116,16 @@ public actor SystemSync {
     ///   - index: Spotlight, only ever emptied.
     ///   - folder: where the once-per-install Spotlight clear leaves its marker (the App Group).
     ///   - icons: fetches the icon of a favorite's site that has none stored.
+    ///   - build: the app's build, written in the marker.
     public init(
         file: @autoclosure @escaping @Sendable () -> SharedFavoritesFile?,
         index: any SpotlightClearing, folder: @autoclosure @escaping @Sendable () -> URL? = nil,
         widgets: any WidgetReloading,
-        icons: (any SiteIconFetching)? = nil
+        icons: (any SiteIconFetching)? = nil,
+        build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
     ) {
         makeFile = file
+        self.build = build
         self.index = index
         makeFolder = folder
         self.widgets = widgets
@@ -149,7 +154,7 @@ public actor SystemSync {
     /// Follows the favorites until the calling task is cancelled. Their site icons come from
     /// `database` (the icons the pages gave, `FaviconService`); a favorite whose site has none yet
     /// (never visited) has it fetched once, stored there for the app's lists too. The first follow
-    /// of a launch first empties what older builds put in Spotlight, once per install.
+    /// of a launch first empties what older builds put in Spotlight, once per installed build.
     public func follow(_ database: AppDatabase) async {
         await clearOldSpotlightOnce()
         for await favorites in database.favoritesChanges() {
@@ -177,7 +182,7 @@ public actor SystemSync {
         }
     }
 
-    /// Builds before 2026-12-18 put the favorites in Spotlight: empty it, once per install
+    /// Builds before 2026-12-18 put the favorites in Spotlight: empty it, once per installed build
     /// (`OldSpotlightCleanup`), checked once per launch. In order with every other operation.
     func clearOldSpotlightOnce() async {
         guard !oldSpotlightChecked else { return }
@@ -232,7 +237,11 @@ public actor SystemSync {
         }
     }
 
+    /// How many operations were queued so far (tests: a competing call reached the queue).
+    private(set) var queued = 0
+
     private func serially(_ operation: @escaping @Sendable () async -> Void) async {
+        queued += 1
         let previous = last
         let task = Task {
             await previous?.value

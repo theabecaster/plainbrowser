@@ -43,26 +43,29 @@ public struct CoreSpotlightIndex: SpotlightClearing {
 }
 #endif
 
-/// Empties Spotlight once per install, for what builds before 2026-12-18 indexed: each favorite's
-/// name and address. Done when the marker file exists next to the shared favorites file and no
-/// older build's record (`spotlight.json`) is there: an older build installed over this one writes
-/// that record again with its index, so the next launch of this one clears again. A failed clear,
-/// or a record that could not be deleted, writes no marker, so the next launch tries again.
-/// Without a folder (no App Group) it runs on every launch: one cheap call that finds nothing.
+/// Empties Spotlight once per installed build, for what builds before 2026-12-18 indexed: each
+/// favorite's name and address. Done when the marker file next to the shared favorites file names
+/// this build and no older build's record (`spotlight.json`) is there. An older build installed in
+/// between indexes again (and writes that record, unless it stopped halfway): the next update
+/// clears again either way, and the record alone brings the clear back at once. A failed clear, or
+/// a record that could not be deleted, writes no marker, so the next launch tries again. Without a
+/// folder (no App Group) it runs on every launch: one cheap call that finds nothing.
 struct OldSpotlightCleanup: Sendable {
     let index: any SpotlightClearing
     /// The folder the marker and the old builds' record (`spotlight.json`) live in.
     let folder: URL?
+    /// This app's build, written in the marker.
+    let build: String
 
     static let markerName = "spotlight-cleared"
     static let oldRecordName = "spotlight.json"
 
-    /// Whether this install still has to clear.
+    /// Whether this build still has to clear.
     var isNeeded: Bool {
         guard let folder else { return true }
-        let files = FileManager.default
-        return !files.fileExists(atPath: folder.appending(path: Self.markerName).path(percentEncoded: false))
-            || files.fileExists(atPath: folder.appending(path: Self.oldRecordName).path(percentEncoded: false))
+        let marker = try? String(contentsOf: folder.appending(path: Self.markerName), encoding: .utf8)
+        return marker != build
+            || FileManager.default.fileExists(atPath: folder.appending(path: Self.oldRecordName).path(percentEncoded: false))
     }
 
     /// Clears when needed. Returns whether Spotlight was cleared now.
@@ -77,7 +80,7 @@ struct OldSpotlightCleanup: Sendable {
             // No older build wrote one: nothing to delete.
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data().write(to: folder.appending(path: Self.markerName), options: .atomic)
+        try Data(build.utf8).write(to: folder.appending(path: Self.markerName), options: .atomic)
         return true
     }
 }

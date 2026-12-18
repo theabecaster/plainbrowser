@@ -448,7 +448,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         let database = try AppDatabase.inMemory()
         let index = FakeIndex()
         let file = file
-        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         let following = Task { await sync.follow(database) }
         defer { following.cancel() }
 
@@ -470,14 +470,14 @@ private actor GatedIconFetcher: SiteIconFetching {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try SharedFavoritesFile(url: oldRecord).write([favorite("a")])
         let index = FakeIndex()
-        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await sync.clearOldSpotlightOnce()
         await sync.clearOldSpotlightOnce()
         #expect(await index.calls == [.deleteAll])
         #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
         #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
 
-        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await relaunched.clearOldSpotlightOnce()
         #expect(await index.calls == [.deleteAll], "the next launch finds it done")
         try? FileManager.default.removeItem(at: folder)
@@ -487,17 +487,30 @@ private actor GatedIconFetcher: SiteIconFetching {
     @Test func aFailedOneTimeClearIsRetriedNextLaunch() async throws {
         let index = FakeIndex()
         await index.setFailNext()
-        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await sync.clearOldSpotlightOnce()
         #expect(!FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
         await sync.clearOldSpotlightOnce()
         #expect(await index.calls.count == 1, "once per launch, even after a failure")
 
-        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await relaunched.clearOldSpotlightOnce()
         #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
-        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await again.clearOldSpotlightOnce()
+        #expect(await index.calls.count == 2)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// An update clears once more: an older build installed in between may have indexed again
+    /// and stopped before writing its record.
+    @Test func eachNewBuildClearsOnce() async throws {
+        let index = FakeIndex()
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1").clearOldSpotlightOnce()
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1").clearOldSpotlightOnce()
+        #expect(await index.calls.count == 1)
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "2").clearOldSpotlightOnce()
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "2").clearOldSpotlightOnce()
         #expect(await index.calls.count == 2)
         try? FileManager.default.removeItem(at: folder)
     }
@@ -525,8 +538,10 @@ private actor GatedIconFetcher: SiteIconFetching {
         await sync.apply([favorite("a")], database: database)
         let clear = Task { await sync.browsingDataCleared() }
         try await eventually("the clear held") { await index.holding }
+        let queuedBefore = await sync.queued
         let removal = Task { await sync.apply([]) }
-        try await Task.sleep(for: .milliseconds(200))
+        try await eventually("the removal queued") { await sync.queued == queuedBefore + 1 }
+        await Task.yield()
         #expect(file.read() == [favorite("a")], "the removal waits for the clear")
         await index.release()
         _ = await (clear.value, removal.value)
@@ -539,12 +554,14 @@ private actor GatedIconFetcher: SiteIconFetching {
     /// second clear; Clear History queued behind it runs its own clear after it, in order.
     @Test func aHeldOneTimeClearRunsOnceThenClearHistoryFollows() async throws {
         let index = FakeIndex(holdFirst: true)
-        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         let first = Task { await sync.clearOldSpotlightOnce() }
         try await eventually("the one-time clear held") { await index.holding }
         await sync.clearOldSpotlightOnce()
+        let queuedBefore = await sync.queued
         let clear = Task { await sync.browsingDataCleared() }
-        try await Task.sleep(for: .milliseconds(200))
+        try await eventually("Clear History queued") { await sync.queued == queuedBefore + 1 }
+        await Task.yield()
         #expect(await index.calls == [.deleteAll], "nothing passes the held clear")
         await index.release()
         _ = await (first.value, clear.value)
@@ -558,14 +575,14 @@ private actor GatedIconFetcher: SiteIconFetching {
     /// launch of this one clears again, though the marker is there.
     @Test func anOlderBuildInBetweenIsClearedAgain() async throws {
         let index = FakeIndex()
-        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await sync.clearOldSpotlightOnce()
         try SharedFavoritesFile(url: oldRecord).write([favorite("a")])
-        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await relaunched.clearOldSpotlightOnce()
         #expect(await index.calls == [.deleteAll, .deleteAll])
         #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
-        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
         await again.clearOldSpotlightOnce()
         #expect(await index.calls.count == 2)
         try? FileManager.default.removeItem(at: folder)

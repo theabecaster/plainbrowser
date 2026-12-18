@@ -36,6 +36,12 @@ Rules:
   9. The map's stamps: every state-rules.md row a map line names carries the stamp of that row as
      it was checked; a changed or gone row fails until the map line is checked and restamped
      (scripts/help-build.sh --restamp '<area> › <control>').
+ 10. Troubleshooting flows (articles of kind fix, team-app-knowledge-plan.md part 2): numbered
+     steps 1..n, at most 4, one a line, the Spanish with the same steps, ends and gotos as the
+     English; every answer goes to a later step or ends with [design: <ref>], [likely] or [bug];
+     every step but the first is reached; every flow ends in [bug] somewhere; a [design] end names
+     a map.tsv row whose shows says "by design", or an article that is not a flow. The marks are
+     only in flows.
   8. The Swift parity golden file (BrowserCoreTests/Fixtures/help-eval-decisions.json) was made
      from this help bundle, these eval rows and this help-eval.py (its .inputs.sha256).
 Also: the bundle is fresh (help-build.sh --check), lines.json has every line, and no `everyday`
@@ -586,6 +592,76 @@ def context_asks_problems(a, shown_checks=None):
     return out
 
 
+def flow_problems(arts, map_rows=None):
+    """Rule 10 on every article: a flow's steps and ends, and no marks outside flows. map_rows:
+    {row: [shows, ...]} of map.tsv (default: the file)."""
+    if map_rows is None:
+        map_rows = {}
+        try:
+            for ln in hb.map_lines():
+                map_rows.setdefault(ln["row"], []).append(ln["shows"])
+        except hb.HelpError:
+            pass
+    by_id = {a["id"]: a for a in arts}
+    out = []
+    for a in arts:
+        where = f"rule 10: {a['id']}.md"
+        if a["kind"] != "fix":
+            for lang in ("en", "es"):
+                if hb.FLOW_MARK.search(a["body"][lang]):
+                    out.append(f"{where} ({lang}): [design], [likely] and [bug] belong only in a flow (kind fix)")
+            continue
+        raw = a.get("_flow", {}).get("raw", {})
+        steps = {}
+        for lang in ("en", "es"):
+            got, problems = hb.flow_steps(raw.get(lang, []), lang)
+            out += [f"{where} {p}" for p in problems]
+            steps[lang] = got
+        en, es = steps["en"], steps["es"]
+        if not en:
+            out.append(f"{where}: a flow needs numbered steps after its answer")
+            continue
+        if [x["n"] for x in en] != list(range(1, len(en) + 1)):
+            out.append(f"{where}: steps are numbered 1, 2, ... in order")
+        if len(en) > hb.FLOW_MAX_STEPS:
+            out.append(f"{where}: {len(en)} steps, max {hb.FLOW_MAX_STEPS}")
+        shape = lambda xs: [(x["n"], x["marks"], x["gotos"]) for x in xs]
+        if shape(es) != shape(en):
+            out.append(f"{where}: the Spanish steps differ from the English (numbers, ends or gotos): "
+                       "each step keeps its marks and its 'pasa al N' for 'go to N'")
+        reached = {1}
+        for x in en:
+            if not x["marks"] and not x["gotos"]:
+                out.append(f"{where}: step {x['n']} neither ends nor goes on")
+            for g in x["gotos"]:
+                if g <= x["n"] or g > len(en):
+                    out.append(f"{where}: step {x['n']} goes to {g}, which is not a later step")
+                reached.add(g)
+            for mark, ref in x["marks"]:
+                if mark != "design" and ref:
+                    out.append(f"{where}: step {x['n']}: [{mark}] takes no reference")
+                if mark != "design":
+                    continue
+                if not ref:
+                    out.append(f"{where}: step {x['n']}: [design] needs a reference: [design: <map row>] or [design: <article>]")
+                elif "›" in ref:
+                    shows = map_rows.get(ref)
+                    if shows is None:
+                        out.append(f"{where}: step {x['n']}: [design: {ref}] is not a map.tsv row")
+                    elif not any("by design" in sh for sh in shows):
+                        out.append(f"{where}: step {x['n']}: map row {ref} has no by-design hide")
+                elif ref not in by_id:
+                    out.append(f"{where}: step {x['n']}: [design: {ref}] is not an article")
+                elif by_id[ref]["kind"] == "fix":
+                    out.append(f"{where}: step {x['n']}: [design: {ref}] names another flow, not how Plain works")
+        for x in en:
+            if x["n"] not in reached:
+                out.append(f"{where}: step {x['n']} is never reached")
+        if not any(m == "bug" for x in en for m, _ in x["marks"]):
+            out.append(f"{where}: a flow ends in [bug] somewhere, so a real bug always reaches the team")
+    return out
+
+
 def self_test():
     """Rules 6, 7 and 9 on made-up rows, notes and map lines: each case must give (or not give) the problem it names."""
     import tempfile
@@ -714,6 +790,40 @@ def self_test():
                 failed += 1
                 print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
     cases_all += len(cases9)
+    # Rule 10 on made-up flows: (name, English steps, Spanish steps, the problem or None).
+    maprows10 = {"Bar › Glyph": ["never in a private tab (by design)"], "Bar › Plain": ["always"]}
+    ok_en = ["1. Private tab? Yes: never there [design: Bar › Glyph]. No: go to 2.", "2. Other sites? No: the connection [likely]. Yes: send it [bug]."]
+    ok_es = ["1. ¿Privada? Sí: nunca ahí [design: Bar › Glyph]. No: pasa al 2.", "2. ¿Otros? No: la conexión [likely]. Sí: mándalo [bug]."]
+    cases10 = [
+        ("a good flow passes", ok_en, ok_es, None),
+        ("five steps fail", ok_en[:1] + [f"{n}. X? No: go to {n + 1}." for n in range(2, 5)] + ["5. Y? No: send it [bug]."],
+         ok_es[:1] + [f"{n}. X? No: pasa al {n + 1}." for n in range(2, 5)] + ["5. Y? No: mándalo [bug]."], "5 steps, max 4"),
+        ("no [bug] end fails", ok_en[:1] + ["2. Other sites? No: the connection [likely]."],
+         ok_es[:1] + ["2. ¿Otros? No: la conexión [likely]."], "ends in [bug] somewhere"),
+        ("a Spanish step with another end fails", ok_en, ok_es[:1] + ["2. ¿Otros? No: la conexión [likely]. Sí: mándalo [likely]."], "Spanish steps differ"),
+        ("a design end on a row with no by-design hide fails", [ok_en[0].replace("Bar › Glyph", "Bar › Plain"), ok_en[1]],
+         [ok_es[0].replace("Bar › Glyph", "Bar › Plain"), ok_es[1]], "has no by-design hide"),
+        ("a design end on no row fails", [ok_en[0].replace("Bar › Glyph", "Bar › Gone"), ok_en[1]],
+         [ok_es[0].replace("Bar › Glyph", "Bar › Gone"), ok_es[1]], "is not a map.tsv row"),
+        ("a design end without a reference fails", [ok_en[0].replace(": Bar › Glyph", ""), ok_en[1]],
+         [ok_es[0].replace(": Bar › Glyph", ""), ok_es[1]], "[design] needs a reference"),
+        ("a goto back fails", [ok_en[0], ok_en[1].replace("send it [bug]", "go to 1 [bug]")],
+         [ok_es[0], ok_es[1].replace("mándalo [bug]", "pasa al 1 [bug]")], "goes to 1, which is not a later step"),
+        ("an unreached step fails", [ok_en[0].replace("go to 2", "send it [bug]"), ok_en[1]],
+         [ok_es[0].replace("pasa al 2", "mándalo [bug]"), ok_es[1]], "step 2 is never reached"),
+    ]
+    for name, en10, es10, want in cases10:
+        art = {"id": "f", "kind": "fix", "body": {"en": "", "es": ""}, "_flow": {"raw": {"en": ["Intro."] + en10, "es": ["Intro."] + es10}}}
+        got = flow_problems([art], map_rows=maprows10)
+        ok = (not got) if want is None else any(want in g for g in got)
+        if not ok:
+            failed += 1
+            print(f"help lint self-test: FAIL {name}: got {got}", file=sys.stderr)
+    marked = {"id": "h", "kind": "howto", "body": {"en": "Tap it [bug].", "es": "Tócalo."}}
+    if not any("belong only in a flow" in g for g in flow_problems([marked], map_rows=maprows10)):
+        failed += 1
+        print("help lint self-test: FAIL a mark outside a flow passed", file=sys.stderr)
+    cases_all += len(cases10) + 1
     print(f"help lint self-test: {cases_all - failed}/{cases_all} pass")
     return 1 if failed else 0
 
@@ -882,6 +992,9 @@ def main():
                 m = rx.search(c["where"])
                 if m:
                     problems.append(f"rule 4: coverage-code.tsv:{c['n']} where: {m.group(0)!r} (deny.txt: {rx.pattern})")
+
+    # 10. troubleshooting flows
+    problems += flow_problems(arts)
 
     # 7. release notes
     problems += release_problems(ids, lambda c: known(c, pieces, system), arts, deny=deny)

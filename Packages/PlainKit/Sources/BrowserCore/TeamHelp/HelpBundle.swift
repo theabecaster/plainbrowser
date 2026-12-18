@@ -91,6 +91,9 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         case privacy
         /// About Plain Team or Plain itself.
         case about
+        /// A troubleshooting flow: a few checks, each with what its answers mean (Plain Team's AI
+        /// walks it one step a turn; here it is an article like any other).
+        case fix
     }
 
     public var id: String

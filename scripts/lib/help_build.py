@@ -11,7 +11,7 @@ An article is docs/help/<id>.md:
     title_es: Páginas oscuras o claras        # the Spanish title (the "which" question names it)
     keys: { en: [dark mode, night mode], es: [modo oscuro] }
     place: page.appearance                # a HelpPlace id, or none
-    kind: howto                           # howto | absent | problem | privacy | about
+    kind: howto                           # howto | absent | problem | privacy | about | fix
     since: 2612091530                     # the first build that has it
     changed: { 2612110900: "Off is also in Site Settings" }   # or {}
     ---
@@ -60,7 +60,8 @@ RELEASES = os.path.join(HELP_DIR, "releases")
 NEXT = "next.md"
 LINE_KINDS = ("New", "Changed", "Removed", "Fixed")
 LINE_MAX = 160
-KINDS = ("howto", "absent", "problem", "privacy", "about")
+KINDS = ("howto", "absent", "problem", "privacy", "about", "fix")
+FLOW_MAX_STEPS = 4
 LANGS = ("en", "es")
 ES_MARK = "<!-- es -->"
 
@@ -149,6 +150,48 @@ def _paragraphs(text):
     return paras
 
 
+# --- troubleshooting flows (docs/research/team-app-knowledge-plan.md, part 2) ------------------
+#
+# An article of kind `fix` is a flow: the answer paragraph, then at most FLOW_MAX_STEPS numbered
+# steps, one a line ("1. <a check the person can do>? <answer>: <what it means> [end]. <answer>:
+# go to 2."). Each answer either goes to a later step (English "go to N", Spanish "pasa al N") or
+# ends the flow with a mark:
+#   [design: <ref>]  Plain works this way (misuse): <ref> is a docs/help/map.tsv row whose shows
+#                    says "by design", or the id of the article that says how it works
+#   [likely]         the likely cause and its fix; Send to the Team stays one tap away
+#   [bug]            this should not happen: Send to the Team
+# Both bundles carry the marks without their reference ("[design]"): the model walks the flow,
+# and the reference is for the lint only.
+
+FLOW_MARK = re.compile(r"\s*\[(design|likely|bug)(?::\s*([^\]]+?))?\s*\]")
+FLOW_STEP = re.compile(r"^(\d+)\.\s+(.*)\Z")
+FLOW_GOTO = {"en": re.compile(r"\bgo to (\d+)\b"), "es": re.compile(r"\bpasa al (\d+)\b")}
+
+
+def flow_marks(text):
+    """[(mark, ref or None)] of a step's text, in order."""
+    return [(m.group(1), (m.group(2) or "").strip() or None) for m in FLOW_MARK.finditer(text)]
+
+
+def flow_compile(text):
+    """The text as the bundles carry it: each mark without its reference."""
+    return FLOW_MARK.sub(lambda m: f" [{m.group(1)}]", text)
+
+
+def flow_steps(paragraphs, lang):
+    """The steps of a flow's paragraphs (after the answer): [{n, text, marks, gotos}], and the
+    problems found reading them."""
+    steps, problems = [], []
+    for p in paragraphs[1:]:
+        m = FLOW_STEP.match(p)
+        if not m:
+            problems.append(f"({lang}) a flow's paragraphs after the answer are numbered steps, one a line: {p[:40]!r}")
+            continue
+        steps.append({"n": int(m.group(1)), "text": m.group(2), "marks": flow_marks(m.group(2)),
+                      "gotos": [int(x) for x in FLOW_GOTO[lang].findall(m.group(2))]})
+    return steps, problems
+
+
 def parse_article(path):
     aid = os.path.splitext(os.path.basename(path))[0]
     where = f"docs/help/{aid}.md"
@@ -182,6 +225,12 @@ def parse_article(path):
         raise HelpError(f"{where}: needs one {ES_MARK} line before the Spanish answer")
     en, es = body.split(ES_MARK)
     en_p, es_p = _paragraphs(en), _paragraphs(es)
+    flow = None
+    if meta["kind"] == "fix":
+        # A flow's steps are one a line: each line after the answer is a paragraph of its own.
+        en_p, es_p = _flow_paragraphs(en), _flow_paragraphs(es)
+        flow = {"raw": {"en": en_p, "es": es_p}}
+        en_p, es_p = [flow_compile(x) for x in en_p], [flow_compile(x) for x in es_p]
     if not en_p or not es_p:
         raise HelpError(f"{where}: needs English text and a Spanish answer")
     return {
@@ -197,7 +246,20 @@ def parse_article(path):
         "answer": {"en": en_p[0], "es": es_p[0]},
         "body": {"en": "\n\n".join(en_p), "es": "\n\n".join(es_p)},
         "changed": _changed(meta["changed"], where),
+        **({"_flow": flow} if flow else {}),
     }
+
+
+def _flow_paragraphs(text):
+    """The answer paragraph, then each step line as a paragraph of its own."""
+    paras = _paragraphs(text)
+    if not paras:
+        return paras
+    out = [paras[0]]
+    for line in text.split("\n\n", 1)[1].splitlines() if "\n\n" in text.strip("\n") else []:
+        if line.strip():
+            out.append(line.strip())
+    return out
 
 
 def articles():
@@ -228,7 +290,7 @@ def bundle(build=0):
         if later:
             raise HelpError(f"docs/help/{a['id']}.md changed in build {later[0]}, after build {build}, "
                             "and its older wording is not kept; give the new wording its own article and since")
-        arts.append(dict(a))
+        arts.append({k: v for k, v in a.items() if not k.startswith("_")})
     places = [pid for pid, since in catalog() if shipped(since)]
     known = set(places)
     for a in arts:

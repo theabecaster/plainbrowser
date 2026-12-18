@@ -96,6 +96,13 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(PlainShortcuts.appShortcuts.count, 6)
     }
 
+    /// A card's answer is performed only in the app's process, where its handler is: the intent
+    /// is in the widget extension too, and iOS 27 runs an intent with no named target in any of
+    /// them (fix-activity-locked).
+    func testCountdownAnswerIntentRunsOnlyInTheApp() {
+        XCTAssertEqual(CountdownAnswerIntent.allowedExecutionTargets, [.main])
+    }
+
     /// B1: a Live Activity card button carries its card's `attributes.a` (`accountTag`) into
     /// `CountdownActivityActions.answer` so the app can reject cross-account or legacy-untagged taps.
     func testCountdownAnswerIntentCarriesAccountTag() async throws {

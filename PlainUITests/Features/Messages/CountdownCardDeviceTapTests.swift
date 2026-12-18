@@ -9,6 +9,12 @@ import XCTest
 /// Release Plain Dev (`-configuration Release`), the build TestFlight ships.
 @MainActor
 final class CountdownCardDeviceTapTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // A target that is missing or cannot be hit stops the run: no tap lands anywhere else.
+        continueAfterFailure = false
+    }
+
     func testTapTheRealCard() throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("a real card on the test iPhone only")
@@ -43,7 +49,8 @@ final class CountdownCardDeviceTapTests: XCTestCase {
         } else {
             // A phone left on its Lock Screen (no passcode: the test iPhone) is opened first, so
             // the island and Notification Center are reached from the Home Screen. On the Home
-            // Screen the swipe up does nothing.
+            // Screen the swipe up does nothing; a passcode phone only shows its keypad (nothing is
+            // typed), and the hittable checks below then stop the run.
             XCUIDevice.shared.press(.home)
             settle(1)
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
@@ -85,6 +92,9 @@ final class CountdownCardDeviceTapTests: XCTestCase {
                 let f = first.frame, screen = springboard.frame
                 springboard.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: f.midX - screen.minX, dy: f.minY - 70 - screen.minY)).tap()
+                // The card's link opens Plain Dev; a tap that missed the card leaves it closed.
+                let plain = XCUIApplication(bundleIdentifier: "dev.abrahamgonzalez.plainbrowser.dev")
+                XCTAssertTrue(plain.wait(for: .runningForeground, timeout: 10), "the card tap did not open Plain Dev")
                 settle(3)
                 shot("\(place)-after")
                 continue

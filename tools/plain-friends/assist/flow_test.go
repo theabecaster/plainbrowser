@@ -234,8 +234,10 @@ func TestFlowArticlesInThePrompt(t *testing.T) {
 	if !strings.Contains(Instructions, "Troubleshooting") {
 		t.Error("no Troubleshooting section")
 	}
+	sec := Instructions[strings.Index(Instructions, "\nTroubleshooting\n"):]
+	sec = sec[:strings.Index(sec, "\nVersions\n")]
 	for _, w := range []string{"Abe", "AI provider", "OpenAI", "Anthropic"} {
-		if strings.Contains(Instructions[strings.Index(Instructions, "Troubleshooting"):], w) {
+		if strings.Contains(sec, w) {
 			t.Errorf("the Troubleshooting section names %q", w)
 		}
 	}

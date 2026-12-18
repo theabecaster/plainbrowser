@@ -63,6 +63,11 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             let target: XCUIElement = title == "card"
                 ? springboard.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Phone'")).firstMatch
                 : springboard.buttons[title].firstMatch
+            if n > 0, !target.waitForExistence(timeout: 3) {
+                // The screen went dark after the last tap: the side button wakes it, still locked.
+                _ = XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
+                settle(3)
+            }
             XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(title) on the \(place) card")
             target.tap()
             settle(lockedSeconds > 0 ? 5 : 3)

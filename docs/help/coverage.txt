@@ -4,6 +4,12 @@
 #   control <section> | <control> - <why it needs no article>
 # A lane that adds or changes a control updates this file and the article in the same change.
 
+control A page covered by Messages: the bar belongs to the page | Tabs = tab-switcher
+control A page covered by Messages: the bar belongs to the page | Back, Forward - Back and Forward need no help article
+control A page covered by Messages: the bar belongs to the page | The pill = new-tab
+control A page covered by Messages: the bar belongs to the page | More = more-menu
+control A page covered by Messages: the bar belongs to the page | New Tab = new-tab
+control A page covered by Messages: the bar belongs to the page | Messages = messages
 control Every bar control | Back - Back and Forward need no help article
 control Every bar control | Forward - Back and Forward need no help article
 control Every bar control | Back in special pages - Back works as a person expects; no question of its own

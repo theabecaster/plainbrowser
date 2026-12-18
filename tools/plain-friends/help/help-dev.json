@@ -12688,7 +12688,7 @@
    "row": "Tabs › Done",
    "name": "Done",
    "where": "Tab switcher, Done",
-   "does": "closes the switcher and goes back to your tab",
+   "does": "closes the switcher and goes back to where you were: your tab, or a full-screen chat",
    "shows": "when the tab you were on is in the list shown; tapping around the cards does the same",
    "article": ""
   },

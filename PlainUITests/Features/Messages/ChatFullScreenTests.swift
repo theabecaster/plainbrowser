@@ -9,19 +9,24 @@ import XCTest
 /// The `testAudit…` captures walk each control and gesture from that state, shots apart in time
 /// (on request only: `TEST_RUNNER_PLAIN_CAPTURE=1`, which `scripts/matrix.sh` sets):
 /// `scripts/matrix.sh --rows duo-inner,duo-outer,17 -only-testing:PlainUITests/ChatFullScreenTests`.
+/// What the three classes below share: the server, the way in and the shots. (A protocol, not a
+/// base class: `scripts/lib/check_select.py` finds UI test classes by `class X: XCTestCase`.)
 @MainActor
-class ChatFullScreenBase: XCTestCase {
-    var server: TestServer!
+protocol ChatFullScreenSteps: XCTestCase {
+    var server: TestServer! { get set }
     /// The device's orientation before a test turned it, put back after.
-    var startOrientation: UIDeviceOrientation?
+    var startOrientation: UIDeviceOrientation? { get set }
+}
 
-    override func setUp() async throws {
+@MainActor
+extension ChatFullScreenSteps {
+    func startServer() throws {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
     }
 
-    override func tearDown() async throws {
+    func stopServer() {
         if let orientation = startOrientation { XCUIDevice.shared.orientation = orientation }
         server?.stop()
     }
@@ -114,7 +119,12 @@ class ChatFullScreenBase: XCTestCase {
 
 /// The switcher from a chat at Full Width (wide screens; elsewhere it skips).
 @MainActor
-final class ChatFullScreenTests: ChatFullScreenBase {
+final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
+    var server: TestServer!
+    var startOrientation: UIDeviceOrientation?
+    override func setUp() async throws { try startServer() }
+    override func tearDown() async throws { stopServer() }
+
     // MARK: The switcher from a full-width chat
 
     /// Tabs on the top bar over a Full Width chat: the switcher opens over the chat (it takes a
@@ -211,7 +221,12 @@ final class ChatFullScreenTests: ChatFullScreenBase {
 /// work (design lead, 2026-12-18): each brings the page forward, then acts; Tabs opens the
 /// switcher over Messages and Done comes back to it. Elsewhere (no vertical bar) they skip.
 @MainActor
-final class ChatFullScreenOuterTests: ChatFullScreenBase {
+final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
+    var server: TestServer!
+    var startOrientation: UIDeviceOrientation?
+    override func setUp() async throws { try startServer() }
+    override func tearDown() async throws { stopServer() }
+
     private func enterOuter() throws -> XCUIApplication {
         let app = try enterFullScreenChat(wideOnly: false)
         let narrow = app.windows.firstMatch.frame.width < 600
@@ -267,7 +282,12 @@ final class ChatFullScreenOuterTests: ChatFullScreenBase {
 
 /// The audit's captures (on request only): each control and gesture from a chat filling the window.
 @MainActor
-final class ChatFullScreenCaptureTests: ChatFullScreenBase {
+final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
+    var server: TestServer!
+    var startOrientation: UIDeviceOrientation?
+    override func setUp() async throws { try startServer() }
+    override func tearDown() async throws { stopServer() }
+
     // MARK: Audit captures (on request only)
 
     func testAudit01Rest() throws { try audit("rest") { _ in } }

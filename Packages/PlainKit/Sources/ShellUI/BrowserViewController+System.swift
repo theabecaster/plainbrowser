@@ -87,7 +87,10 @@ extension BrowserViewController {
         // With nothing to switch to, the gallery has no cards and stays shut: the search
         // field, where Plain starts, is what shows, once the page has its room again (the field
         // never takes the keyboard under the full-screen Messages, fix-hold-keyboard).
-        let noCards = presentGallery(source: "system") == nil
+        // A gallery that fades in (over Messages, or with no card to zoom into) returns no
+        // transition: whether it is up is what says there were cards.
+        _ = presentGallery(source: "system")
+        let noCards = !isShowingGallery
         if !(isShowingPostViewer && messagesUI.viewer.placement == .overMessages) {
             givePageItsRoom(for: .outside, animated: false, cause: cause)
         }

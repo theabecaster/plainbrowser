@@ -63,9 +63,13 @@ extension ChatFullScreenSteps {
         app.go(to: server.address("/a"), heading: "Page A")
         app.go(to: server.address("/b"), heading: "Page B")
         let messages = app.buttons["bar.messages"].firstMatch
-        XCTAssertTrue(messages.waitFor(timeout: 5), "the bar's Messages")
+        XCTAssertTrue(messages.waitForHittable(5), "the bar's Messages")
+        // The bar settles as the page finishes loading (the pill's Reload comes in): a tap in
+        // that moment can land beside the button, so a second one follows if nothing opened.
+        pause(0.5)
         tap(app, messages)
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        if !list.waitFor(timeout: 5) { tap(app, messages) }
         XCTAssertTrue(list.waitFor(timeout: 15), "Messages' list")
         pause(1)
         let rows = app.descendants(matching: .any).matching(

@@ -167,6 +167,12 @@ pick_shots() {
     # portrait buffer marked RightTop); the sheets drew it sideways without it.
     if [[ -n $crop && $best == *@2560x1440.png ]]; then
       magick $best -auto-orient -crop $crop +repage $dir/$base.png
+    elif [[ -f $dir/.turned && $(magick identify -format '%[orientation]' $best) == (TopLeft|Undefined) ]]; then
+      # The Duo held open and turned to portrait (Rotate Right): the inner screen's buffer is
+      # turned half a circle from the interface, but XCUIScreen tags it TopLeft, so the picture
+      # came out upside down. The app itself is upright (it takes every orientation). A shot that
+      # does carry a turn in its tag is left to -auto-orient above.
+      magick $best -auto-orient -rotate 180 $dir/$base.png
     else
       magick $best -auto-orient $dir/$base.png
     fi
@@ -575,6 +581,8 @@ for row in $rows; do
   [[ -n $how ]] && note "$id: fold from $how"
   # The inner screen held open, driven for real: its shots come sideways (make_sheets).
   [[ $how == "Device Hub" && $screen == Open ]] && touch $dir/.upright
+  # Turned to portrait for real: its shots come upside down, untagged (pick_shots).
+  [[ $how == "Device Hub" && $screen == Open+Rotate* ]] && touch $dir/.turned
 
   result=$dir/result.xcresult
   warmup_rc=0

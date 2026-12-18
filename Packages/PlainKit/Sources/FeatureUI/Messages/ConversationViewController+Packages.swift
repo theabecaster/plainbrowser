@@ -193,12 +193,18 @@ extension ConversationViewController {
         }
         guard !texts.isEmpty else { return }
         packageAgreementsInFlight = true
+        let asked = texts
         Task { [weak self] in
-            let changed = await Task.detached(priority: .utility) { await PackageAgreements.shared.check(texts) }.value
+            let changed = await Self.checkAgreements(asked)
             guard let self else { return }
             self.packageAgreementsInFlight = false
             if changed { self.measure(self.shownMessages(), width: self.columnWidth) }
         }
+    }
+
+    @concurrent
+    nonisolated private static func checkAgreements(_ texts: [String]) async -> Bool {
+        await PackageAgreements.shared.check(texts)
     }
 }
 #endif

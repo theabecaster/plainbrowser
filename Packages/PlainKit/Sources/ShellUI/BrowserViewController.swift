@@ -1031,6 +1031,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
+        duo.top.pushStrip = nil
         // A new size is laid out with the status items showing: they come back first.
         if duo.top.statusItemsHidden {
             duo.top.statusReading = 0
@@ -2083,6 +2084,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         case .reveal:
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
         }
+        // Under a top bar a move up mid-page brings the tabs back with the address.
+        if bar != nil, let last { followUpwardDrag(delta: offset - last.offsetY, tracking: tracking) }
     }
 
     /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after
@@ -2168,7 +2171,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             pullIndicator.hide()
         }
         defer { expandOnRelease = false }
+        // The strip under the finger (`followUpwardDrag`) goes on with the bar's rest.
+        var expanding = true
+        defer { endFingerStrip(expanding: expanding) }
         guard !isEditingAddress else { return }
+        // Under a top bar an upward flick brings the tabs back with the address, however short
+        // the drag before it.
+        if duo.topGeometry != nil, -velocity.y > ChromeCollapse.clearVelocity,
+           scrollView.contentOffset.y > scrollRange(scrollView).top {
+            releaseLatchedStrip("flick")
+        }
         // The snap starts as the finger lifts, toward the release velocity when it is clear, and
         // runs alongside the page's deceleration instead of waiting for it to end.
         // A reveal under way (a move up brought the bar back mid-drag) finishes as it is.
@@ -2189,6 +2201,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 coastReachesEnd: coastEnd >= nearEnd, atEnd: offset >= nearEnd
             )
         }
+        expanding = rest == .expanded
         let target = rest.progress
         switch rest {
         case .hidden:

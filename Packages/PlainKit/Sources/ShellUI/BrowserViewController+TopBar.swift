@@ -58,6 +58,16 @@ final class TopBarLayout {
     /// The strip's progress toward tucked, from the field's (`StripTuck`), and the last applied.
     var tuck = StripTuck()
     var stripProgress: CGFloat = 0
+    /// Upward travel of the finger on the page in the current drag (`followUpwardDrag`): past
+    /// `FixedChoices.stripRevealDragTravel` a tucked strip comes back with the bar. 0 when the
+    /// finger is off or moves down.
+    var dragUpTravel: CGFloat = 0
+    /// While the finger brings the strip out (`followUpwardDrag`): where the band's visible bottom
+    /// goes, the band's bottom at the join plus the finger's travel since. Nil otherwise.
+    var fingerBandBottom: CGFloat?
+    /// The strip's share of the band last pushed for (`pushPagesUnderGrowingStrip`): its progress
+    /// as drawn (never less than the collapse's). Nil before the first, like `pushReading`.
+    var pushStrip: CGFloat?
     /// The release's spring (`releaseStripTuck`): the strip's progress from where it was to 0,
     /// `tuck.releaseCarry`.
     let stripReleaseDriver = SpringDriver(spring: Motion.stripRelease, restDistance: 0.001)
@@ -303,6 +313,7 @@ extension BrowserViewController {
             top.statusReading = 0
             // Nothing to push from: the bar that comes back starts fresh.
             top.pushReading = nil
+            top.pushStrip = nil
             reconcileStatusItems()
             return
         }
@@ -534,6 +545,7 @@ extension BrowserViewController {
         if editing {
             // The sheet owns the band; when it closes the push starts fresh from what is drawn.
             duo.top.pushReading = nil
+            duo.top.pushStrip = nil
             // The pill is the open sheet's field, in place: only the bar's buttons stay hidden.
             pill.transform = .identity
             pill.isCompact = false
@@ -574,8 +586,27 @@ extension BrowserViewController {
         let last = top.pushReading
         top.pushReading = reading
         guard let last else { return }
-        let growth = geometry.bandGrowth(from: last, to: reading)
+        pushPages(by: geometry.bandGrowth(from: last, to: reading))
+    }
+
+    /// The strip coming out with the bar mid-page (a move up, a tap on the band, its release
+    /// spring) grows the band over the pages too: the same push as the row's, by the strip's part
+    /// (`TopChromeGeometry.stripGrowth`). Only an unlatched strip: a latched one rides the page's
+    /// own top (`stripReveal`), and pushing the page would move what it follows. `strip` is the
+    /// strip's share as drawn (`max(strip, reading)`, as `bandTranslation` takes it).
+    func pushPagesUnderGrowingStrip(to strip: CGFloat, latched: Bool, geometry: TopChromeGeometry) {
+        let top = duo.top
+        let last = top.pushStrip
+        top.pushStrip = strip
+        guard let last, !latched else { return }
+        pushPages(by: geometry.stripGrowth(from: last, to: strip))
+    }
+
+    /// Moves the pages on screen that no finger holds down by `growth`, the band's growth over
+    /// them this frame, never past their tops (`TopChromeGeometry.pushedOffset`).
+    private func pushPages(by growth: CGFloat) {
         guard growth > 0.01 else { return }
+        let top = duo.top
         // The move is the bar's, not the page's: `keepPageTopUnderBar` leaves it alone even where
         // it lands on WebKit's top.
         top.isPushingPages = true
@@ -672,8 +703,8 @@ extension BrowserViewController {
     /// the pages' scroll positions allow (`reveal`). The strip follows the field's own progress
     /// (`StripTuck`): it rides up on the band's bottom edge and goes under the row band's line
     /// (`StripWell`'s clip), and is hidden once all of it is under, so nothing of its glass is
-    /// drawn while reading. Mid-page, once latched, it comes out only with the page's top
-    /// (docs/research/strip-collapse.md). Transform only; touches nothing the search sheet owns
+    /// drawn while reading. Mid-page, once latched, it comes out with the page's top or with the
+    /// bar on the reader's move up (docs/research/strip-collapse.md, `followUpwardDrag`). Transform only; touches nothing the search sheet owns
     /// (the pill, the buttons). `editing`: the search sheet holds the bar; the strip shows and
     /// the latch is left as it is.
     private func applyTopBand(_ geometry: TopChromeGeometry, reading: CGFloat, reveal: CGFloat, editing: Bool = false) {
@@ -695,6 +726,7 @@ extension BrowserViewController {
             }
         }
         top.stripProgress = strip
+        if !editing { pushPagesUnderGrowingStrip(to: max(strip, driver), latched: top.tuck.isLatched, geometry: geometry) }
         // The host takes over from the pill where the pill is: its center (on the status row in
         // the status zone, moving to the host's row under a full-width status bar) and its size.
         let pillMove = geometry.pillTransform(progress: reading)
@@ -787,6 +819,78 @@ extension BrowserViewController {
             top.tuck.releaseCarry = value
             self.applyTopBand(geometry, reading: min(self.collapseProgress, ChromeRest.pill.progress), reveal: self.currentStripReveal(geometry))
         })
+    }
+
+    /// A finger moving on the page under the top bar (`scrollViewDidScroll`, `delta` the offset's
+    /// change, negative up). Once it has come `FixedChoices.stripRevealDragTravel` up in one drag,
+    /// a strip held tucked mid-page comes back with the bar, as Safari's tab bar does with its
+    /// toolbar (docs/research/notes.md, "Safari: the bar on a move up"). From there the finger
+    /// drives it: the band's bottom moves exactly with the page under the finger (the address's
+    /// part and the strip's together, `TopChromeGeometry.strip(forBandBottom:reading:)`), so the
+    /// lines it brings down never slide under the bar and nothing runs ahead of the finger; moving
+    /// back down takes the strip back under. The finger lifting hands it on (`endFingerStrip`). A
+    /// move down before the join, or a lifted finger, starts the count again. Under Reduce Motion
+    /// nothing slides with the finger: the join brings the strip in the bar's crossfade.
+    func followUpwardDrag(delta: CGFloat, tracking: Bool) {
+        let top = duo.top
+        guard tracking else {
+            top.dragUpTravel = 0
+            return
+        }
+        if let bottom = top.fingerBandBottom {
+            guard abs(delta) > 0.001, let geometry = duo.topGeometry, duo.strip != nil, !isEditingAddress else { return }
+            let target = bottom - delta
+            top.fingerBandBottom = target
+            let reading = min(collapseProgress, ChromeRest.pill.progress)
+            top.tuck.follow(finger: geometry.strip(forBandBottom: target, reading: reading))
+            applyTopBand(geometry, reading: reading, reveal: currentStripReveal(geometry))
+            return
+        }
+        guard delta < 0 else {
+            top.dragUpTravel = 0
+            return
+        }
+        let before = top.dragUpTravel
+        top.dragUpTravel -= delta
+        let travel = CGFloat(FixedChoices.stripRevealDragTravel)
+        guard before < travel, top.dragUpTravel >= travel, duo.strip != nil, top.tuck.isLatched,
+              top.stripProgress > 0, !isEditingAddress, let geometry = duo.topGeometry else { return }
+        Signposts.signposter.emitEvent(Signposts.stripScrollReveal, "drag")
+        if Motion.prefersCrossfade {
+            releaseStripTuck()
+            return
+        }
+        endStripRelease()
+        let reading = min(collapseProgress, ChromeRest.pill.progress)
+        // Joined where it is drawn: the band's bottom now, the strip where it is.
+        top.fingerBandBottom = geometry.expandedBandBottom + geometry.bandTranslation(reading: reading, strip: top.stripProgress)
+        top.tuck.follow(finger: top.stripProgress)
+    }
+
+    /// The finger lifted with the strip under it (`followUpwardDrag`): toward an expanded bar the
+    /// strip comes the rest of the way out, riding the bar's spring or its own
+    /// (`releaseStripTuck`); toward the collapsed bar it stays where the finger left it until the
+    /// field passes it and goes under with the field.
+    func endFingerStrip(expanding: Bool) {
+        let top = duo.top
+        top.dragUpTravel = 0
+        guard top.fingerBandBottom != nil else { return }
+        top.fingerBandBottom = nil
+        if expanding || collapseProgress <= 0 {
+            releaseStripTuck()
+        } else {
+            top.tuck.release(current: top.stripProgress, collapse: collapseProgress)
+        }
+    }
+
+    /// The reader moved up the page (`followUpwardDrag`, or an upward flick let go): a strip held
+    /// tucked mid-page comes back with the bar. Nothing to do for a strip that is out, follows
+    /// the field already, or while the search sheet holds the bar.
+    func releaseLatchedStrip(_ how: String) {
+        let top = duo.top
+        guard duo.strip != nil, top.tuck.isLatched, top.stripProgress > 0, !isEditingAddress else { return }
+        Signposts.signposter.emitEvent(Signposts.stripScrollReveal, "\(how, privacy: .public)")
+        releaseStripTuck()
     }
 
     /// Ends a release's spring where it is: the strip follows the field and the page alone again.

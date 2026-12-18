@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 @testable import ShellUI
 import Testing
@@ -364,6 +365,68 @@ struct StripTuckTests {
         #expect(bar.bandGrowth(from: 0, to: 1) == 0)
         #expect(TopChromeGeometry.pushedOffset(start + 5, start: start, growth: 20) == start)
         #expect(TopChromeGeometry.pushedOffset(start, start: start, growth: 20) == start)
+    }
+
+    /// A move up mid-page (owner, 2026-12-18): the address follows the finger from its first point;
+    /// once the drag has come `stripRevealDragTravel` up the strip is released where it is and rides
+    /// the address's progress, arriving out with it, never jumping on any frame.
+    @Test func aMoveUpMidPageBringsTheStripWithTheBar() {
+        var tuck = StripTuck()
+        _ = tuck.update(collapse: 0.5, reveal: 0)
+        _ = tuck.update(collapse: 1, reveal: 0)
+        #expect(tuck.isLatched)
+        let distance = CGFloat(56)
+        let join = 1 - CGFloat(FixedChoices.stripRevealDragTravel) / distance
+        // Before the join (a jitter, a nudge) the strip stays tucked while the field moves.
+        var last = tuck.update(collapse: join + 0.01, reveal: 0)
+        #expect(last == 1)
+        last = tuck.update(collapse: join, reveal: 0)
+        tuck.release(current: last, collapse: join)
+        // Frame by frame the rest of the way: monotone, no step larger than the field's times
+        // the release's lead, and out exactly when the field is.
+        let lead = 1 / join
+        var p = join
+        while p > 0 {
+            p = max(0, p - 1.5 / distance)
+            let strip = tuck.update(collapse: p, reveal: 0)
+            #expect(strip <= last + 0.0001)
+            #expect(last - strip <= 1.5 / distance * lead + 0.0001)
+            last = strip
+        }
+        #expect(last == 0)
+        // Let go short of the join the field snaps back; the strip, still latched, never showed.
+        var short = StripTuck()
+        _ = short.update(collapse: 1, reveal: 0.5)
+        _ = short.update(collapse: 1, reveal: 0)
+        #expect(short.update(collapse: join + 0.05, reveal: 0) == 1)
+        #expect(short.update(collapse: 1, reveal: 0) == 1 && short.isLatched)
+        // Released and then reading on (the finger turns down): the strip follows the field back
+        // under and latches again as the field arrives.
+        _ = tuck.update(collapse: 0.5, reveal: 0)
+        #expect(tuck.update(collapse: 1, reveal: 0) == 1 && tuck.isLatched)
+    }
+
+    /// The strip coming out mid-page pushes the page by its part of the band, as the row does:
+    /// the pushes over a whole reveal add up to the strip's height and its gap, and going under
+    /// pulls nothing.
+    @Test(arguments: screens) func theStripComingBackPushesThePageByItsGrowth(_ screen: String) {
+        let bar = Self.geometry(screen)
+        let part = bar.expandedBandBottom - bar.rowBandBottom
+        #expect(part > 0)
+        var total: CGFloat = 0
+        var last: CGFloat = 1
+        for index in stride(from: 20, through: 0, by: -1) {
+            let step = CGFloat(index) / 20
+            total += bar.stripGrowth(from: last, to: step)
+            last = step
+        }
+        #expect(abs(total - part) < 0.001)
+        #expect(bar.stripGrowth(from: 0, to: 1) == 0)
+        // Row and strip together are the band's whole growth from the slim band to the expanded.
+        let whole = bar.bandGrowth(from: 1, to: 0) + bar.stripGrowth(from: 1, to: 0)
+        #expect(abs(whole - (bar.expandedBandBottom - bar.collapsedBandBottom)) < 0.001)
+        // No strip, nothing to push.
+        #expect(TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: 0).stripGrowth(from: 1, to: 0) == 0)
     }
 
     /// The page's obscured top is the band's visible bottom at every step (owner, 2026-12-02): a

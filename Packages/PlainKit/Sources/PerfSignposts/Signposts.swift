@@ -144,6 +144,11 @@ public enum Signposts {
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
     /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
     public static let stripRelease: StaticString = "toolbar.stripRelease"
+    /// Event: a move up the page under the top bar brings the tucked tab strip back with the bar
+    /// (the reader's drag passed `FixedChoices.stripRevealDragTravel`, or an upward flick let go).
+    /// Message: "drag", "flick" or "spring" (the bar was already out; the strip comes in its own
+    /// spring).
+    public static let stripScrollReveal: StaticString = "toolbar.stripScrollReveal"
     /// Event: the status items fade out with the top bar's collapse, or back in as it expands
     /// ("hidden", "shown"; the Duo's inner screen).
     public static let statusItems: StaticString = "toolbar.statusItems"

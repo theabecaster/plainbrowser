@@ -1442,6 +1442,15 @@ public enum FixedChoices {
     /// `chromeRevealMinimumTravel` points: a flick up means "show me the bar".
     public static let chromeRevealVelocity: Double = 0.3
     public static let chromeRevealMinimumTravel: Double = 8
+    /// Upward travel in one drag, mid-page under the top bar (the Duo's inner screen, iPad), after
+    /// which the tucked tab strip joins the address coming back, as Safari's tab bar comes back
+    /// with its toolbar on a small move up (owner, 2026-12-18: "when I scroll up at some point I
+    /// expect to see the tabs"). The address already follows the finger from the first point; the
+    /// strip waits this long so a finger's jitter or a nudge to reread a line never pulls the tabs
+    /// over the page, then rides the address's own progress and arrives with it (no jump, no snap
+    /// of its own). The same 8 pt as `chromeRevealMinimumTravel`, the smallest move Plain reads
+    /// as intent; Chrome's dead zone is 10 pt, Firefox's commit 20 pt.
+    public static let stripRevealDragTravel: Double = 8
     /// The collapsed pill's size against the expanded one: Safari's compact bar, small enough to
     /// get out of the reading, large enough that its host still reads.
     public static let compactPillScale: Double = 0.75

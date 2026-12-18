@@ -537,6 +537,28 @@ land on the page on screen. A first try ran the claim on the next turn and settl
 `BrowserWindow.sendEvent` before a key. Codex blocked it: `UIPress.responder` is fixed when
 UIApplication dispatches the event, so a key in that gap could still reach the hidden old page.
 
+That in-switch hand-off (4802a9899) measured worse: passing the keys page to page costs the same
+~45 ms whichever way it is done (perf-baseline vs 4802a9899, test Mac 1, 3 rounds: swipe +39.9 ms,
+worse, hand-off 66 ms; New Tab +10.7 ms, same; memory +5.4 MB, worse). So the hand-off now waits
+for the next turn, out of the swipe (`passKeysOn` / `handOffKeys`): the page that left keeps the
+keys, hidden, until then, and `PlainApplication.sendEvent` runs a waiting hand-off before UIKit
+dispatches any key. New Tab's field still takes the keys at once. A UI test holds the hand-off 8 s
+and types Space, x and Return right after a bar swipe: the key ran the hand-off, Space scrolled
+the page on screen, and the page that left counted no key.
+
+Step (1), app code perf-baseline vs e75e16e9e (diag tests only on both sides), test Mac 1, 5 rounds:
+
+| Metric | perf-baseline | Step (1) | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| Bar swipe (ms) | 295.2 | 304.1 | +4.4 (+1.5%) | [-5.1, +13.8] | same |
+| New Tab to keyboard at rest (ms) | 462.5 | 471.2 | +9.7 (+2.1%) | [+1.0, +18.4] | same |
+| App memory with 10 tabs (MB) | 58.5 | 62.4 | +4.2 (+7.2%) | [+0.1, +8.3] | worse |
+
+The swipe's hand-off is 19 ms again (perf-baseline 20, dev 50). New Tab's keyboard start is 75 ms
+against 65: the field taking the keys from the page, which UIKit does at once. Memory is not the
+keys: dev with the page never taking them (diag b1b0246ad) was also +4.8 MB (54.2 to 62.3). It
+stays open, hunted next inside #108.
+
 Reactors read: not a regression. `ReactorsCostTests` run alone on test Mac 2, 5 times: 0.06-0.07 ms
 at both 60 and 3,000 messages (limit 16 ms). The 20-22 ms misses of 2026-12-16 were load only.
 

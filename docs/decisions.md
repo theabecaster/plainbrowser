@@ -18838,5 +18838,5 @@ bar on a move up".
   Reduce Motion: nothing slides with the finger; the join brings the strip in the bar's crossfade.
 - **Cost:** per scroll callback a comparison while reading; while the finger drives the strip,
   one division and the band's transforms the collapse already sets, drawn once a frame (no
-  layout). `Signposts.stripScrollReveal` marks each reveal ("drag", "flick", "spring").
+  layout). `Signposts.stripScrollReveal` marks each reveal ("drag", "flick").
 - **No setting**, no new words.

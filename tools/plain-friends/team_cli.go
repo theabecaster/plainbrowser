@@ -16,7 +16,7 @@ package main
 //	plain-team feedback group confirm <num> <num>... [--title <base64url>] [--json]
 //	plain-team feedback group title <group> --title <base64url> | --clear [--json]
 //	plain-team feedback group list [--json]
-//	plain-team chats list [--json]
+//	plain-team chats list [--who] [--operator <name>] [--json]
 //	plain-team chats show <account> [--json]
 //	plain-team chats reply <account> --text <base64url> [--operator <name>] [--json]
 //	plain-team flags [--operator <name>] [--json]
@@ -73,7 +73,7 @@ func parseCLI(args []string) (cliArgs, error) {
 			val = args[i]
 		}
 		switch name {
-		case "json", "all", "clear":
+		case "json", "all", "clear", "who":
 			val = "1"
 		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title":
 		default:
@@ -120,7 +120,8 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	defer db.Close()
 	gate := aiGate(getenv)
-	t := newTeam(TeamConfig{DBPath: path, AIOff: gate.gated(), ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
+	t := newTeam(TeamConfig{DBPath: path, Server: strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/"), AIOff: gate.gated(),
+		ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
 	switch cmd {

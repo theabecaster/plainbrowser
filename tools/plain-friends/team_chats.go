@@ -26,18 +26,22 @@ package main
 // a notice it was sent, and the bot drops what it sends while off.
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
+	"plainbrowser.com/plain-friends/api"
 	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
 )
@@ -61,6 +65,10 @@ const (
 	chatRepliesPerHour = 30
 	chatListMax        = 50
 	chatShowMax        = 200
+	// chatWhoPerHour bounds lists with handles (--who), each at most
+	// chatListMax lookups; chatWhoTimeout bounds one list's lookups.
+	chatWhoPerHour = 30
+	chatWhoTimeout = 8 * time.Second
 	// chatOwnerTurns is how many of the owner's replies a question carries to
 	// the assistant (it keeps at most assist.MaxAbeTurns).
 	chatOwnerTurns = 3
@@ -384,7 +392,11 @@ func (t *Team) audit(tx *sql.Tx, operator, account, action string, perHour int64
 			return err
 		}
 		if n >= perHour {
-			return fmt.Errorf("%d %ss in the last hour, the most allowed: try again later", perHour, action)
+			what := map[string]string{"reply": "replies", "who": "lists with handles"}[action]
+			if what == "" {
+				what = action + "s"
+			}
+			return fmt.Errorf("%d %s in the last hour, the most allowed: try again later", perHour, what)
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO chat_audit (at, operator, account, action) VALUES (?, ?, ?, ?)`, t.ms(), operator, account, action)
@@ -393,7 +405,7 @@ func (t *Team) audit(tx *sql.Tx, operator, account, action string, perHour int64
 
 func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 	if len(c.pos) < 2 {
-		return errors.New("chats list | show <account> | reply <account> --text <base64url> [--operator <name>]")
+		return errors.New("chats list [--who] | show <account> | reply <account> --text <base64url> [--operator <name>]")
 	}
 	if err := t.chatPrune(); err != nil {
 		return err
@@ -412,7 +424,7 @@ func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 	}
 	switch c.pos[1] {
 	case "list":
-		return t.chatsList(o, operator)
+		return t.chatsList(o, operator, c.flags["who"] == "1")
 	case "show":
 		a, err := account()
 		if err != nil {
@@ -429,9 +441,28 @@ func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 	return fmt.Errorf("unknown chats command %q", c.pos[1])
 }
 
-// chatsList is metadata only: short id, last activity, turns, whether a
-// report exists; the newest chatListMax.
-func (t *Team) chatsList(o *cliOut, operator string) error {
+// chatsList is metadata only: an id short enough to type, last activity,
+// turns, whether a report exists; the newest chatListMax. With --who it
+// also gives each account's handle, read from the server at once and kept
+// nowhere (plain-team stores no handle), audited as "who" with its own
+// hourly limit.
+func (t *Team) chatsList(o *cliOut, operator string, who bool) error {
+	// --who is checked before anything is counted: a lookup that cannot
+	// start never uses one of the hour's 30.
+	session := ""
+	if who {
+		if t.cfg.Server == "" {
+			return errors.New("--who needs PLAIN_TEAM_SERVER (the service's own variable)")
+		}
+		st, err := loadStateDB(t.db, teamName)
+		if err != nil {
+			return err
+		}
+		if st.Session == "" {
+			return errors.New("--who needs the bot's session: it has not signed in yet")
+		}
+		session = st.Session
+	}
 	tx, err := t.db.Begin()
 	if err != nil {
 		return err
@@ -440,31 +471,155 @@ func (t *Team) chatsList(o *cliOut, operator string) error {
 	if err := t.audit(tx, operator, "", "list", 0); err != nil {
 		return err
 	}
+	if who {
+		if err := t.audit(tx, operator, "", "who", chatWhoPerHour); err != nil {
+			return err
+		}
+	}
+	type row struct {
+		account     string
+		last, turns int64
+		report      bool
+	}
 	rows, err := tx.Query(`SELECT account, max(created), count(*), EXISTS (SELECT 1 FROM reports r WHERE r.account = l.account)
 		FROM chat_log l GROUP BY account ORDER BY max(created) DESC LIMIT ?`, chatListMax)
 	if err != nil {
 		return err
 	}
-	list := []map[string]any{}
-	var b strings.Builder
+	var listed []row
 	for rows.Next() {
-		var a string
-		var last, turns int64
-		var report bool
-		if err := rows.Scan(&a, &last, &turns, &report); err != nil {
+		var r row
+		if err := rows.Scan(&r.account, &r.last, &r.turns, &r.report); err != nil {
 			rows.Close()
 			return err
 		}
-		list = append(list, map[string]any{"account": short(a), "last_at": msTime(last), "turns": turns, "report": report})
-		fmt.Fprintf(&b, "%s\t%s\t%d turns\treport: %v\n", short(a), msShow(last), turns, report)
+		listed = append(listed, r)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	ids, err := t.chatShortIDs(tx)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	var handles map[string]string
+	if who {
+		accounts := make([]string, len(listed))
+		for i, r := range listed {
+			accounts[i] = r.account
+		}
+		handles = t.lookupHandles(session, accounts)
+	}
+	list := []map[string]any{}
+	var b strings.Builder
+	for _, r := range listed {
+		id := ids[r.account]
+		item := map[string]any{"account": id, "last_at": msTime(r.last), "turns": r.turns, "report": r.report}
+		shown := ""
+		if who {
+			if h, ok := handles[r.account]; ok && h != "" {
+				item["handle"] = h
+				shown = "\t@" + h
+			} else {
+				item["handle"] = nil
+				shown = "\t-"
+			}
+		}
+		list = append(list, item)
+		fmt.Fprintf(&b, "%s%s\t%s\t%d turns\treport: %v\n", id, shown, msShow(r.last), r.turns, r.report)
 	}
 	o.emit(map[string]any{"ok": true, "chats": list}, b.String())
 	return nil
 }
+
+// chatShortIDs gives every account with a kept chat the shortest start of
+// its id, at least 8 characters, that no other kept chat shares, so the id
+// list shows always names one chat (two accounts made in the same minute
+// share their first 8).
+func (t *Team) chatShortIDs(tx *sql.Tx) (map[string]string, error) {
+	rows, err := tx.Query(`SELECT DISTINCT account FROM chat_log ORDER BY account`)
+	if err != nil {
+		return nil, err
+	}
+	var all []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		all = append(all, a)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	common := func(a, b string) int {
+		n := 0
+		for n < len(a) && n < len(b) && a[n] == b[n] {
+			n++
+		}
+		return n
+	}
+	out := make(map[string]string, len(all))
+	for i, a := range all {
+		n := 0
+		if i > 0 {
+			n = common(a, all[i-1])
+		}
+		if i+1 < len(all) {
+			n = max(n, common(a, all[i+1]))
+		}
+		out[a] = a[:min(len(a), max(8, n+1))]
+	}
+	return out, nil
+}
+
+// lookupHandles reads each account's handle from the server (its devices
+// answer names it), with the bot's own session, at most 8 at a time and
+// within chatWhoTimeout in all. An account it could not read, or one
+// without a handle, is left out. Nothing is stored.
+func (t *Team) lookupHandles(session string, accounts []string) map[string]string {
+	c := &api.Client{Base: t.cfg.Server, Token: session, HTTP: &http.Client{Timeout: chatWhoTimeout}}
+	ctx, cancel := context.WithTimeout(context.Background(), chatWhoTimeout)
+	defer cancel()
+	var mu sync.Mutex
+	out := map[string]string{}
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for _, a := range accounts {
+		id, err := proto.ParseID(a)
+		if err != nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			d, err := c.Devices(ctx, id)
+			if err != nil || d == nil || d.Deleted || d.AccountID != id || !reHandle.MatchString(d.Handle) {
+				return
+			}
+			mu.Lock()
+			out[a] = d.Handle
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// reHandle is a handle as the server gives it: lowercase, no "@".
+var reHandle = regexp.MustCompile(`^[a-z0-9._]{1,32}$`)
 
 // chatsShow is one account's kept chat, its newest chatShowMax turns,
 // oldest first.

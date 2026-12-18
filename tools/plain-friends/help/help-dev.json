@@ -14879,6 +14879,23 @@
      "text": "Tapping an answer on a countdown on your Lock Screen sends it again."
     }
    ]
+  },
+  {
+   "build": 2612180700,
+   "order": 2612180700,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Settings in Plain Team's answers show as rows, a report shows Sending and Sent, and an empty chat shows a picture."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "Opening Plain again no longer flashes the start screen before your last tab."
+    }
+   ]
   }
  ]
 }

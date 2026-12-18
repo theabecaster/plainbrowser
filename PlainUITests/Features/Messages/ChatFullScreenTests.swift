@@ -155,6 +155,56 @@ final class ChatFullScreenTests: ChatFullScreenBase {
         XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(3), "the bar is back")
         app.terminate()
     }
+
+    /// Back on the top bar over a Full Width chat moves the page, so the page comes into view
+    /// with it: the chat steps back beside it (before, Back went back out of sight).
+    func testBackOverAFullWidthChatShowsThePageItMoves() throws {
+        let app = try enterFullScreenChat(wideOnly: true)
+        let window = app.windows.firstMatch.frame
+        let pane = app.otherElements["sidePane"].firstMatch
+        tap(app, app.buttons["back"].firstMatch)
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForHittable(5), "the page went back, in view")
+        XCTAssertTrue(waitUntil(timeout: 3) { pane.frame.width < window.width - 100 }, "the chat stepped back beside it (\(pane.frame))")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.exists, "the chat stays open")
+        app.terminate()
+    }
+
+    /// The pill over a Full Width chat: the field is the page's, so the page comes forward with
+    /// it (the chat steps back beside it) and the field opens as usual.
+    func testThePillOverAFullWidthChatBringsThePageForward() throws {
+        let app = try enterFullScreenChat(wideOnly: true)
+        let window = app.windows.firstMatch.frame
+        let pane = app.otherElements["sidePane"].firstMatch
+        tap(app, app.buttons["addressPill"].firstMatch)
+        XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 3), "the field opens")
+        XCTAssertTrue(waitUntil(timeout: 3) { pane.frame.width < window.width - 100 }, "the chat stepped back (\(pane.frame))")
+        app.terminate()
+    }
+
+    /// More over a Full Width chat: a page item (Reload) brings the page forward, then acts; an
+    /// item that needs no page (Settings) acts in place, the chat still filling the window.
+    func testMoreOverAFullWidthChatBringsThePageForwardOnlyForPageItems() throws {
+        let app = try enterFullScreenChat(wideOnly: true)
+        let window = app.windows.firstMatch.frame
+        let pane = app.otherElements["sidePane"].firstMatch
+        tap(app, app.buttons["more"].firstMatch)
+        let settings = app.buttons["menu.settings"].firstMatch
+        XCTAssertTrue(settings.waitFor(timeout: 3), "More's Settings")
+        tap(app, settings)
+        XCTAssertTrue(app.otherElements["settingsSheet"].firstMatch.waitFor(timeout: 5), "Settings opens")
+        XCTAssertEqual(pane.frame.width, window.width, accuracy: 1, "the chat still fills the window under Settings")
+        app.terminate()
+
+        let again = try enterFullScreenChat(wideOnly: true)
+        let pane2 = again.otherElements["sidePane"].firstMatch
+        tap(again, again.buttons["more"].firstMatch)
+        let reload = again.buttons["menu.reload"].firstMatch
+        XCTAssertTrue(reload.waitFor(timeout: 3), "More's Reload")
+        tap(again, reload)
+        XCTAssertTrue(waitUntil(timeout: 4) { pane2.frame.width < window.width - 100 }, "Reload brought the page forward (\(pane2.frame))")
+        XCTAssertTrue(again.webViews.staticTexts["Page B"].firstMatch.waitForHittable(5), "the page shows")
+        again.terminate()
+    }
 }
 
 /// The audit's captures (on request only): each control and gesture from a chat filling the window.

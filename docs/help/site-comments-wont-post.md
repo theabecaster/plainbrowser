@@ -27,6 +27,16 @@ If the field's place says Commenting is paused right now, or that commenting is 
 <!-- es -->
 El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.
 
-Las cuentas nuevas pueden publicar enlaces después de una semana, y un comentario puede tener 2 enlaces. Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan; en rojo, acórtalo.
+- This comment can't be posted: cambia el comentario y vuelve a intentarlo.
+- New accounts can post links after a week: las cuentas nuevas pueden publicar enlaces después de una semana. Quita el enlace para publicar ya.
+- A comment can have 2 links: un comentario puede tener 2 enlaces. Quita los demás.
+- This link can't be posted: quita ese enlace.
+- You already posted this: ya lo publicaste. Escribe algo distinto.
+- You can post again in … , con una cuenta atrás: espera a que termine y vuelve a intentarlo.
+- You're offline: no tienes conexión. Conéctate y vuelve a intentarlo.
 
-Si en lugar del campo dice Commenting is paused right now, o que están desactivados, nadie puede escribir ahí por ahora.
+Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan. Si te pasas, se pone en rojo y la flecha se atenúa hasta que acortes el comentario.
+
+Si en lugar del campo dice Sign In to Comment o Finish Setting Up to Comment, te lleva a iniciar sesión.
+
+Si en lugar del campo dice Commenting is paused right now, o que los comentarios están desactivados, nadie puede escribir ahí por ahora. Puede que el dueño del sitio web los haya desactivado, o Plain.

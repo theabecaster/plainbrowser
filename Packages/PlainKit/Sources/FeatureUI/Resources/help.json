@@ -673,7 +673,11 @@
      "automatically closed tabs",
      "see archive",
      "tabs disappear",
-     "put away"
+     "put away",
+     "tab i haven't opened",
+     "haven't opened in weeks",
+     "unused tabs",
+     "old tab"
     ],
     "es": [
      "pestañas desaparecieron",
@@ -1449,7 +1453,9 @@
      "cierro todas las pestañas",
      "deshacer cerrar todas",
      "recuperar pestañas cerradas",
-     "cerrar otras pestañas"
+     "cerrar otras pestañas",
+     "copiar el enlace de una pestaña",
+     "copiar enlace de pestaña"
     ]
    },
    "context": {
@@ -1726,11 +1732,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown."
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown: tu elección espera encima del campo, con una × para quitarla."
    },
    "body": {
     "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Under a friend's countdown, tap 👍 I'm in, ⏳ Late or 👎 Can't: your answer goes on the message as a reaction and the buttons go away. Reacting with one of those three does the same. To change it, touch and hold the message and pick another; pick the same one again to take it back.\n\nRunning late? I can't send it for you: write to your friend in your chat, or tap Late on their countdown. A countdown you start tells nobody you're late.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.\n\nA friend's countdown notification has I'm in, Late and Can't: touch and hold it to answer.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown.\n\nEn la cuenta atrás de un amigo, toca I'm in, Late o Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Para cambiarla, mantén pulsado el mensaje y elige otra.\n\n¿Llegas tarde? Yo no puedo avisarle por ti: escríbele en vuestro chat o toca Late en su cuenta atrás. Una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde.\n\nMantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge."
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown: tu elección espera encima del campo, con una × para quitarla.\n\nEl mensaje muestra un anillo y el tiempo que queda, y luego Now al llegar a cero. En la cuenta atrás de un amigo, toca 👍 I'm in, ⏳ Late o 👎 Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Reaccionar con una de esas tres hace lo mismo. Para cambiarla, mantén pulsado el mensaje y elige otra; elige la misma otra vez para quitarla.\n\n¿Llegas tarde? Yo no puedo avisarle por ti: escríbele en vuestro chat o toca Late en su cuenta atrás. Una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde.\n\nMantén pulsada tu propia cuenta atrás para +5 Min, Cancel Countdown o, desde cero, Nudge. Nudge pone en tu campo de mensaje los nombres de quienes llegan tarde o no han respondido. No se envía nada por ti.\n\nUna cuenta atrás que enviaste, o a la que respondiste I'm in o Late, también aparece en la pantalla bloqueada y en la Dynamic Island, donde puedes cambiar tu respuesta.\n\nLa notificación de la cuenta atrás de un amigo tiene I'm in, Late y Can't: mantenla pulsada."
    },
    "changed": []
   },
@@ -2317,7 +2323,9 @@
      "ordenar favoritos",
      "cambiar favoritos",
      "favoritos al buscar",
-     "favoritos en la barra de direcciones"
+     "favoritos en la barra de direcciones",
+     "favoritos en la barra de búsqueda",
+     "editar favoritos desde la barra"
     ]
    },
    "context": {
@@ -3688,7 +3696,12 @@
      "skip paragraph",
      "reading speed",
      "listen to article",
-     "listening"
+     "listening",
+     "go back a bit",
+     "rewind",
+     "skip back",
+     "go back a paragraph",
+     "replay"
     ],
     "es": [
      "escuchar",
@@ -6559,7 +6572,10 @@
      "was it delivered",
      "message arrived",
      "know if it was received",
-     "received"
+     "received",
+     "got my message",
+     "did they get my message",
+     "did my friend get it"
     ],
     "es": [
      "confirmación de lectura",
@@ -6845,7 +6861,9 @@
      "tab disappeared",
      "tab is gone",
      "closed it by accident",
-     "accidentally closed"
+     "accidentally closed",
+     "where did my closed tab go",
+     "closed tab went"
     ],
     "es": [
      "deshacer cerrar pestaña",
@@ -7877,7 +7895,7 @@
    },
    "body": {
     "en": "The message under the comment field says why. Change the comment and tap the arrow button again.\n\n- This comment can't be posted. Change it and try again. - New accounts can post links after a week. Remove the link to post now. - A comment can have 2 links. Remove the others. - This link can't be posted. Remove it. - You already posted this. Write something different. - You can post again in … , with a countdown. Wait for it, then try again. - You're offline. Connect, then try again.\n\nNear the length limit, a number beside the field shows the characters left. Past it, it turns red and the arrow dims until you shorten the comment.\n\nSign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.\n\nIf the field's place says Commenting is paused right now, or that commenting is off, nobody can write there for now. The website's owner may have turned it off, or Plain did.",
-    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.\n\nLas cuentas nuevas pueden publicar enlaces después de una semana, y un comentario puede tener 2 enlaces. Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan; en rojo, acórtalo.\n\nSi en lugar del campo dice Commenting is paused right now, o que están desactivados, nadie puede escribir ahí por ahora."
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.\n\n- This comment can't be posted: cambia el comentario y vuelve a intentarlo. - New accounts can post links after a week: las cuentas nuevas pueden publicar enlaces después de una semana. Quita el enlace para publicar ya. - A comment can have 2 links: un comentario puede tener 2 enlaces. Quita los demás. - This link can't be posted: quita ese enlace. - You already posted this: ya lo publicaste. Escribe algo distinto. - You can post again in … , con una cuenta atrás: espera a que termine y vuelve a intentarlo. - You're offline: no tienes conexión. Conéctate y vuelve a intentarlo.\n\nCerca del límite de largo, un número junto al campo dice cuántos caracteres quedan. Si te pasas, se pone en rojo y la flecha se atenúa hasta que acortes el comentario.\n\nSi en lugar del campo dice Sign In to Comment o Finish Setting Up to Comment, te lleva a iniciar sesión.\n\nSi en lugar del campo dice Commenting is paused right now, o que los comentarios están desactivados, nadie puede escribir ahí por ahora. Puede que el dueño del sitio web los haya desactivado, o Plain."
    },
    "changed": []
   },
@@ -7896,13 +7914,16 @@
      "talk about this site",
      "comment bubble",
      "public comments",
-     "write a comment"
+     "write a comment",
+     "answer a comment",
+     "liked by accident"
     ],
     "es": [
      "comentarios",
      "comentar",
      "comentarios del sitio",
-     "comentario que escribí"
+     "comentario que escribí",
+     "me gusta a un comentario"
     ]
    },
    "place": "page.comments",
@@ -8395,7 +8416,10 @@
      "tab list",
      "vertical tabs",
      "tab strip",
-     "ipad tabs"
+     "ipad tabs",
+     "open in other pane",
+     "tab next to",
+     "side by side tabs"
     ],
     "es": [
      "mostrar barra lateral",

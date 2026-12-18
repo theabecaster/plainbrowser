@@ -999,6 +999,8 @@ extension BrowserViewController {
                 // this one may already have moved it over Messages for the narrow window, where
                 // it would stay with Messages closed (independent round 27).
                 dismissPostViewer()
+                // The switcher over the chat no longer has it to go back to: Done shows the page.
+                tabsUI.gallery?.leavesToWhatItCovered = false
                 sidePaneUI.reconcileForLayout(requested: false)
                 return saveSidePaneState()
             }

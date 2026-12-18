@@ -325,10 +325,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Reload in the pill (docs/decisions.md, "Reload in the pill").
         pill.onReload = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill")
+            self?.bringPageForwardForItsBar()
             self?.reloadPage()
         }
         pill.onStop = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill stop")
+            self?.bringPageForwardForItsBar()
             self?.currentTab?.stopLoading()
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
@@ -336,6 +338,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
+            self?.bringPageForwardForItsBar()
             self?.reloadPageFromOrigin()
         }
 
@@ -2616,7 +2619,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private func pageFirst(_ action: UIAction) -> UIAction {
         let wrapped = UIAction(
             title: action.title, subtitle: action.subtitle, image: action.image,
-            identifier: nil, discoverabilityTitle: action.discoverabilityTitle,
+            identifier: action.identifier, discoverabilityTitle: action.discoverabilityTitle,
             attributes: action.attributes, state: action.state
         ) { [weak self] _ in
             self?.bringPageForwardForItsBar()

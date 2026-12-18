@@ -154,6 +154,8 @@ extension BrowserViewController: GalleryHost {
     @discardableResult
     func presentGallery(source: StaticString, interactive: Bool = false, keepsToast: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // A card's zoom to or from a chat has the screen; its end decides what shows.
+        guard messagesUI.zoom == nil else { return nil }
         tabsUI.closeCovers.removeAll()
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
@@ -211,6 +213,8 @@ extension BrowserViewController: GalleryHost {
         let cover = overMessages ?? (overWholePane ? sidePaneUI.divider?.topView : nil)
         view.insertSubview(gallery.view, aboveSubview: cover ?? pageAreaTopView)
         gallery.leavesToWhatItCovered = cover != nil
+        // Messages under the switcher is out of sight: it marks nothing read meanwhile.
+        if cover != nil { setCoveredMessagesShown(false) }
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
@@ -460,6 +464,10 @@ extension BrowserViewController: GalleryHost {
         gallery.view.isHidden = true
         gallery.view.alpha = 1
         tabsUI.gallery = nil
+        if gallery.leavesToWhatItCovered {
+            gallery.leavesToWhatItCovered = false
+            setCoveredMessagesShown(true)
+        }
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery
@@ -474,6 +482,13 @@ extension BrowserViewController: GalleryHost {
         // The browser held the keys under the switcher (or Back's zoom gave them to it): the
         // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
+    }
+
+    /// Messages under the switcher (`leavesToWhatItCovered`) counts as out of sight: it marks
+    /// nothing read and lets notifications through; shown again only where it is still open.
+    private func setCoveredMessagesShown(_ shown: Bool) {
+        if let surface = messagesUI.surface { surface.isShown = shown && isMessagesSurfaceOpen }
+        if let pane = sidePaneUI.controller?.messages { pane.isShown = shown && isMessagesInPane && sidePaneUI.isRequested }
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller

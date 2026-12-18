@@ -126,7 +126,8 @@ extension BrowserViewController {
         // would take, as a sheet does: a key never acts on a page out of sight. A key that asks
         // for a page or the tabs is a page asked for: Messages gives way to it (`perform`;
         // second round 11: ⌘2 changed the tab under Messages).
-        if messagesOwnsTheKeys, !shortcut.asksForAPage { return false }
+        // The switcher over Messages (`presentGallery`) has the keys, as over a page.
+        if messagesOwnsTheKeys, !isShowingGallery, !shortcut.asksForAPage { return false }
         if isShowingGallery {
             switch shortcut {
             case .newTab, .newPrivateTab, .showAllTabs, .dismiss: return true
@@ -166,7 +167,11 @@ extension BrowserViewController {
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
         // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
-        if messagesOwnsTheKeys, shortcut.asksForAPage, shortcut != .undoCloseTab { givePageItsRoom(for: .outside, cause: .user) }
+        // Show All Tabs opens the switcher over Messages and comes back to it, as Tabs does
+        // (design lead, 2026-12-18); under the switcher a tab it opens gives the page its room.
+        if messagesOwnsTheKeys, !isShowingGallery, shortcut.asksForAPage, shortcut != .undoCloseTab, shortcut != .showAllTabs {
+            givePageItsRoom(for: .outside, cause: .user)
+        }
         switch shortcut {
         case .newTab, .newPrivateTab:
             if isShowingGallery, let shown = tabsUI.galleryTabs {

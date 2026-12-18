@@ -91,6 +91,8 @@ extension BrowserViewController {
             // Jumping in history under the user's action drops any running tab slide and its queue.
             tabsUI.swipe.cancel()
             Signposts.signposter.emitEvent(Signposts.historyJump, "\(step.offset)")
+            // Over a chat filling the window the page comes forward first (design lead, 2026-12-18).
+            bringPageForwardForItsBar()
             if isShowingReader { closeReader(animated: false) }
             dropLaunchCover(animated: true)
             tab.go(to: step)

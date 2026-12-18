@@ -82,7 +82,8 @@ final class LinkFromOutsideTests: XCTestCase {
         let content = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier IN %@", ["messages", "messages.list", "chat.conversation"])).firstMatch
         XCTAssertTrue(content.waitFor(timeout: 10), "Messages opens again")
-        XCTAssertTrue(waitUntil(timeout: 5) { messages.isSelected }, "and the button says so")
+        // (A phone's bar steps away under the full-screen surface; where it stays, it says open.)
+        XCTAssertTrue(waitUntil(timeout: 5) { !messages.exists || messages.isSelected }, "and the button says so")
         shot(app, "cold-messages-again")
         app.terminate()
     }

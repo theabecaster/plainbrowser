@@ -273,11 +273,28 @@ func (t *Team) cmdStatus(o *cliOut, gate aiGateVerdict) error {
 	}
 	text := fmt.Sprintf("%s (healthy: %v)\nlast sent %s, last report %s\nqueues %v\nmail today %d of %d\n%s\n",
 		st["state"], healthy, msShow(lastSent), msShow(lastReport), queues, st["mail_sent_today"], t.daily(), gate.line())
+	if a, ok := st["ai"].(assist.Status); ok {
+		text += aiStatusLine(a)
+	}
 	if hb.LastError != "" {
 		text += "last error: " + hb.LastError + "\n"
 	}
 	o.emit(st, text)
 	return nil
+}
+
+// aiStatusLine is the assistant's day in the text status: calls, spend,
+// the model's latency (p50/p95) and the eval ledger's month.
+func aiStatusLine(a assist.Status) string {
+	lat := "-"
+	if a.ModelMsP50Today > 0 {
+		lat = fmt.Sprintf("p50 %d ms, p95 %d ms", a.ModelMsP50Today, a.ModelMsP95Today)
+	}
+	line := fmt.Sprintf("AI %s: today %d calls, %d of %d cents; model %s\n", a.State, a.CallsToday, a.SpendTodayCents, a.DailyCapCents, lat)
+	if a.EvalMonthlyCapCents > 0 {
+		line += fmt.Sprintf("eval this month: %d of %d cents\n", a.EvalMonthCents, a.EvalMonthlyCapCents)
+	}
+	return line
 }
 
 // rfc is a time as the commands print it: RFC 3339, UTC, seconds; nil

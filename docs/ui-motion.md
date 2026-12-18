@@ -268,6 +268,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | Something the user waited for failed | `failed`, with its one line |
 | Something went away (a conversation deleted, a tab closed) | `close` |
 | Nothing to do (Return refused, a swipe with nowhere to go) | `nothingThere` |
+| A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 

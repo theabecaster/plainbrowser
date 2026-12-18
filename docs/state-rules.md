@@ -815,7 +815,7 @@ Rules: docs/decisions.md, "Messages: the list's order and time". Code: `Messages
 | Reaction, edit, unsend, read receipt, typing, draft, mute, a group's rename, photo or member change | No: the row keeps the time of its latest message ("Message unsent" keeps its place) | Moves the row |
 | A failed or held own message | Yes, once, when it was sent | Moves again on its own |
 | The newest message deleted for me, or a send that never left taken back | The row takes the time of the message before it; with none left, its creation time here | Keeps a time no message on this phone has |
-| Pinned | Stays in the pinned grid in pin order; past the grid's room, first among the rows | Reordered by activity |
+| Pinned | Stays in the pinned grid in pin order (the account's, the same on every phone: a pin goes last, a hold and drag moves it); past the grid's room, and as rows at the accessibility sizes, first among the rows in that order | Reordered by activity |
 | Muted | Orders like any other | Sinks |
 | A new conversation with no message yet (a friend, an accepted request, a group just made) | Its creation time here | |
 | The person scrolling, or a row's swipe actions out | The order holds; it moves once their hands are off (`messages.listReorder` "waits", then "moved") | Rows jumping under the finger |
@@ -1372,6 +1372,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
 | Pinned avatars | A conversation is pinned; rows instead at accessibility sizes and while searching. The avatar's lower corner carries the row's mark that asks something: Not sent, else a key change waiting for Accept | `messages.openConversation` |
+| Pinned: hold and drag (owner, 2026-12-18) | Two or more pinned in the grid. A hold opens the menu, as before; moving while held lifts the face (the system's lift and haptic), the others make room on `Motion.cardReflow` with a `selection` tick per place, and the drop keeps the place (`drop` haptic) on every phone of the account. Let go away from the grid: all go back. VoiceOver: Move Before and Move After its neighbours, by name, on each tile, and on pinned rows at the accessibility sizes. Only among the pinned; the rows keep newest first. No setting, no hint | `messages.pinReorder` ("lift", "moved", "home", "cancel", "voiceOver") |
 | Row swipes and menu: Pin, Mark Unread | The data can do it (`ChatCapabilities`); Mark Read whenever unread | `messages.listAction` |
 | Row swipes and menu: Mute, Delete | Always. Mute asks how long; Delete asks first | `messages.listAction` |
 | Add Friends (empty list) | Always on the empty list, once the phone is set up and no other device shows a code (else the setup's or Scan Code's button takes its place) | none (the Passport's) |

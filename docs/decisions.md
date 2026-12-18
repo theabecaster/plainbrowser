@@ -16814,6 +16814,32 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   screen and the iPhone 17 with Reduce Motion (the same finger-driven widening; only snaps,
   hides and reveals crossfade): `build/bar-scroll-stutter-proof/strips/final-*`.
 
+## Messages: pinned chats in the person's order (owner, 2026-12-18, pinned-reorder)
+
+- **Owner:** "Pinned chats should be draggable when held for a while, so people can place them in
+  the order they want." Before this the grid showed the pinned by activity, though the account's
+  record already kept them in an order (pin time) and state-rules said "pin order".
+- **The gesture is the system's.** Each tile carries a `UIDragInteraction` beside its context
+  menu, as the tab gallery's cards do: a hold opens the menu, moving while held turns it into the
+  lift (UIKit's own hold time, lift animation and haptic; nothing in FixedChoices for it). The
+  grid is laid out by hand (`PinnedGrid`), so a tile glides from any place to any other on
+  `Motion.cardReflow`; a `selection` tick per new place, `drop` on landing (as the gallery).
+  Apple Messages pins work the same way.
+- **Stored as an operation, not a list.** A drop writes `pinMove(chat, after:, before:)` to the
+  settings record (`docs/messages-account-data.md` §3). Writes already rebase pending operations on
+  the record they lost to, so two phones that move at once both keep their move; on one chat the
+  move written last decides. A snapshot of the whole order would have undone the other phone's
+  move. A neighbour unpinned elsewhere meanwhile falls back to the other one; with neither, the
+  chat stays. A move never pins anything back.
+- **A pin from another phone goes last**, as `pin` always appended: the person's arranged ones
+  keep their places.
+- **No flicker.** The grid keeps the dropped order over the model's for up to
+  `FixedChoices.messagesPinMoveHold` (2 s) until the model shows it.
+- **Accessibility.** VoiceOver's Move Before / Move After (by the neighbour's name) on tiles, and
+  on pinned rows at the accessibility sizes, where the grid gives way to rows.
+- **Not done.** At the accessibility sizes the pinned rows cannot be dragged (only VoiceOver's
+  actions move them); the grid's gesture is the feature.
+
 ## Messages: the list's order and time (owner, 2026-12-09, messages-list-polish)
 
 - **What broke.** The owner reinstalled and every row in the Messages list showed the same time,

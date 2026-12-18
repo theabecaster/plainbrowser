@@ -937,7 +937,8 @@ With `--who` (2026-12-18, for the moderation terminal app's Team view) each row 
 has none or could not be read. The bot reads them at the time of the command, with its own
 session, from the server's device-list answer (`GET /v1/accounts/{id}/devices`, at most 8 at a
 time, 8 seconds in all) and stores them nowhere. Audited as `who` besides `list`; at most 30 an
-hour. It needs `PLAIN_TEAM_SERVER`, which the service has. A display name is not given: names
+hour. It needs `PLAIN_TEAM_SERVER`, which the service has, and the bot's session; without either it is
+refused before anything is counted. A display name is not given: names
 reach Plain Team only in end-to-end encrypted `profile` bodies, which it ignores without keeping
 them (docs/privacy.md).
 

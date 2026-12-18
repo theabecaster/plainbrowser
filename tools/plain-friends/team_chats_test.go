@@ -689,6 +689,25 @@ func TestChatsListWho(t *testing.T) {
 	}
 }
 
+// A --who that cannot start (no session yet) is refused before it counts
+// against the hour's 30 and writes no audit row.
+func TestChatsListWhoNeedsTheSession(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	fx.deliver(p, logBody(proto.NewV4().String(), "a question", "an answer", fx.clock.now().Unix()))
+	fx.f.st.Session = ""
+	if err := fx.f.st.save(); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"PLAIN_TEAM_SERVER": fx.fs.srv.URL}
+	if _, e, code := runChats(t, fx, env, "chats", "list", "--who"); code != 1 || !strings.Contains(e, "session") {
+		t.Fatalf("no session: %d %s", code, e)
+	}
+	if fx.count(`SELECT count(*) FROM chat_audit`) != 0 {
+		t.Fatal("a refused --who was audited")
+	}
+}
+
 // Two accounts whose ids share their first 8 characters (made in the same
 // minute) each get a longer short id, and show takes it.
 func TestChatsShortIDsAreUnique(t *testing.T) {

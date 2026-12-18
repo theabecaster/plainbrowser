@@ -447,6 +447,22 @@ func (t *Team) cmdChats(o *cliOut, c cliArgs) error {
 // nowhere (plain-team stores no handle), audited as "who" with its own
 // hourly limit.
 func (t *Team) chatsList(o *cliOut, operator string, who bool) error {
+	// --who is checked before anything is counted: a lookup that cannot
+	// start never uses one of the hour's 30.
+	session := ""
+	if who {
+		if t.cfg.Server == "" {
+			return errors.New("--who needs PLAIN_TEAM_SERVER (the service's own variable)")
+		}
+		st, err := loadStateDB(t.db, teamName)
+		if err != nil {
+			return err
+		}
+		if st.Session == "" {
+			return errors.New("--who needs the bot's session: it has not signed in yet")
+		}
+		session = st.Session
+	}
 	tx, err := t.db.Begin()
 	if err != nil {
 		return err
@@ -456,9 +472,6 @@ func (t *Team) chatsList(o *cliOut, operator string, who bool) error {
 		return err
 	}
 	if who {
-		if t.cfg.Server == "" {
-			return errors.New("--who needs PLAIN_TEAM_SERVER (the service's own variable)")
-		}
 		if err := t.audit(tx, operator, "", "who", chatWhoPerHour); err != nil {
 			return err
 		}
@@ -499,7 +512,7 @@ func (t *Team) chatsList(o *cliOut, operator string, who bool) error {
 		for i, r := range listed {
 			accounts[i] = r.account
 		}
-		handles = t.lookupHandles(accounts)
+		handles = t.lookupHandles(session, accounts)
 	}
 	list := []map[string]any{}
 	var b strings.Builder
@@ -570,12 +583,8 @@ func (t *Team) chatShortIDs(tx *sql.Tx) (map[string]string, error) {
 // answer names it), with the bot's own session, at most 8 at a time and
 // within chatWhoTimeout in all. An account it could not read, or one
 // without a handle, is left out. Nothing is stored.
-func (t *Team) lookupHandles(accounts []string) map[string]string {
-	st, err := loadStateDB(t.db, teamName)
-	if err != nil || st.Session == "" {
-		return nil
-	}
-	c := &api.Client{Base: t.cfg.Server, Token: st.Session, HTTP: &http.Client{Timeout: chatWhoTimeout}}
+func (t *Team) lookupHandles(session string, accounts []string) map[string]string {
+	c := &api.Client{Base: t.cfg.Server, Token: session, HTTP: &http.Client{Timeout: chatWhoTimeout}}
 	ctx, cancel := context.WithTimeout(context.Background(), chatWhoTimeout)
 	defer cancel()
 	var mu sync.Mutex

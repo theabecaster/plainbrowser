@@ -559,9 +559,12 @@ import Testing
         let bundles = "POST /v1/bundles"
         await pair.server.hold(bundles, of: "ana")
         pair.clock.freeze()
+        let at = pair.clock.now
         try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v1")
         try await eventually("v1 on its way") { await pair.server.waitingCount(bundles) == 1 }
         try await pair.ana.engine.edit(messageID: mine, conversationID: pair.conversation, text: "v2")
+        // Both edits were made in the same millisecond (no wait moved the clock).
+        #expect(pair.clock.now == at)
         // v1's answer comes; v2 goes next and waits.
         await pair.server.releaseNext(bundles)
         try await eventually("v2 on its way") { await pair.server.waitingCount(bundles) == 1 }

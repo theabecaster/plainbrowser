@@ -110,13 +110,9 @@ extension BrowserViewController {
             // image swapped, every second tap of a fast run did nothing; `isSelected` and the
             // badge cost no tap). A symbol transition (`setSymbolImage`) loses it too.
             // Through the bars' gate: never under a press or an open menu (`BarItemGate`).
-            // The dot first, then the selected look: no dot on the selected button (state rules §3).
-            // Written whenever it should be off, not only when the item reports one: the outer
-            // screen's selected button still drew the dot at rest (audit of the full-screen chat,
-            // 2026-12-18). Writing nil again costs no tap (measured above).
-            let dot = unread.showsDot && !selected
-            barGate.apply(.badge(.messages)) { if dot { if item.badge == nil { item.badge = .indicator() } } else { item.badge = nil } }
             barGate.update(.selected(.messages), current: { item.isSelected }, to: selected) { item.isSelected = $0 }
+            let dot = unread.showsDot && !selected
+            barGate.update(.badge(.messages), current: { item.badge != nil }, to: dot) { item.badge = $0 ? .indicator() : nil }
             barGate.update(.value(.messages), current: { item.accessibilityValue }, to: unread.spoken) { item.accessibilityValue = $0 }
         }
         sidePaneUI.controller?.setMessagesUnread(unread)

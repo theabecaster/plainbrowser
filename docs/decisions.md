@@ -18839,4 +18839,9 @@ bar on a move up".
 - **Cost:** per scroll callback a comparison while reading; while the finger drives the strip,
   one division and the band's transforms the collapse already sets, drawn once a frame (no
   layout). `Signposts.stripScrollReveal` marks each reveal ("drag", "flick").
+- **Measured** (test Mac 2, simulators, 2026-12-18): iPad `StripCollapseTests/testCollapsePerf`,
+  3 interleaved rounds of 5 against `dev`: `toolbar.scrollStep` median 97 µs against 103,
+  `Scroll_DraggingAndDeceleration` 2.167 s against 2.167. `scripts/perf-ab.sh` against `dev`
+  (8 rounds): no metric slower; ten the same (bar swipe +2.0%, interval -1.8 to +14.7 ms); the
+  three launch metrics inconclusive with intervals across zero (the change touches no launch code).
 - **No setting**, no new words.

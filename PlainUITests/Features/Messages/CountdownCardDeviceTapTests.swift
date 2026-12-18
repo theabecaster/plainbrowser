@@ -1,11 +1,11 @@
-#if DEBUG
 import XCTest
 
 /// One tap on a real countdown card on the test iPhone (never a simulator, never the owner's Duo):
 /// the card a real sender's countdown put up, tapped where `PLAIN_CARD_TAP` says ("lock:I'm in",
 /// "island:Late", "lock:card"). A script around it sends the countdown and checks on the sender's
 /// side that the answer arrived (build/fix-activity-buttons-proof/device-tap.sh). Shots before and
-/// after the tap are kept.
+/// after the tap are kept. Not DEBUG-only: it drives the system alone, so it also runs against a
+/// Release Plain Dev (`-configuration Release`), the build TestFlight ships.
 @MainActor
 final class CountdownCardDeviceTapTests: XCTestCase {
     func testTapTheRealCard() throws {
@@ -56,4 +56,3 @@ final class CountdownCardDeviceTapTests: XCTestCase {
         add(attachment)
     }
 }
-#endif

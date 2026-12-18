@@ -1210,6 +1210,11 @@ public final class TabStore {
         return archived.map(\.id)
     }
 
+    @discardableResult
+    public func closeIdleEmptyTabs(after setting: ArchiveAfter) -> [TabID] {
+        []
+    }
+
     /// How many of `profile`'s tabs the archive passes moved since the switcher last said so, and
     /// clears it: the switcher's notice shows once per pass, however often it opens after.
     public func takeArchiveNotice(for profile: ProfileID) -> Int {

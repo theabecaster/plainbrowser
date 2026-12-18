@@ -149,13 +149,19 @@ enum CountdownActivities {
     static let cardLog = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "countdown-card")
 
     static func answer(key: String, raw: String, accountTag: String?) async {
-        let state = UIApplication.shared.applicationState == .active ? "active" : "background"
+        // Read once, before any await: what the app was when the tap arrived.
+        let state = switch UIApplication.shared.applicationState {
+        case .active: "active"
+        case .inactive: "inactive"
+        case .background: "background"
+        @unknown default: "unknown"
+        }
         guard let service, let runner else {
             cardLog.error("card answer dropped: Messages not started (service \(service != nil, privacy: .public), runner \(runner != nil, privacy: .public), \(state, privacy: .public))")
             return
         }
         guard let answer = CountdownAnswer(rawValue: raw) else {
-            cardLog.error("card answer dropped: unknown answer \(raw, privacy: .public)")
+            cardLog.error("card answer dropped: unknown answer")
             return
         }
         guard let accountTag, !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
@@ -181,7 +187,7 @@ enum CountdownActivities {
             cardLog.error("card answer dropped: the countdown runner did not take it (\(state, privacy: .public))")
             return
         }
-        cardLog.notice("card answer taken: \(raw, privacy: .public) (\(state, privacy: .public))")
+        cardLog.notice("card answer taken (\(state, privacy: .public))")
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
         let drainBudget = remainingBudgetSeconds()
         if drainBudget > 0 {

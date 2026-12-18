@@ -197,7 +197,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: - Navigation progress
 
+    /// The warm web view's own empty page, not the tab's (`Slot.warmUpNavigation`): its callbacks
+    /// change nothing of the tab's; `ended` for its last one.
+    private func isWarmUp(_ navigation: WKNavigation!, ended: Bool = false) -> Bool {
+        guard let tab, let slot = pool?.slot(for: tab) else { return false }
+        return slot.isWarmUp(navigation, ended: ended)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if isWarmUp(navigation) { return }
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
@@ -205,6 +213,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
         if let tab, let pool, let slot = pool.slot(for: tab) {
             pool.navigationLeftProvisional(slot, navigation)
@@ -235,6 +244,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFinish: navigation)
         updateSecurity(of: webView)
         endRestore()
@@ -248,6 +258,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
@@ -260,6 +271,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
     ) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
         endRestore()
         restorePageStyle(webView)

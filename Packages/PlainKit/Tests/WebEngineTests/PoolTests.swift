@@ -46,6 +46,39 @@ struct PoolTests {
         #expect(tab.canGoBack == false)
     }
 
+    /// A relaunch: the saved tab takes the warm web view while its empty warm-up page may still
+    /// be loading, and its restore waits (session data, cookies) before it applies history. From
+    /// the take until the restored page has loaded, the tab keeps its own address: never the warm
+    /// page's `about:blank`, never none (gate b105: the bar read "about:blank", then the start
+    /// screen showed over the last tab). Each turn of the main run loop is read.
+    @Test func aRestoredTabNeverShowsTheWarmPagesAddress() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let source = harness.pool.makeTab()
+        harness.pool.attach(source, to: harness.container)
+        try await harness.load("/a", in: source)
+        _ = try await harness.evaluate("sessionStorage.setItem('k', 'v'); 0", in: source)
+        let state = await source.restorationState()
+        harness.pool.close(source)
+        let page = harness.server.url("/a")
+        for round in 1...5 {
+            harness.pool.warmUp()
+            let tab = harness.pool.makeTab(restoring: state)
+            harness.pool.attach(tab, to: harness.container)
+            var seen: [String] = []
+            let deadline = ContinuousClock.now + webKitWait
+            while ContinuousClock.now < deadline {
+                if tab.url != page { seen.append(tab.url?.absoluteString ?? "nil") }
+                if tab.url == page, !tab.isLoading, tab.title == "A" { break }
+                await Task.yield()
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            #expect(seen.isEmpty, "round \(round): the tab showed another address: \(seen)")
+            #expect(tab.title == "A" && !tab.isLoading, "round \(round): the restored page loaded")
+            harness.pool.close(tab)
+        }
+    }
+
     @Test func everyWebViewHasItsOwnControllerAndSafariUserAgent() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

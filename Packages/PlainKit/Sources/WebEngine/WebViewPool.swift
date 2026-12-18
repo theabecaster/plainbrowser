@@ -176,7 +176,9 @@ public final class WebViewPool {
     private var privateSiteChoices: SiteChoices?
     /// Private tabs' dark pages choices, for the private session only.
     private var privatePageAppearanceStore: LayeredPageAppearanceStore?
-    private var warm: (webView: WKWebView, controller: WKUserContentController)?
+    /// The warm web view, its controller, and the navigation of its empty warm-up page (nil once
+    /// that page has loaded or failed: `Slot.warmUpNavigation`).
+    private var warm: (webView: WKWebView, controller: WKUserContentController, navigation: WKNavigation?)?
     /// A rewarm is waiting for the app to be idle.
     private var rewarmScheduled = false
     /// Memory warnings received: a rewarm scheduled before the latest one never runs.
@@ -689,8 +691,8 @@ public final class WebViewPool {
         let state = Signposts.signposter.beginInterval(Signposts.webViewWarmUp)
         let (configuration, controller) = makeConfiguration()
         let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: false)
-        webView.loadHTMLString("", baseURL: nil)
-        warm = (webView, controller)
+        let navigation = webView.loadHTMLString("", baseURL: nil)
+        warm = (webView, controller, navigation)
         Signposts.signposter.endInterval(Signposts.webViewWarmUp, state)
     }
 
@@ -731,14 +733,15 @@ public final class WebViewPool {
 
     /// Takes the warmed web view, or makes a new one. Only Personal's tabs take the warm one: it
     /// uses Personal's data store.
-    private func takeWebView(isPrivate: Bool, profile: ProfileID) -> (WKWebView, WKUserContentController) {
+    /// With the warm one comes its warm-up page's navigation, if that page is still loading.
+    private func takeWebView(isPrivate: Bool, profile: ProfileID) -> (WKWebView, WKUserContentController, WKNavigation?) {
         if !isPrivate, profile == Profile.defaultID, let warm {
             self.warm = nil
             scheduleRewarm()
-            return warm
+            return (warm.webView, warm.controller, warm.webView.isLoading ? warm.navigation : nil)
         }
         let (configuration, controller) = makeConfiguration(isPrivate: isPrivate, profile: profile)
-        return (makeWebView(configuration: configuration, controller: controller, isPrivate: isPrivate), controller)
+        return (makeWebView(configuration: configuration, controller: controller, isPrivate: isPrivate), controller, nil)
     }
 
     /// Where a pane keeps the web view of a page the app makes itself (the reader view): one per
@@ -1623,8 +1626,9 @@ public final class WebViewPool {
     @discardableResult
     private func ensureSlot(for tab: Tab) -> Slot {
         if let slot = slots[tab.id] { return slot }
-        let (webView, controller) = takeWebView(isPrivate: tab.isPrivate, profile: tab.profileID)
+        let (webView, controller, warmUp) = takeWebView(isPrivate: tab.isPrivate, profile: tab.profileID)
         let slot = Slot(tab: tab, webView: webView, controller: controller, pool: self)
+        slot.warmUpNavigation = warmUp
         slot.lastUse = tick()
         slots[tab.id] = slot
         tab.set(\.tier, .live)
@@ -2369,6 +2373,19 @@ extension WebViewPool {
         var isDiscarding = false
         /// The state being restored until its `interactionState` is applied.
         var pendingRestore: TabRestorationState?
+        /// The warm web view's empty warm-up page, still loading when the tab took the view. Its
+        /// process can take a second or more to start, so it may commit, finish or be cancelled
+        /// well after the tab has the view (a restore waits for session data and cookies before
+        /// it applies its history): none of that is the tab's. Its address (`about:blank`) once
+        /// stood in the bar and its cancel emptied the tab, so a relaunch showed the start screen
+        /// for a moment over the last tab (gate b105). Cleared when it ends.
+        var warmUpNavigation: WKNavigation?
+        /// `navigation` is the warm-up page's: the tab ignores it, and its end clears it.
+        func isWarmUp(_ navigation: WKNavigation?, ended: Bool) -> Bool {
+            guard let warmUp = warmUpNavigation, let navigation, navigation === warmUp else { return false }
+            if ended { warmUpNavigation = nil }
+            return true
+        }
         var isRestoring: Bool { pendingRestore != nil }
         /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands
         /// wait with the restore's.
@@ -2747,6 +2764,8 @@ extension WebViewPool {
                         // Under a post frame the tab shows the post's address, not what its own
                         // web view last held.
                         guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
+                        // The warm-up page's own address is not the tab's (`warmUpNavigation`).
+                        if self.warmUpNavigation != nil, url.absoluteString == "about:blank" { return }
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import Observation
 import Testing
 import UIKit
 import WebKit
@@ -44,6 +45,62 @@ struct PoolTests {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         report("warm view back list after first load: \(webView.backForwardList.backList.map { $0.url.absoluteString })")
         #expect(tab.canGoBack == false)
+    }
+
+    /// A relaunch: the saved tab takes the warm web view while its empty warm-up page may still
+    /// be loading, and its restore waits (session data, cookies) before it applies history. From
+    /// the take until the web view has loaded the restored page, the tab keeps its own address:
+    /// never the warm page's `about:blank`, never none (gate b105: the bar read "about:blank",
+    /// then the start screen showed over the last tab). Every change of `tab.url` is recorded.
+    @Test func aRestoredTabNeverShowsTheWarmPagesAddress() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let source = harness.pool.makeTab()
+        harness.pool.attach(source, to: harness.container)
+        try await harness.load("/a", in: source)
+        _ = try await harness.evaluate("sessionStorage.setItem('k', 'v'); 0", in: source)
+        let state = await source.restorationState()
+        harness.pool.close(source)
+        let page = harness.server.url("/a")
+        for round in 1...5 {
+            harness.pool.warmUp()
+            let tab = harness.pool.makeTab(restoring: state)
+            let changes = URLChanges(tab)
+            harness.pool.attach(tab, to: harness.container)
+            let webView = try #require(harness.pool.existingWebView(for: tab))
+            try await waitUntil("round \(round): the web view loaded the restored page") {
+                webView.url == page && !webView.isLoading && webView.backForwardList.currentItem?.url == page
+            }
+            changes.stop()
+            #expect(changes.seen.allSatisfy { $0 == page }, "round \(round): the tab showed another address: \(changes.seen)")
+            #expect(tab.url == page)
+            harness.pool.close(tab)
+        }
+    }
+
+    /// Each value `tab.url` takes, as it is set (Observation, re-armed after every change).
+    @MainActor private final class URLChanges {
+        private(set) var seen: [URL?] = []
+        private weak var tab: Tab?
+        private var stopped = false
+
+        init(_ tab: Tab) {
+            self.tab = tab
+            track()
+        }
+
+        func stop() { stopped = true }
+
+        private func track() {
+            guard !stopped, let tab else { return }
+            withObservationTracking { _ = tab.url } onChange: { [weak self] in
+                Task { @MainActor in
+                    guard let self, !self.stopped else { return }
+                    self.seen.append(self.tab?.url)
+                    self.track()
+                }
+            }
+        }
     }
 
     @Test func everyWebViewHasItsOwnControllerAndSafariUserAgent() async throws {

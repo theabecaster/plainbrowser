@@ -29,7 +29,10 @@ final class PackageStripTests: XCTestCase {
         // The suggestion is selected: typing replaces it.
         field.typeText("Speakers")
         XCTAssertEqual(field.value as? String, "Speakers")
+        dump(app, "before-save")
         app.buttons["package.nameSave"].tap()
+        pause(0.3)
+        dump(app, "just-after-save")
         XCTAssertTrue(card.waitForAbsence(timeout: 5), "the card folds away")
         let saved = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.save' AND label == %@", "Saved, Speakers")

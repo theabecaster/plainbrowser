@@ -423,6 +423,74 @@ struct MessagesAdapterTests {
         _ = model.send(text: "On in 5", mentions: [], card: nil, replyingTo: nil, countdown: 300, in: chat)
         #expect(model.countdownStart(in: chat) == .allowed)
     }
+    /// Plain Team's chat deleted, then started again from New Message (owner, TestFlight
+    /// 2026-12-17: "it doesn't show in my Messages now; I have to look it up every time"). The row
+    /// came only once something else redrew the list (Plain to the background and back): the list
+    /// never heard of the help chat's first question, and after a relaunch it knew of none until
+    /// the chat was opened.
+    @Test func theOpenListGetsPlainTeamsChatStartedAgainWithItsFirstQuestionAndAfterARelaunch() async throws {
+        let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
+        let chatID = "0193f5a2-7c1e-7000-8000-00000000c0de"
+        let chat = try #require(UUID(uuidString: chatID))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-team-row-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        /// The list as its screen holds it: read again on every change it depends on.
+        @MainActor final class ListWatch {
+            var shown: Bool?
+            func watch(_ model: MessagesServiceModel, _ chat: UUID) {
+                withObservationTracking {
+                    shown = model.conversations.first { $0.id == chat }.map { !$0.hidesFromList }
+                } onChange: {
+                    Task { @MainActor [weak self, weak model] in
+                        guard let self, let model else { return }
+                        self.watch(model, chat)
+                    }
+                }
+            }
+        }
+        func launch() async -> (MessagesService, MessagesServiceModel, ListWatch) {
+            let service = MessagesService.preview()
+            service.plainTeamAnchor = anchor
+            service.teamHelpDirectory = directory
+            let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+            await service.debugPreviewPlainTeamChatStartedAgain(conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey)
+            // Everything else the list reads has settled: the account, Plain Team's trust, the
+            // welcomes; a later redraw is the question's alone.
+            await until {
+                service.account.isReady && service.plainTeamTrust == true && !model.teamWelcomes.isEmpty
+                    && service.conversations.contains { $0.id == chatID }
+            }
+            let watch = ListWatch()
+            watch.watch(model, chat)
+            return (service, model, watch)
+        }
+
+        let (service, model, watch) = await launch()
+        #expect(watch.shown == false, "empty, it is not listed")
+        // Opened from New Message, and a question asked: the open list shows it at once.
+        let team = try #require(model.team(in: chat))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(watch.shown == false, "opened, nothing asked: still not listed")
+        team.ask("how do I change the search engine?")
+        await until { watch.shown == true }
+        #expect(watch.shown == true, """
+            the open list shows the chat with its first question (entries \(team.entries.count), closed \(team.isClosed), \
+            asked \(model.teamAsked.contains(chat)), held \(model.teamChats[chat]?.chat === team), trust \(String(describing: service.plainTeamTrust)), \
+            read now \(String(describing: model.conversations.first { $0.id == chat }.map { !$0.hidesFromList })))
+            """)
+        let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
+        await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
+
+        // A relaunch: the list shows it again, the chat unopened.
+        let (again, relaunchedModel, relaunched) = await launch()
+        await until { relaunched.shown == true }
+        let held = relaunchedModel.teamChats[chat]?.chat
+        #expect(relaunched.shown == true, """
+            after a relaunch the list shows it, unopened (held \(held != nil), entries \(held?.entries.count ?? -1), \
+            asked \(relaunchedModel.teamAsked.contains(chat)), trust \(String(describing: again.plainTeamTrust)))
+            """)
+    }
+
     /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held
     /// here, as a delete here does, so nothing it holds is shown or written back to its log.
     @Test func aDeleteOnAnotherPhoneEndsTheHeldHelpChat() async throws {

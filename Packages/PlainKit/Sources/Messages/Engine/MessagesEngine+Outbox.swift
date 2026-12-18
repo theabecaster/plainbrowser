@@ -865,7 +865,7 @@ extension MessagesEngine {
                         arguments: [message, StoredMessageState.unsent.rawValue]
                     )
                     let effect: Int64? = existing?["last_effect_seq"]
-                    if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
+                    if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, row: item.id, in: db),
                        case .editText(_, let text)? = try? Body.parse(item.content.body) {
                         let oldBody: String? = existing?["body"]
                         // The ranges keep the version they were checked at when the edit was made: the

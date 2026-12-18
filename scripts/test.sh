@@ -343,14 +343,21 @@ run_tests() {
   # xcodebuild will not write over an earlier run's list: it fails, and every run then looked
   # stopped early and lost its retry.
   rm -f ${bundle:r}-list.json
-  local listed=0 try read_ok=0
+  local listed=0 try read_ok=0 list_rc hung=0
   # Twice before giving up: on a loaded host the list can fail once (or come back unreadable).
+  # Each try has a time limit: the list once sat at 0 % CPU after "Resolved source packages" for
+  # 8+ minutes on test Mac 2 (2026-12-17) and held the job after its tests had finished.
   for try in 1 2; do
     rm -f ${bundle:r}-list.json
-    listed=0
-    if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
-        -test-enumeration-output-path ${bundle:r}-list.json >> ${log:r}-list.log 2>&1; then
+    listed=0 list_rc=0
+    with_timeout $list_timeout "${listargs[@]}" -enumerate-tests -test-enumeration-style flat \
+        -test-enumeration-format json -test-enumeration-output-path ${bundle:r}-list.json \
+        >> ${log:r}-list.log 2>&1 || list_rc=$?
+    if (( list_rc == 0 )); then
       listed=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+    elif (( list_rc == 142 )); then
+      hung=$(( hung + 1 ))
+      print -r -- "test.sh: the test list gave no answer in ${list_timeout}s (try $try) and was stopped" >> ${log:r}-list.log
     fi
     if (( listed > 0 )) && out=$(python3 $results xcresult-missing "${filter_args[@]}" $bundle ${bundle:r}-list.json); then
       read_ok=1
@@ -359,7 +366,11 @@ run_tests() {
   done
   if (( ! read_ok )); then
     failed=1
-    if (( rc == 0 )); then
+    if (( hung )); then
+      # The results the run already has, then why they are not a pass.
+      note "FAIL $label: $p passed, $f failed, $s skipped, ${secs}s; the test list (xcodebuild -enumerate-tests) gave no answer in ${list_timeout}s ($hung of 2 tries) and was stopped, so it is not known that every test asked ran (${log:r}-list.log; $bundle)"
+      (( rc == 0 )) || print -l -- ${fails/#/  } | tee -a $summary
+    elif (( rc == 0 )); then
       note "FAIL $label: $p passed, but the run's test list could not be read, so it is not known that every test asked ran ($bundle)"
     else
       note "FAIL $label: $f failed, and the run's test list could not be read, so the tests it never reached cannot be named ($bundle)"
@@ -487,6 +498,12 @@ timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 
 xcb_idle=${PLAIN_XCODEBUILD_IDLE:-600}
 if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 300 )); then
   print -u2 "test.sh: PLAIN_XCODEBUILD_IDLE must be an integer greater than 300 (got $xcb_idle)"
+  exit 2
+fi
+# Time limit for each try of the test list that follows a run (xcodebuild -enumerate-tests).
+list_timeout=${PLAIN_TEST_LIST_TIMEOUT:-240}
+if [[ ! $list_timeout =~ '^[1-9][0-9]*$' ]]; then
+  print -u2 "test.sh: PLAIN_TEST_LIST_TIMEOUT must be a positive integer (got $list_timeout)"
   exit 2
 fi
 

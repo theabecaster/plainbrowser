@@ -20,7 +20,8 @@
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
 #                   (scripts/help-lint.py), no AI provider's name (scripts/provider-name-lint.py),
 #                   no unchecked bridged-animation completion (scripts/lib/bridged_completion_lint.py),
-#                   and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
+#                   Plain Team's retrieval gate (Go; in a lane only when tools/plain-friends or
+#                   docs/help changed, always with --merge and --all), and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
 #                   hosts, about 2 minutes)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
@@ -103,15 +104,32 @@ fi
 # fall below its recorded baseline (tools/plain-friends/eval/retrieval-baseline.json). The 98 %
 # bar is on the deployed retrieval, measured on dev; the production bot checks it before its AI
 # answers (plain-team check-config), never TestFlight.
-if ! command -v go >/dev/null; then
-  print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
-  exit 2
-fi
+# The gate reads only tools/plain-friends (the bot's code, its copy of the help, the cases and the
+# baseline) and the help it is compiled from (docs/help). It costs about a minute of CPU, and it
+# ran on this Mac, outside the queue, on every check.sh call (2026-12-17). So a lane's run (tier 1)
+# skips it when none of those changed since the base (committed, uncommitted or new) and HEAD is
+# past the base. It runs when the change can't be read (a queue snapshot has no dev branch), on
+# the base itself, and always in tiers 2 and 3 (they run on dev after a merge, where the diff
+# with dev is empty).
 if ! python3 -I tools/plain-friends/eval/check_cases.py --self-test || ! python3 -I tools/plain-friends/eval/check_cases.py --all >/dev/null; then
   print -u2 "check.sh: fix Plain Team's eval cases: python3 -I tools/plain-friends/eval/check_cases.py --all"
   exit 2
 fi
-if ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
+gate_base=${base:-dev}
+git rev-parse --verify -q "$gate_base" >/dev/null || gate_base=origin/dev
+gate_paths=(tools/plain-friends/ docs/help/)
+run_gate=1
+if (( tier == 1 )) && [[ $(git merge-base HEAD "$gate_base" 2>/dev/null) != $(git rev-parse HEAD) ]] \
+    && gate_changed=$(git diff --name-only "$gate_base...HEAD" -- $gate_paths 2>/dev/null); then
+  gate_changed+=$(git diff --name-only HEAD -- $gate_paths; git ls-files --others --exclude-standard -- $gate_paths)
+  [[ -z $gate_changed ]] && run_gate=0
+fi
+if (( ! run_gate )); then
+  print "retrieval gate: skipped (nothing in ${(j:, :)gate_paths} changed since $gate_base)"
+elif ! command -v go >/dev/null; then
+  print -u2 "check.sh: Go is needed for Plain Team's retrieval gate (brew install go)"
+  exit 2
+elif ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
   print -u2 "check.sh: the retrieval gate failed (BM25 fell below its baseline): cd tools/plain-friends && go test -v ./eval/"
   exit 2
 fi

@@ -1609,12 +1609,13 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             if Set(held.order) == Set(ids), ids != held.order { ids = held.order } else { dropped = nil }
         }
         if let current = drag {
-            // Mid-drag: a cancel goes back to the model's order as it is now. Once the lifted chat
-            // has moved, with the same chats the dragged order stands; else (not moved yet, or
-            // other chats pinned or unpinned elsewhere) the model's shows, the lifted chat's tile
-            // still hidden while it is pinned.
+            // Mid-drag: a cancel, or a drop that never moved, goes back to the model's order as it
+            // is now. With the same chats the grid under the finger stands, moved or not (another
+            // phone's order taken mid-drag would put the lifted chat elsewhere, and the finger at
+            // rest would read as a move back and write over that order); with other chats pinned
+            // or unpinned elsewhere the model's shows, the lifted tile still hidden while pinned.
             current.home = ids
-            if current.moved, Set(grid.order) == Set(ids) { ids = grid.order }
+            if Set(grid.order) == Set(ids) { ids = grid.order }
         }
         let before = grid.order
         let canDrag = ids.count > 1 && !TestIsolation.disablesMenuDrag
@@ -1743,7 +1744,8 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         guard drag == nil, window != nil, let id = tileID(interaction), grid.order.count > 1 else { return [] }
         session.localContext = PinDrag(id: id, home: grid.order)
         let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = id as NSUUID
+        // The drag itself, so an item's callbacks (a cancel, an animation's end) touch only it.
+        item.localObject = session.localContext
         return [item]
     }
 
@@ -1776,15 +1778,23 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         -> UITargetedDragPreview? {
         // Let go away from the grid: every tile goes back, and the face flies home (or fades,
         // when the grid has left the screen meanwhile).
-        guard let current = drag, (item.localObject as? NSUUID).map({ $0 as UUID }) == current.id else { return defaultPreview }
+        guard let current = drag, item.localObject as? PinDrag === current else { return defaultPreview }
         restore(current.home)
         guard grid.window != nil, let center = grid.avatarCenter(of: current.id) else { return nil }
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, item: UIDragItem, willAnimateCancelWith animator: any UIDragAnimating) {
-        guard let id = (item.localObject as? NSUUID).map({ $0 as UUID }) else { return }
-        animator.addCompletion { _ in self.grid.tiles[id]?.alpha = 1 }
+        showTile(after: animator, of: item)
+    }
+
+    /// The lifted tile shows again when `item`'s landing ends, unless a newer drag hides it.
+    private func showTile(after animator: any UIDragAnimating, of item: UIDragItem) {
+        guard let ended = item.localObject as? PinDrag else { return }
+        animator.addCompletion { [weak self] _ in
+            guard let self, self.drag == nil || self.drag === ended else { return }
+            self.grid.tiles[ended.id]?.alpha = 1
+        }
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
@@ -1849,15 +1859,14 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
         -> UITargetedDragPreview? {
-        guard grid.window != nil, let id = (item.localObject as? NSUUID).map({ $0 as UUID }), let center = grid.avatarCenter(of: id) else {
+        guard grid.window != nil, let id = (item.localObject as? PinDrag)?.id, let center = grid.avatarCenter(of: id) else {
             return nil
         }
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem, willAnimateDropWith animator: any UIDragAnimating) {
-        guard let id = (item.localObject as? NSUUID).map({ $0 as UUID }) else { return }
-        animator.addCompletion { _ in self.grid.tiles[id]?.alpha = 1 }
+        showTile(after: animator, of: item)
     }
 }
 

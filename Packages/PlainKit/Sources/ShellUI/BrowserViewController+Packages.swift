@@ -20,7 +20,7 @@ extension BrowserViewController {
     }
 
     /// A saved package's detail, by key (from a strip, a menu or the page sheet).
-    func showPackage(key: String, from source: StaticString) {
+    func showPackage(key: String, from source: String) {
         // Phase (b): the Packages place and its detail.
         _ = key
     }

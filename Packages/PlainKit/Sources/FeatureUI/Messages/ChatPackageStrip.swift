@@ -9,7 +9,7 @@ import UIKit
 // and a package glyph that fills in the accent once saved. A tap on its words tracks the package;
 // a tap on the glyph saves it with a name (or, saved, opens it).
 
-extension ChatRowLayout {
+nonisolated extension ChatRowLayout {
     /// Between the bubble (or its reactions) and the first strip, and between strips.
     static let packageStripGap: CGFloat = 4
     /// Inside a strip: the words' inset from its leading edge, and the glyph's slot at its trailing end.
@@ -21,7 +21,7 @@ extension ChatRowLayout {
     static func packageGlyphSide(_ fonts: ChatFonts) -> CGFloat { packageStripHeight(fonts) }
 }
 
-extension ChatMeasurer {
+nonisolated extension ChatMeasurer {
     /// The codes in a message's shown text (links keep theirs), with Apple's word where it is
     /// known; a weak code still waiting for it sets `pending`, so the row is measured again.
     static func packageCodes(in text: String, links: [NSRange], pending: inout Bool) -> [PackageCode] {
@@ -67,7 +67,7 @@ extension ChatMeasurer {
     }
 }
 
-extension ChatTimeline.Row {
+nonisolated extension ChatTimeline.Row {
     var isOwnBubble: Bool {
         if case .bubble(_, let bubble) = self { return bubble.message.isOwn }
         return false

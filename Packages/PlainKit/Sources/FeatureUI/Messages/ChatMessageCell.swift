@@ -1533,7 +1533,7 @@ final class ChatMessageCell: UICollectionViewCell {
     func refreshPackages(animated: Bool) {
         for strip in packageStrips {
             guard let key = strip.code?.key else { continue }
-            let state = packageState?(key) ?? (false, nil)
+            let state = packageState?(key) ?? (saved: false, name: nil)
             strip.setSaved(state.saved, name: state.name, animated: animated && window != nil)
         }
     }
@@ -1552,7 +1552,7 @@ final class ChatMessageCell: UICollectionViewCell {
             let item = layout.packageStrips[index]
             strip.isHidden = false
             strip.frame = placed(item.frame)
-            let state = packageState?(item.code.key) ?? (false, nil)
+            let state = packageState?(item.code.key) ?? (saved: false, name: nil)
             strip.configure(item.code, saved: state.saved, savedName: state.name, fonts: fonts)
         }
         if let frame = layout.packageMore {

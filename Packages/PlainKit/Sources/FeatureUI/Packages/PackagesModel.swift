@@ -94,7 +94,7 @@ public final class PackagesModel {
     }
 
     public func setReceived(_ package: SavedPackage, _ received: Bool) async {
-        Signposts.signposter.emitEvent(Signposts.packageReceived, received ? "received" : "notReceived")
+        if received { Signposts.signposter.emitEvent(Signposts.packageReceived, "received") } else { Signposts.signposter.emitEvent(Signposts.packageReceived, "notReceived") }
         try? await store.setPackageReceived(id: package.id, at: received ? Date() : nil)
         if received { onForget?([package.key]) }
         await reload()

@@ -42,8 +42,8 @@ extension ConversationViewController {
 
     /// Opens the package's carrier page in a new tab, as a link opens (never Apple's redirect). A
     /// carrier with no address that takes the code: its tracking page, the code copied.
-    func trackPackage(_ code: PackageCode, from source: StaticString) {
-        Signposts.signposter.emitEvent(Signposts.packageTrack, "\(source)")
+    func trackPackage(_ code: PackageCode, from source: String) {
+        Signposts.signposter.emitEvent(Signposts.packageTrack, "\(source, privacy: .public)")
         if let url = code.trackingURL {
             host?.conversation(self, openLink: url)
             return

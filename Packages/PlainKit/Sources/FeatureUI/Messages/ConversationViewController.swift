@@ -2567,7 +2567,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cell.teamPlaces = teamCardPlaces
                 cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
             }
-            cell.packageState = { [weak self] key in self?.packageState(key) ?? (false, nil) }
+            cell.packageState = { [weak self] key in self?.packageState(key) ?? (saved: false, name: nil) }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }

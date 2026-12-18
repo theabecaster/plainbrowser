@@ -4,7 +4,7 @@ import XCTest
 /// the card a real sender's countdown put up, tapped where `PLAIN_CARD_TAP` says ("lock:I'm in",
 /// "island:Late", "lock:card"). A script around it sends the countdown and checks on the sender's
 /// side that the answer arrived (build/fix-activity-buttons-proof/device-tap.sh). Shots before and
-/// after the tap are kept. Not DEBUG-only: it drives the system alone, so it also runs against a
+/// after the tap are kept; the test alone proves only the tap, the sender's side proves delivery. Not DEBUG-only: it drives the system alone, so it also runs against a
 /// Release Plain Dev (`-configuration Release`), the build TestFlight ships.
 @MainActor
 final class CountdownCardDeviceTapTests: XCTestCase {
@@ -15,7 +15,11 @@ final class CountdownCardDeviceTapTests: XCTestCase {
         let request = ProcessInfo.processInfo.environment["PLAIN_CARD_TAP"] ?? ""
         try XCTSkipIf(request.isEmpty, "PLAIN_CARD_TAP names the tap")
         let parts = request.split(separator: ":", maxSplits: 1).map(String.init)
-        let place = parts[0], title = parts.count > 1 ? parts[1] : ""
+        guard parts.count == 2, ["lock", "island"].contains(parts[0]), !parts[1].isEmpty else {
+            XCTFail("PLAIN_CARD_TAP is <lock|island>:<button title|card>, not \(request)")
+            return
+        }
+        let place = parts[0], title = parts[1]
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
         settle(2)

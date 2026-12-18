@@ -127,6 +127,10 @@ enum CountdownActivityProbe {
     /// `two` (two at once: the island goes narrow).
     private static func runShow(style requested: String) async -> String {
         _ = await runEnd()
+        // Answers left from an earlier run would make `answers` pass without a tap.
+        if let answers = answersFile, case .absent = probeRead(answers) {} else if answersFile != nil {
+            return "phase=show style=\(requested) error=staleAnswers done"
+        }
         // "<style>@<icon>" draws the card in that app icon's colors (countdown-card-colors): the
         // probe writes the card's icon to the group's real folder; `end` puts the app's own back.
         let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)

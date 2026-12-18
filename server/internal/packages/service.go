@@ -518,6 +518,12 @@ func (s *Service) save(ctx context.Context, now time.Time, code string, key []by
 	if !Known(res.Status) {
 		res.Status = Pending
 	}
+	carrier := res.Carrier
+	if carrier == "" && prev != nil && prev.entry.Carrier != nil {
+		carrier = *prev.entry.Carrier
+	}
+	// Only the carrier's own page, never an aggregator's (owner, 2026-12-18).
+	res.TrackingURL = carrierURL(carrier, res.TrackingURL)
 	e := scrubbed(storedOf(res), code)
 	if prev != nil && e.Carrier == nil {
 		e.Carrier, e.CarrierName = prev.entry.Carrier, prev.entry.CarrierName

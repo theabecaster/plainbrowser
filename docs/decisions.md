@@ -18895,8 +18895,11 @@ need a signed-in Plain account. Contract: `docs/messages-api.md` §16b. Code: `s
     bills USPS as a "special channel": 5 quota a code, after a separate activation; for a browser
     whose first market is the US that is the most common carrier at five times the price. 17TRACK's
     wider long tail is mostly Asian posts and marketplaces.
-  - *Shape:* AfterShip answers `courier_tracking_link`, the carrier's own page for the code, which
-    the app wants instead of a neutral tracker; 17TRACK gives only the carrier's homepage. Stopping
+  - *Shape:* AfterShip answers `courier_tracking_link`, the carrier's page for the code; 17TRACK
+    gives only the carrier's homepage. Owner, 2026-12-18: users never get an aggregator's link;
+    taps open the shipper's own page, built in the app, and AfterShip is the status source only.
+    So the server passes the link on only when its host is on the carrier's own-domain allowlist
+    (wire §16b), and drops it otherwise. Stopping
     an AfterShip tracking needs only AfterShip's id (`DELETE /trackings/{id}`), so the server never
     keeps the code; 17TRACK's stop and delete take the number itself.
   - *Cost:* AfterShip bills per tracking created; its plan prices for API access are UNVERIFIED

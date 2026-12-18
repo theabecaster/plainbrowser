@@ -1441,8 +1441,16 @@ the carrier it found maps back to a Plain id.
   A status the app doesn't know (a later server) is shown as no word.
 - `carrier`: Plain's carrier id when the server knows the mapping, else `null`; `carrier_name`
   the carrier's display name from the aggregator, or `null`.
-- `tracking_url`: the carrier's own tracking page for the code when the aggregator gives one,
-  else `null` (the app then uses its own template table). Never an aggregator's page.
+- `tracking_url`: the carrier's own tracking page for the code, or `null`. Users never get an
+  aggregator's link (owner, 2026-12-18): taps open the shipper's own page, which the app builds
+  from its template table; the aggregator is the status source only. The server keeps the
+  aggregator's carrier link only when it is `https`, has no user info or port, and its host is one
+  of that carrier's own domains or under one (`carrierDomains` in `server/internal/packages`):
+  `ups` ups.com; `usps` usps.com; `fedex` fedex.com; `dhl` dhl.com; `amazon` amazon.com,
+  amazon.es, amazon.com.mx, amazon.ca; `correos` correos.es; `correosMX` correosdemexico.gob.mx;
+  `estafeta` estafeta.com; `canadaPost` canadapost-postescanada.ca, canadapost.ca. Any other link,
+  and any link for a carrier with no Plain id (`post(XX)`, unknown), is left out (`null`). The app
+  may use a non-null value; its own template wins when both exist.
 - `last_event`: the newest carrier event, or `null`. `text` is the carrier's words as the
   aggregator gives them, up to 200 characters, in the carrier's language; `place` a short
   "City, Region, CC" or `null`; `at` Unix milliseconds.

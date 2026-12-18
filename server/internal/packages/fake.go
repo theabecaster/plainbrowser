@@ -116,7 +116,6 @@ func (f *Fake) Get(_ context.Context, id string) (Result, error) {
 	r := Result{ID: id, Status: st, Carrier: parts[1]}
 	if r.Carrier != "" {
 		r.CarrierName = fakeNames[r.Carrier]
-		r.TrackingURL = "https://carrier.example/track/" + parts[2]
 	}
 	if text, ok := fakeTexts[st]; ok {
 		place := fakePlaces[n%uint64(len(fakePlaces))]

@@ -30,7 +30,10 @@ func (c *countingProvider) Register(ctx context.Context, code, carrier string) (
 	r, err := c.Fake.Register(ctx, code, carrier)
 	if err == nil && r.Last != nil {
 		// As carriers do: the code in the link (lowercased) and the words.
-		r.TrackingURL = "https://carrier.example/track?n=" + strings.ToLower(code)
+		r.TrackingURL = "https://www.ups.com/track?tracknum=" + strings.ToLower(code)
+		if r.Carrier != "ups" {
+			r.TrackingURL = "https://track.aftership.com/x/" + strings.ToLower(code) // never kept
+		}
 		r.Last.Text += " (" + code + ")"
 	}
 	return r, err
@@ -133,8 +136,8 @@ func TestPackagesStatus(t *testing.T) {
 	if ev, _ := got[0]["last_event"].(map[string]any); ev == nil || !strings.Contains(ev["text"].(string), codes[0]) || ev["at"] == nil {
 		t.Fatalf("event: %v", got[0])
 	}
-	if got[0]["tracking_url"] != "https://carrier.example/track?n="+codes[0] {
-		t.Fatalf("link: %v", got[0]["tracking_url"])
+	if got[0]["tracking_url"] != "https://www.ups.com/track?tracknum="+codes[0] || got[5]["tracking_url"] != nil {
+		t.Fatalf("links: %v %v", got[0]["tracking_url"], got[5]["tracking_url"])
 	}
 	if got[2]["refresh_after_s"] != float64(0) || got[1]["refresh_after_s"] != float64(600) || got[0]["refresh_after_s"] != float64(1800) {
 		t.Fatalf("refresh: %v %v %v", got[0]["refresh_after_s"], got[1]["refresh_after_s"], got[2]["refresh_after_s"])

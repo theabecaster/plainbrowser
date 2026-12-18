@@ -319,3 +319,42 @@ func TestScrub(t *testing.T) {
 		t.Fatal("scrub changed text without the code")
 	}
 }
+
+// tracking_url is kept only on the carrier's own domains (owner, 2026-12-18).
+func TestCarrierURL(t *testing.T) {
+	keep := map[string]string{
+		"ups":        "https://www.ups.com/track?tracknum=1Z",
+		"usps":       "https://tools.usps.com/go/TrackConfirmAction?tLabels=9400",
+		"correos":    "https://www.correos.es/es/es/herramientas/localizador/envios/detalle?tracking-number=PQ",
+		"correosMX":  "https://www.correosdemexico.gob.mx/x",
+		"canadaPost": "https://www.canadapost-postescanada.ca/track-reperage/en",
+	}
+	for c, u := range keep {
+		if carrierURL(c, u) != u {
+			t.Errorf("%s: %s dropped", c, u)
+		}
+	}
+	drop := []struct{ c, u string }{
+		{"ups", "https://track.aftership.com/ups/1Z"},
+		{"ups", "https://aftership.com/track?ups.com"},
+		{"ups", "https://ups.com.evil.example/x"},
+		{"ups", "https://evilups.com/x"},
+		{"ups", "http://www.ups.com/track"},
+		{"ups", "https://user@www.ups.com/track"},
+		{"ups", "https://www.ups.com:8443/track"},
+		{"fedex", "https://www.ups.com/track"},
+		{"", "https://www.ups.com/track"},
+		{"post(ES)", "https://www.correos.es/x"},
+		{"ups", ""},
+	}
+	for _, d := range drop {
+		if carrierURL(d.c, d.u) != "" {
+			t.Errorf("%s: %s kept", d.c, d.u)
+		}
+	}
+	// AfterShip's link to its own page is left out of the result.
+	r, err := parseTracking(json.RawMessage(`{"id":"abc","slug":"ups","tag":"InTransit","courier_tracking_link":"https://track.aftership.com/ups/1Z9"}`))
+	if err != nil || r.TrackingURL != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}

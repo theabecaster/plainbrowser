@@ -287,9 +287,8 @@ func parseTracking(data json.RawMessage) (Result, error) {
 		return Result{}, ErrUnavailable
 	}
 	r := Result{ID: t.ID, Carrier: slugCarriers[t.Slug], CarrierName: carrierNames[t.Slug]}
-	if u, err := url.Parse(t.CourierTrackingLink); err == nil && u.Scheme == "https" && u.Host != "" && len(t.CourierTrackingLink) <= 2048 {
-		r.TrackingURL = t.CourierTrackingLink
-	}
+	// Only a link on the carrier's own domain; AfterShip's own pages never.
+	r.TrackingURL = carrierURL(r.Carrier, t.CourierTrackingLink)
 	if n := len(t.Checkpoints); n > 0 {
 		r.Last = eventOf(t.Checkpoints[n-1])
 	}

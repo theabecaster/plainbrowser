@@ -2,6 +2,8 @@ package assist
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -150,10 +152,10 @@ func (s *Service) openFlow(ctx context.Context, account string, now time.Time) (
 	err := s.db.QueryRowContext(ctx, `SELECT flow, flow_asked FROM assist_turns WHERE account = ? AND role = 'assistant'
 		AND epoch >= COALESCE((SELECT withdrawn_epoch FROM assist_consent WHERE account = ?), 0) AND at > ?
 		ORDER BY id DESC LIMIT 1`, account, account, now.Add(-ThreadLifetime).Unix()).Scan(&id, &asked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil || id == "" {
-		if err != nil && err.Error() == "sql: no rows in result set" {
-			err = nil
-		}
 		return nil, err
 	}
 	return &Flow{ID: id, Asked: asked}, nil

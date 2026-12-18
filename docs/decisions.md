@@ -16851,6 +16851,9 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   rest lead the rows (`ConversationListViewController.ordered`). Considered: cutting once per
   pass instead of per operation; two phones at once would still lose one. Builds before this one
   still cut when they write a record past 9.
+  The same replay moved a chat unpinned and pinned again behind the pins made after it
+  (`[unpin a, pin a, pin b]` gave `[b, a]`, Codex r1): a pin that follows a waiting unpin now
+  sends the order shown with it (`pinOrder`), so a replay ends in that order.
 - **No flicker.** The grid keeps the dropped order over the model's until the model shows it, for
   at most `FixedChoices.messagesPinMoveHold` (2 s); then the model's order shows again by itself.
 - **Accessibility.** VoiceOver's Move Before / Move After (by the neighbour's name) on tiles, and

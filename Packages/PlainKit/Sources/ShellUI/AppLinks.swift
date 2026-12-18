@@ -304,6 +304,7 @@ public final class AppLinkCenter {
                 let url = arrival.url
                 let made = arrival.tabBrowser
                 let fallback = browser(for: arrival)
+                let ask = arrival.ask
                 var reportBrowser: BrowserViewController?
                 var didLoad = false
                 arrival.work.finishLateAnswer {
@@ -318,7 +319,7 @@ public final class AppLinkCenter {
                         tab.endAppHandoff()
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
                         _ = browser.showArrivalContent(url, offersRedirects: true)
-                        browser.linkFromOutsideLandedHere(arrival.ask)
+                        browser.linkFromOutsideLandedHere(ask)
                         didLoad = true
                     }
                 }

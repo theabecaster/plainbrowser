@@ -251,6 +251,18 @@ final class ChatFullScreenOuterTests: ChatFullScreenBase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.conversation"].firstMatch.isHittable, "Messages went down")
         app.terminate()
     }
+
+    /// With the keyboard up the vertical bar is short: Messages, the way back, stays.
+    func testMessagesStaysInTheShortBarWhileTyping() throws {
+        let app = try enterOuter()
+        let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 3))
+        tap(app, field)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard")
+        pause(1)
+        XCTAssertTrue(app.buttons["bar.messages"].firstMatch.waitForHittable(3), "Messages stays in the short bar")
+        app.terminate()
+    }
 }
 
 /// The audit's captures (on request only): each control and gesture from a chat filling the window.

@@ -663,8 +663,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 item = UIBarButtonItem(primaryAction: action)
             }
             item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
+            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo); Messages
+            // never, as it is the way back while Messages fills the window and the keyboard
+            // shortens the vertical bar: More goes first (design lead, 2026-12-18).
             item.visibilityPriority = kind == .more ? .standard : .high
+            if kind == .messages { item.visibilityPriority = .init(rawValue: item.visibilityPriority.rawValue + 1) }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item

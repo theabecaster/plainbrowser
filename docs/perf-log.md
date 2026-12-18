@@ -530,3 +530,13 @@ time a tile shows them. Test Mac 2, instruction-counted main-thread work:
 Same host, alternating jobs, 6 runs a side (load 2-150): worst landing median 5.81 / 5.81 ms on dev
 (seed 7 / 8), 5.73 / 5.76 ms with the fix; max 6.15 ms on dev, 5.83 ms with the fix. The pin move
 whose total reads 8.27 ms (cover 2.58 ms) is a sum over its turns; its busiest turn is about 6 ms.
+
+## bar-reveal-scroll-up (dev 97fd5e57a, 2026-12-18)
+
+A move up mid-page brings the tab strip back with the bar on the top-bar screens. `perf-ab.sh` against
+dev 703daec7, test Mac 2, 8 rounds, load 1.8-7.1: exit 4. No metric is worse; 10 are the same
+(bar swipe +2.0%, interval -1.8 to +14.7). Three launch metrics are inconclusive with intervals
+across zero (first frame +0.0%, search field focus +1.6%, last-tab launch +4.1%); the change
+touches no launch code. They go to the end-of-work perf pass. iPad `testCollapsePerf`, 3
+interleaved rounds of 5: `toolbar.scrollStep` median 103 µs on dev, 97 µs on the branch; scroll
+drag and deceleration 2.167 s on both.

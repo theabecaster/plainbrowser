@@ -314,8 +314,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
   tap on it brings the bar back. The page's top boundary is the band's bottom in every state: a
   site's fixed header rests under it and nothing in the page moves when the bar collapses or
   comes back; the strip collapses with the field, riding up on the band's edge and tucking under
-  the row's band line (never a fade), and mid-page the bar comes back without it unless the band
-  is tapped, so it never covers a header the reader did not ask to cover. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
+  the row's band line (never a fade), and on a move up mid-page it comes back with the bar
+  (the band's bottom moving with the page under the finger, a fixed header moving down with it);
+  the page moving on its own never brings it out mid-page. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
   type an address, the pill stays in the bar and the search sheet grows down from it, with Cancel
   beside the field. Chrome at rest: about 11% of the landscape inner screen with one tab, 17.5% with
   the strip at a page's top; 11% while reading.

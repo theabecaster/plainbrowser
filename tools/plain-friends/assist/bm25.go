@@ -78,6 +78,7 @@ type bm25Index struct {
 	length []float64
 	avg    float64
 	df     map[string]int
+	n      float64 // the articles the statistics count (all but the flows)
 }
 
 // newBM25 indexes the articles; with frontMatter, also their context (like
@@ -124,16 +125,27 @@ func newBM25(articles []HelpArticle, frontMatter bool) *bm25Index {
 			add(body, bodyWeight)
 		}
 		n := 0.0
-		for t, c := range tf {
+		for _, c := range tf {
 			n += c
-			ix.df[t]++
 		}
 		ix.tf = append(ix.tf, tf)
 		ix.length = append(ix.length, n)
+		// The flows stay out of the statistics (document frequencies, the
+		// average length, the count): scored against the other articles'
+		// statistics, they never move a how-to's rank, only ride along
+		// (searchRiding). Counted in, their words shifted the weights and two
+		// how-to questions lost their article (team-fix-flows, 2026-12-18).
+		if a.Kind == KindFix {
+			continue
+		}
+		for t := range tf {
+			ix.df[t]++
+		}
+		ix.n++
 		total += n
 	}
-	if len(articles) > 0 {
-		ix.avg = total / float64(len(articles))
+	if ix.n > 0 {
+		ix.avg = total / ix.n
 	}
 	return ix
 }
@@ -152,7 +164,7 @@ type Hit struct {
 }
 
 func (ix *bm25Index) search(query string) []Hit {
-	n := float64(len(ix.tf))
+	n := ix.n
 	terms := map[string]bool{}
 	// A mask is not the person's word: "[phone]" must not pull the phone
 	// articles (mask.go).

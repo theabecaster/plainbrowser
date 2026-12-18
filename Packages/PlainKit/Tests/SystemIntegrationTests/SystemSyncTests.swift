@@ -515,6 +515,8 @@ private actor GatedIconFetcher: SiteIconFetching {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Operations run one at a time: a removal queued while a clear waits on Spotlight never
+    /// writes before the clear ends (an interleaved one would write at once), and lands last.
     @Test func aClearNeverPutsBackAFavoriteRemovedAfterIt() async throws {
         let index = FakeIndex(holdFirst: true)
         let file = file
@@ -524,11 +526,48 @@ private actor GatedIconFetcher: SiteIconFetching {
         let clear = Task { await sync.browsingDataCleared() }
         try await eventually("the clear held") { await index.holding }
         let removal = Task { await sync.apply([]) }
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(file.read() == [favorite("a")], "the removal waits for the clear")
         await index.release()
         _ = await (clear.value, removal.value)
         await sync.settled()
         #expect(file.read().isEmpty, "the removal lands last")
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The one-time clear held by Spotlight: a profile switch's follow asks again and adds no
+    /// second clear; Clear History queued behind it runs its own clear after it, in order.
+    @Test func aHeldOneTimeClearRunsOnceThenClearHistoryFollows() async throws {
+        let index = FakeIndex(holdFirst: true)
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        let first = Task { await sync.clearOldSpotlightOnce() }
+        try await eventually("the one-time clear held") { await index.holding }
+        await sync.clearOldSpotlightOnce()
+        let clear = Task { await sync.browsingDataCleared() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await index.calls == [.deleteAll], "nothing passes the held clear")
+        await index.release()
+        _ = await (first.value, clear.value)
+        await sync.settled()
+        #expect(await index.calls == [.deleteAll, .deleteAll])
+        #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// An older build installed over this one indexes again and writes its record: the next
+    /// launch of this one clears again, though the marker is there.
+    @Test func anOlderBuildInBetweenIsClearedAgain() async throws {
+        let index = FakeIndex()
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        await sync.clearOldSpotlightOnce()
+        try SharedFavoritesFile(url: oldRecord).write([favorite("a")])
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        await relaunched.clearOldSpotlightOnce()
+        #expect(await index.calls == [.deleteAll, .deleteAll])
+        #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
+        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets())
+        await again.clearOldSpotlightOnce()
+        #expect(await index.calls.count == 2)
         try? FileManager.default.removeItem(at: folder)
     }
 

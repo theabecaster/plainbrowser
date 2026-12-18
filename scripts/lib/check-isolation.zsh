@@ -162,12 +162,49 @@ for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/P
     || problems+="$file reaches the system without checking TestIsolation.isActive"
 done
 # Plain puts no page in Spotlight or Siri suggestions (FixedChoices.spotlightGetsNoPages, owner
-# 2026-12-18): nothing indexes, nothing makes an activity searchable or predictable, no App Entity
-# is indexed, and no App Shortcut phrase takes a parameter (one Spotlight tile per favorite). The
-# one call left on the index is the clear (SpotlightIndex.swift).
+# 2026-12-18): nothing indexes, no activity is made searchable or predictable (only `= false` is
+# allowed), no App Entity is indexed, nothing updates App Shortcut parameters, and no App Shortcut
+# phrase takes a parameter (one Spotlight tile per favorite). The one call left on the index is the
+# clear (SpotlightIndex.swift). Whole files, comments stripped, so a phrase list over several lines
+# is caught too. Fixtures: spotlight_guard below runs on made-up code first.
+spotlight_guard() {
+  perl -e '
+    for my $f (@ARGV) {
+      open my $h, "<", $f or next; local $/; my $s = <$h>;
+      $s =~ s{/\*.*?\*/}{ (my $m = $&) =~ s/[^\n]//g; $m }gse;
+      $s =~ s{^([^"\n]*(?:"(?:[^"\\\n]|\\.)*"[^"\n]*)*?)//[^\n]*}{$1}gm;
+      my @hits;
+      while ($s =~ /\b(indexSearchableItems|CSSearchableItem\s*\(|CSSearchableItemAttributeSet|IndexedEntity|indexAppEntities|updateAppShortcutParameters)/g) { push @hits, [$-[0], $1] }
+      while ($s =~ /\bisEligibleFor(?:Search|Prediction|PublicIndexing)\s*+=(?!=)\s*+(?!false\b)/g) { push @hits, [$-[0], "eligible"] }
+      while ($s =~ /\bphrases\s*:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*?\\\(\s*\\\.\$/gs) { push @hits, [$-[0], "phrase parameter"] }
+      for my $hit (@hits) {
+        my $line = 1 + (() = substr($s, 0, $hit->[0]) =~ /\n/g);
+        print "$f:$line: $hit->[1]\n";
+      }
+    }' "$@"
+}
+spotlight_fixture=$(mktemp -d)
+{
+  print -r -- 'let a = CSSearchableItem(uniqueIdentifier: nil, domainIdentifier: nil, attributeSet: x)'
+  print -r -- 'activity.isEligibleForSearch = enabled'
+  print -r -- 'AppShortcut(intent: X(), phrases: ['
+  print -r -- '    "Open a page in \(.applicationName)",'
+  print -r -- '    "Open \(\.$target) in \(.applicationName)"'
+  print -r -- '], shortTitle: "X", systemImageName: "x")'
+} > $spotlight_fixture/bad.swift
+{
+  print -r -- '// CSSearchableItem( in a comment'
+  print -r -- 'activity.isEligibleForSearch = false'
+  print -r -- 'AppShortcut(intent: X(), phrases: ["Open a favorite in \(.applicationName)"], shortTitle: "X", systemImageName: "x")'
+} > $spotlight_fixture/good.swift
+[[ $(spotlight_guard $spotlight_fixture/bad.swift | wc -l) -eq 3 ]] \
+  || problems+="the Spotlight guard missed a fixture: $(spotlight_guard $spotlight_fixture/bad.swift | tr '\n' ' ')"
+[[ -z $(spotlight_guard $spotlight_fixture/good.swift) ]] \
+  || problems+="the Spotlight guard flagged allowed code: $(spotlight_guard $spotlight_fixture/good.swift | tr '\n' ' ')"
+rm -rf $spotlight_fixture
 while IFS= read -r line; do
   [[ -n $line ]] && problems+="Plain must put nothing in Spotlight or Siri suggestions: $line"
-done < <(code_grep 'indexSearchableItems|CSSearchableItem\(|CSSearchableItemAttributeSet|IndexedEntity|indexAppEntities|updateAppShortcutParameters|isEligibleFor(Search|Prediction|PublicIndexing) *= *true|phrases: \[[^]]*\\\(\\\.\$' $sources)
+done < <(spotlight_guard $sources)
 
 # 5. A plan that runs the hosted unit tests passes the isolation argument to their host app.
 for plan in PlainUITests/*.xctestplan(N); do

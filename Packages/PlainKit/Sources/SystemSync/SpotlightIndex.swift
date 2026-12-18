@@ -27,8 +27,12 @@ public struct IsolatedSpotlightIndex: SpotlightClearing {
 public struct CoreSpotlightIndex: SpotlightClearing {
     public init() {}
 
+    /// The index could not be reached: nothing was cleared, so the one-time clear tries again.
+    public struct Unavailable: Error {}
+
     public func deleteAll() async throws {
-        guard !TestIsolation.isActive, CSSearchableIndex.isIndexingAvailable() else { return }
+        guard !TestIsolation.isActive else { return }
+        guard CSSearchableIndex.isIndexingAvailable() else { throw Unavailable() }
         try await CSSearchableIndex.default().deleteAllSearchableItems()
         #if os(iOS)
         // Handoff activities are never eligible for search, so this is a safety net: whatever iOS
@@ -40,9 +44,11 @@ public struct CoreSpotlightIndex: SpotlightClearing {
 #endif
 
 /// Empties Spotlight once per install, for what builds before 2026-12-18 indexed: each favorite's
-/// name and address. Done when the marker file exists next to the shared favorites file; a failed
-/// clear writes no marker, so the next launch tries again. Without a folder (no App Group) it runs
-/// on every launch: one cheap call that finds nothing.
+/// name and address. Done when the marker file exists next to the shared favorites file and no
+/// older build's record (`spotlight.json`) is there: an older build installed over this one writes
+/// that record again with its index, so the next launch of this one clears again. A failed clear,
+/// or a record that could not be deleted, writes no marker, so the next launch tries again.
+/// Without a folder (no App Group) it runs on every launch: one cheap call that finds nothing.
 struct OldSpotlightCleanup: Sendable {
     let index: any SpotlightClearing
     /// The folder the marker and the old builds' record (`spotlight.json`) live in.
@@ -54,7 +60,9 @@ struct OldSpotlightCleanup: Sendable {
     /// Whether this install still has to clear.
     var isNeeded: Bool {
         guard let folder else { return true }
-        return !FileManager.default.fileExists(atPath: folder.appending(path: Self.markerName).path(percentEncoded: false))
+        let files = FileManager.default
+        return !files.fileExists(atPath: folder.appending(path: Self.markerName).path(percentEncoded: false))
+            || files.fileExists(atPath: folder.appending(path: Self.oldRecordName).path(percentEncoded: false))
     }
 
     /// Clears when needed. Returns whether Spotlight was cleared now.
@@ -63,7 +71,11 @@ struct OldSpotlightCleanup: Sendable {
         guard isNeeded else { return false }
         try await index.deleteAll()
         guard let folder else { return true }
-        try? FileManager.default.removeItem(at: folder.appending(path: Self.oldRecordName))
+        do {
+            try FileManager.default.removeItem(at: folder.appending(path: Self.oldRecordName))
+        } catch CocoaError.fileNoSuchFile {
+            // No older build wrote one: nothing to delete.
+        }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data().write(to: folder.appending(path: Self.markerName), options: .atomic)
         return true

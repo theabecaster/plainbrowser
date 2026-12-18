@@ -89,7 +89,7 @@ targets:
         product: Storage
       - package: PlainKit
         product: PerfSignposts
-      # App Intents, widget links and Handoff: the commands, the App Group file, the Spotlight sync.
+      # App Intents, widget links and Handoff: the commands, the App Group file, the widget sync.
       - package: PlainKit
         product: PlainShared
       - package: PlainKit

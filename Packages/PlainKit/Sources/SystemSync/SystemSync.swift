@@ -158,8 +158,8 @@ public actor SystemSync {
     }
 
     /// Writes `favorites` wherever they differ from what is there, with their icons from
-    /// `database` in the shared file. On launch the files from last time are the reference, so an
-    /// unchanged list costs two small reads and one icon lookup per favorite.
+    /// `database` in the shared file. On launch the file from last time is the reference, so an
+    /// unchanged list costs one small read and one icon lookup per favorite.
     func apply(_ favorites: [SharedFavorite], database: AppDatabase? = nil) async {
         await serially {
             await self.applySerially(favorites, database: database)

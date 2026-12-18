@@ -146,8 +146,8 @@ final class ChatFullScreenTests: ChatFullScreenBase {
         XCTAssertFalse(covered, "the chat no longer fills the window over the switcher (\(pane.frame))")
         XCTAssertTrue(isOnTop(app, done), "Done takes the touch: nothing covers the switcher")
         done.tap()
-        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(timeout: 3), "the bar is back")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].firstMatch.waitForHittable(timeout: 3), "the page shows")
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.waitForHittable(3), "the bar is back")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].firstMatch.waitForHittable(3), "the page shows")
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.exists, "the chat stays open beside it")
         app.terminate()
     }
@@ -248,4 +248,12 @@ final class ChatFullScreenCaptureTests: ChatFullScreenBase {
     }
 
     func testAudit18Forward() throws { try audit("forward") { app in self.tapIfThere(app, app.buttons["forward"]) } }
+}
+
+@MainActor
+private extension XCUIElement {
+    /// True as soon as the element is there and takes a touch, false after `timeout`.
+    func waitForHittable(_ timeout: TimeInterval) -> Bool {
+        waitUntil(timeout: timeout) { exists && isHittable }
+    }
 }

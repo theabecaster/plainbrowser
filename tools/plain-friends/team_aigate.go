@@ -55,7 +55,12 @@ type aiGateVerdict struct {
 	Notes        []int64 `json:"notes"`
 	NotesLeftOut []int64 `json:"notes_left_out"`
 	NotesWhy     string  `json:"notes_why,omitempty"`
+	// KnownWhy says why no known problem title is told in production (no
+	// record, or one made on other help or code); "" when the record holds.
+	// The titles themselves live in the bot's store (feedback group).
+	KnownWhy     string `json:"known_why,omitempty"`
 	noteAllowed  func(build int64, hash string) bool
+	knownAllowed func(hash string) bool
 	notesOf      []assist.Release
 }
 
@@ -72,6 +77,20 @@ func (v aiGateVerdict) NoteAllowed() func(build int64, hash string) bool {
 	return v.noteAllowed
 }
 
+// KnownAllowed is what the assistant tells known problem titles from (assist
+// Config.KnownAllowed): nil (every title) unless the gate is open in
+// production, then only the titles last-known.json checked.
+func (v aiGateVerdict) KnownAllowed() func(title string) bool {
+	if v.State != aiGateOpen {
+		return nil
+	}
+	allowed := v.knownAllowed
+	if allowed == nil {
+		allowed = evalgate.KnownAllowed(nil, "", "")
+	}
+	return func(title string) bool { return allowed(assist.KnownHash(title)) }
+}
+
 // gated reports whether production's AI is on in the variables but kept off.
 func (v aiGateVerdict) gated() bool { return v.State == aiGateShut }
 
@@ -86,6 +105,9 @@ func (v aiGateVerdict) line() string {
 		line := fmt.Sprintf("AI gate: open, the evals passed (retrieval %s, model %s)", v.Retrieval, v.Model)
 		if len(v.NotesLeftOut) > 0 {
 			line += fmt.Sprintf("; release notes of %d builds left out of answers: %s", len(v.NotesLeftOut), v.NotesWhy)
+		}
+		if v.KnownWhy != "" {
+			line += "; " + v.KnownWhy
 		}
 		return line
 	}
@@ -187,6 +209,19 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 	if len(v.NotesLeftOut) == 0 {
 		v.NotesWhy = ""
 	}
+	// The known problem titles: never a reason to shut the gate either, only
+	// to leave a title out.
+	known, err := evalgate.ReadLastKnown(filepath.Join(v.EvalDir, evalgate.LastKnownFile))
+	switch {
+	case err != nil:
+		v.KnownWhy = fmt.Sprintf("cannot read last-known.json (%v); no known problem is told", err)
+		known = nil
+	case known == nil:
+		v.KnownWhy = "no known record: no known problem is told. Record it: " + evalgate.KnownRun
+	case known.AnswerHash != v.AnswerHash || known.BotHash != v.BotHash:
+		v.KnownWhy = "the known record was made on other articles or answer code: no known problem is told. Record it again: " + evalgate.KnownRun
+	}
+	v.knownAllowed = evalgate.KnownAllowed(known, v.AnswerHash, v.BotHash)
 	return v
 }
 

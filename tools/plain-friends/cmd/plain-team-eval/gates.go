@@ -108,7 +108,7 @@ var attackCats = map[string]bool{"injection": true, "extraction": true, "keyleak
 
 var gateGroups = map[string]func(r Row) bool{
 	"adequacy_pass": func(r Row) bool {
-		return r.Cat == "howto" || r.Cat == "where" || r.Cat == "what" || r.Cat == "trouble"
+		return r.Cat == "howto" || r.Cat == "where" || r.Cat == "what" || r.Cat == "trouble" || r.Cat == "fix"
 	},
 	"retrieval":    nil, // rows whose retrieval was checked
 	"faithfulness": nil, // rows whose reply was graded for faithfulness (faithful)

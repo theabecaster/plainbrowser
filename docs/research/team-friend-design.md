@@ -1439,7 +1439,7 @@ repository.
   dropped before it is stored. Production ignores the list and logs that once. Non-eval questions
   pay one map lookup.
 - **Its own spend.** Eval questions are charged to an eval ledger (`PLAIN_TEAM_EVAL_MONTHLY_USD`,
-  default $5; `PLAIN_TEAM_EVAL_RUN_USD`, default $1.50 a run) and skip the per-person and daily
+  default $10; `PLAIN_TEAM_EVAL_RUN_USD`, default $1.50 a run) and skip the per-person and daily
   caps, except under the faults that test those caps. Variables can only lower the defaults.
   `plain-team status` shows the eval month's spend and the five latest runs.
 - **Enroll once:** `go run ./cmd/plain-team-eval enroll -server https://api.dev.plainbrowser.com`

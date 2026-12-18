@@ -22,6 +22,10 @@ func newAssistant(db *sql.DB, cfg TeamConfig, _ func(string) string) (Assistant,
 		c.Off = true // the production AI gate is shut (team_aigate.go): never call the provider
 	}
 	c.NoteAllowed = cfg.NoteAllowed // only the notes the gate's records checked
+	// The problems the team knows about: the open, titled, confirmed report
+	// groups (team_known.go), only the titles the gate's record checked.
+	c.Known = func(ctx context.Context) []string { return knownTitles(ctx, db) }
+	c.KnownAllowed = cfg.KnownAllowed
 	// The safety identifier's key, derived from the bot's secret; the secret
 	// itself never reaches the assistant.
 	c.SafetyKey = assist.DeriveSafetyKey(cfg.Secret)
@@ -92,6 +96,8 @@ type evalWire struct {
 	K    int    `json:"k,omitempty"`
 	// Abe is the owner's replies standing in for the chat's (the <abe> block).
 	Abe []string `json:"abe,omitempty"`
+	// Known stands in for the problems the team knows about (the <known> block).
+	Known []string `json:"known,omitempty"`
 }
 
 func decodeEval(raw []byte) (*assist.Eval, error) {
@@ -113,6 +119,7 @@ func decodeEval(raw []byte) (*assist.Eval, error) {
 		e.Turns, e.History = turns, pairs
 	}
 	e.Abe = w.Abe
+	e.Known = w.Known
 	if err := e.Validate(); err != nil {
 		return nil, err
 	}

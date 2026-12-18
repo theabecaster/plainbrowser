@@ -577,6 +577,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var teamContextCheckPending = false
     /// What this screen's Plain Team cards read their places from (`teamCardPlaces`).
     var teamPlacesBridge: TeamPlacesBridge?
+    /// Plain Team's picture in its chat while the chat holds nothing (`showTeamEmpty`).
+    var teamEmptyView: ChatAvatarView?
     /// Plain Team's help chat, when this is the chat with Plain Team (design §2). Asked again until
     /// found: at a cold launch the screen can open before the list knows its conversation.
     var team: TeamChat? {
@@ -898,6 +900,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        placeTeamEmpty()
         let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(shownMessages(), width: width)
@@ -1048,6 +1051,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DebugTouchLog.note("team dots writing=\(team.isWriting) awaits=\(team.awaitsWelcome) empty=\(messages.isEmpty) blocked=\(team.isBlockedNow)")
             #endif
             typingChanged(team.isWriting || (messages.isEmpty && team.awaitsWelcome && !team.isBlockedNow) ? summary.people : [])
+            showTeamEmpty(messages.isEmpty ? summary.people.first : nil)
         }
         // A cover keeps who wrote it and its kind: the model's own messages answer for mentions.
         updateMentionPeople(messages)
@@ -1761,6 +1765,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A move asked for (Show, Hide) is this change's only: rows that come or go reload instead.
         let animates = animateNextLayout
         animateNextLayout = false
+        // A Plain Team card's fold is this change's only, as the move it rides on.
+        let teamCardFolds = teamFolds
+        teamFolds = false
         // Someone's message comes in while the message the user just showed or hid stays where
         // it is: the view reads on from there, and Jump to Latest counts it. The user's own
         // message is followed.
@@ -1901,8 +1908,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
-            let folds = teamFolds && moves.isEmpty
-            teamFolds = false
+            let folds = teamCardFolds && moves.isEmpty
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, nothing fades (with a show in the
                 // same change too: no crossfade ever draws a covered message).
@@ -1930,6 +1936,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     self.cancelAutomaticOffsetAnimation()
                     settle()
                 }
+                // Kept cells off screen take their new shape too (a report folded while scrolled
+                // away never comes back with its buttons).
+                reconfigureKept(reshaped)
             } else if settles {
                 // A cover closing over its message, or opening off it (docs/ui-reference.md,
                 // "Hidden messages"), from the row's shape before this layout.

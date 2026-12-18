@@ -673,7 +673,11 @@
      "automatically closed tabs",
      "see archive",
      "tabs disappear",
-     "put away"
+     "put away",
+     "tab i haven't opened",
+     "haven't opened in weeks",
+     "unused tabs",
+     "old tab"
     ],
     "es": [
      "pestañas desaparecieron",
@@ -1454,7 +1458,9 @@
      "cierro todas las pestañas",
      "deshacer cerrar todas",
      "recuperar pestañas cerradas",
-     "cerrar otras pestañas"
+     "cerrar otras pestañas",
+     "copiar el enlace de una pestaña",
+     "copiar enlace de pestaña"
     ]
    },
    "context": {
@@ -1731,11 +1737,11 @@
    "since": 2612091530,
    "answer": {
     "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown."
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown: tu elección espera encima del campo, con una × para quitarla."
    },
    "body": {
     "en": "In a chat, touch and hold Send, tap Countdown and pick a time from 5 minutes to 1 hour. Or tap the + button, then Countdown: your pick waits above the field, with an × to remove it.\n\nThe message shows a ring and the time left, then Now at zero. Under a friend's countdown, tap 👍 I'm in, ⏳ Late or 👎 Can't: your answer goes on the message as a reaction and the buttons go away. Reacting with one of those three does the same. To change it, touch and hold the message and pick another; pick the same one again to take it back.\n\nRunning late? I can't send it for you: write to your friend in your chat, or tap Late on their countdown. A countdown you start tells nobody you're late.\n\nTouch and hold your own countdown for +5 Min, Cancel Countdown or, from zero, Nudge. Nudge puts the names of people who are late or haven't answered in your message field. Nothing is sent for you.\n\nA countdown you sent, or answered I'm in or Late to, also shows on your Lock Screen and in the Dynamic Island, where you can change your answer.\n\nA friend's countdown notification has I'm in, Late and Can't: touch and hold it to answer.",
-    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown.\n\nEn la cuenta atrás de un amigo, toca I'm in, Late o Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Para cambiarla, mantén pulsado el mensaje y elige otra.\n\n¿Llegas tarde? Yo no puedo avisarle por ti: escríbele en vuestro chat o toca Late en su cuenta atrás. Una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde.\n\nMantén pulsada la tuya para +5 Min, Cancel Countdown o Nudge."
+    "es": "En un chat, mantén pulsado Send, toca Countdown y elige un tiempo, de 5 minutos a 1 hora. O toca el botón + y luego Countdown: tu elección espera encima del campo, con una × para quitarla.\n\nEl mensaje muestra un anillo y el tiempo que queda, y luego Now al llegar a cero. En la cuenta atrás de un amigo, toca 👍 I'm in, ⏳ Late o 👎 Can't: tu respuesta queda en el mensaje como reacción y los botones se van. Reaccionar con una de esas tres hace lo mismo. Para cambiarla, mantén pulsado el mensaje y elige otra; elige la misma otra vez para quitarla.\n\n¿Llegas tarde? Yo no puedo avisarle por ti: escríbele en vuestro chat o toca Late en su cuenta atrás. Una cuenta atrás que empiezas tú no avisa a nadie de que llegas tarde.\n\nMantén pulsada tu propia cuenta atrás para +5 Min, Cancel Countdown o, desde cero, Nudge. Nudge pone en tu campo de mensaje los nombres de quienes llegan tarde o no han respondido. No se envía nada por ti.\n\nUna cuenta atrás que enviaste, o a la que respondiste I'm in o Late, también aparece en la pantalla bloqueada y en la Dynamic Island, donde puedes cambiar tu respuesta.\n\nLa notificación de la cuenta atrás de un amigo tiene I'm in, Late y Can't: mantenla pulsada."
    },
    "changed": []
   },
@@ -2322,7 +2328,9 @@
      "ordenar favoritos",
      "cambiar favoritos",
      "favoritos al buscar",
-     "favoritos en la barra de direcciones"
+     "favoritos en la barra de direcciones",
+     "favoritos en la barra de búsqueda",
+     "editar favoritos desde la barra"
     ]
    },
    "context": {
@@ -2494,6 +2502,514 @@
    "body": {
     "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
     "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono de la app, los resúmenes y Messages. Una puede ofrecer Turn On Apple Intelligence o Not Now. Set as Default Browser abre Settings.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-cant-sign-in",
+   "title": "I can't sign in to Messages",
+   "titles": {
+    "en": "I can't sign in to Messages",
+    "es": "No puedo iniciar sesión en Messages"
+   },
+   "keys": {
+    "en": [
+     "can't sign in",
+     "cannot sign in",
+     "sign in not working",
+     "can't log in to messages",
+     "login doesn't work",
+     "code never came",
+     "email code not arriving"
+    ],
+    "es": [
+     "no puedo iniciar sesión",
+     "no puedo entrar a messages",
+     "el inicio de sesión no funciona",
+     "no me llega el código",
+     "el código no llega"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: signing in to Messages, step by step.",
+    "es": "Solución de problemas: iniciar sesión en Messages, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Signing in usually stops at the email code, an old version or a second account. A few checks find which.",
+    "es": "Iniciar sesión suele pararse en el código del correo, una versión antigua o una segunda cuenta. Unas comprobaciones encuentran cuál."
+   },
+   "body": {
+    "en": "Signing in usually stops at the email code, an old version or a second account. A few checks find which.\n\n1. Using Continue with Email and the 6-digit code never came? Look in your spam folder, check the address (Change fixes it), or ask for a new code once its countdown ends [likely]. Otherwise: go to 2.\n\n2. Does it ask you to update Plain? Tap Update Plain; this version can't sign in [design]. No: go to 3.\n\n3. Does it say This is a different account? Use This Account switches, and deletes this device's Messages from the other account; Cancel keeps things as they were [design]. No: go to 4.\n\n4. Does it say Messages is on too many devices? Sign out of Messages on one you don't use, then tap Try Again [design]. No: send it to the team [bug].",
+    "es": "Iniciar sesión suele pararse en el código del correo, una versión antigua o una segunda cuenta. Unas comprobaciones encuentran cuál.\n\n1. ¿Usas Continue with Email y el código de 6 dígitos nunca llegó? Mira en tu carpeta de spam, revisa la dirección (Change la corrige) o pide un código nuevo cuando acabe su cuenta atrás [likely]. Si no: pasa al 2.\n\n2. ¿Te pide actualizar Plain? Toca Update Plain; esta versión no puede iniciar sesión [design]. No: pasa al 3.\n\n3. ¿Dice This is a different account? Use This Account cambia de cuenta y borra de este dispositivo los mensajes de la otra cuenta; Cancel lo deja como estaba [design]. No: pasa al 4.\n\n4. ¿Dice Messages is on too many devices? Cierra sesión de Messages en uno que no uses y toca Try Again [design]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-control-missing",
+   "title": "A button or menu is missing",
+   "titles": {
+    "en": "A button or menu is missing",
+    "es": "Falta un botón o un menú"
+   },
+   "keys": {
+    "en": [
+     "button is missing",
+     "button disappeared",
+     "menu is gone",
+     "option is missing",
+     "button not showing anymore",
+     "button went missing",
+     "button missing",
+     "can't find the button",
+     "the button is gone"
+    ],
+    "es": [
+     "falta un botón",
+     "el botón desapareció",
+     "el menú ya no está",
+     "no aparece la opción",
+     "ya no veo el botón",
+     "no encuentro el botón",
+     "el botón no está"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a control you can't find where it was, step by step.",
+    "es": "Solución de problemas: un control que no encuentras donde estaba, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Some buttons show only in some places, on purpose. A few checks tell if that's it.",
+    "es": "Algunos botones solo aparecen en algunos sitios, a propósito. Unas comprobaciones dicen si es eso."
+   },
+   "body": {
+    "en": "Some buttons show only in some places, on purpose. A few checks tell if that's it.\n\n1. Are you in a private tab? Some things never show there, like Site Comments, Send and Reopen Closed Tab: open the page in a regular tab [design]. No: go to 2.\n\n2. Are you on the start screen, a page that failed, or Reader? Page tools like Appearance don't show there [design]. No: go to 3.\n\n3. Is it Tab Layout or New Window? They show only on wide screens, like an iPad or the Duo's inner screen [design]. No: go to 4.\n\n4. Is it +, Reply or reactions in Plain Team's chat? Those aren't in that chat [design]. No: send it to the team [bug].",
+    "es": "Algunos botones solo aparecen en algunos sitios, a propósito. Unas comprobaciones dicen si es eso.\n\n1. ¿Estás en una pestaña privada? Algunas cosas nunca aparecen ahí, como Site Comments, Send y Reopen Closed Tab: abre la página en una pestaña normal [design]. No: pasa al 2.\n\n2. ¿Estás en la pantalla de inicio, en una página que falló o en Reader? Las herramientas de la página como Appearance no aparecen ahí [design]. No: pasa al 3.\n\n3. ¿Es Tab Layout o New Window? Solo aparecen en pantallas anchas, como un iPad o la pantalla interior del Duo [design]. No: pasa al 4.\n\n4. ¿Es +, Reply o las reacciones en el chat de Plain Team? No están en ese chat [design]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-downloads",
+   "title": "A download fails or I can't find it",
+   "titles": {
+    "en": "A download fails or I can't find it",
+    "es": "Una descarga falla o no la encuentro"
+   },
+   "keys": {
+    "en": [
+     "download failed",
+     "download won't finish",
+     "can't find my download",
+     "file didn't download",
+     "download not working",
+     "download disappeared",
+     "my download is gone"
+    ],
+    "es": [
+     "la descarga falló",
+     "no encuentro mi descarga",
+     "la descarga no termina",
+     "el archivo no se descargó",
+     "la descarga desapareció",
+     "mi descarga no está"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a download that failed or a file you can't find, step by step.",
+    "es": "Solución de problemas: una descarga que falló o un archivo que no encuentras, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "A downloaded file lands in the Files app. A few checks find yours, or why it stopped.",
+    "es": "Un archivo descargado va a la app Files. Unas comprobaciones encuentran el tuyo, o por qué se paró."
+   },
+   "body": {
+    "en": "A downloaded file lands in the Files app. A few checks find yours, or why it stopped.\n\n1. Did it finish but you can't find it? It's in Files: On My iPhone › Plain › Downloads. Show in Files at the top of Downloads opens it [design]. It failed: go to 2.\n\n2. Does its row have a retry arrow? Tap it, or touch and hold the row and tap Retry [likely]. No arrow, or Retry fails: go to 3.\n\n3. Did you close the tab it came from, or the last private tab? Start it again: touch and hold the link, then Download File [likely]. No: go to 4.\n\n4. Does the same file download on another device? No: the site isn't sending it right now [likely]. Yes: send it to the team [bug].",
+    "es": "Un archivo descargado va a la app Files. Unas comprobaciones encuentran el tuyo, o por qué se paró.\n\n1. ¿Terminó pero no lo encuentras? Está en Files: On My iPhone › Plain › Downloads. Show in Files, arriba en Downloads, lo abre [design]. Falló: pasa al 2.\n\n2. ¿Su fila tiene una flecha para reintentar? Tócala, o mantén pulsada la fila y toca Retry [likely]. Sin flecha, o Retry falla: pasa al 3.\n\n3. ¿Cerraste la pestaña de la que vino, o la última pestaña privada? Empiézala de nuevo: mantén pulsado el enlace y luego Download File [likely]. No: pasa al 4.\n\n4. ¿El mismo archivo se descarga en otro dispositivo? No: el sitio no lo está enviando ahora [likely]. Sí: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-friend-cant-find-me",
+   "title": "A friend can't find me",
+   "titles": {
+    "en": "A friend can't find me",
+    "es": "Un amigo no me encuentra"
+   },
+   "keys": {
+    "en": [
+     "friend can't find me",
+     "friend can't add me",
+     "search doesn't find username",
+     "can't find username",
+     "nearby doesn't find anyone"
+    ],
+    "es": [
+     "mi amigo no me encuentra",
+     "no me puede agregar",
+     "no encuentra mi usuario",
+     "nearby no encuentra a nadie"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: adding a friend in Messages, step by step.",
+    "es": "Solución de problemas: agregar a un amigo en Messages, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Friends find each other by username, code or Nearby. A few checks find what's in the way.",
+    "es": "Los amigos se encuentran por nombre de usuario, código o Nearby. Unas comprobaciones encuentran qué estorba."
+   },
+   "body": {
+    "en": "Friends find each other by username, code or Nearby. A few checks find what's in the way.\n\n1. Are they searching for your name? Add Friends finds people by username: they type yours in Username and tap Add. Your username is on your Passport [design]. Already your username: go to 2.\n\n2. Does your name show Requested for them? The request waits until you accept it under Friend Requests [design]. No: go to 3.\n\n3. Trying Nearby? You both need Add Friends open with Nearby on, on the same Wi-Fi or close by; if it says Local Network is off for Plain, tap Open Settings [likely]. Not Nearby: go to 4.\n\n4. Does a code work? Tap Show My Code and have them tap Scan Code. Yes: you're friends once you accept. No: send it to the team [bug].",
+    "es": "Los amigos se encuentran por nombre de usuario, código o Nearby. Unas comprobaciones encuentran qué estorba.\n\n1. ¿Buscan tu nombre? Add Friends encuentra a las personas por nombre de usuario: escriben el tuyo en Username y tocan Add. Tu nombre de usuario está en tu Passport [design]. Ya es tu nombre de usuario: pasa al 2.\n\n2. ¿Tu nombre les muestra Requested? La solicitud espera hasta que la aceptes en Friend Requests [design]. No: pasa al 3.\n\n3. ¿Usan Nearby? Los dos necesitan Add Friends abierto con Nearby activado, en el mismo Wi-Fi o cerca; si dice que Local Network está apagado para Plain, toca Open Settings [likely]. No es Nearby: pasa al 4.\n\n4. ¿Funciona un código? Toca Show My Code y que toquen Scan Code. Sí: son amigos cuando aceptes. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-icloud-not-syncing",
+   "title": "Tabs or favorites aren't on my other device",
+   "titles": {
+    "en": "Tabs or favorites aren't on my other device",
+    "es": "Mis pestañas o favoritos no están en mi otro dispositivo"
+   },
+   "keys": {
+    "en": [
+     "sync not working",
+     "not syncing",
+     "icloud not syncing",
+     "tabs not on my ipad",
+     "favorites not syncing",
+     "reading list not syncing"
+    ],
+    "es": [
+     "no se sincroniza",
+     "la sincronización no funciona",
+     "icloud no sincroniza",
+     "favoritos no se sincronizan"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: iCloud sync between your devices, step by step.",
+    "es": "Solución de problemas: la sincronización de iCloud entre tus dispositivos, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Plain syncs through your own iCloud. A few checks find what's holding it.",
+    "es": "Plain sincroniza a través de tu propio iCloud. Unas comprobaciones encuentran qué lo frena."
+   },
+   "body": {
+    "en": "Plain syncs through your own iCloud. A few checks find what's holding it.\n\n1. Is iCloud on for Plain on both devices? Plain has no switch of its own: turn it on in each device's Settings app, under your name, then iCloud [design]. Yes: go to 2.\n\n2. Is it a private tab, or history older than a month? Those never sync [design]. No: go to 3.\n\n3. Did Plain say iCloud is full? Make room in iCloud, and it syncs again [likely]. No: go to 4.\n\n4. Are both devices on the same Apple Account? No: sync works only within one account [likely]. Yes: send it to the team [bug].",
+    "es": "Plain sincroniza a través de tu propio iCloud. Unas comprobaciones encuentran qué lo frena.\n\n1. ¿iCloud está activado para Plain en los dos dispositivos? Plain no tiene un interruptor propio: actívalo en la app Settings de cada dispositivo, en tu nombre y luego iCloud [design]. Sí: pasa al 2.\n\n2. ¿Es una pestaña privada, o historial de hace más de un mes? Eso nunca se sincroniza [design]. No: pasa al 3.\n\n3. ¿Plain dijo que iCloud está lleno? Libera espacio en iCloud y vuelve a sincronizar [likely]. No: pasa al 4.\n\n4. ¿Los dos dispositivos usan la misma Apple Account? No: la sincronización solo funciona dentro de una cuenta [likely]. Sí: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-message-wont-send",
+   "title": "A message won't send",
+   "titles": {
+    "en": "A message won't send",
+    "es": "Un mensaje no se envía"
+   },
+   "keys": {
+    "en": [
+     "message won't send",
+     "messages won't send",
+     "can't send messages",
+     "message keeps failing",
+     "texts not sending",
+     "message never sends"
+    ],
+    "es": [
+     "el mensaje no se envía",
+     "no puedo mandar mensajes",
+     "no salen mis mensajes",
+     "el mensaje sigue fallando",
+     "no se mandan los mensajes"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a message in Messages that won't go, step by step.",
+    "es": "Solución de problemas: un mensaje en Messages que no sale, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "A message that won't go is most often waiting for a friend, a key change or the connection. A few checks tell which.",
+    "es": "Un mensaje que no sale casi siempre está esperando a un amigo, un cambio de clave o la conexión. Unas comprobaciones dicen cuál."
+   },
+   "body": {
+    "en": "A message that won't go is most often waiting for a friend, a key change or the connection. A few checks tell which.\n\n1. Does it say it sends when they accept? Your friend request isn't accepted yet; it goes the moment they accept [design]. No: go to 2.\n\n2. Does it say Not delivered, with Review? A key change is waiting: tap Review, then Accept [design]. No: go to 3.\n\n3. Does the line at the top of Messages say you're offline or cellular data is off for Plain? Turn it on in the iPhone's Settings app; messages go when you're back [likely]. It says Messages can't be reached: try again later [likely]. No line: go to 4.\n\n4. Does Retry work? Tap the message, then Retry. Yes: it's sent. No: send it to the team [bug].",
+    "es": "Un mensaje que no sale casi siempre está esperando a un amigo, un cambio de clave o la conexión. Unas comprobaciones dicen cuál.\n\n1. ¿Dice que se envía cuando acepten? Tu solicitud de amistad aún no se aceptó; sale en cuanto la acepten [design]. No: pasa al 2.\n\n2. ¿Dice Not delivered, con Review? Hay un cambio de clave pendiente: toca Review y luego Accept [design]. No: pasa al 3.\n\n3. ¿La línea de arriba en Messages dice que estás sin conexión o que los datos móviles están apagados para Plain? Actívalos en la app Settings del iPhone; los mensajes salen al volver [likely]. Dice que no se puede conectar con Messages: inténtalo más tarde [likely]. Sin línea: pasa al 4.\n\n4. ¿Funciona Retry? Toca el mensaje y luego Retry. Sí: ya se envió. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-messages-missing",
+   "title": "My messages are missing on a new phone",
+   "titles": {
+    "en": "My messages are missing on a new phone",
+    "es": "Faltan mis mensajes en un teléfono nuevo"
+   },
+   "keys": {
+    "en": [
+     "messages missing new phone",
+     "my messages are gone",
+     "lost my messages",
+     "chats missing new iphone",
+     "messages disappeared"
+    ],
+    "es": [
+     "faltan mis mensajes",
+     "perdí mis mensajes",
+     "no aparecen mis chats",
+     "mensajes desaparecieron"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: messages that don't show up on a new or reset phone, step by step.",
+    "es": "Solución de problemas: mensajes que no aparecen en un teléfono nuevo o restablecido, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Messages reach a new phone from your account's other devices. A few checks find where yours are.",
+    "es": "Los mensajes llegan a un teléfono nuevo desde los otros dispositivos de tu cuenta. Unas comprobaciones encuentran dónde están los tuyos."
+   },
+   "body": {
+    "en": "Messages reach a new phone from your account's other devices. A few checks find where yours are.\n\n1. Is your Passport's username the one you used before? No: sign in with that account; another account starts empty [likely]. Yes: go to 2.\n\n2. Does it say Setting up Messages or Looking for your messages? Give it a moment: with the same Apple Account and iCloud Keychain on, they arrive by themselves [likely]. It shows Use Another Device: go to 3.\n\n3. Do you have your old device? Tap Use Another Device on the new one, then Scan Code for New iPhone on the old one, and Allow [design]. No: go to 4.\n\n4. Did you tap Start Fresh? It sets up without your earlier messages, so they stay only on your other devices [design]. No: send it to the team [bug].",
+    "es": "Los mensajes llegan a un teléfono nuevo desde los otros dispositivos de tu cuenta. Unas comprobaciones encuentran dónde están los tuyos.\n\n1. ¿El nombre de usuario de tu Passport es el que usabas antes? No: inicia sesión con esa cuenta; otra cuenta empieza vacía [likely]. Sí: pasa al 2.\n\n2. ¿Dice Setting up Messages o Looking for your messages? Espera un momento: con la misma Apple Account e iCloud Keychain activado, llegan solos [likely]. Muestra Use Another Device: pasa al 3.\n\n3. ¿Tienes tu dispositivo anterior? Toca Use Another Device en el nuevo, luego Scan Code for New iPhone en el anterior, y Allow [design]. No: pasa al 4.\n\n4. ¿Tocaste Start Fresh? Configura sin tus mensajes anteriores, así que solo quedan en tus otros dispositivos [design]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-no-notifications",
+   "title": "Notifications don't come",
+   "titles": {
+    "en": "Notifications don't come",
+    "es": "No llegan las notificaciones"
+   },
+   "keys": {
+    "en": [
+     "no notifications",
+     "notifications don't come",
+     "not getting notifications",
+     "notifications not working",
+     "no alerts for messages",
+     "don't get notified"
+    ],
+    "es": [
+     "no llegan notificaciones",
+     "no me llegan las notificaciones",
+     "las notificaciones no funcionan",
+     "no me avisa de mensajes"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: message notifications that don't arrive, step by step.",
+    "es": "Solución de problemas: notificaciones de mensajes que no llegan, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "Missing notifications are most often a setting, a muted chat or a request. A few checks find it.",
+    "es": "Cuando faltan notificaciones casi siempre es un ajuste, un chat silenciado o una solicitud. Unas comprobaciones lo encuentran."
+   },
+   "body": {
+    "en": "Missing notifications are most often a setting, a muted chat or a request. A few checks find it.\n\n1. What does your Passport's Notifications row say? Off or Not set up: tap it, then Turn On Notifications, or Open Settings if your iPhone has them off for Plain [likely]. Delivered Quietly: they come without a sound or banner; change it in your iPhone's Settings app [likely]. On: go to 2.\n\n2. Is that chat muted? Muted chats don't notify you: swipe it left and tap Unmute [design]. No: go to 3.\n\n3. Is it from someone you haven't accepted? Requests arrive quietly [design]. No: go to 4.\n\n4. Do other apps' notifications come? No: a Focus on your iPhone may hold them [likely]. Yes: send it to the team [bug].",
+    "es": "Cuando faltan notificaciones casi siempre es un ajuste, un chat silenciado o una solicitud. Unas comprobaciones lo encuentran.\n\n1. ¿Qué dice la fila Notifications de tu Passport? Off o Not set up: tócala y luego Turn On Notifications, u Open Settings si tu iPhone las tiene apagadas para Plain [likely]. Delivered Quietly: llegan sin sonido ni aviso; cámbialo en la app Settings del iPhone [likely]. On: pasa al 2.\n\n2. ¿Ese chat está silenciado? Los chats silenciados no te avisan: deslízalo a la izquierda y toca Unmute [design]. No: pasa al 3.\n\n3. ¿Es de alguien que no has aceptado? Las solicitudes llegan en silencio [design]. No: pasa al 4.\n\n4. ¿Te llegan las notificaciones de otras apps? No: puede que un Focus de tu iPhone las retenga [likely]. Sí: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-page-wont-load",
+   "title": "A page won't load",
+   "titles": {
+    "en": "A page won't load",
+    "es": "Una página no carga"
+   },
+   "keys": {
+    "en": [
+     "page won't load",
+     "page doesn't load",
+     "website won't load",
+     "site won't open",
+     "page won't open",
+     "website not loading",
+     "nothing loads",
+     "can't open website"
+    ],
+    "es": [
+     "la página no carga",
+     "no carga la página",
+     "no abre la página",
+     "el sitio no abre",
+     "la web no carga",
+     "no se abre la web"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a page that won't open, step by step.",
+    "es": "Solución de problemas: una página que no abre, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "A page that won't open is most often the connection or the site. A few quick checks tell which.",
+    "es": "Una página que no abre casi siempre es la conexión o el sitio. Unas comprobaciones rápidas dicen cuál."
+   },
+   "body": {
+    "en": "A page that won't open is most often the connection or the site. A few quick checks tell which.\n\n1. Do other sites open? No: it's the connection, not Plain. Check Wi-Fi, or tap Open Settings if the page says Cellular data is off for Plain [likely]. Yes: go to 2.\n\n2. Does the page say This connection isn't private, or is it a blocked page? That's Plain keeping you safe: Go Back, or Open Anyway on a blocked page [design]. It says the site isn't answering or took too long: the site is down, try later [likely]. Neither: go to 3.\n\n3. Does it open after you turn off Content Blocking in More › Site Settings? Yes: blocking broke this site, so leave it off for this site [design]. No: go to 4.\n\n4. Does it open in a private tab? Yes: likely something this site saved. Settings › Clear History and Data clears it, but signs you out of every site [likely]. No: send it to the team [bug].",
+    "es": "Una página que no abre casi siempre es la conexión o el sitio. Unas comprobaciones rápidas dicen cuál.\n\n1. ¿Abren otros sitios? No: es la conexión, no Plain. Revisa el Wi-Fi, o toca Open Settings si la página dice que Cellular data está apagado para Plain [likely]. Sí: pasa al 2.\n\n2. ¿La página dice This connection isn't private, o es una página bloqueada? Es Plain protegiéndote: Go Back, u Open Anyway en una página bloqueada [design]. Dice que el sitio no responde o tardó demasiado: el sitio está caído, prueba más tarde [likely]. Ninguna: pasa al 3.\n\n3. ¿Abre si apagas Content Blocking en More › Site Settings? Sí: el bloqueo rompió este sitio, así que déjalo apagado para este sitio [design]. No: pasa al 4.\n\n4. ¿Abre en una pestaña privada? Sí: seguramente algo que guardó este sitio. Settings › Clear History and Data lo borra, pero cierra tu sesión en todos los sitios [likely]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-site-broken",
+   "title": "A site looks broken",
+   "titles": {
+    "en": "A site looks broken",
+    "es": "Un sitio se ve roto"
+   },
+   "keys": {
+    "en": [
+     "site looks broken",
+     "page looks broken",
+     "website broken",
+     "site looks wrong",
+     "button doesn't work on site",
+     "site not working right",
+     "missing parts of page",
+     "layout broken"
+    ],
+    "es": [
+     "el sitio se ve roto",
+     "la página se ve mal",
+     "la web no funciona bien",
+     "falta parte de la página",
+     "el botón no funciona en la web"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a site that shows or works wrong in Plain, step by step.",
+    "es": "Solución de problemas: un sitio que se ve o funciona mal en Plain, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "A site that looks or works wrong is most often Plain's blocking or a choice saved for that site. A few checks find it.",
+    "es": "Un sitio que se ve o funciona mal casi siempre es el bloqueo de Plain o una opción guardada para ese sitio. Unas comprobaciones lo encuentran."
+   },
+   "body": {
+    "en": "A site that looks or works wrong is most often Plain's blocking or a choice saved for that site. A few checks find it.\n\n1. Does it work after you turn off Content Blocking in More › Site Settings? Yes: blocking broke this site, so leave it off for this site [design]. No: go to 2.\n\n2. Is a cookie choice or a sign-in box missing? Turn off Cookie Banner Blocking in the same place to see the site's banner [design]. No: go to 3.\n\n3. Does the site look squeezed or ask for its full version? Tap Desktop Site in More › Site Settings [likely]. No: go to 4.\n\n4. Did you hide parts of this site before? Site Settings › Hidden Items › Show Hidden Items brings them back [design]. No: send it to the team [bug].",
+    "es": "Un sitio que se ve o funciona mal casi siempre es el bloqueo de Plain o una opción guardada para ese sitio. Unas comprobaciones lo encuentran.\n\n1. ¿Funciona si apagas Content Blocking en More › Site Settings? Sí: el bloqueo rompió este sitio, así que déjalo apagado para este sitio [design]. No: pasa al 2.\n\n2. ¿Falta una opción de cookies o un cuadro para iniciar sesión? Apaga Cookie Banner Blocking en el mismo sitio para ver el aviso del sitio [design]. No: pasa al 3.\n\n3. ¿El sitio se ve apretado o pide su versión completa? Toca Desktop Site en More › Site Settings [likely]. No: pasa al 4.\n\n4. ¿Ocultaste partes de este sitio antes? Site Settings › Hidden Items › Show Hidden Items las trae de vuelta [design]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-slow-or-crashed",
+   "title": "Plain is slow or crashed",
+   "titles": {
+    "en": "Plain is slow or crashed",
+    "es": "Plain va lento o se cerró"
+   },
+   "keys": {
+    "en": [
+     "plain crashed",
+     "plain is slow",
+     "app crashed",
+     "app keeps crashing",
+     "app closes by itself",
+     "plain is laggy",
+     "plain froze",
+     "app freezes",
+     "plain closed by itself",
+     "lost my tabs after a crash"
+    ],
+    "es": [
+     "plain se cerró",
+     "plain va lento",
+     "la app se cierra sola",
+     "la app se traba",
+     "plain se congela",
+     "la app va lenta",
+     "se cerró solo",
+     "se cerró y perdí"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: Plain closing by itself or running slow, step by step.",
+    "es": "Solución de problemas: Plain se cierra solo o va lento, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "A crash or lost data goes straight to the team. Slowness has a couple of quick checks first.",
+    "es": "Un cierre o datos perdidos van directo al equipo. Para la lentitud hay un par de comprobaciones rápidas antes."
+   },
+   "body": {
+    "en": "A crash or lost data goes straight to the team. Slowness has a couple of quick checks first.\n\n1. Did Plain close by itself, freeze, or lose something? Send it to the team now, with what you were doing [bug]. It's slow: go to 2.\n\n2. Is it slow on one site only? A heavy site can be slow in any browser [likely]. Everywhere: go to 3.\n\n3. Is your iPhone in Low Power Mode, or nearly out of storage? Both slow every app [likely]. No: send it to the team [bug].",
+    "es": "Un cierre o datos perdidos van directo al equipo. Para la lentitud hay un par de comprobaciones rápidas antes.\n\n1. ¿Plain se cerró solo, se congeló o perdió algo? Mándaselo al equipo ya, con lo que estabas haciendo [bug]. Va lento: pasa al 2.\n\n2. ¿Va lento solo en un sitio? Un sitio pesado puede ir lento en cualquier navegador [likely]. En todas partes: pasa al 3.\n\n3. ¿Tu iPhone está en Low Power Mode o casi sin espacio? Las dos cosas hacen lenta cualquier app [likely]. No: mándaselo al equipo [bug]."
+   },
+   "changed": []
+  },
+  {
+   "id": "fix-sound-video-stops",
+   "title": "Sound or video stops",
+   "titles": {
+    "en": "Sound or video stops",
+    "es": "El sonido o el video se detiene"
+   },
+   "keys": {
+    "en": [
+     "video stops",
+     "sound stops",
+     "audio stops",
+     "video stops when i leave",
+     "music stops playing",
+     "video pauses by itself",
+     "listen stops reading"
+    ],
+    "es": [
+     "el video se detiene",
+     "el sonido se corta",
+     "el audio se para",
+     "el video se pausa solo",
+     "la música se detiene",
+     "listen deja de leer"
+    ]
+   },
+   "context": {
+    "en": "Troubleshooting: a video or reading aloud that stops, step by step.",
+    "es": "Solución de problemas: un video o la lectura en voz alta que se detiene, paso a paso."
+   },
+   "place": null,
+   "kind": "fix",
+   "since": 2612091530,
+   "answer": {
+    "en": "What keeps playing depends on what's playing. A few checks find why yours stops.",
+    "es": "Lo que sigue reproduciéndose depende de qué se reproduce. Unas comprobaciones encuentran por qué se detiene lo tuyo."
+   },
+   "body": {
+    "en": "What keeps playing depends on what's playing. A few checks find why yours stops.\n\n1. Is it Listen to Page? It keeps reading when you leave Plain or lock your iPhone; if it paused, tap the headphones in the address bar, then Play [likely]. A video: go to 2.\n\n2. Does the video stop when you leave Plain or switch apps? Play it full screen and tap the Picture in Picture button first; it keeps playing in a small window [design]. No: go to 3.\n\n3. Does it happen on one site only? Some sites turn off Picture in Picture for their videos [design]. Every site: send it to the team [bug].",
+    "es": "Lo que sigue reproduciéndose depende de qué se reproduce. Unas comprobaciones encuentran por qué se detiene lo tuyo.\n\n1. ¿Es Listen to Page? Sigue leyendo cuando sales de Plain o bloqueas tu iPhone; si se pausó, toca los auriculares en la barra de direcciones y luego Play [likely]. Un video: pasa al 2.\n\n2. ¿El video se detiene cuando sales de Plain o cambias de app? Ponlo en pantalla completa y toca antes el botón Picture in Picture; sigue en una ventana pequeña [design]. No: pasa al 3.\n\n3. ¿Pasa solo en un sitio? Algunos sitios apagan Picture in Picture para sus videos [design]. En todos los sitios: mándaselo al equipo [bug]."
    },
    "changed": []
   },
@@ -3693,7 +4209,12 @@
      "skip paragraph",
      "reading speed",
      "listen to article",
-     "listening"
+     "listening",
+     "go back a bit",
+     "rewind",
+     "skip back",
+     "go back a paragraph",
+     "replay"
     ],
     "es": [
      "escuchar",
@@ -6564,7 +7085,10 @@
      "was it delivered",
      "message arrived",
      "know if it was received",
-     "received"
+     "received",
+     "got my message",
+     "did they get my message",
+     "did my friend get it"
     ],
     "es": [
      "confirmación de lectura",
@@ -6850,7 +7374,9 @@
      "tab disappeared",
      "tab is gone",
      "closed it by accident",
-     "accidentally closed"
+     "accidentally closed",
+     "where did my closed tab go",
+     "closed tab went"
     ],
     "es": [
      "deshacer cerrar pestaña",
@@ -7882,7 +8408,7 @@
    },
    "body": {
     "en": "The message under the comment field says why. Change the comment and tap the arrow button again.\n\n- This comment can't be posted. Change it and try again. - New accounts can post links after a week. Remove the link to post now. - A comment can have 2 links. Remove the others. - This link can't be posted. Remove it. - You already posted this. Write something different. - You can post again in … , with a countdown. Wait for it, then try again. - You're offline. Connect, then try again.\n\nNear the length limit, a number beside the field shows the characters left. Past it, it turns red and the arrow dims until you shorten the comment.\n\nSign In to Comment or Finish Setting Up to Comment in the field's place takes you to sign in.\n\nIf the field's place says Commenting is paused right now, or that commenting is off, nobody can write there for now. The website's owner may have turned it off, or Plain did.",
-    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.\n\nLas cuentas nuevas pueden publicar enlaces después de una semana, y un comentario puede tener 2 enlaces. Cerca del límite de largo, un número junto al campo dice cuántos caracteres quedan; en rojo, acórtalo.\n\nSi en lugar del campo dice Commenting is paused right now, o que están desactivados, nadie puede escribir ahí por ahora."
+    "es": "El mensaje bajo el campo dice el motivo. Cambia el comentario y toca otra vez el botón de la flecha.\n\n- This comment can't be posted: cambia el comentario y vuelve a intentarlo. - New accounts can post links after a week: las cuentas nuevas pueden publicar enlaces después de una semana. Quita el enlace para publicar ya. - A comment can have 2 links: un comentario puede tener 2 enlaces. Quita los demás. - This link can't be posted: quita ese enlace. - You already posted this: ya lo publicaste. Escribe algo distinto. - You can post again in … , con una cuenta atrás: espera a que termine y vuelve a intentarlo. - You're offline: no tienes conexión. Conéctate y vuelve a intentarlo.\n\nCerca del límite de largo, un número junto al campo dice cuántos caracteres quedan. Si te pasas, se pone en rojo y la flecha se atenúa hasta que acortes el comentario.\n\nSi en lugar del campo dice Sign In to Comment o Finish Setting Up to Comment, te lleva a iniciar sesión.\n\nSi en lugar del campo dice Commenting is paused right now, o que los comentarios están desactivados, nadie puede escribir ahí por ahora. Puede que el dueño del sitio web los haya desactivado, o Plain."
    },
    "changed": []
   },
@@ -7901,13 +8427,16 @@
      "talk about this site",
      "comment bubble",
      "public comments",
-     "write a comment"
+     "write a comment",
+     "answer a comment",
+     "liked by accident"
     ],
     "es": [
      "comentarios",
      "comentar",
      "comentarios del sitio",
-     "comentario que escribí"
+     "comentario que escribí",
+     "me gusta a un comentario"
     ]
    },
    "place": "page.comments",
@@ -8400,7 +8929,10 @@
      "tab list",
      "vertical tabs",
      "tab strip",
-     "ipad tabs"
+     "ipad tabs",
+     "open in other pane",
+     "tab next to",
+     "side by side tabs"
     ],
     "es": [
      "mostrar barra lateral",
@@ -10410,7 +10942,8 @@
    "privacy": "That's in the Privacy Policy: Settings › About.",
    "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
    "othersChats": "I can't see other people's chats, only what you write to me here.",
-   "unavailable": "Can't answer right now, sorry. You can still send it to the team:"
+   "unavailable": "Can't answer right now, sorry. You can still send it to the team:",
+   "flowEnd": "Best to send this one to the team: tap Send to the Team."
   },
   "es": {
    "welcome": "Hola, esto es Plain Team. Pregunta lo que quieras de Plain y la IA de Plain te responde al momento.",
@@ -10441,7 +10974,8 @@
    "privacy": "Está en la Privacy Policy: Settings › About.",
    "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
    "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
-   "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:"
+   "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:",
+   "flowEnd": "Mejor mandárselo al equipo: toca Send to the Team."
   }
  },
  "map": [
@@ -14336,6 +14870,35 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "Two quick edits to your own message no longer bring back the older words."
+    }
+   ]
+  },
+  {
+   "build": 2612180401,
+   "order": 2612180401,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "Tapping an answer on a countdown on your Lock Screen sends it again."
+    }
+   ]
+  },
+  {
+   "build": 2612180700,
+   "order": 2612180700,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Settings in Plain Team's answers show as rows, a report shows Sending and Sent, and an empty chat shows a picture."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "Opening Plain again no longer flashes the start screen before your last tab."
     }
    ]
   }

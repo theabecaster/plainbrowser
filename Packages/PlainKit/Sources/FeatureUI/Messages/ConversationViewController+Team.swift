@@ -102,15 +102,62 @@ extension ConversationViewController {
         }
     }
 
-    /// Send to Abe: refused here (its key, the day's five) is felt at once and the chat says why;
+    /// Send to the Team: refused here (its key, the day's five) is felt at once and the chat says why;
     /// one on its way is felt when it ends, success as its card says Sent, failure if it did not go.
     private func sendTeamReport(_ team: TeamChat, entry: UUID, subject: String, words: String) {
+        // The card folds to its capsule where it is, and what is below closes up with it
+        // (`teamFolds`), as a device card after a choice.
+        animateNextLayout = true
+        teamFolds = true
         // This screen's own report: its end is felt here, only while this chat shows.
         let sent = team.sendReport(entry: entry, subject: subject, words: words) { [weak self] taken in
             guard let self, self.view.window != nil, self.isSurfaceShown else { return }
             (taken ? Haptic.success : Haptic.failed).play(in: self.view)
         }
-        if !sent { Haptic.nothingThere.play(in: view) }
+        if !sent {
+            animateNextLayout = false
+            teamFolds = false
+            Haptic.nothingThere.play(in: view)
+        }
+    }
+
+    /// An empty Plain Team chat (opened before its welcome came, or started again after a
+    /// delete) shows Plain Team's picture, the app icon, in the middle of the room the messages
+    /// would take: the chat is never a blank page, and no words are added (team-chat-ui). It fades
+    /// in (`Motion.crossfadeDuration`) and its ink goes first when the first message comes.
+    func showTeamEmpty(_ person: ChatPerson?) {
+        guard let person else {
+            guard let shown = teamEmptyView, shown.alpha > 0 else { return }
+            if view.window == nil { shown.alpha = 0 } else { UIView.animate(withDuration: Motion.stepFadeOut) { shown.alpha = 0 } }
+            return
+        }
+        let picture: ChatAvatarView
+        if let teamEmptyView {
+            picture = teamEmptyView
+        } else {
+            picture = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: MessagesDesign.pinnedAvatar, height: MessagesDesign.pinnedAvatar))
+            picture.isUserInteractionEnabled = false
+            picture.alpha = 0
+            picture.accessibilityIdentifier = "team.empty"
+            view.insertSubview(picture, aboveSubview: collectionView)
+            teamEmptyView = picture
+            placeTeamEmpty()
+        }
+        picture.show(person)
+        guard picture.alpha < 1 else { return }
+        guard view.window != nil else {
+            picture.alpha = 1
+            return
+        }
+        // Nothing moved to make it: it fades in where it stands (ui-motion §3, a crossfade).
+        UIView.animate(withDuration: Motion.crossfadeDuration) { picture.alpha = 1 }
+    }
+
+    /// Centers the empty chat's picture in the messages' visible room, above the composer.
+    func placeTeamEmpty() {
+        guard let picture = teamEmptyView else { return }
+        let room = collectionView.frame.inset(by: collectionView.adjustedContentInset)
+        picture.center = CGPoint(x: room.midX, y: room.midY)
     }
 
     /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).
@@ -162,7 +209,7 @@ final class TeamPlacesBridge: TeamCardPlaces {
     func value(of place: HelpPlace) -> String? { opener?.helpPlaceValue(place) }
 }
 
-/// Send to Abe's edit sheet: the subject and the words, then Send to Abe.
+/// Send to the Team's edit sheet: the subject and the words, then Send.
 struct TeamReportEditor: View {
     @State var subject: String
     @State var words: String

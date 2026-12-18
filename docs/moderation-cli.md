@@ -889,14 +889,46 @@ only once its own build is at least that one. Running it again sends nothing new
 {"v": 1, "now": "…", "ok": true, "accepted": true, "closed": [12, 15], "fixed_messages": ["fixed-2612150900-<account>"]}
 ```
 
-### `plain-team feedback group confirm <num> <num>… --json`
+### `plain-team feedback group confirm <num> <num>… [--title <base64url>] --json`
 
 Puts open reports in one confirmed group (a report already in a group moves). Only a confirmed
 group gets one "fixed" line per person.
 
+`--title` (base64url of UTF-8, one line, at most 120 characters) is the owner's public-safe name
+for the problem, like "Card pictures missing on slow connections". While the group is open (a
+report in it still open, not closed with `--fixed-in`), Plain Team's AI may tell people who
+describe it that the team already knows about it, and still offers to share their report
+(team-app-knowledge-plan.md part 2, `<known>`). Write it for anyone to read: never a person, an
+account, a site or a count. Production tells a title only after a known record checked it
+(`last-known.json`, below).
+
 ```json
 {"v": 1, "now": "…", "ok": true, "group": 3, "reports": [12, 15]}
 ```
+
+### `plain-team feedback group title <group> --title <base64url> | --clear --json`
+
+Gives a confirmed group its title, changes it, or takes it away. A changed title is a new title:
+production tells it only once a known record checked it.
+
+```json
+{"v": 1, "now": "…", "ok": true, "group": 3, "titled": true}
+```
+
+### `plain-team feedback group list --json`
+
+The confirmed groups, newest first: the title, how many reports are still open, the build it was
+fixed in, and `known`, whether the AI is given its title now (titled, open, not fixed).
+
+```json
+{"v": 1, "now": "…", "ok": true, "groups": [{"id": 3, "title": "Card pictures missing on slow connections", "open": 2, "fixed_in": 0, "known": true}]}
+```
+
+The known record: after a title is set or changed, list the groups on production, put the titles
+whose `known` is true in a file (one a line), and on dev run
+`go -C tools/plain-friends run ./cmd/plain-team-eval -suite known -known-titles <file> -record-known`;
+commit `tools/plain-friends/eval/last-known.json` and deploy. Until then production leaves those
+titles out of every answer; the dev bot tells every open title.
 
 ### Reading and answering chats: `plain-team chats …` (2026-12-10, tfd-chat-access)
 
@@ -913,22 +945,34 @@ when reading is on; the app decides on its own device whether it was shown. Ques
 before stay on the phone. Nothing kept for reading is given to the assistant: only Abe's own
 replies are, and only for a person who said yes to AI answers.
 
-Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `show` |
-`reply`), kept 30 days, as the reading log (owner, 2026-12-15); a deleted account's rows stay
-without its id until then. At most 60 `show` and 30
-`reply` an hour, refused with `<n> shows in the last hour, the most allowed: try again later`.
-There is no export. Each command first deletes what is past its time, as the maintenance pass
-does, so a stopped bot never shows a chat older than 30 days. `<account>` is the account id or the short id (its first 8 characters) that
-`list` shows, when only one kept chat starts with it. `--operator <name>` (1 to 32 of
+Every command writes an audit row (`chat_audit`: time, `--operator`, account, `list` | `who` |
+`show` | `reply`), kept 30 days, as the reading log (owner, 2026-12-15); a deleted account's rows
+stay without its id until then. At most 60 `show`, 30 `reply` and 30 `who` (a list with
+handles) an hour, refused with `<n> shows in the last hour, the most allowed: try again later`
+(`replies`, `lists with handles`). There is no export. Each command first deletes what is past
+its time, as the maintenance pass does, so a stopped bot never shows a chat older than 30 days.
+`<account>` is the account id or the short id that `list` shows: the shortest start of the id,
+at least 8 characters, that no other kept chat shares (two accounts made in the same minute share
+their first 8), so it always names one chat. `--operator <name>` (1 to 32 of
 `A-Z a-z 0-9 . _ -`, `-` when absent) names who ran it.
 
-#### `plain-team chats list [--operator <name>] --json`
+#### `plain-team chats list [--who] [--operator <name>] --json`
 
 Metadata only, newest first, at most 50: no text.
 
 ```json
 {"v": 1, "now": "…", "ok": true, "chats": [{"account": "1f0c2a9e", "last_at": "…", "turns": 6, "report": false}]}
 ```
+
+With `--who` (2026-12-18, for the moderation terminal app's Team view) each row also has
+`"handle"`: the account's handle as the server gives it now (lowercase, no `@`), or `null` when it
+has none or could not be read. The bot reads them at the time of the command, with its own
+session, from the server's device-list answer (`GET /v1/accounts/{id}/devices`, at most 8 at a
+time, 8 seconds in all) and stores them nowhere. Audited as `who` besides `list`; at most 30 an
+hour. It needs `PLAIN_TEAM_SERVER`, which the service has, and the bot's session; without either it is
+refused before anything is counted. A display name is not given: names
+reach Plain Team only in end-to-end encrypted `profile` bodies, which it ignores without keeping
+them (docs/privacy.md).
 
 #### `plain-team chats show <account> [--operator <name>] --json`
 

@@ -25,6 +25,11 @@ type Config struct {
 	HelpDir  string // PLAIN_TEAM_HELP_DIR: help-<build>.json per shipped build
 	// NoteAllowed: the production AI gate's notes records (DirSource.NoteAllowed).
 	NoteAllowed func(build int64, hash string) bool
+	// Known lists the titles of the open, confirmed, titled report groups
+	// (known.go; the bot's store); KnownAllowed, when set, keeps only the
+	// titles the production gate's known record checked. Nil Known: none.
+	Known        func(ctx context.Context) []string
+	KnownAllowed func(title string) bool
 	// Dev is PLAIN_TEAM_ENV=dev, exactly: the dev server's bot. Only then does a
 	// build with no help of its own (a Plain Dev build) get help-dev.json, the
 	// committed bundle. Unset or anything else is production.
@@ -37,12 +42,15 @@ type Config struct {
 	MaxConcurrent   int // PLAIN_TEAM_AI_CONCURRENCY, 4 (1 to MaxConcurrency)
 	PerPersonDay    int // 10
 	PerPersonMinute int // 3
-	TotalDay        int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
+	// FlowPerPersonMinute is the person's minute cap while a troubleshooting
+	// flow is open in the thread (flow.go): 6. Never below PerPersonMinute.
+	FlowPerPersonMinute int
+	TotalDay            int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
 
 	// The eval path (eval.go), the dev server only. EvalAccounts is
 	// PLAIN_TEAM_EVAL_ACCOUNTS (account ids, comma-separated); production
 	// ignores it whatever it holds. The eval ledger's caps: EvalMonthlyUSD
-	// (PLAIN_TEAM_EVAL_MONTHLY_USD, default 5) and EvalRunUSD
+	// (PLAIN_TEAM_EVAL_MONTHLY_USD, default 10) and EvalRunUSD
 	// (PLAIN_TEAM_EVAL_RUN_USD, default 1.50); EvalOff when either is 0. The
 	// graders: PLAIN_TEAM_EVAL_GRADER_SMOKE and _RELEASE.
 	EvalAccounts   []string
@@ -86,7 +94,11 @@ const (
 	DefaultMaxConcurrent   = 4
 	DefaultPerPersonDay    = 10
 	DefaultPerPersonMinute = 3
-	DefaultTotalDay        = 1000
+	// A troubleshooting flow is short replies in quick turns ("no", "yes"),
+	// so while one is open the minute cap doubles (owner, 2026-12-18): up to
+	// MaxFlowQuestions questions and their answers fit in one minute.
+	DefaultFlowPerPersonMinute = 6
+	DefaultTotalDay            = 1000
 	// The host variables' ceilings: 16 calls at once carry the 10x launch
 	// burst (§8.5: 200 questions a minute at about 3 s each is 10 in flight);
 	// 20,000 answers a day is 10x the launch week's peak day, twice over.
@@ -188,6 +200,10 @@ func (c *Config) fill() {
 	if c.PerPersonMinute <= 0 {
 		c.PerPersonMinute = DefaultPerPersonMinute
 	}
+	if c.FlowPerPersonMinute <= 0 {
+		c.FlowPerPersonMinute = DefaultFlowPerPersonMinute
+	}
+	c.FlowPerPersonMinute = max(c.FlowPerPersonMinute, c.PerPersonMinute)
 	if c.TotalDay <= 0 {
 		c.TotalDay = DefaultTotalDay
 	}
@@ -306,10 +322,13 @@ type Status struct {
 	DailyCapCents   int64  `json:"daily_cap_cents"`
 	MonthlyCapCents int64  `json:"monthly_cap_cents"`
 	CallsToday      int    `json:"calls_today"`
-	InFlight        int    `json:"in_flight"`
-	DroppedToday    int    `json:"dropped_today"` // over a cap, for the digest
-	ThreadsHeld     int    `json:"threads_held"`
-	ConsentsYes     int    `json:"consents_yes"`
+	// The day's answer calls' time (provider latency spikes, 2026-12-17).
+	ModelMsP50Today int64 `json:"model_ms_p50_today"`
+	ModelMsP95Today int64 `json:"model_ms_p95_today"`
+	InFlight        int   `json:"in_flight"`
+	DroppedToday    int   `json:"dropped_today"` // over a cap, for the digest
+	ThreadsHeld     int   `json:"threads_held"`
+	ConsentsYes     int   `json:"consents_yes"`
 	// The outcome counts (counts.go): today and the last 7 days, by name.
 	CountsToday map[string]int `json:"counts_today"`
 	CountsWeek  map[string]int `json:"counts_7d"`
@@ -500,7 +519,9 @@ func (s *Service) migrate(ctx context.Context) error {
 			epoch INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			text TEXT NOT NULL,
-			at INTEGER NOT NULL)`,
+			at INTEGER NOT NULL,
+			flow TEXT NOT NULL DEFAULT '',
+			flow_asked INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE INDEX IF NOT EXISTS assist_turns_account ON assist_turns(account, at)`,
 		`CREATE TABLE IF NOT EXISTS assist_calls (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -546,6 +567,31 @@ func (s *Service) migrate(ctx context.Context) error {
 	if has == 0 {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_consent ADD COLUMN withdrawn_epoch INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// And the model call's time (Status: the day's p50 and p95), made
+	// before it was kept.
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_calls') WHERE name = 'ms'`).Scan(&has); err != nil {
+		return fmt.Errorf("assist: create tables: %w", err)
+	}
+	if has == 0 {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE assist_calls ADD COLUMN ms INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+	}
+	// And the troubleshooting flow an answer left open (flow.go), made before
+	// flows were kept.
+	// Each column on its own, so a start stopped between the two still adds
+	// the second.
+	for _, col := range [][2]string{{"flow", `ALTER TABLE assist_turns ADD COLUMN flow TEXT NOT NULL DEFAULT ''`},
+		{"flow_asked", `ALTER TABLE assist_turns ADD COLUMN flow_asked INTEGER NOT NULL DEFAULT 0`}} {
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('assist_turns') WHERE name = ?`, col[0]).Scan(&has); err != nil {
+			return fmt.Errorf("assist: create tables: %w", err)
+		}
+		if has == 0 {
+			if _, err := s.db.ExecContext(ctx, col[1]); err != nil {
+				return fmt.Errorf("assist: create tables: %w", err)
+			}
 		}
 	}
 	// And the chat generation (ChatGen), made before deletes were fenced.
@@ -753,6 +799,30 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 			return Outcome{}, err
 		}
 	}
+	// The troubleshooting flow the thread left open (flow.go): the scripted
+	// turns' for an eval question, else the newest stored answer's.
+	// base is the thread's open flow as read now: the answer is stored only
+	// while it still is (flowWrite).
+	var flow, base *Flow
+	if !scripted {
+		if base, err = s.openFlow(ctx, q.Account, start); err != nil {
+			return Outcome{}, err
+		}
+	}
+	switch {
+	case scripted:
+		flow = evalFlow(ev.Turns)
+	case q.FollowUp != "":
+		// A device ask's one more call answers the question the ask was for:
+		// the flow its ask left open, or the same flow walked further since
+		// (followFlow).
+		if flow, err = s.askFlow(ctx, q.Account, q.FollowUp); err != nil {
+			return Outcome{}, err
+		}
+		flow = followFlow(flow, base)
+	default:
+		flow = base
+	}
 	// Earlier turns stored before masking, scripted turns and Abe's words are
 	// normalized and masked too.
 	thread = maskTurns(thread)
@@ -867,6 +937,19 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	// consent and moderation. The eval's retrieval fault stops here.
 	retrieveStart := time.Now()
 	stopped := s.retrieve(pctx, q, ev, tr, h, &req, thread, moderated, start, deadline)
+	// The open flow's article is pinned first, whatever the search found: a
+	// short reply ("no") must not lose the flow it answers.
+	req.Flow, req.flowBase, req.flowGuard = flow, base, !scripted
+	req.pinFlow(h, q.Text)
+	req.Known = s.knownFor(ctx, ev)
+	if tr != nil {
+		tr.Articles, tr.Places = []string{}, append([]string{}, req.Places...)
+		for _, a := range req.Articles {
+			tr.Articles = append(tr.Articles, a.ID)
+		}
+		tr.FlowIn = flowTrace(req.Flow)
+		tr.Known = len(req.Known)
+	}
 	tr.timed(timeRetrieval, retrieveStart)
 	if stopped {
 		return Outcome{}, nil
@@ -963,6 +1046,7 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	callStart := time.Now()
 	reply, callErr := s.answerer(ev).Answer(callCtx, req)
+	callMs := time.Since(callStart).Milliseconds()
 	tr.timed(timeModel, callStart)
 	// Settle what the attempts used; an attempt that reported nothing keeps
 	// its worst case, and a call nothing is known about keeps all of it.
@@ -973,6 +1057,11 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	}
 	if err := s.settle(context.WithoutCancel(ctx), ev != nil, callID, actual); err != nil {
 		return Outcome{}, err
+	}
+	if ev == nil {
+		if err := s.noteCallMs(context.WithoutCancel(ctx), callID, callMs); err != nil {
+			return Outcome{}, err
+		}
 	}
 	if tr != nil {
 		tr.Usage = TraceUsage{In: u.In, Cached: u.CachedIn, CacheWrite: u.CacheWriteIn, Out: u.Out}
@@ -1100,29 +1189,50 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		s.count(ctx, start, CountDeadline)
 		return Outcome{}, nil
 	}
-	c := Check(reply, req, h)
-	if !c.Send {
-		cat := checkCategory(c.Reason)
-		s.cfg.Logf("assist: reply refused by the checks: %s", cat)
-		tr.at(StageChecks, cat)
-		s.count(ctx, start, CountChecks+cat)
-		return s.flagged(Outcome{}, FlagChecks+cat, q, req.Lang, req, nil), nil
+	var c Checked
+	var next *Flow
+	var stored bool
+	for tries := 0; ; tries++ {
+		c = Check(reply, req, h)
+		if !c.Send {
+			cat := checkCategory(c.Reason)
+			s.cfg.Logf("assist: reply refused by the checks: %s", cat)
+			tr.at(StageChecks, cat)
+			s.count(ctx, start, CountChecks+cat)
+			return s.flagged(Outcome{}, FlagChecks+cat, q, req.Lang, req, nil), nil
+		}
+		next = nextFlow(req, c)
+		fw := flowWrite{Next: next, Base: req.flowBase, Guard: req.flowGuard}
+		var err error
+		switch {
+		case q.FollowUp != "":
+			stored, err = s.rememberFollowUp(ctx, q, c.Text, fw, start)
+		case c.Kind == KindDevice:
+			stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, fw, start)
+		default:
+			stored, err = s.remember(ctx, q, q.Text, c.Text, fw, start)
+		}
+		var moved errFlowMoved
+		if errors.As(err, &moved) && tries < maxFlowRetries {
+			// Another answer to this person was stored since this one was
+			// made (two questions at once): the flow is checked again from
+			// the thread's, so both never count as the same question.
+			if q.FollowUp != "" {
+				req.Flow = followFlow(req.Flow, moved.Now)
+			} else {
+				req.Flow = moved.Now
+			}
+			req.flowBase = moved.Now
+			req.pinFlow(h, q.Text)
+			continue
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+		break
 	}
 	if c.DeviceCapped {
 		s.count(ctx, start, CountDeviceCapped)
-	}
-	var stored bool
-	var err error
-	switch {
-	case q.FollowUp != "":
-		stored, err = s.rememberFollowUp(ctx, q, c.Text, start)
-	case c.Kind == KindDevice:
-		stored, err = s.rememberAsk(ctx, q, c.DeviceReason, c.Text, start)
-	default:
-		stored, err = s.remember(ctx, q, q.Text, c.Text, start)
-	}
-	if err != nil {
-		return Outcome{}, err
 	}
 	if !stored {
 		tr.at(StageConsent, "withdrawn during the call")
@@ -1130,7 +1240,13 @@ func (s *Service) finish(ctx, pctx context.Context, q Question, ev *Eval, tr *Tr
 		return Outcome{}, nil // consent withdrawn or account forgotten during the call
 	}
 	tr.at(StageSent, "")
+	if tr != nil {
+		tr.FlowOut = flowTrace(next)
+	}
 	s.count(ctx, start, CountSent)
+	if c.Reason == reasonFlowEnd {
+		s.count(ctx, start, CountFlowEnd)
+	}
 	if c.Kind == KindDevice {
 		s.count(ctx, start, CountDeviceAsk)
 	}
@@ -1471,18 +1587,24 @@ func trimThread(newest []Turn) []Turn {
 // (ChatCurrent); it reports whether it did. A false means the consent changed,
 // the chat was deleted or the account was forgotten during the call, and the
 // answer must not be sent.
-func (s *Service) remember(ctx context.Context, q Question, question, answer string, now time.Time) (bool, error) {
+func (s *Service) remember(ctx context.Context, q Question, question, answer string, fw flowWrite, now time.Time) (bool, error) {
 	stored := false
 	err := s.writeTx(ctx, func(tx *sql.Conn) error {
 		ok, err := ChatCurrent(ctx, tx, q)
 		if err != nil || !ok {
 			return err
 		}
-		for _, t := range []Turn{{"user", question}, {"assistant", answer}} {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, ?, ?, ?)`,
-				q.Account, q.Epoch, t.Role, t.Text, now.Unix()); err != nil {
-				return err
-			}
+		if err := fw.still(ctx, tx, q.Account, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, ?, 'user', ?, ?)`,
+			q.Account, q.Epoch, question, now.Unix()); err != nil {
+			return err
+		}
+		id, asked := flowCols(fw.Next)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO assist_turns (account, epoch, role, text, at, flow, flow_asked) VALUES (?, ?, 'assistant', ?, ?, ?, ?)`,
+			q.Account, q.Epoch, answer, now.Unix(), id, asked); err != nil {
+			return err
 		}
 		stored = true
 		return nil
@@ -1628,6 +1750,10 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
+		minuteCap, err := s.minuteCap(ctx, tx, account, now)
+		if err != nil {
+			return err
+		}
 		if ev == nil {
 			// Embedding rows (embed.go) count in the budget, not as calls.
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COALESCE(SUM(CASE WHEN model != ? THEN 1 ELSE 0 END), 0),
@@ -1648,7 +1774,7 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 			case FaultBudgetSpent:
 				daySpend, monthSpend = usdToNano(s.cfg.DailyUSD), usdToNano(s.cfg.MonthlyUSD)
 			case FaultRatePerson:
-				personDay, personMinute = s.cfg.PerPersonDay, s.cfg.PerPersonMinute
+				personDay, personMinute = s.cfg.PerPersonDay, minuteCap
 			case FaultTotalDay:
 				dayCalls = s.cfg.TotalDay
 			}
@@ -1660,7 +1786,7 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		case dayCalls >= s.cfg.TotalDay:
 			capped = capTotal
 			return nil
-		case personDay >= s.cfg.PerPersonDay, personMinute >= s.cfg.PerPersonMinute:
+		case personDay >= s.cfg.PerPersonDay, personMinute >= minuteCap:
 			capped = capRate
 			return nil
 		}
@@ -1681,6 +1807,20 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		return 0, 0, capped, err
 	}
 	return id, perAttempt, "", nil
+}
+
+// minuteCap is the person's cap of answers a minute: FlowPerPersonMinute
+// while a troubleshooting flow is open in their thread (read in the
+// reservation's transaction), else PerPersonMinute.
+func (s *Service) minuteCap(ctx context.Context, tx Querier, account string, now time.Time) (int, error) {
+	f, err := threadFlow(ctx, tx, account, now)
+	if err != nil {
+		return 0, err
+	}
+	if f != nil {
+		return s.cfg.FlowPerPersonMinute, nil
+	}
+	return s.cfg.PerPersonMinute, nil
 }
 
 // unreserve takes back a reservation whose call was never made: its spend and
@@ -1706,6 +1846,36 @@ func (s *Service) settle(ctx context.Context, eval bool, id, actual int64) error
 	}
 	_, err := s.db.ExecContext(ctx, q, actual, id)
 	return err
+}
+
+// noteCallMs keeps how long an answer call took (Status's latency).
+func (s *Service) noteCallMs(ctx context.Context, id, ms int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx, `UPDATE assist_calls SET ms = ? WHERE id = ?`, ms, id)
+	return err
+}
+
+// callLatency is the day's answer calls' p50 and p95 in ms (0, 0 for none).
+func (s *Service) callLatency(ctx context.Context, day string) (p50, p95 int64, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ms FROM assist_calls WHERE day = ? AND ms > 0 AND model != ? ORDER BY ms`, day, EmbedModel)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	var all []int64
+	for rows.Next() {
+		var ms int64
+		if err := rows.Scan(&ms); err != nil {
+			return 0, 0, err
+		}
+		all = append(all, ms)
+	}
+	if len(all) == 0 {
+		return 0, 0, rows.Err()
+	}
+	at := func(q int) int64 { return all[min(len(all)-1, (len(all)*q+99)/100-1)] }
+	return at(50), at(95), rows.Err()
 }
 
 // Status reports spend, calls and state.
@@ -1740,6 +1910,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	st.SpendTodayCents, st.SpendMonthCents = nanoToCents(dayN), nanoToCents(monthN)
 	var err error
+	if st.ModelMsP50Today, st.ModelMsP95Today, err = s.callLatency(ctx, day); err != nil {
+		return Status{}, err
+	}
 	if st.CountsToday, st.CountsWeek, err = s.counts(ctx, now); err != nil {
 		return Status{}, err
 	}

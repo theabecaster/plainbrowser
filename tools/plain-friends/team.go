@@ -60,6 +60,8 @@ type TeamConfig struct {
 	AIOff     bool // the production AI gate is shut (team_aigate.go): the assistant is never called
 	// NoteAllowed: the release notes the gate lets answers tell (team_aigate.go); nil: all.
 	NoteAllowed func(build int64, hash string) bool
+	// KnownAllowed: the known problem titles the gate lets answers tell (team_aigate.go); nil: all.
+	KnownAllowed func(title string) bool
 	// ReplicaMetrics is Litestream's metrics URL (PLAIN_TEAM_REPLICA_METRICS,
 	// set by deploy/start.sh); "" when the state is not replicated.
 	ReplicaMetrics string

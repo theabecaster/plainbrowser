@@ -331,6 +331,7 @@ control Messages: Plain Team's chat | "Automatic" / "AI" under a run = plain-tea
 control Messages: Plain Team's chat | Composer = plain-team
 control Messages: Plain Team's chat | Place card = plain-team
 control Messages: Plain Team's chat | Send to the Team card = report-problem
+control Messages: Plain Team's chat | Plain Team's picture in the middle of the chat - the chat's own picture while it is empty; nothing to explain
 control Messages: Plain Team's chat | Device card = device-details
 control Messages: Plain Team's chat | Message menu - Copy is the only item; nothing to explain
 control Messages: Plain Team's chat | Info: Hide Media - never in this chat

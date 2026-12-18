@@ -323,7 +323,7 @@ func TestThreadTokenCap(t *testing.T) {
 	consent(t, s, "acct", 1)
 	for i := 0; i < 3; i++ {
 		c.Add(time.Second)
-		s.remember(ctx, Question{Account: "acct", Provider: ProviderOpenAI, Epoch: 1}, long, "Favorites.", c.Now())
+		s.remember(ctx, Question{Account: "acct", Provider: ProviderOpenAI, Epoch: 1}, long, "Favorites.", flowWrite{}, c.Now())
 	}
 	c.Add(time.Second)
 	th, _ := s.thread(ctx, "acct", 1, c.Now())

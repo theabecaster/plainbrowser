@@ -20,6 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"plainbrowser.com/plain-friends/api"
+	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/proto"
 )
 
@@ -282,17 +283,22 @@ func suggestGroups(rs []Report) [][]int64 {
 }
 
 // confirmGroup puts open reports in one confirmed group (the operator's
-// "group confirm"). A report already in a group moves.
-func (t *Team) confirmGroup(nums []int64) (int64, error) {
+// "group confirm"), with an optional public-safe title (groupTitle). A report
+// already in a group moves.
+func (t *Team) confirmGroup(nums []int64, title string) (int64, error) {
 	if len(nums) < 2 {
 		return 0, errors.New("a group needs at least two reports")
+	}
+	title, err := groupTitle(title)
+	if err != nil {
+		return 0, err
 	}
 	tx, err := t.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO report_groups (created) VALUES (?)`, t.ms())
+	res, err := tx.Exec(`INSERT INTO report_groups (created, title) VALUES (?, ?)`, t.ms(), title)
 	if err != nil {
 		return 0, err
 	}
@@ -307,6 +313,71 @@ func (t *Team) confirmGroup(nums []int64) (int64, error) {
 		}
 	}
 	return id, tx.Commit()
+}
+
+// groupTitle checks a group's title: the owner's public-safe words for the
+// problem, one line, at most assist.MaxKnownChars, told to people as a
+// problem the team knows about while the group is open (team_known.go). ""
+// is no title.
+func groupTitle(title string) (string, error) {
+	if !utf8.ValidString(title) {
+		return "", errors.New("the title is not valid UTF-8")
+	}
+	title = proto.Clean(title)
+	if strings.TrimSpace(title) == "" {
+		return "", nil
+	}
+	t := assist.KnownTitle(title)
+	if t == "" {
+		return "", fmt.Errorf("the title must be one line of at most %d characters, with no address, link, handle or long number", assist.MaxKnownChars)
+	}
+	return t, nil
+}
+
+// setGroupTitle gives confirmed group id its title ("" takes it away).
+func (t *Team) setGroupTitle(id int64, title string) error {
+	title, err := groupTitle(title)
+	if err != nil {
+		return err
+	}
+	res, err := t.db.Exec(`UPDATE report_groups SET title = ? WHERE id = ?`, title, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("no group %d", id)
+	}
+	return nil
+}
+
+// reportGroup is one confirmed group as the operator lists it.
+type reportGroup struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Open    int    `json:"open"`     // its reports still open
+	FixedIn int64  `json:"fixed_in"` // the build it was fixed in, 0 for none
+	Known   bool   `json:"known"`    // its title is told as a known problem (team_known.go)
+}
+
+// groups lists the confirmed groups, newest first.
+func (t *Team) groups() ([]reportGroup, error) {
+	rows, err := t.db.Query(`SELECT g.id, g.title, g.fixed_in,
+		(SELECT COUNT(*) FROM reports r WHERE r.group_id = g.id AND r.state = 'open')
+		FROM report_groups g ORDER BY g.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []reportGroup{}
+	for rows.Next() {
+		var g reportGroup
+		if err := rows.Scan(&g.ID, &g.Title, &g.FixedIn, &g.Open); err != nil {
+			return nil, err
+		}
+		g.Known = g.Title != "" && g.FixedIn == 0 && g.Open > 0
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }
 
 // ---- Abe's replies and "fixed" lines (§9.4) ----

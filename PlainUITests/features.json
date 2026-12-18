@@ -735,6 +735,7 @@
         "PlainTeamLiveTests",
         "PlainTeamStatesCaptureTests",
         "PlainTeamCaptureTests",
+        "PlainTeamViewsCaptureTests",
         "MessagesMediaPerfTests",
         "PostPreviewCaptureTests",
         "CommentPersonTests",

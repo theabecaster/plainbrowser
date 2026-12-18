@@ -670,7 +670,7 @@ falls back to the phone's own help, with no error line.
 | `PLAIN_TEAM_AI_MODERATION` | Unset (`on`): questions and replies go through OpenAI's free moderation first, when the provider is OpenAI; `off` skips it |
 | `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: `PLAIN_TEAM_AI_DAILY_USD` unset (0.50) and `PLAIN_TEAM_AI_MONTHLY_USD` = `8`. The provider's own hard limit on the key is $10 a month (owner, 2026-12-16): with the bot's cap below it, the bot stops first and gracefully (the app's own help answers), and the provider never cuts in. The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
 | `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
-| `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `5` and `1.50`, the defaults; a value can only lower them, and `0` turns the eval off |
+| `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `10` and `1.50`, the defaults (the monthly one was 5 until 2026-12-18, owner); a value can only lower them, so a `5` left set keeps the cap at 5; a value can only lower them, and `0` turns the eval off |
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
 | `PLAIN_TEAM_EMBED_DIR` | Unset on both: article vectors are cached beside the database (`/data`, the volume). Set it only to move the cache |
 | `PLAIN_TEAM_EVAL_GRADER_SMOKE`, `PLAIN_TEAM_EVAL_GRADER_RELEASE` | Production: unset. The dev service: unset (`gpt-6-luna` and `gpt-6.1-terra`); a model with no price in `assist/prices.go` is refused |
@@ -706,7 +706,9 @@ falls back to the phone's own help, with no error line.
    `-record-smoke`, the retrieval eval with `-retrieval -mode <production's mode> -record`, and the
    notes eval with `-suite notes -record-notes` (`go -C tools/plain-friends run
    ./cmd/plain-team-eval …`), commit `last-smoke.json`, `last-retrieval.json` and
-   `last-notes.json`, deploy, then `railway ssh --service plain-team -- plain-team check-config`
+   `last-notes.json` (the retrieval run makes no model call and may run beside the others on a
+   second eval account, `-account FILE`, enrolled and listed in `PLAIN_TEAM_EVAL_ACCOUNTS`; two
+   runs on one account are refused, `FILE.lock`), deploy, then `railway ssh --service plain-team -- plain-team check-config`
    must exit 0. The smoke and retrieval records name the **answer hash** (the help without its
    release notes) and the **bot hash** (the code that decides or changes an answer:
    `assist/bothash.go`), so any change to the checks, fixed lines or fixtures needs them again too. Exit 1 means the bot's production AI gate keeps the AI off; the output names

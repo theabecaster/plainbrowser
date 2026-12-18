@@ -216,6 +216,21 @@ tap at every step ("Or send it to Abe now."); the eval checks it is offered. Flo
 features change: rule 3 and the map stamp catch renamed controls; a flow's behaviour claims are
 checked by the owner's `--approve` read, not by a machine.
 
+**As built (2026-12-18, team-fix-flows).** Where this differs from the text above, this wins:
+- Plain Team is AI-only (owner, 2026-12-17): the bot says "the team" and offers Send to the
+  Team; never "Abe knows", never a person. Read "Send to Abe" above as the report offer.
+- The 12 flows above, `docs/help/fix-*.md`. A step reads "… [design: ref]. No: go to 3." and its
+  Spanish "… No: pasa al 3."; help-lint rule 10 checks them. The bundle keeps the bare marks.
+- Retrieval: the three best articles that are not flows, plus the best flow when it ranks in the
+  top three. Flows are indexed by title, keys and answer only and stay out of BM25's statistics,
+  so no how-to case moved (935/952 before and after); fix.jsonl's rows reach their flow 62/63.
+- Every flow question carries the report offer (one tap at each step). The fifth question is the
+  fixed line `flowEnd`: "Best to send this one to the team: tap Send to the Team."
+- The "not yet read" sources: the retrieval run's misses are not in the repository (the held
+  team-retrieval-98 work addressed them); the bot's counters and report subjects live only in
+  the production database and were not read; TestFlight themes were skipped. The flow list is the
+  one above.
+
 ## Part 3. The person's app state, with consent each time
 
 **What exists.** The device card (4 rows, closed formats, 24 hours, in the policy). Send to Abe

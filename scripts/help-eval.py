@@ -43,9 +43,10 @@ SMALLTALK_FILLER = {        # folded words that never make small talk a question
     "app", "much", "lot", "again", "ok", "okay", "great", "cool", "man", "guy", "bro", "there",
     "anyway", "mucha", "mucho", "otra", "vez", "vale", "bueno",
 }
-PROBLEM_KINDS = {"problem", "absent"}  # with a problem phrase, only these kinds may answer: an
-                            # article on how something that looks broken works, or on what Plain
-                            # doesn't do; a how-to ("Share", "AutoFill") is never a fix
+PROBLEM_KINDS = {"problem", "absent", "fix"}  # with a problem phrase, only these kinds may answer:
+                            # an article on how something that looks broken works, a
+                            # troubleshooting flow, or what Plain doesn't do; a how-to ("Share",
+                            # "AutoFill") is never a fix
 ABSENT_RATIO = 0.85         # an absent article ("Plain doesn't …") within 85 % of a positive top
                             # article (and likely itself): ask which, never claim the feature
 OTHER_DATA_WORDS = {        # with an @handle in the message: someone else's data -> off topic

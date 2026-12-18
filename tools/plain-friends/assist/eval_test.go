@@ -197,7 +197,7 @@ func TestEvalLedgerCaps(t *testing.T) {
 			s.db.Exec(`INSERT INTO eval_spend (run, month, nano, at) VALUES ('r', ?, ?, ?)`, now.UTC().Format("2006-01"), usdToNano(0.0099), now.Unix())
 		}},
 		{"month", nil, func(s *Service, now time.Time) {
-			s.db.Exec(`INSERT INTO eval_spend (run, month, nano, at) VALUES ('older-run', ?, ?, ?)`, now.UTC().Format("2006-01"), usdToNano(4.9999), now.Unix())
+			s.db.Exec(`INSERT INTO eval_spend (run, month, nano, at) VALUES ('older-run', ?, ?, ?)`, now.UTC().Format("2006-01"), usdToNano(DefaultEvalMonthlyUSD-0.0001), now.Unix())
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -223,7 +223,7 @@ func TestEvalLedgerCaps(t *testing.T) {
 		t.Fatalf("settled %d, trace %d", nano, out.Trace.CostNUSD)
 	}
 	st, err := s.Status(context.Background())
-	if err != nil || len(st.EvalRuns) != 1 || st.EvalRuns[0].Run != "r" || st.EvalMonthlyCapCents != 500 || st.EvalRunCapCents != 150 {
+	if err != nil || len(st.EvalRuns) != 1 || st.EvalRuns[0].Run != "r" || st.EvalMonthlyCapCents != int64(DefaultEvalMonthlyUSD*100) || st.EvalRunCapCents != 150 {
 		t.Fatalf("status %+v %v", st, err)
 	}
 }

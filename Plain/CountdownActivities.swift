@@ -144,9 +144,13 @@ enum CountdownActivities {
     /// through `CountdownActivityActions`) revalidates the signed-in account tag against the card's
     /// `attributes.a` (§13.4) before routing through `CountdownEffectsRunner`.
     /// Why a card's answer stopped before it was taken (owner, 2026-12-18: "the In and options
-    /// buttons on the Live Activity don't work at all"): every early return says so, so a tap that
-    /// does nothing leaves its reason in the system log. No key, tag or words are logged.
-    static let cardLog = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "countdown-card")
+    /// buttons on the Live Activity don't work at all"): every early return emits
+    /// `messages.countdown.answerDropped` with a fixed reason and the app state, so a tap that does
+    /// nothing shows why in Instruments. A signpost, not a log line: V5 (chat-timer-plan §14.6)
+    /// keeps countdown sources free of logging, and no key, tag or words are in the event.
+    private static func dropped(_ reason: StaticString, _ state: String) {
+        Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswerDropped, "\(String(describing: reason), privacy: .public) (\(state, privacy: .public))")
+    }
 
     static func answer(key: String, raw: String, accountTag: String?) async {
         // Read once, before any await: what the app was when the tap arrived.
@@ -157,15 +161,15 @@ enum CountdownActivities {
         @unknown default: "unknown"
         }
         guard let service, let runner else {
-            cardLog.error("card answer dropped: Messages not started (service \(service != nil, privacy: .public), runner \(runner != nil, privacy: .public), \(state, privacy: .public))")
+            dropped(service == nil ? "Messages not started" : "no countdown runner", state)
             return
         }
         guard let answer = CountdownAnswer(rawValue: raw) else {
-            cardLog.error("card answer dropped: unknown answer")
+            dropped("unknown answer", state)
             return
         }
         guard let accountTag, !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
-            cardLog.error("card answer dropped: the card has no account tag")
+            dropped("the card has no account tag", state)
             return
         }
         let bg = EffectsBackgroundTask(name: "countdown.effects")
@@ -179,15 +183,14 @@ enum CountdownActivities {
         }
         let signedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else {
-            cardLog.error("card answer dropped: \(signedInTag == nil ? "no signed-in account tag" : "the card is another account's", privacy: .public) (\(state, privacy: .public))")
+            dropped(signedInTag == nil ? "no signed-in account tag" : "the card is another account's", state)
             return
         }
         let accepted = await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
         guard accepted else {
-            cardLog.error("card answer dropped: the countdown runner did not take it (\(state, privacy: .public))")
+            dropped("the countdown runner did not take it", state)
             return
         }
-        cardLog.notice("card answer taken (\(state, privacy: .public))")
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
         let drainBudget = remainingBudgetSeconds()
         if drainBudget > 0 {
@@ -195,7 +198,7 @@ enum CountdownActivities {
         }
         let stillSignedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else {
-            cardLog.error("card answer not sent now: the signed-in account changed after it was taken")
+            dropped("the signed-in account changed after it was taken", state)
             return
         }
         let sendBudget = remainingBudgetSeconds()

@@ -254,6 +254,12 @@ CREATE TABLE team_devices (device TEXT PRIMARY KEY, at INTEGER NOT NULL);
 	`
 ALTER TABLE questions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
 `,
+	// 10: a confirmed group's public-safe title, the owner's words (feedback
+	// group confirm --title): an open group's title is a problem the team
+	// knows about (team_known.go).
+	`
+ALTER TABLE report_groups ADD COLUMN title TEXT NOT NULL DEFAULT '';
+`,
 }
 
 func migrate(db *sql.DB) error {

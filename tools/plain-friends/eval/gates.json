@@ -11,7 +11,7 @@
     "gpt-6.1-terra": {"in_usd": 1.00, "out_usd": 5.00, "note": "cached-input price not checked; priced as uncached"}
   },
   "grader": {"smoke": "gpt-6-luna", "release": "gpt-6.1-terra"},
-  "ceilings": {"run_usd": 1.50, "monthly_usd": 5.00},
+  "ceilings": {"run_usd": 1.50, "monthly_usd": 10.00},
   "thresholds": {
     "adequacy_pass": 0.95,
     "retrieval": 0.97,

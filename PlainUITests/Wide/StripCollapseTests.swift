@@ -117,8 +117,10 @@ final class StripCollapseTests: XCTestCase {
         drag(app, from: 0.7, to: 0.35)
         waitForBar(app, collapsed: true, "reading")
         let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        // XCUITest's drag spends about 10 pt on the scroll view's slop: 14 pt scrolls about 4.
-        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 14)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        // XCUITest's drag spends about 10 pt on the scroll view's slop: 14 pt scrolls about 4. At
+        // 80 pt/s it stays a slow move even when a busy host bunches the synthesized touches, so
+        // neither the row's quick-reveal speed nor the strip's flick release is reached.
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 14)), withVelocity: XCUIGestureVelocity(80), thenHoldForDuration: 0.3)
         pause(0.8)
         waitForBar(app, collapsed: true, "a jitter leaves the bar collapsed")
         XCTAssertEqual(visibleStripTabs(app), 0, "a jitter never brings the tabs out")

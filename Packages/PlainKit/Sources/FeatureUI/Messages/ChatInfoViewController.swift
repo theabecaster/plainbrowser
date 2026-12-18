@@ -254,6 +254,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     }()
     private var lastRowMargins: (leading: CGFloat, trailing: CGFloat)?
     private var lastHeaderText: ChatGalleryHeightCache.HeaderText?
+    private var barTitleCheckQueued = false
 
     /// What decides the list's sections, apart from the gallery's items.
     nonisolated struct Structure: Equatable, Sendable {
@@ -420,8 +421,16 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         if warmUpObserver != nil { syncWarmUpTouchObserver() }
         placeTabs()
-        // A resize or a new text size moves the header without a scroll.
-        placeBarTitle()
+        // A resize or a new text size moves the header without a scroll: checked on the next
+        // turn, never inside this layout pass (reading the layout here ran the grid's prepare in
+        // the middle of the pass, and a rename's re-measure went missing).
+        if !barTitleCheckQueued {
+            barTitleCheckQueued = true
+            DispatchQueue.main.async { [weak self] in
+                self?.barTitleCheckQueued = false
+                self?.placeBarTitle()
+            }
+        }
         reportFold()
     }
 

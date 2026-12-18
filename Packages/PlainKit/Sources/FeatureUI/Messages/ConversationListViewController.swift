@@ -1550,7 +1550,8 @@ final class ListLineCell: UICollectionViewListCell {
 /// people one talks to most (`messages.md` §4, "Screens"), in the account's pin order. Hold one
 /// and move: it lifts and the others make room; the drop keeps the new place on every device of
 /// the account (owner, 2026-12-18). A hold without moving opens its menu, as before.
-final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UIDropInteractionDelegate {
+final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UIDropInteractionDelegate,
+    UIContextMenuInteractionDelegate {
     private let grid = PinnedGrid()
 
     /// The pinned chats in the order the person put them (a drop, VoiceOver's Move).
@@ -1625,6 +1626,10 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             guard let summary = byID[id] else { continue }
             let tile = grid.tiles[id] ?? {
                 let tile = PinnedTile()
+                // The menu and the drag share the hold, as in Messages' own pinned chats: the face
+                // lifts with the menu, and moving the finger carries it out of the menu into the
+                // drag (UIKit hands a menu's preview to a drag interaction on the same view).
+                tile.addInteraction(UIContextMenuInteraction(delegate: self))
                 tile.addInteraction(UIDragInteraction(delegate: self))
                 grid.addSubview(tile)
                 grid.tiles[id] = tile
@@ -1688,6 +1693,37 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             self.dropped = nil
             if let latest = self.latest { self.show(latest.pinned, open: latest.open, menu: latest.menu) }
         }
+    }
+
+    // MARK: Menu
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
+        -> UIContextMenuConfiguration? {
+        guard drag == nil, let tile = interaction.view as? PinnedTile, let id = tile.chatID, grid.tiles[id] === tile else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak tile] _ in tile?.menuProvider() }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        facePreview(interaction.view)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+    ) -> UITargetedPreview? {
+        facePreview(interaction.view)
+    }
+
+    /// The face, round: what the menu lifts, and what a drag then carries.
+    private func facePreview(_ view: UIView?) -> UITargetedPreview? {
+        guard let tile = view as? PinnedTile, tile.avatarView.window != nil else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
+        parameters.backgroundColor = .clear
+        return UITargetedPreview(view: tile.avatarView, parameters: parameters)
     }
 
     // MARK: Drag
@@ -2008,7 +2044,6 @@ final class PinnedTile: UIControl {
             mark.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 2),
             mark.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
         ])
-        isContextMenuInteractionEnabled = true
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "messages.pinned"
@@ -2073,11 +2108,6 @@ final class PinnedTile: UIControl {
 
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.55 : 1 }
-    }
-
-    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
-        -> UIContextMenuConfiguration? {
-        UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.menuProvider() }
     }
 }
 

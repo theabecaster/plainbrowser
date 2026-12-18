@@ -105,6 +105,25 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
+    /// The hold: each tile carries a context-menu interaction and an enabled drag on the same view,
+    /// so UIKit lifts the face with the menu and hands it to the drag when the finger moves. Not
+    /// UIControl's own menu: that one shows without a lifted preview and never gives way to a drag
+    /// (the lift never came on iPhone 17).
+    @Test func theHoldOpensTheMenuThatADragLiftsOutOf() async throws {
+        let (_, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let tile = try #require(controller.pinnedTilesForTest.first)
+        #expect(!tile.isContextMenuInteractionEnabled, "not the button-style menu")
+        let menu = try #require(tile.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let drag = try #require(tile.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        #expect(drag.isEnabled)
+        let delegate = try #require(menu.delegate)
+        let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
+        let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
+                                                       highlightPreviewForItemWithIdentifier: configuration.identifier)
+        #expect(preview?.view === tile.avatarView, "the face lifts, as the drag's preview")
+    }
+
     /// A pin made after a reorder lands last; an unpin closes its gap.
     @Test func aNewPinLandsLast() {
         let model = MessagesFixtureModel(.standard)

@@ -31,11 +31,14 @@ final class PinnedReorderUITests: XCTestCase {
         XCTAssertTrue(waitForOrder(expected, in: app), "the same order after a relaunch: \(expected), shown \((try? pinnedOrder(app)) ?? [])")
     }
 
-    /// A hold without moving still opens the tile's menu (Pin's place: Unpin), as before.
+    /// A hold without moving still opens the tile's menu (Pin's place: Unpin), as before. Menu
+    /// only, so `-PlainUITestNoMenuDrag` (docs/decisions.md, "UI test idle stalls"): with the drag
+    /// on, UIKit keeps the lift paused under the menu and XCUITest waits 60 s for idle per step.
+    /// The drag tests show the menu giving way to the lift.
     func testAHoldWithoutMovingOpensTheMenu() throws {
-        let app = launch(reset: true)
+        let app = launch(reset: true, ["-PlainUITestNoMenuDrag"])
         let first = try XCTUnwrap(try pinnedOrder(app).first)
-        try tile(named: first, in: app).press(forDuration: 1.0)
+        tile(named: first, in: app).press(forDuration: 1.0)
         let unpin = app.buttons["Unpin"].firstMatch
         XCTAssertTrue(unpin.waitFor(timeout: 5), "the menu with Unpin")
         XCTAssertEqual(try pinnedOrder(app).first, first, "nothing moved")
@@ -59,9 +62,9 @@ final class PinnedReorderUITests: XCTestCase {
 
     // MARK: Helpers
 
-    private func launch(reset: Bool) -> XCUIApplication {
+    private func launch(reset: Bool, _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainTestStore"] + (reset ? ["-PlainResetStore"] : [])
+        app.launchArguments += ["-PlainTestStore"] + (reset ? ["-PlainResetStore"] : []) + extra
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list", "-PlainMessagesKeepPinOrder"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30), "Messages opens on its list")

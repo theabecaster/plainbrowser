@@ -202,6 +202,12 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
    fades and shrinks to 0.9 about its center on `surfaceLeave`.
+   The tab switcher opened over something that covers the page (Messages filling the window:
+   the side pane at Full Width, or the surface beside the Duo's vertical bar) has no page on
+   screen to zoom from: it fades in over it on `Motion.quick` while the bar leaves on
+   `galleryChromeLeave`, and leaving without a choice fades it out the same way to what it
+   covered, the bar arriving on `galleryChromeArrive`. A card picked still zooms into its page,
+   the chat stepping back on the divider's spring underneath (design lead, 2026-12-18).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else

@@ -18799,3 +18799,32 @@ Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decision
 - **The dev bot's eval cap is $10 a month** (owner, 2026-12-18; `DefaultEvalMonthlyUSD`, was
   $5, spent this month): the record set at the new hashes (smoke, retrieval, notes) has to run
   before January. The per-run cap stays $1.50. The variable can only lower it.
+
+## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner; fix-duo-chat-tabswitch)
+
+Owner, TestFlight 2026-12-18, the Duo's inner screen: "i am on chat full screen and press the tab
+switch button on the address bar then the bar is gone, this experience is confusing". Cause: the
+switcher is inserted just above the page area (`pageAreaTopView`), which is under the side pane;
+at Full Width the pane hid it while the bar faded out for it, and a tap where Done was landed in
+the chat. The audit of the whole state (`build/fix-duo-chat-tabswitch-proof/audit.md`) found the
+same kind of thing elsewhere: Back and Forward moved the page out of sight, More's page items
+acted on it unseen, and the outer screen rested its page buttons while the inner one did not.
+
+The design lead's rule: while Messages fills the window and the page's bar is still there, the bar
+belongs to the page behind the chat, and any page control first brings the page forward (the chat
+steps back beside it, as for a tab picked; outer: Messages goes down), then acts. No control acts
+on something the user can't see; none rests.
+
+- **The switcher** goes over Messages and fades in (no zoom into a page that is not on screen);
+  leaving without a choice fades back to Messages as it was. A card picked shows its page.
+  Safari has no such state; the switcher is a whole-window place, so it goes over everything.
+- **Back, Forward**, **the pill** (its address stays, not dimmed: it says what is behind) and
+  **More's page items** bring the page forward first. More's window items act in place.
+- **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
+  (they rested, dim, since 2026-12-07).
+- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
+  More goes to the overflow first.
+- **The selected Messages button** never wears the unread dot (it did on the outer screen).
+- Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
+  and dimming the pill (it is the only sign of what is behind the chat).
+

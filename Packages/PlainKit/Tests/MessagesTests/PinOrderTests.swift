@@ -6,71 +6,71 @@ import PlainSQLite
 import Testing
 
 /// The pinned chats' order belongs to the account (owner, 2026-12-18: "Pinned chats should be
-/// draggable ... so people can place them in the order they want"): a move on one phone shows on
-/// the others, on a new phone and after a relaunch; two phones that move at once both count, and
-/// when both moved the same chat the move written last decides (docs/messages-account-data.md §3).
+/// draggable ... so people can place them in the order they want"): a reorder on one phone shows
+/// on the others, on a new phone and after a relaunch. Two phones that reorder at once: the order
+/// written last wins for the chats it showed; a chat pinned on the other phone that it did not
+/// show keeps its place (docs/messages-account-data.md §3).
 @Suite(.serialized) struct PinOrderTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
 
-    // MARK: The move itself
+    // MARK: The order itself
 
-    @Test func aMoveGoesBetweenItsNeighbours() {
+    @Test func anOrderTakesThePlacesOfTheChatsItNames() {
         let pins = ["a", "b", "c", "d"]
-        #expect(MessagesEngine.movedPins(pins, moving: "d", after: nil, before: "a") == ["d", "a", "b", "c"])
-        #expect(MessagesEngine.movedPins(pins, moving: "a", after: "d", before: nil) == ["b", "c", "d", "a"])
-        #expect(MessagesEngine.movedPins(pins, moving: "a", after: "b", before: "c") == ["b", "a", "c", "d"])
-        #expect(MessagesEngine.movedPins(pins, moving: "c", after: "a", before: "b") == ["a", "c", "b", "d"])
-        // Already there: nothing changes.
-        #expect(MessagesEngine.movedPins(pins, moving: "b", after: "a", before: "c") == pins)
+        #expect(MessagesEngine.orderedPins(pins, by: ["d", "a", "b", "c"]) == ["d", "a", "b", "c"])
+        // A chat it does not name keeps its place; the named ones share the rest in its order.
+        #expect(MessagesEngine.orderedPins(pins, by: ["c", "a"]) == ["c", "b", "a", "d"])
+        // A chat it names that is not pinned (unpinned elsewhere) is never pinned by it.
+        #expect(MessagesEngine.orderedPins(["a", "b"], by: ["x", "b", "a"]) == ["b", "a"])
+        // A chat pinned elsewhere since (e) keeps its place at the end.
+        #expect(MessagesEngine.orderedPins(["a", "b", "c", "e"], by: ["c", "b", "a"]) == ["c", "b", "a", "e"])
+        // A name twice counts once.
+        #expect(MessagesEngine.orderedPins(pins, by: ["b", "b", "a"]) == ["b", "a", "c", "d"])
     }
 
-    /// Rebased on an order this phone did not see: the first neighbour still pinned decides; with
-    /// neither, the chat keeps its place; an unpinned chat is never pinned by a move.
-    @Test func aMoveRebasedOnAnotherOrder() {
-        // `after` gone (unpinned elsewhere): right before `before`.
-        #expect(MessagesEngine.movedPins(["a", "c", "d"], moving: "d", after: "b", before: "c") == ["a", "d", "c"])
-        // `after` gone and it was dropped last: last.
-        #expect(MessagesEngine.movedPins(["c", "d", "a"], moving: "d", after: "b", before: nil) == ["c", "a", "d"])
-        // Both neighbours gone: it stays.
-        #expect(MessagesEngine.movedPins(["a", "d", "e"], moving: "d", after: "b", before: "c") == ["a", "d", "e"])
-        // Unpinned elsewhere: no pin comes back.
-        #expect(MessagesEngine.movedPins(["a", "b"], moving: "d", after: "a", before: "b") == ["a", "b"])
-    }
-
-    /// The record's merge (`apply`): a pin goes to the end, after any order; a move from another
-    /// phone on top of a move already written keeps both; on the same chat the last one decides.
-    @Test func theRecordMergesMovesAsOperations() {
-        var record: [String: Any] = ["pins": ["a", "b", "c"]]
-        MessagesEngine.apply(.pinMove("c", after: nil, before: "a"), to: &record)
+    /// The settings sync may apply the pending list more than once (a pass puts it on top of the
+    /// record, then again in the store's transaction; a lost response sends it again): the pin
+    /// operations give the same record whatever the number of passes (Codex r1 on this lane).
+    @Test func thePinOperationsAreIdempotentInSequence() {
+        let pending: [MessagesEngine.SettingsOp] = [
+            .pinOrder(["c", "a", "b"]), .pin("d", true), .pinOrder(["a", "d", "c", "b"]), .pin("b", false), .pinOrder(["d", "a", "c"]),
+        ]
+        var once: [String: Any] = ["pins": ["a", "b", "c"]]
+        for op in pending { MessagesEngine.apply(op, to: &once) }
+        var twice = once
+        for op in pending { MessagesEngine.apply(op, to: &twice) }
+        var thrice = twice
+        for op in pending { MessagesEngine.apply(op, to: &thrice) }
+        #expect(once["pins"] as? [String] == ["d", "a", "c"])
+        #expect(twice["pins"] as? [String] == ["d", "a", "c"])
+        #expect(thrice["pins"] as? [String] == ["d", "a", "c"])
+        // A pin of a chat already pinned keeps its place (it used to move it to the end).
+        var record: [String: Any] = ["pins": ["c", "a", "b"]]
+        MessagesEngine.apply(.pin("c", true), to: &record)
         #expect(record["pins"] as? [String] == ["c", "a", "b"])
-        MessagesEngine.apply(.pin("d", true), to: &record)
-        #expect(record["pins"] as? [String] == ["c", "a", "b", "d"], "a new pin lands at the end")
+    }
 
-        // Two phones saw [a, b, c, d]. One moved d first and wrote; the other moved a after c,
-        // lost the race, read the record again and applied its move on top.
-        var both: [String: Any] = ["pins": ["a", "b", "c", "d"]]
-        MessagesEngine.apply(.pinMove("d", after: nil, before: "a"), to: &both)
-        MessagesEngine.apply(.pinMove("a", after: "c", before: "d"), to: &both)
-        #expect(both["pins"] as? [String] == ["d", "b", "c", "a"], "both moves count")
-
-        // Both moved d: first, then last. The one written last decides.
-        var same: [String: Any] = ["pins": ["a", "b", "c", "d"]]
-        MessagesEngine.apply(.pinMove("d", after: nil, before: "a"), to: &same)
-        MessagesEngine.apply(.pinMove("d", after: "c", before: nil), to: &same)
-        #expect(same["pins"] as? [String] == ["a", "b", "c", "d"])
-
-        // An operation kept from an older build's pending list still decodes, and a move does too.
-        let ops: [MessagesEngine.SettingsOp] = [.pin("a", true), .pinMove("a", after: nil, before: "b")]
+    /// The record's merge: two phones saw [a, b, c, d]; one reordered and wrote, the other lost
+    /// the race, read the record again and applied its order on top: the later order wins for the
+    /// chats it names; a pin made meanwhile on the first phone keeps its place.
+    @Test func theLaterOrderWins() {
+        var record: [String: Any] = ["pins": ["a", "b", "c", "d"]]
+        MessagesEngine.apply(.pinOrder(["d", "c", "b", "a"]), to: &record)
+        MessagesEngine.apply(.pin("e", true), to: &record)
+        MessagesEngine.apply(.pinOrder(["b", "a", "c", "d"]), to: &record)
+        #expect(record["pins"] as? [String] == ["b", "a", "c", "d", "e"])
+        let ops: [MessagesEngine.SettingsOp] = [.pin("a", true), .pinOrder(["a", "b"])]
         let decoded = try? JSONDecoder().decode([MessagesEngine.SettingsOp].self, from: JSONEncoder().encode(ops))
         #expect(decoded == ops)
     }
 
     // MARK: Across the account's phones
 
-    /// Pins in an order, moved on one phone: the other follows; two phones move at once and both
-    /// moves count; the same chat moved by both ends where the later write put it; a pin made on
-    /// the other phone lands last; a relaunch and a new phone show the account's order.
+    /// Pins in an order, reordered on one phone: the other follows; two phones reorder at once
+    /// and the order written last wins; a pin made on the other phone while a reorder waits keeps
+    /// its place at the end; a pin goes last; a relaunch (before any server answer) and a new
+    /// phone show the account's order.
     @Test func theOrderFollowsTheAccount() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-pin-order-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -80,92 +80,80 @@ import Testing
         try await online(ana1)
         var friends: [TestDevice] = []
         var chats: [String] = []
-        for name in ["ben", "cy", "dee", "eve"] {
+        for name in ["ben", "cy", "dee", "eve", "fay"] {
             let friend = try await signUp(name)
             friends.append(friend)
             chats.append(try await dm(ana1, with: name))
         }
-        let (c1, c2, c3, c4) = (chats[0], chats[1], chats[2], chats[3])
+        let (c1, c2, c3, c4, c5) = (chats[0], chats[1], chats[2], chats[3], chats[4])
         for chat in [c1, c2, c3] { await ana1.engine.setPinned(true, conversationID: chat) }
         try await eventually("pinned in order") { await pinned(ana1) == [c1, c2, c3] }
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has the order") { await pinned(ana2) == [c1, c2, c3] }
 
-        // A move on one phone: the other follows.
-        await ana1.engine.movePin(conversationID: c3, after: nil, before: c1)
-        try await eventually("in force here") { await pinned(ana1) == [c3, c1, c2] }
+        // A reorder on one phone: in force there at once, and the other follows.
+        await ana1.engine.setPinOrder([c3, c1, c2])
+        #expect(await stored(ana1) == [c3, c1, c2], "in the store when the call returns")
         try await eventually("ana2 follows") { await pinned(ana2) == [c3, c1, c2] }
 
-        // Both phones move at once: ana1's write lands first, ana2's meets a conflict, reads the
-        // record again and goes on top. Both moves count: c2 first (ana1), c3 right after c1 (ana2).
+        // Both phones reorder at once: ana1's write lands first, ana2's meets a conflict, reads
+        // the record again and goes on top. The later order wins.
         let path = "PUT /v1/account/settings"
         await server.hold(path)
-        await ana1.engine.movePin(conversationID: c2, after: nil, before: c3)
+        await ana1.engine.setPinOrder([c2, c3, c1])
         try await eventually("ana1's write waits") { await server.waitingCount(path) == 1 }
-        await ana2.engine.movePin(conversationID: c3, after: c1, before: c2)
+        await ana2.engine.setPinOrder([c1, c3, c2])
         try await eventually("both writes wait") { await server.waitingCount(path) == 2 }
         let conflictsBefore = await server.settingsConflicts["ana"] ?? 0
         await server.releaseNext(path)
         try await eventually("ana1's write landed") { await !settingsPending(ana1) }
         await server.release(path)
-        try await eventually("both moves on both phones") {
+        try await eventually("the later order on both phones") {
             let one = await pinned(ana1), two = await pinned(ana2)
             let settled = await !settingsPending(ana2)
-            return settled && one == [c2, c1, c3] && two == [c2, c1, c3]
+            return settled && one == [c1, c3, c2] && two == [c1, c3, c2]
         }
         #expect((await server.settingsConflicts["ana"] ?? 0) > conflictsBefore, "one write met a conflict, and recovered")
 
-        // The same chat moved by both: c1 first on ana1 (written first), last on ana2. The later
-        // write decides: c1 is last on every phone.
+        // ana2 pins c4 while ana1's reorder (which never showed c4) waits: c4 keeps its place, last.
         await server.hold(path)
-        await ana1.engine.movePin(conversationID: c1, after: nil, before: c2)
-        try await eventually("ana1's write waits") { await server.waitingCount(path) == 1 }
-        await ana2.engine.movePin(conversationID: c1, after: c3, before: nil)
+        await ana2.engine.setPinned(true, conversationID: c4)
+        try await eventually("ana2's pin waits") { await server.waitingCount(path) == 1 }
+        await ana1.engine.setPinOrder([c2, c1, c3])
         try await eventually("both writes wait") { await server.waitingCount(path) == 2 }
         await server.releaseNext(path)
-        try await eventually("ana1's write landed") { await !settingsPending(ana1) }
+        try await eventually("ana2's pin landed") { await !settingsPending(ana2) }
         await server.release(path)
-        try await eventually("the later move holds on both") {
+        try await eventually("the reorder and the pin on both phones") {
             let one = await pinned(ana1), two = await pinned(ana2)
-            let settled = await !settingsPending(ana2)
-            return settled && one == [c2, c3, c1] && two == [c2, c3, c1]
+            let settled = await !settingsPending(ana1)
+            return settled && one == [c2, c1, c3, c4] && two == [c2, c1, c3, c4]
         }
 
-        // A pin made on the other phone lands last.
-        await ana2.engine.setPinned(true, conversationID: c4)
-        try await eventually("the new pin is last on ana1") { await pinned(ana1) == [c2, c3, c1, c4] }
+        // A pin goes last.
+        await ana2.engine.setPinned(true, conversationID: c5)
+        try await eventually("the new pin is last on ana1") { await pinned(ana1) == [c2, c1, c3, c4, c5] }
+        // A reorder naming a chat that is not pinned pins nothing.
+        await ana1.engine.setPinned(false, conversationID: c3)
+        await ana1.engine.setPinOrder([c3, c5, c2])
+        try await eventually("written") { await !settingsPending(ana1) }
+        #expect(await pinned(ana1) == [c5, c1, c4, c2])
+        try await eventually("ana2 follows") { await pinned(ana2) == [c5, c1, c4, c2] }
 
-        // A relaunch: the same store, the same order.
+        // A relaunch: the store has the order before the phone is online.
         await stop(ana1)
         try #require(await ana1.engine.store).close()
         let relaunched = await device(secrets, directory: directory)
         try await eventually("back after the relaunch") { await relaunched.probe.account.isReady }
+        #expect(await stored(relaunched) == [c5, c1, c4, c2])
         try await online(relaunched)
-        try await eventually("the order after the relaunch") { await pinned(relaunched) == [c2, c3, c1, c4] }
+        try await eventually("the order online") { await pinned(relaunched) == [c5, c1, c4, c2] }
 
         // A new phone of the account (a reinstall): the account's order.
         let ana3 = try await phone(of: relaunched, name: "ana")
-        try await eventually("ana3 restored the order") { await pinned(ana3) == [c2, c3, c1, c4] }
+        try await eventually("ana3 restored the order") { await pinned(ana3) == [c5, c1, c4, c2] }
         await stop(relaunched, ana2, ana3)
         for friend in friends { await stop(friend) }
-    }
-
-    /// A move of a chat that is not pinned, or to where it already is, writes nothing.
-    @Test func aMoveThatChangesNothingWritesNothing() async throws {
-        let ana = try await signUp("ana")
-        let ben = try await signUp("ben")
-        let cy = try await signUp("cy")
-        let c1 = try await dm(ana, with: "ben"), c2 = try await dm(ana, with: "cy")
-        await ana.engine.setPinned(true, conversationID: c1)
-        try await eventually("pinned and written") {
-            let order = await pinned(ana), pending = await settingsPending(ana)
-            return order == [c1] && !pending
-        }
-        await ana.engine.movePin(conversationID: c2, after: c1, before: nil)
-        await ana.engine.movePin(conversationID: c1, after: nil, before: nil)
-        #expect(await !settingsPending(ana))
-        #expect(await pinned(ana) == [c1])
-        await stop(ana, ben, cy)
     }
 
     // MARK: Helpers
@@ -209,6 +197,14 @@ import Testing
     /// The phone's pinned chats in their order, as its list has them.
     private func pinned(_ d: TestDevice) async -> [String] {
         await d.probe.conversations.filter(\.isPinned).sorted { ($0.pinOrder ?? .max) < ($1.pinOrder ?? .max) }.map(\.id)
+    }
+
+    /// The pinned chats in their order, as the phone's store has them.
+    private func stored(_ d: TestDevice) async -> [String] {
+        let store = await d.engine.store
+        return ((try? await store?.read { db in
+            try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
+        }) ?? nil) ?? []
     }
 
     private func settingsPending(_ d: TestDevice) async -> Bool {

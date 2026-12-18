@@ -1145,8 +1145,8 @@ final class MessagesServiceModel: MessagesUIModel {
         service.setPinned(isPinned, conversationID: Self.string(conversation))
     }
 
-    func movePin(_ conversation: UUID, after: UUID?, before: UUID?) {
-        service.movePin(conversationID: Self.string(conversation), after: after.map(Self.string), before: before.map(Self.string))
+    func setPinOrder(_ conversations: [UUID]) {
+        service.setPinOrder(conversations.map(Self.string))
     }
 
     func setHidesMedia(_ on: Bool, for conversation: UUID) {

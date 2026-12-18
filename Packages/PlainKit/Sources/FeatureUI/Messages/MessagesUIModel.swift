@@ -836,9 +836,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func markUnread(_ conversation: UUID)
     func setMute(_ mute: ChatMute?, for conversation: UUID)
     func setPinned(_ pinned: Bool, for conversation: UUID)
-    /// A pinned chat dragged among the pinned: right after `after` (nil: first), else right
-    /// before `before` (nil: last). The account keeps the order on every device.
-    func movePin(_ conversation: UUID, after: UUID?, before: UUID?)
+    /// The pinned chats in the order the person put them (a drag, VoiceOver's Move). The account
+    /// keeps the order on every device.
+    func setPinOrder(_ conversations: [UUID])
     /// Hide Media for a chat (docs/state-rules.md, "Messages: hidden messages").
     func setHidesMedia(_ on: Bool, for conversation: UUID)
     /// Marks a message hidden on every device of the account, or takes the mark away.
@@ -921,7 +921,7 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     /// A model with no pin order (tests' counting models) moves nothing.
-    public func movePin(_ conversation: UUID, after: UUID?, before: UUID?) {}
+    public func setPinOrder(_ conversations: [UUID]) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)
     }

@@ -16825,16 +16825,18 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
   grid is laid out by hand (`PinnedGrid`), so a tile glides from any place to any other on
   `Motion.cardReflow`; a `selection` tick per new place, `drop` on landing (as the gallery).
   Apple Messages pins work the same way.
-- **Stored as an operation, not a list.** A drop writes `pinMove(chat, after:, before:)` to the
-  settings record (`docs/messages-account-data.md` §3). Writes already rebase pending operations on
-  the record they lost to, so two phones that move at once both keep their move; on one chat the
-  move written last decides. A snapshot of the whole order would have undone the other phone's
-  move. A neighbour unpinned elsewhere meanwhile falls back to the other one; with neither, the
-  chat stays. A move never pins anything back.
-- **A pin from another phone goes last**, as `pin` always appended: the person's arranged ones
-  keep their places.
-- **No flicker.** The grid keeps the dropped order over the model's for up to
-  `FixedChoices.messagesPinMoveHold` (2 s) until the model shows it.
+- **Stored as the order, applied as an operation.** A drop writes `pinOrder([ids])`, the pinned
+  chats in the order the person left them (`docs/messages-account-data.md` §3). Writes rebase
+  pending operations on the record they lost to, so two phones that reorder at once end with the
+  order written last for the chats it named; a chat pinned on the other phone that it never showed
+  keeps its place (the end), and a chat unpinned there is not pinned back. A "move X after Y"
+  operation would have let both phones' moves count, but the settings sync applies the pending
+  list more than once per pass (and again after a lost response), and a sequence of moves is not
+  idempotent: replayed, it scrambles the order (Codex r1 on this lane). The order snapshot is
+  idempotent alone and in sequence. `pin` of a chat already pinned now keeps its place (it used to
+  move it to the end, which a replay would have done to an arranged chat).
+- **No flicker.** The grid keeps the dropped order over the model's until the model shows it, for
+  at most `FixedChoices.messagesPinMoveHold` (2 s); then the model's order shows again by itself.
 - **Accessibility.** VoiceOver's Move Before / Move After (by the neighbour's name) on tiles, and
   on pinned rows at the accessibility sizes, where the grid gives way to rows.
 - **Not done.** At the accessibility sizes the pinned rows cannot be dragged (only VoiceOver's

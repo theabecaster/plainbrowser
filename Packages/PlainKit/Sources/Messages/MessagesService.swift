@@ -932,10 +932,9 @@ public final class MessagesService {
         Task { await backend.setPinned(pinned, conversationID: conversationID) }
     }
 
-    /// Moves a pinned conversation among the pinned, on every device of the account: right after
-    /// `after` (nil: first), else right before `before`.
-    public func movePin(conversationID: String, after: String?, before: String?) {
-        Task { await backend.movePin(conversationID: conversationID, after: after, before: before) }
+    /// The pinned conversations in the order the person put them, on every device of the account.
+    public func setPinOrder(_ conversationIDs: [String]) {
+        Task { await backend.setPinOrder(conversationIDs) }
     }
 
     /// Hide Media: the chat's photos, videos, files and links stay covered until shown.

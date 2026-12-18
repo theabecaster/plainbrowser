@@ -942,9 +942,9 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func movePin(conversationID: String, after: String?, before: String?) {
+    func setPinOrder(_ conversationIDs: [String]) {
         let pins = byID.values.filter { $0.summary.pinOrder != nil }.sorted { $0.summary.pinOrder! < $1.summary.pinOrder! }.map(\.summary.id)
-        for (i, id) in MessagesEngine.movedPins(pins, moving: conversationID, after: after, before: before).enumerated() {
+        for (i, id) in MessagesEngine.orderedPins(pins, by: conversationIDs).enumerated() {
             byID[id]?.summary.pinOrder = i
         }
         publishLists()

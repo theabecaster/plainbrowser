@@ -52,7 +52,7 @@ final class PinnedReorderUITests: XCTestCase {
         print("[pinned-reorder] lift \(Date().timeIntervalSince1970)")
         try drag(tile(named: before[0], in: app), onto: tile(named: before[before.count - 1], in: app))
         print("[pinned-reorder] dropped \(Date().timeIntervalSince1970)")
-        _ = waitForOrder(Array(before.dropFirst()) + [before[0]], in: app)
+        XCTAssertTrue(waitForOrder(Array(before.dropFirst()) + [before[0]], in: app), "the drop took: \((try? pinnedOrder(app)) ?? [])")
         pause(1)
         shot("pinned-after")
     }

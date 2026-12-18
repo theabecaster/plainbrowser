@@ -14,11 +14,12 @@ extension MessagesEngine {
     enum SettingsOp: Codable, Sendable, Equatable {
         case readReceipts(Bool)
         case pin(String, Bool)
-        /// A pinned chat dragged to a new place among the pinned (owner, 2026-12-18): it goes right
-        /// after `after` (nil: first), else right before `before` (nil: last), the neighbours it
-        /// had where it was dropped. Rebased on another device's order, the first neighbour still
-        /// pinned decides; with neither, it stays where it is. An unpinned chat is never pinned by it.
-        case pinMove(String, after: String?, before: String?)
+        /// The pinned chats in the order this device showed after a drag (owner, 2026-12-18).
+        /// Applied to a record, the chats it names that are still pinned take its order, in the
+        /// places they hold there; a chat pinned elsewhere that it does not name keeps its place,
+        /// and it never pins anything. Like every operation here it is idempotent, alone and in
+        /// sequence: a pass may apply the pending list more than once.
+        case pinOrder([String])
         case mark(String, Bool)
         case clear(String, UInt64)
         /// The id of the conversation's latest delete (`cleared_by`, review r28).
@@ -101,12 +102,14 @@ extension MessagesEngine {
             record["read_receipts"] = on
         case .pin(let conversation, let on):
             var pins = (record["pins"] as? [String]) ?? []
-            pins.removeAll { $0 == conversation }
-            if on { pins.append(conversation) }
+            // A pin goes last; one already pinned keeps the place the person gave it (applied
+            // again, it must not move to the end).
+            if on, !pins.contains(conversation) { pins.append(conversation) }
+            if !on { pins.removeAll { $0 == conversation } }
             record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
-        case .pinMove(let conversation, let after, let before):
+        case .pinOrder(let order):
             let pins = (record["pins"] as? [String]) ?? []
-            record["pins"] = Self.movedPins(pins, moving: conversation, after: after, before: before)
+            record["pins"] = Self.orderedPins(pins, by: order)
         case .mark(let conversation, let on):
             var marks = (record["unread_marks"] as? [String]) ?? []
             marks.removeAll { $0 == conversation }
@@ -171,28 +174,17 @@ extension MessagesEngine {
         }
     }
 
-    /// `pins` with `conversation` moved next to the neighbours it was dropped between: right after
-    /// `after` while that is still pinned (nil: first), else right before `before` while that is
-    /// (nil: last); with neither neighbour still pinned it keeps its place. Not pinned: unchanged.
-    nonisolated static func movedPins(_ pins: [String], moving conversation: String, after: String?, before: String?) -> [String] {
-        guard let from = pins.firstIndex(of: conversation) else { return pins }
-        var rest = pins
-        rest.remove(at: from)
-        let to: Int
-        if let after {
-            if let anchor = rest.firstIndex(of: after) {
-                to = anchor + 1
-            } else if let before {
-                guard let anchor = rest.firstIndex(of: before) else { return pins }
-                to = anchor
-            } else {
-                to = rest.count
-            }
-        } else {
-            to = 0
+    /// `pins` with the chats `order` names in `order`'s order, in the places they hold in `pins`;
+    /// every other pin keeps its place, and nothing is added. Idempotent.
+    nonisolated static func orderedPins(_ pins: [String], by order: [String]) -> [String] {
+        let pinned = Set(pins)
+        var named = order.filter { pinned.contains($0) }.makeIterator()
+        var seen = Set<String>()
+        let wanted = Set(order)
+        return pins.map { pin in
+            guard wanted.contains(pin), let next = named.next(), seen.insert(next).inserted else { return pin }
+            return next
         }
-        rest.insert(conversation, at: min(to, rest.count))
-        return rest
     }
 
     /// How many hidden marks a record holds, every chat's.
@@ -364,9 +356,9 @@ extension MessagesEngine {
                 } else {
                     try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
                 }
-            case .pinMove(let conversation, let after, let before):
+            case .pinOrder(let order):
                 let pins = try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
-                let moved = movedPins(pins, moving: conversation, after: after, before: before)
+                let moved = orderedPins(pins, by: order)
                 guard moved != pins else { break }
                 // `pin_order` is unique: every pin leaves its place before any takes a new one.
                 try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
@@ -519,16 +511,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Moves a pinned chat among the pinned, on every device of the account: right after `after`
-    /// (nil: first), else before `before` (`SettingsOp.pinMove`). Nothing when it is not pinned here.
-    func movePin(conversationID: String, after: String?, before: String?) async {
+    /// The pinned chats in the order the person put them (a drag, VoiceOver's Move), on every
+    /// device of the account (`SettingsOp.pinOrder`). Names of chats not pinned change nothing.
+    func setPinOrder(_ conversationIDs: [String]) async {
         await withSession(orElse: ()) {
-            guard ID16(uuidString: conversationID) != nil, conversationID != after, conversationID != before else { return }
-            let pins = (try? await store?.read { db in
-                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE pin_order IS NOT NULL ORDER BY pin_order")
-            }) ?? []
-            guard pins.contains(conversationID), Self.movedPins(pins, moving: conversationID, after: after, before: before) != pins else { return }
-            await noteSettings([.pinMove(conversationID, after: after, before: before)])
+            let order = conversationIDs.filter { ID16(uuidString: $0) != nil }
+            guard order.count > 1, Set(order).count == order.count else { return }
+            await noteSettings([.pinOrder(order)])
         }
     }
 

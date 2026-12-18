@@ -1274,18 +1274,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         keepPinOrder(order)
     }
 
-    public func movePin(_ conversation: UUID, after: UUID?, before: UUID?) {
-        var order = pinnedInOrder()
-        guard let from = order.firstIndex(of: conversation) else { return }
-        order.remove(at: from)
-        let to: Int
-        if let after {
-            if let anchor = order.firstIndex(of: after) { to = anchor + 1 } else if let before, let anchor = order.firstIndex(of: before) { to = anchor } else { to = order.count }
-        } else {
-            to = 0
-        }
-        order.insert(conversation, at: min(to, order.count))
-        keepPinOrder(order)
+    public func setPinOrder(_ conversations: [UUID]) {
+        let pinned = pinnedInOrder()
+        let wanted = Set(conversations)
+        var named = conversations.filter { pinned.contains($0) }.makeIterator()
+        keepPinOrder(pinned.map { wanted.contains($0) ? (named.next() ?? $0) : $0 })
     }
 
     /// The pinned chats in the grid's order: the kept order, then the rest in the list's order

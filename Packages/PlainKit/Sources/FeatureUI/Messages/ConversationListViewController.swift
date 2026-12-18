@@ -595,7 +595,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let pinnedCell = UICollectionView.CellRegistration<PinnedCell, Int> { [weak self] cell, _, _ in
             guard let self else { return }
             cell.show(self.pinned, open: { [weak self] id in self?.host?.listOpen(id) }, menu: { [weak self] id in self?.menu(for: id) })
-            cell.onMove = { [weak self] id, after, before in self?.model.movePin(id, after: after, before: before) }
+            cell.onOrder = { [weak self] order in self?.model.setPinOrder(order) }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, item in
             switch item {
@@ -1083,25 +1083,18 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             guard let summary = summaries[other] else { return "" }
             return summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
         }
-        func move(after: UUID?, before: UUID?) -> Bool {
+        func move(by step: Int) -> Bool {
+            guard let moved = PinnedGrid.moving(id, by: step, in: order) else { return false }
             Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "voiceOver")
-            model.movePin(id, after: after, before: before)
+            model.setPinOrder(moved)
             return true
         }
         var actions: [UIAccessibilityCustomAction] = []
         if index > 0 {
-            let previous = order[index - 1]
-            let earlier = index > 1 ? order[index - 2] : nil
-            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinBefore(name(previous))) { _ in
-                move(after: earlier, before: previous)
-            })
+            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinBefore(name(order[index - 1]))) { _ in move(by: -1) })
         }
         if index + 1 < order.count {
-            let next = order[index + 1]
-            let later = index + 2 < order.count ? order[index + 2] : nil
-            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinAfter(name(next))) { _ in
-                move(after: next, before: later)
-            })
+            actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinAfter(name(order[index + 1]))) { _ in move(by: 1) })
         }
         return actions
     }
@@ -1560,8 +1553,8 @@ final class ListLineCell: UICollectionViewListCell {
 final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UIDropInteractionDelegate {
     private let grid = PinnedGrid()
 
-    /// A pinned chat dropped in a new place: the chat, and its neighbours there (nil at an end).
-    var onMove: (_ id: UUID, _ after: UUID?, _ before: UUID?) -> Void = { _, _, _ in }
+    /// The pinned chats in the order the person put them (a drop, VoiceOver's Move).
+    var onOrder: (_ order: [UUID]) -> Void = { _ in }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1585,24 +1578,41 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     private var tiles: [PinnedTile] { grid.order.compactMap { grid.tiles[$0] } }
     #if DEBUG
     var tilesForTest: [PinnedTile] { tiles }
+    var gridForTest: PinnedGrid { grid }
     #endif
 
     /// The order this phone showed at a drop, kept over the model's until the model has it (the
-    /// account's write is on its way), so the tiles never go back and forth.
-    private var dropped: (order: [UUID], at: ContinuousClock.Instant)?
-    /// The drag under way: the lifted chat and the order when it lifted.
-    private var drag: (id: UUID, start: [UUID])?
+    /// account's write is on its way), so the tiles never go back and forth; past
+    /// `FixedChoices.messagesPinMoveHold` the model's order shows again, asked or not.
+    private var dropped: (order: [UUID], turn: Int)?
+    private var droppedTurn = 0
+    /// The drag under way: the lifted chat, and the model's order (the one a cancel goes back to).
+    private var drag: (id: UUID, home: [UUID])?
+    /// What the model gave last, to show again when a held drop order lapses.
+    private var latest: (pinned: [ChatSummary], open: (UUID) -> Void, menu: (UUID) -> UIMenu?)?
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        drag = nil
+        dropped = nil
+        for tile in grid.tiles.values { tile.alpha = 1 }
+    }
 
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
-        var ids = pinned.map(\.id)
+        latest = (pinned, open, menu)
+        let model = pinned.map(\.id)
+        var ids = model
         let byID = Dictionary(pinned.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if let held = dropped {
-            let holds = Set(held.order) == Set(ids) && ids != held.order
-                && ContinuousClock.now - held.at < .seconds(FixedChoices.messagesPinMoveHold)
-            if holds { ids = held.order } else { dropped = nil }
+            if Set(held.order) == Set(ids), ids != held.order { ids = held.order } else { dropped = nil }
         }
-        // Mid-drag the dragged order stands while the same chats are pinned.
-        if let drag, Set(drag.start) == Set(ids) { ids = grid.order }
+        if let current = drag {
+            // Mid-drag: a cancel goes back to the model's order as it is now. With the same chats
+            // the dragged order stands; with others (pinned or unpinned elsewhere) the model's
+            // shows, the lifted chat's tile still hidden while it is pinned.
+            drag = (current.id, ids)
+            if Set(grid.order) == Set(ids) { ids = grid.order }
+        }
         let before = grid.order
         let canDrag = ids.count > 1 && !TestIsolation.disablesMenuDrag
         for (id, tile) in grid.tiles where byID[id] == nil {
@@ -1613,8 +1623,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             guard let summary = byID[id] else { continue }
             let tile = grid.tiles[id] ?? {
                 let tile = PinnedTile()
-                let lift = UIDragInteraction(delegate: self)
-                tile.addInteraction(lift)
+                tile.addInteraction(UIDragInteraction(delegate: self))
                 grid.addSubview(tile)
                 grid.tiles[id] = tile
                 return tile
@@ -1635,7 +1644,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     // MARK: VoiceOver
 
-    /// Each tile's Move Before and Move After its neighbours (`MessagesWording.movePin`).
+    /// Each tile's Move Before and Move After its neighbours (`MessagesWording.movePin…`).
     private func bindMoves() {
         let order = grid.order
         for (index, id) in order.enumerated() {
@@ -1643,37 +1652,40 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
             var actions: [UIAccessibilityCustomAction] = []
             if index > 0, let previous = grid.tiles[order[index - 1]] {
                 actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinBefore(previous.shortName)) { [weak self] _ in
-                    self?.moveForAccessibility(id, to: index - 1) ?? false
+                    self?.moveForAccessibility(id, by: -1) ?? false
                 })
             }
             if index + 1 < order.count, let next = grid.tiles[order[index + 1]] {
                 actions.append(UIAccessibilityCustomAction(name: MessagesWording.movePinAfter(next.shortName)) { [weak self] _ in
-                    self?.moveForAccessibility(id, to: index + 1) ?? false
+                    self?.moveForAccessibility(id, by: 1) ?? false
                 })
             }
             tile.accessibilityCustomActions = actions
         }
     }
 
-    private func moveForAccessibility(_ id: UUID, to target: Int) -> Bool {
-        var order = grid.order
-        guard let from = order.firstIndex(of: id), target >= 0, target < order.count else { return false }
-        order.remove(at: from)
-        order.insert(id, at: target)
+    private func moveForAccessibility(_ id: UUID, by step: Int) -> Bool {
+        guard drag == nil, let order = PinnedGrid.moving(id, by: step, in: grid.order) else { return false }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "voiceOver")
-        commit(id, order: order)
         grid.order = order
+        commit(order)
         bindMoves()
         Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
         UIAccessibility.post(notification: .layoutChanged, argument: grid.tiles[id])
         return true
     }
 
-    /// Tells the model where `id` landed in `order`, and holds that order until the model has it.
-    private func commit(_ id: UUID, order: [UUID]) {
-        guard let index = order.firstIndex(of: id) else { return }
-        dropped = (order, .now)
-        onMove(id, index > 0 ? order[index - 1] : nil, index + 1 < order.count ? order[index + 1] : nil)
+    /// Tells the model the new order, and holds it over the model's until the model has it.
+    private func commit(_ order: [UUID]) {
+        droppedTurn += 1
+        let turn = droppedTurn
+        dropped = (order, turn)
+        onOrder(order)
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.messagesPinMoveHold) { [weak self] in
+            guard let self, self.dropped?.turn == turn else { return }
+            self.dropped = nil
+            if let latest = self.latest { self.show(latest.pinned, open: latest.open, menu: latest.menu) }
+        }
     }
 
     // MARK: Drag
@@ -1683,16 +1695,22 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         return id
     }
 
+    /// A drag this cell began, as UIKit hands it back.
+    private func owns(_ session: (any UIDragSession)?) -> Bool {
+        (session?.localContext as? PinnedCell) === self
+    }
+
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-        guard drag == nil, let id = tileID(interaction), grid.order.count > 1 else { return [] }
+        guard drag == nil, window != nil, let id = tileID(interaction), grid.order.count > 1 else { return [] }
+        session.localContext = self
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = id as NSUUID
         return [item]
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
-        guard let id = tileID(interaction), let tile = grid.tiles[id] else { return nil }
-        // The face lifts, round, as the context menu's preview is the tile.
+        guard let id = tileID(interaction), let tile = grid.tiles[id], tile.avatarView.window != nil else { return nil }
+        // The face lifts, round.
         let parameters = UIDragPreviewParameters()
         parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
         parameters.backgroundColor = .clear
@@ -1716,13 +1734,12 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
         -> UITargetedDragPreview? {
-        // Let go away from the grid: every tile goes back, and the face flies home.
-        guard let drag else { return defaultPreview }
-        grid.order = drag.start
-        bindMoves()
-        Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
-        guard let tile = grid.tiles[drag.id] else { return defaultPreview }
-        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: grid.avatarCenter(of: drag.id) ?? tile.center))
+        // Let go away from the grid: every tile goes back, and the face flies home (or fades,
+        // when the grid has left the screen meanwhile).
+        guard let current = drag else { return defaultPreview }
+        restore(current.home)
+        guard grid.window != nil, let center = grid.avatarCenter(of: current.id) else { return nil }
+        return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, item: UIDragItem, willAnimateCancelWith animator: any UIDragAnimating) {
@@ -1731,31 +1748,39 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
-        guard let drag else { return }
-        self.drag = nil
+        // After the drop's or the cancel's animation: whatever happened, the tile shows again.
+        guard let current = drag else { return }
+        drag = nil
+        grid.tiles[current.id]?.alpha = 1
         guard operation != .move else { return }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "cancel")
-        if grid.order != drag.start {
-            grid.order = drag.start
-            bindMoves()
-            Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
-        }
-        grid.tiles[drag.id]?.alpha = 1
+        restore(current.home)
+    }
+
+    /// Back to `order` (the model's): the tiles glide there.
+    private func restore(_ order: [UUID]) {
+        let shown = order.filter { grid.tiles[$0] != nil }
+        guard grid.order != shown else { return }
+        grid.order = shown
+        bindMoves()
+        Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
     }
 
     // MARK: Drop
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
-        session.localDragSession != nil && drag != nil
+        drag != nil && owns(session.localDragSession)
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
-        guard let drag else { return UIDropProposal(operation: .forbidden) }
+        guard let current = drag, owns(session.localDragSession), grid.tiles[current.id] != nil else {
+            return UIDropProposal(operation: .forbidden)
+        }
         let location = session.location(in: grid)
-        if let target = grid.slot(nearest: location), let from = grid.order.firstIndex(of: drag.id), target != from {
+        if let target = grid.slot(nearest: location), let from = grid.order.firstIndex(of: current.id), target != from {
             var order = grid.order
             order.remove(at: from)
-            order.insert(drag.id, at: target)
+            order.insert(current.id, at: target)
             grid.order = order
             // The others make room on the reflow spring; a tick per place, as in the tab gallery.
             Motion.animate(spring: Motion.cardReflow) { self.grid.layoutIfNeeded() }
@@ -1765,12 +1790,14 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
-        guard let drag else { return }
-        let moved = grid.order != drag.start
+        guard let current = drag, owns(session.localDragSession) else { return }
+        // Only the chats pinned now, in the order the drop left them.
+        let order = grid.order.filter { grid.tiles[$0] != nil }
+        let moved = order != current.home
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "\(moved ? "moved" : "home")")
         bindMoves()
         if moved {
-            commit(drag.id, order: grid.order)
+            commit(order)
             // The release is the landing: the drop, in a new place only.
             Haptic.drop.play(in: self, at: session.location(in: self))
         }
@@ -1778,7 +1805,9 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
         -> UITargetedDragPreview? {
-        guard let id = (item.localObject as? NSUUID).map({ $0 as UUID }), let center = grid.avatarCenter(of: id) else { return nil }
+        guard grid.window != nil, let id = (item.localObject as? NSUUID).map({ $0 as UUID }), let center = grid.avatarCenter(of: id) else {
+            return nil
+        }
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: grid, center: center))
     }
 
@@ -1811,7 +1840,16 @@ final class PinnedGrid: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var rowHeight: CGFloat {
+    /// `order` with `id` moved `step` places (VoiceOver's Move Before: -1, Move After: 1), or nil
+    /// when it cannot go there.
+    static func moving(_ id: UUID, by step: Int, in order: [UUID]) -> [UUID]? {
+        guard let from = order.firstIndex(of: id), order.indices.contains(from + step) else { return nil }
+        var moved = order
+        moved.swapAt(from, from + step)
+        return moved
+    }
+
+    var rowHeight: CGFloat {
         let category = traitCollection.preferredContentSizeCategory
         if let tileHeight, tileHeight.1 == category { return tileHeight.0 }
         // A bound tile: its name line has text, so it has its height.
@@ -1846,7 +1884,6 @@ final class PinnedGrid: UIView {
         for (index, id) in order.enumerated() {
             guard let tile = tiles[id] else { continue }
             let frame = frame(at: index, count: order.count)
-            // Bounds and center, not frame: a lifted tile's transform is left alone.
             tile.bounds = CGRect(origin: .zero, size: frame.size)
             tile.center = CGPoint(x: frame.midX, y: frame.midY)
         }

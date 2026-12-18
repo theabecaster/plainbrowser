@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -36,18 +37,31 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.ordered(rows, engineOrder: rows.map(\.id))) == [2, 4, 1, 3])
     }
 
-    /// Three to a row; a short last row sits centered; the place nearest a point is the one under it.
+    /// Three to a row, each a third of the width and as tall as a tile; a short last row sits
+    /// centered; the place nearest a point is the one under it.
     @Test func theGridsPlaces() {
         let grid = PinnedGrid(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
-        let count = 5
-        let first = grid.frame(at: 0, count: count), third = grid.frame(at: 2, count: count)
-        let fourth = grid.frame(at: 3, count: count), fifth = grid.frame(at: 4, count: count)
-        #expect(first.minX == 0 && third.maxX == 300)
-        #expect(fourth.minY > first.maxY - 0.5, "the fourth starts the second row")
-        #expect(abs(fourth.minX - 50) < 0.5 && abs(fifth.maxX - 250) < 0.5, "a short row is centered")
-        grid.order = (0..<count).map { MessagesFixtureModel.id(800 + $0) }
-        #expect(grid.slot(nearest: CGPoint(x: fifth.midX, y: fifth.midY)) == 4)
+        let rows = (0..<5).map { Self.row(20 + $0, at: Double($0), pinned: true) }
+        for row in rows {
+            let tile = PinnedTile()
+            tile.bind(row, open: { _ in }, menu: { _ in nil })
+            grid.tiles[row.id] = tile
+            grid.addSubview(tile)
+        }
+        grid.order = rows.map(\.id)
+        grid.layoutIfNeeded()
+        let height = grid.rowHeight
+        #expect(height > 60, "a tile is its face and its name: \(height)")
+        let frames = (0..<5).map { grid.frame(at: $0, count: 5) }
+        #expect(frames[0].minX == 0 && abs(frames[2].maxX - 300) < 0.5 && abs(frames[0].width - 100) < 0.5)
+        #expect(frames[3].minY >= frames[0].maxY, "the fourth starts the second row, below the first")
+        #expect(abs(frames[3].minX - 50) < 0.5 && abs(frames[4].maxX - 250) < 0.5, "a short row is centered")
+        #expect(abs(grid.intrinsicContentSize.height - (2 * height + Spacing.m)) < 0.5)
+        #expect(grid.tiles[rows[4].id]?.center == CGPoint(x: frames[4].midX, y: frames[4].midY), "laid out at its place")
+        #expect(grid.slot(nearest: CGPoint(x: frames[4].midX, y: frames[4].midY)) == 4)
         #expect(grid.slot(nearest: CGPoint(x: 299, y: 0)) == 2)
+        #expect(PinnedGrid.moving(rows[0].id, by: -1, in: grid.order) == nil)
+        #expect(PinnedGrid.moving(rows[0].id, by: 1, in: grid.order) == [rows[1].id, rows[0].id] + rows[2...].map(\.id))
     }
 
     /// A move from the model (another phone's, or this one's drop) puts the tiles in the new
@@ -58,16 +72,16 @@ import UIKit
         let before = controller.pinnedTilesForTest
         #expect(before.compactMap(\.chatID) == [Self.row(10, at: 0).id, Self.row(11, at: 0).id, Self.row(12, at: 0).id])
 
-        model.movePin(Self.row(12, at: 0).id, after: nil, before: Self.row(10, at: 0).id)
+        model.setPinOrder([Self.row(12, at: 0).id, Self.row(10, at: 0).id, Self.row(11, at: 0).id])
         await Self.flushMain()
         controller.view.layoutIfNeeded()
 
         let after = controller.pinnedTilesForTest
         #expect(after.compactMap(\.chatID) == [Self.row(12, at: 0).id, Self.row(10, at: 0).id, Self.row(11, at: 0).id])
         #expect(Set(after.map(ObjectIdentifier.init)) == Set(before.map(ObjectIdentifier.init)), "the same tile views")
-        // The first place is the leftmost.
+        // In reading order, each at its own place.
         let xs = after.map { $0.convert($0.bounds, to: window).minX }
-        #expect(xs == xs.sorted())
+        #expect(xs == xs.sorted() && Set(xs).count == 3, "\(xs)")
     }
 
     /// VoiceOver: each tile can move before or after its neighbours, named; the first has no
@@ -91,11 +105,11 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
-    /// A pin made after a move lands last; an unpin closes its gap.
+    /// A pin made after a reorder lands last; an unpin closes its gap.
     @Test func aNewPinLandsLast() {
         let model = MessagesFixtureModel(.standard)
         model.conversations = [Self.row(10, at: 50, pinned: true), Self.row(11, at: 40, pinned: true), Self.row(1, at: 30)]
-        model.movePin(Self.row(11, at: 0).id, after: nil, before: Self.row(10, at: 0).id)
+        model.setPinOrder([Self.row(11, at: 0).id, Self.row(10, at: 0).id])
         model.setPinned(true, for: Self.row(1, at: 0).id)
         #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 1])
         model.setPinned(false, for: Self.row(10, at: 0).id)

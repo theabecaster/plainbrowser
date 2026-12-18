@@ -815,7 +815,7 @@ Rules: docs/decisions.md, "Messages: the list's order and time". Code: `Messages
 | Reaction, edit, unsend, read receipt, typing, draft, mute, a group's rename, photo or member change | No: the row keeps the time of its latest message ("Message unsent" keeps its place) | Moves the row |
 | A failed or held own message | Yes, once, when it was sent | Moves again on its own |
 | The newest message deleted for me, or a send that never left taken back | The row takes the time of the message before it; with none left, its creation time here | Keeps a time no message on this phone has |
-| Pinned | Stays in the pinned grid in pin order (the account's, the same on every phone: a pin goes last, a hold and drag moves it); past the grid's room, and as rows at the accessibility sizes, first among the rows in that order | Reordered by activity |
+| Pinned | Stays in the pinned grid in pin order (the account's, the same on every phone: a pin goes last, a hold and drag moves it; two phones reordering at once: the later order wins); past the grid's room, and as rows at the accessibility sizes, first among the rows in that order | Reordered by activity |
 | Muted | Orders like any other | Sinks |
 | A new conversation with no message yet (a friend, an accepted request, a group just made) | Its creation time here | |
 | The person scrolling, or a row's swipe actions out | The order holds; it moves once their hands are off (`messages.listReorder` "waits", then "moved") | Rows jumping under the finger |

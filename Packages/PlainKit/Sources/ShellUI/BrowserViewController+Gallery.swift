@@ -154,6 +154,8 @@ extension BrowserViewController: GalleryHost {
     @discardableResult
     func presentGallery(source: StaticString, interactive: Bool = false, keepsToast: Bool = false) -> TabGalleryTransition? {
         guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // A card's zoom to or from a chat has the screen; its end decides what shows.
+        guard messagesUI.zoom == nil else { return nil }
         tabsUI.closeCovers.removeAll()
         // The post viewer over Messages is the screen: no switcher from under it. Beside the
         // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
@@ -200,7 +202,19 @@ extension BrowserViewController: GalleryHost {
         // Over the page, under the chrome (which fades as the gallery's own bar arrives) and the
         // search sheet (a new tab from the gallery opens it).
         lowerSidebarForGallery()
-        view.insertSubview(gallery.view, aboveSubview: pageAreaTopView)
+        // A pane with the whole width (a chat filling the window) is the screen: the switcher
+        // covers it too, and leaving without a choice comes back to it as it was (owner,
+        // TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is
+        // gone"; under the pane the switcher was out of sight while the bar left for it).
+        // Messages filling the window beside the Duo's vertical bar is the same: the switcher goes
+        // over it, and back to it (design lead, 2026-12-18, pending the owner).
+        let overWholePane = duo.layout?.sidePaneTakesOver == true
+        let overMessages = isMessagesSurfaceOpen ? messagesUI.surface?.view : nil
+        let cover = overMessages ?? (overWholePane ? sidePaneUI.divider?.topView : nil)
+        view.insertSubview(gallery.view, aboveSubview: cover ?? pageAreaTopView)
+        gallery.leavesToWhatItCovered = cover != nil
+        // Messages under the switcher is out of sight: it marks nothing read meanwhile.
+        if cover != nil { setCoveredMessagesShown(false) }
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
@@ -217,12 +231,13 @@ extension BrowserViewController: GalleryHost {
         updateButtons()
 
         // The page zooms into its card, an empty tab's start screen too (its picture, drawn above).
-        // Over the side pane with the whole width the page is out of sight: the gallery fades in.
+        // Over the side pane with the whole width, or Messages filling the window, the page is out
+        // of sight: the gallery fades in.
         // A split on screen zooms whole into its one card (section 6.1): both panes, one picture.
         let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
         // A fallback alone in its list has no card to zoom into: the gallery fades in on that
         // list's empty state.
-        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
+        guard let tab = currentTab, cover == nil, tab.isPrivate == tabs.isShowingPrivateTabs,
               session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
               let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
@@ -451,6 +466,10 @@ extension BrowserViewController: GalleryHost {
         tabsUI.gallery = nil
         // Left without a pick while another window's change took the tab under it.
         showStoreChoiceIfCurrentLeft()
+        if gallery.leavesToWhatItCovered {
+            gallery.leavesToWhatItCovered = false
+            setCoveredMessagesShown(true)
+        }
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery
@@ -465,6 +484,13 @@ extension BrowserViewController: GalleryHost {
         // The browser held the keys under the switcher (or Back's zoom gave them to it): the
         // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
+    }
+
+    /// Messages under the switcher (`leavesToWhatItCovered`) counts as out of sight: it marks
+    /// nothing read and lets notifications through; shown again only where it is still open.
+    private func setCoveredMessagesShown(_ shown: Bool) {
+        if let surface = messagesUI.surface { surface.isShown = shown && isMessagesSurfaceOpen }
+        if let pane = sidePaneUI.controller?.messages { pane.isShown = shown && isMessagesInPane && sidePaneUI.isRequested }
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller

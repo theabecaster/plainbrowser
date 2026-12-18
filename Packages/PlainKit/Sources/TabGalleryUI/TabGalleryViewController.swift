@@ -27,6 +27,10 @@ public final class TabGalleryViewController: UIViewController {
     /// The last tab closed from the gallery. The shell goes straight to the search field
     /// (docs/ui-reference.md: no empty screen in between).
     public var onLastTabClosed: (() -> Void)?
+    /// Opened over something that covers the page (a side pane with the whole width): Done and
+    /// the empty space go back to it, as it was, with no zoom into the page (`done()`). Set by
+    /// the shell each time the switcher opens.
+    public var leavesToWhatItCovered = false
 
     private(set) var scrollView: GalleryScrollView!
     /// The tabs in order, as last read from the data source.
@@ -915,8 +919,10 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// Done, or the empty space: back to the tab on screen, by its card when it has one here.
+    /// Opened over something that covered the page (`leavesToWhatItCovered`), back to that, as
+    /// it was: no card zooms into a page that would not show.
     private func done() {
-        guard let selectedID, items[selectedID] != nil else { return dataSource.returnToPage() }
+        guard !leavesToWhatItCovered, let selectedID, items[selectedID] != nil else { return dataSource.returnToPage() }
         open(selectedID)
     }
 

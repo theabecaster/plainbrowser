@@ -18867,3 +18867,34 @@ Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser a
 - **Cause 2, a gone window's empty tabs.** A window whose scene is gone for good joins the first scene's window (`AppTabs.adoptOrphans`, "Open in New Window" above): on the Duo's inner screen, a New Window opened empty brought its empty tab into the first window. `mergeWindow` now leaves the window's fallbacks out; every other tab comes along, an empty one the user opened too, and a split's empty half stays with its split. Fallbacks are memory only, so a window merged at a later launch brings its empty tab along; cause 3's pass takes it after the archive interval. `mergingAWindowLeavesItsEmptyTabsBehind`, guard `mergingAWindowKeepsTheUsersOwnEmptyTabs`.
 - **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
 - **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
+
+## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner; fix-duo-chat-tabswitch)
+
+Owner, TestFlight 2026-12-18, the Duo's inner screen: "i am on chat full screen and press the tab
+switch button on the address bar then the bar is gone, this experience is confusing". Cause: the
+switcher is inserted just above the page area (`pageAreaTopView`), which is under the side pane;
+at Full Width the pane hid it while the bar faded out for it, and a tap where Done was landed in
+the chat. The audit of the whole state (`build/fix-duo-chat-tabswitch-proof/audit.md`) found the
+same kind of thing elsewhere: Back and Forward moved the page out of sight, More's page items
+acted on it unseen, and the outer screen rested its page buttons while the inner one did not.
+
+The design lead's rule: while Messages fills the window and the page's bar is still there, the bar
+belongs to the page behind the chat, and any page control first brings the page forward (the chat
+steps back beside it, as for a tab picked; outer: Messages goes down), then acts. No control acts
+on something the user can't see; none rests.
+
+- **The switcher** goes over Messages and fades in (no zoom into a page that is not on screen);
+  leaving without a choice fades back to Messages as it was. A card picked shows its page.
+  Safari has no such state; the switcher is a whole-window place, so it goes over everything.
+- **Back, Forward**, **the pill** (its address stays, not dimmed: it says what is behind) and
+  **More's page items** bring the page forward first. More's window items act in place.
+- **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
+  (they rested, dim, since 2026-12-07).
+- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
+  More goes to the overflow first.
+- **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
+  it still does: clearing the item's badge before it turns selected did not take it away (the
+  lane's after frames). Open.
+- Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
+  and dimming the pill (it is the only sign of what is behind the chat).
+

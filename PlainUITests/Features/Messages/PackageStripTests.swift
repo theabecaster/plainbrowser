@@ -34,7 +34,8 @@ final class PackageStripTests: XCTestCase {
         let saved = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.save' AND label == %@", "Saved, Speakers")
         ).firstMatch
-        XCTAssertTrue(saved.waitFor(timeout: 5), "the glyph says it is saved, by name")
+        if !saved.waitFor(timeout: 5) { dump(app, "after-save") }
+        XCTAssertTrue(saved.exists, "the glyph says it is saved, by name")
 
         // Saved: the menu offers Show Package instead of Save Package….
         holdMessage(saying: "The speakers shipped", in: app)
@@ -64,6 +65,8 @@ final class PackageStripTests: XCTestCase {
         // "Call me on 986578788855": a FedEx-shaped number, no cue word: no strip.
         XCTAssertFalse(saveGlyph(carrier: "FedEx", in: app).exists)
         more.tap()
+        pause(1.5)
+        dump(app, "after-more")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Correos'")).firstMatch.waitFor(timeout: 3),
                       "+1 more lists the third code")
     }
@@ -136,6 +139,14 @@ final class PackageStripTests: XCTestCase {
         }
         if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
         return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
+    }
+
+    private func dump(_ app: XCUIApplication, _ name: String) {
+        let text = XCTAttachment(string: app.debugDescription)
+        text.name = name
+        text.lifetime = .keepAlways
+        add(text)
+        shot(name)
     }
 
     private func shot(_ name: String) {

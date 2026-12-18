@@ -388,6 +388,7 @@ struct StripTuckTests {
         // One scroll callback: the field's step, then the strip's part, then one draw.
         func step(_ delta: CGFloat) {
             let before = drawn()
+            let underFinger = target != nil
             field = min(max(field + delta / distance, 0), 1)
             if let bottom = target {
                 if tuck.isLatched || tuck.fingerStrip == nil {
@@ -408,13 +409,15 @@ struct StripTuckTests {
                 travel = 0
             }
             strip = tuck.update(collapse: field, reveal: 0)
-            // The band never runs ahead of the page under the finger, never grows on a move down
-            // and never jumps.
+            // The band never runs ahead of the page under the finger and never grows on a move
+            // down. Under the finger it shrinks no faster than the finger either (with the field
+            // alone driving it, as in any collapse, it may: that only uncovers the page).
             let moved = drawn() - before
             if delta < 0 {
                 #expect(moved <= -delta + 0.01 && moved >= -0.01, "band \(moved) for a \(-delta) pt move up")
             } else {
-                #expect(moved <= 0.01 && moved >= -delta - 0.01, "band \(moved) for a \(delta) pt move down")
+                #expect(moved <= 0.01, "band \(moved) for a \(delta) pt move down")
+                if underFinger { #expect(moved >= -delta - 0.01, "band \(moved) under the finger for a \(delta) pt move down") }
             }
         }
         // Up 6 pt: the field moves, the strip stays under.

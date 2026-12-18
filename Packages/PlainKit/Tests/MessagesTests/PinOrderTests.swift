@@ -292,9 +292,11 @@ import Testing
         return ops.compactMap { if case .pinOrder(let order) = $0 { order } else { nil } }
     }
 
-    /// The pins of the account's record as this phone last applied it.
+    /// The pins of the account's record as this phone last stored it.
     private func recordPins(_ d: TestDevice) async -> [String] {
-        (await d.engine.knownSettings()?["pins"] as? [String]) ?? []
+        let store = await d.engine.store
+        let data: Data? = (try? await store?.read { db in try db.engineValue("settings.record") }) ?? nil
+        return (MessagesEngine.settingsJSON(data)["pins"] as? [String]) ?? []
     }
 
     /// The pin and unpin operations waiting to be written.

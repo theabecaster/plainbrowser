@@ -238,6 +238,7 @@ public final class AppLinkCenter {
                     arrival.work.cancelForAppHandoff()
                     browser.dropStalePaneIntent(door: "arrival.otherWindow")
                     _ = browser.showArrivalContent(url, offersRedirects: true)
+                    browser.linkFromOutsideLandedHere(ask)
                     applied = false
                 }
                 #if DEBUG
@@ -279,6 +280,7 @@ public final class AppLinkCenter {
                     }, door: "arrival.otherWindow", onStale: { _ in
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
                     })
+                    browser.linkFromOutsideLandedHere(ask)
                     applied = false
                 }
                 #if DEBUG
@@ -316,6 +318,7 @@ public final class AppLinkCenter {
                         tab.endAppHandoff()
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
                         _ = browser.showArrivalContent(url, offersRedirects: true)
+                        browser.linkFromOutsideLandedHere(arrival.ask)
                         didLoad = true
                     }
                 }

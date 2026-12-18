@@ -52,6 +52,14 @@ extension BrowserViewController {
         _ = showArrivalContent(url, offersRedirects: false)
     }
 
+    /// A link from outside that landed in this window because the one it arrived in closed: its
+    /// pane choice is dropped as for any late work, but no message may show beside or over the
+    /// link's page, so Messages still steps away here (owner, 2026-12-18).
+    func linkFromOutsideLandedHere(_ ask: PageAsk) {
+        guard ask == .linkFromOutside else { return }
+        givePageItsRoom(for: .linkFromOutside, cause: .user)
+    }
+
     /// The tab for a link from outside that no app took, loading it. With `offersRedirects`, the
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.

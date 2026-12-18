@@ -631,6 +631,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
         let ticket = browser?.sidePaneTicket()
+        // Before the browser's first layout (a cold launch's late intent): a pane left on
+        // Messages stays closed for its link too.
+        browser?.launchWillOpen(commands)
         for command in commands {
             pendingCommands.append(PendingCommand(command: command, ticket: ticket))
         }

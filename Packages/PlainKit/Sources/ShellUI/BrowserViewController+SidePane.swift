@@ -1072,7 +1072,11 @@ extension BrowserViewController {
         // section and width stay, so Messages opens again where it was.
         let hidesForLink = onMessages && sidePaneUI.restoresMessagesClosed
         guard parts.first == "open", !opensMessagesOverWindow, !hidesForLink else {
-            return sidePaneUI.restore(section: section, restWidth: restWidth)
+            sidePaneUI.restore(section: section, restWidth: restWidth)
+            // Kept closed, as the link's warm arrival would have left it: a later launch without
+            // a link does not bring the chat back unasked.
+            if hidesForLink { saveSidePaneState() }
+            return
         }
         let takesOver = parts.count > 3 && parts[3] == "full"
         sidePaneUI.restore(requested: true, section: section, restWidth: restWidth, takesOver: takesOver)
@@ -1082,7 +1086,9 @@ extension BrowserViewController {
     /// The commands this launch opens, before the first layout: a page link from outside keeps a
     /// pane left on Messages closed (`restoreSidePaneIfNeeded`).
     public func launchWillOpen(_ commands: [PlainCommand]) {
-        sidePaneUI.restoresMessagesClosed = commands.contains { command in
+        // Commands that arrive later in the launch (an intent from the inbox) add to it; the
+        // state is read once, at the first layout.
+        sidePaneUI.restoresMessagesClosed = sidePaneUI.restoresMessagesClosed || commands.contains { command in
             guard case .open(let url, _) = command, let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https" else { return false }
             // A Passport's or a comment's link opens Plain's own screens, not a page.

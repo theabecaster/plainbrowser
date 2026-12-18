@@ -61,13 +61,15 @@ final class LinkFromOutsideTests: XCTestCase {
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestStore", "-PlainMessagesDesign", "standard"]
         app.open(link("/b"))
-        answerOpen()
-        // Looked at again and again from launch until the page shows: the chat never once.
+        // Looked at again and again from launch until the page shows (the system's "Open"
+        // answered on the way, if it asks): the chat never once, hittable or not.
         let page = app.webViews.staticTexts["Page B"].firstMatch
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         var sawMessages = false
         var shots = 0
         let shown = waitUntil(timeout: 20) {
-            if messagesReachable(app) { sawMessages = true }
+            if messagesReachable(app, evenUnhittable: true) { sawMessages = true }
+            if confirm.exists { confirm.tap() }
             if shots < 3 { shot(app, "cold-\(shots)"); shots += 1 }
             return page.exists
         }
@@ -185,12 +187,13 @@ final class LinkFromOutsideTests: XCTestCase {
         app.descendants(matching: .any)["chat.conversation"].firstMatch
     }
 
-    /// A chat or Messages' list a finger could reach on screen.
-    private func messagesReachable(_ app: XCUIApplication) -> Bool {
+    /// A chat or Messages' list a finger could reach on screen (`evenUnhittable`: or one on screen
+    /// under something, still in view).
+    private func messagesReachable(_ app: XCUIApplication, evenUnhittable: Bool = false) -> Bool {
         let window = app.windows.firstMatch.frame
         for id in ["chat.conversation", "messages.list", "chat.composer.field"] {
             let element = app.descendants(matching: .any)[id].firstMatch
-            guard element.exists, element.isHittable else { continue }
+            guard element.exists, evenUnhittable || element.isHittable else { continue }
             let seen = element.frame.intersection(window)
             if !seen.isNull, seen.width > 1, seen.height > 1 { return true }
         }

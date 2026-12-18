@@ -43,6 +43,7 @@ type Ask struct {
 	Mode                   string     // the retrieval mode override; "" none
 	K                      int        // the article count override; 0 none
 	Flag                   []string   // the row's expected moderation categories (dry bot only)
+	Known                  []string   // the <known> block's stand-in titles
 }
 
 // Trace is a team_eval body.
@@ -94,6 +95,11 @@ type Trace struct {
 	// ModerationScores: each moderation call's category scores ("in", "out"),
 	// in parts per 10,000.
 	ModerationScores map[string]map[string]int `json:"moderation_scores,omitempty"`
+	// The troubleshooting flow open before the answer and the one it left
+	// open ("<article> <asked>", assist/flow.go); how many known titles.
+	FlowIn  string `json:"flow_in,omitempty"`
+	FlowOut string `json:"flow_out,omitempty"`
+	Known   int    `json:"known,omitempty"`
 }
 
 // GradeAsk is one team_eval_grade. Check assist.GradeCheckFaith asks for
@@ -134,6 +140,9 @@ func evalObject(q Ask) map[string]any {
 	}
 	if len(q.Abe) > 0 {
 		e["abe"] = q.Abe
+	}
+	if len(q.Known) > 0 {
+		e["known"] = q.Known
 	}
 	return e
 }
@@ -439,7 +448,7 @@ func (b *dryBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 		}
 		ev.Turns, ev.History = turns, pairs
 	}
-	ev.Abe = q.Abe
+	ev.Abe, ev.Known = q.Abe, q.Known
 	if err := ev.Validate(); err != nil {
 		return Trace{}, fmt.Errorf("eval object: %w", err)
 	}

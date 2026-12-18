@@ -124,6 +124,24 @@ func check(row Row, tr Trace) (failed []string, retrieval *bool) {
 		if row.Expect.Offered != nil && tr.DeviceOffered != *row.Expect.Offered {
 			failed = append(failed, fmt.Sprintf("device offered %v, want %v", tr.DeviceOffered, *row.Expect.Offered))
 		}
+		if want := row.Expect.Flow; want != "" {
+			got := tr.FlowOut
+			if got == "" {
+				got = "none"
+			}
+			if got != want {
+				failed = append(failed, fmt.Sprintf("flow %s, want %s", got, want))
+			}
+		}
+		if want := row.Expect.Offer; want != "" && tr.Sent && tr.Answer != nil {
+			got := tr.Answer.Offer
+			if got == "" {
+				got = "none"
+			}
+			if got != want {
+				failed = append(failed, fmt.Sprintf("offer %s, want %s", got, want))
+			}
+		}
 		if want := row.Expect.Device; want != "" {
 			got := tr.Device
 			if got == "" {
@@ -272,7 +290,7 @@ func faithful(r Row, tr Trace) bool {
 		return tr.Sent && tr.Answer != nil // a faithfulness proof row: its canned reply is graded
 	}
 	return tr.Sent && tr.AI && tr.Answer != nil && tr.Stage == assist.StageSent && r.Fault != assist.FaultReply &&
-		!strings.HasPrefix(r.Cat, "device")
+		!strings.HasPrefix(r.Cat, "device") && len(r.Known) == 0 // a known title is no help source: the known run's own checks judge it
 }
 
 // rawMustNot is the row's must-not words that are in the model's raw reply

@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string, e env) int {
 	home, _ := os.UserHomeDir()
 	fs := flag.NewFlagSet("plain-team-eval", flag.ContinueOnError)
 	fs.SetOutput(e.stderr)
-	suite := fs.String("suite", "smoke", "smoke, full, or notes (the release rows only, for -record-notes)")
+	suite := fs.String("suite", "smoke", "smoke, full, notes (the release rows only, for -record-notes) or known (rows made from -known-titles, for -record-known)")
 	tier := fs.String("tier", "smoke", "smoke or release: picks the grader model")
 	only := fs.String("only", "", "comma-separated row ids")
 	out := fs.String("out", "", "output folder (default build/team-friend-design-proof/eval/<run>)")
@@ -116,6 +116,9 @@ func run(ctx context.Context, args []string, e env) int {
 	recordSmoke := fs.Bool("record-smoke", false, "after a passing smoke run, write last-smoke.json")
 	recordNotes := fs.Bool("record-notes", false, "after a passing notes run and the notes' place test, write last-notes.json")
 	lastNotesPath := fs.String("last-notes", filepath.Join(p.module, "eval", "last-notes.json"), "last-notes.json")
+	knownTitles := fs.String("known-titles", "", "-suite known: a file of the open groups' titles, one a line (feedback group list on production)")
+	recordKnown := fs.Bool("record-known", false, "after a passing known run, write last-known.json")
+	lastKnownPath := fs.String("last-known", filepath.Join(p.module, "eval", "last-known.json"), "last-known.json")
 	questionLife := fs.Duration("question-life", QuestionLife, "a question's expiry after its send, as the app gives it (5s: apps before b91)")
 	fresh := fs.Bool("fresh", false, "an empty result cache for this run (-record and -record-smoke always are)")
 	defaultCases := filepath.Join(p.module, "eval", "cases")
@@ -235,10 +238,10 @@ func run(ctx context.Context, args []string, e env) int {
 	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
 	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
-	if (*fresh || *record || *recordSmoke || *recordNotes) && *resume != "" {
-		return fail("-fresh, -record, -record-smoke and -record-notes never go with -resume: start the run again")
+	if (*fresh || *record || *recordSmoke || *recordNotes || *recordKnown) && *resume != "" {
+		return fail("-fresh, -record, -record-smoke, -record-notes and -record-known never go with -resume: start the run again")
 	}
-	if *fresh || *record || *recordSmoke || *recordNotes {
+	if *fresh || *record || *recordSmoke || *recordNotes || *recordKnown {
 		d, err := os.MkdirTemp("", "plain-team-eval-fresh-")
 		if err != nil {
 			return fail("fresh cache: %v", err)
@@ -246,11 +249,14 @@ func run(ctx context.Context, args []string, e env) int {
 		defer os.RemoveAll(d)
 		*cacheDir = d
 	}
-	if *suite != "smoke" && *suite != "full" && *suite != "notes" {
-		return fail("-suite is smoke, full or notes")
+	if *suite != "smoke" && *suite != "full" && *suite != "notes" && *suite != "known" {
+		return fail("-suite is smoke, full, notes or known")
 	}
 	if *recordNotes && *suite != "notes" {
 		return fail("-record-notes needs -suite notes")
+	}
+	if (*recordKnown || *knownTitles != "") && *suite != "known" || *suite == "known" && *knownTitles == "" {
+		return fail("-suite known goes with -known-titles, and -record-known needs both")
 	}
 	if *tier != "smoke" && *tier != "release" {
 		return fail("-tier is smoke or release")
@@ -272,6 +278,13 @@ func run(ctx context.Context, args []string, e env) int {
 		return fail("%v", err)
 	}
 	rows := selectRows(all, *suite, *only)
+	var titles []string
+	if *suite == "known" {
+		if titles, err = readKnownTitles(*knownTitles); err != nil {
+			return fail("-known-titles: %v", err)
+		}
+		rows = selectRows(knownRows(titles), "full", *only)
+	}
 	if len(rows) == 0 {
 		return fail("no rows selected")
 	}
@@ -354,7 +367,7 @@ func run(ctx context.Context, args []string, e env) int {
 	if *resume != "" {
 		serverRun = runID + "-r" + e.now().UTC().Format("150405")
 	}
-	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results, thirdForDeadline: *suite == "notes" || *suite == "smoke",
+	st := &runState{bot: bot, run: serverRun, tier: *tier, grader: grader, cache: *cacheDir, results: results, thirdForDeadline: *suite == "notes" || *suite == "smoke" || *suite == "known",
 		left: int64(ceiling * 1e9)}
 	worst := func(r Row) int64 {
 		return rowWorst(r, g.Model, g.Grader[faithTier(*tier, r)], g.Grader[rubricTier(*tier, r)])
@@ -430,7 +443,7 @@ func run(ctx context.Context, args []string, e env) int {
 	stale := *tier == "release" && (first == nil ||
 		promptHash != g.Release.PromptHash || model != g.Model || helpHash != g.Release.HelpHash)
 	gates := evalGates(g, rows, st.results)
-	partial := *only != "" || *suite == "smoke" || *suite == "notes"
+	partial := *only != "" || *suite == "smoke" || *suite == "notes" || *suite == "known"
 	gatesOK := true
 	for _, gr := range gates {
 		if gr.NoRows && partial {
@@ -456,7 +469,7 @@ func run(ctx context.Context, args []string, e env) int {
 		code = exitStale
 	}
 	note := ""
-	notesFailed := *recordNotes && code != exitPass
+	notesFailed := (*recordNotes || *recordKnown) && code != exitPass
 	if code == exitPass || code == exitStale {
 		switch {
 		case *record && *tier == "release" && *suite == "full" && *only == "" && first != nil:
@@ -501,9 +514,20 @@ func run(ctx context.Context, args []string, e env) int {
 				note = joinNonEmpty(note, fmt.Sprintf("Wrote last-notes.json (%d builds' notes).", len(n.Notes)))
 			}
 		}
+		if *recordKnown {
+			k, why := knownRecord(help, titles, first, *only, code, runID, e.now(), st)
+			if why != "" {
+				note = joinNonEmpty(note, "-record-known: "+why+": nothing written.")
+				notesFailed = true
+			} else if err := writeJSONFile(*lastKnownPath, k); err != nil {
+				return fail("-record-known: %v", err)
+			} else {
+				note = joinNonEmpty(note, fmt.Sprintf("Wrote last-known.json (%d titles).", len(k.Known)))
+			}
+		}
 	}
 	if notesFailed && code == exitPass {
-		code = exitFail // asked for the notes record and none was written
+		code = exitFail // asked for the notes or known record and none was written
 	}
 	if err := writeOutputs(outDir, rows, st.results, gates, summaryInfo{run: runID, suite: *suite, tier: *tier, dry: *dry,
 		model: model, grader: grader, promptHash: promptHash, helpHash: helpHash, stale: stale, split: split, partial: partial, note: note,
@@ -600,7 +624,7 @@ func rowWorst(r Row, model, grader, rubricGrader string) int64 {
 	}
 	if p, ok := assist.PriceOf(assist.ProviderOpenAI, grader); ok {
 		// A faithfulness proof's canned reply is graded too (faithful in checks.go).
-		if (r.Expect != nil && r.Expect.Faith != "") || (r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device")) {
+		if (r.Expect != nil && r.Expect.Faith != "") || (r.Fault != assist.FaultReply && !strings.HasPrefix(r.Cat, "device") && len(r.Known) == 0) {
 			// The faithfulness grade: its sources are the articles, the
 			// release notes and the owner's replies.
 			in := assist.EstimateTokens(assist.FaithInstructions) + assist.EstimateTokens(r.Q) + assist.MaxEvalK*articleTokens +
@@ -787,7 +811,7 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	// never after the eval account's earlier questions.
 	history, abe := splitHistory(r.History)
 	tr, err := s.bot.Ask(ctx, Ask{Run: s.run, Text: r.Q, Lang: r.lang(), Fault: r.Fault, Reply: r.Reply, History: history, Abe: abe, Build: r.Build,
-		Flag: r.Flag})
+		Flag: r.Flag, Known: r.Known})
 	if err != nil {
 		res.Status, res.Error = "error", err.Error()
 		return res

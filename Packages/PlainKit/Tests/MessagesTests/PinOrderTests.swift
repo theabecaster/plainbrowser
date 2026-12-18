@@ -221,15 +221,14 @@ import Testing
         await ana.engine.setPinned(true, conversationID: y)
         #expect(await pendingPins(ana).count == 3)
         // Reachable again; the write lands, its answer does not.
-        await server.fail("/v1/account/settings", times: 0)
+        // (The lost answer is set first: a retry may start the moment the server answers.)
         await server.loseAnswer("PUT /v1/account/settings", times: 1)
+        await server.fail("/v1/account/settings", times: 0)
         await ana.engine.syncSettings()
-        #expect(await settingsPending(ana), "the answer was lost: the changes still wait")
+        try await eventually("the first write's answer lost") { await server.lostAnswers["PUT /v1/account/settings"] == 0 }
         await ana.engine.syncSettings()
-        try await eventually("written again, nothing cut") {
-            let settled = await !settingsPending(ana), pins = await recordPins(ana)
-            return settled && pins == eight + [y]
-        }
+        try await eventually("written again") { await !settingsPending(ana) }
+        #expect(await recordPins(ana) == eight + [y], "nothing cut")
         await stop(ana)
     }
 

@@ -542,9 +542,10 @@ That in-switch hand-off (4802a9899) measured worse: passing the keys page to pag
 worse, hand-off 66 ms; New Tab +10.7 ms, same; memory +5.4 MB, worse). So the hand-off now waits
 for the next turn, out of the swipe (`passKeysOn` / `handOffKeys`): the page that left keeps the
 keys, hidden, until then, and `PlainApplication.sendEvent` runs a waiting hand-off before UIKit
-dispatches any key. New Tab's field still takes the keys at once. A UI test holds the hand-off 8 s
-and types Space, x and Return right after a bar swipe: the key ran the hand-off, Space scrolled
-the page on screen, and the page that left counted no key.
+dispatches any key. New Tab's field still takes the keys at once. Two UI tests type a key right
+after a bar swipe, one with the hand-off held 8 s: the key ran the hand-off, and at dispatch it
+went to the page on screen, never the page that left (isolated Debug notes; the simulator gives
+a page's scripts no typed key, on dev too, so neither a scroll nor a keydown count can show it).
 
 Step (1), app code perf-baseline vs e75e16e9e (diag tests only on both sides), test Mac 1, 5 rounds:
 

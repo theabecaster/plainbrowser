@@ -621,9 +621,10 @@ extension MessagesEngine {
                     // phone of the account that came in meanwhile, with a lower place, set its
                     // words: this one is newer and its words come back, as on that phone (sync
                     // minors), unless a later edit of this phone is still on its way.
+                    let ownRow = try db.int("SELECT id FROM outbox WHERE client_id = ?", [fields.clientID.bytes])
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
-                       try !Self.laterOwnEdit(message: id, after: header.senderTs, in: db) {
+                       try !Self.laterOwnEdit(message: id, after: header.senderTs, row: ownRow, in: db) {
                         let oldBody = message["body"] as String?
                         try db.execute(
                             sql: "UPDATE message SET body = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
@@ -1450,12 +1451,23 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE countdown SET short_label = NULL, short_label_source = NULL WHERE message_id = ?", arguments: [id])
     }
 
-    /// An edit of this phone to the message made after `sentAt` that is still on its way (copies
-    /// for people the message left out are made at the edit's own time).
-    nonisolated static func laterOwnEdit(message: Int64, after sentAt: UInt64, in db: Database) throws -> Bool {
-        try db.int(
-            "SELECT 1 FROM outbox WHERE message_id = ? AND kind = ? AND created_at > ?", [message, StoredOutboxKind.edit.rawValue, Int64(sentAt)]
-        ) != nil
+    /// An edit of this phone to the message made after the one sent at `sentAt` that is still on
+    /// its way. `row` is that edit's own outbox row, nil once it is gone. Copies for people the
+    /// message left out are made at their edit's own time and are not later edits. Two edits made
+    /// in the same millisecond are told apart by their order in the outbox, which sends a
+    /// conversation's rows one at a time in row order: by time alone the older one's answer set
+    /// its words back over the newer one's, and the next edit kept the wrong words in the
+    /// history (flakes-7).
+    nonisolated static func laterOwnEdit(message: Int64, after sentAt: UInt64, row: Int64?, in db: Database) throws -> Bool {
+        for r in try Row.fetchAll(
+            db, sql: "SELECT id, created_at, content FROM outbox WHERE message_id = ? AND kind = ? AND created_at >= ?",
+            arguments: [message, StoredOutboxKind.edit.rawValue, Int64(sentAt)]
+        ) {
+            if (r["created_at"] as Int64) > Int64(sentAt) { return true }
+            if let row, (r["id"] as Int64) <= row { continue }
+            if (try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data))?.audience != .account { return true }
+        }
+        return false
     }
 
     /// One deletion rule (review N10) for both ways a delete reaches a phone: the settings

@@ -93,7 +93,7 @@ final class CountdownCardDeviceTapTests: XCTestCase {
                 springboard.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: f.midX - screen.minX, dy: f.minY - 70 - screen.minY)).tap()
                 // The card's link opens Plain Dev; a tap that missed the card leaves it closed.
-                let plain = XCUIApplication(bundleIdentifier: "dev.abrahamgonzalez.plainbrowser.dev")
+                let plain = XCUIApplication.isolated() // the app under test; only its state is read, it is not launched
                 XCTAssertTrue(plain.wait(for: .runningForeground, timeout: 10), "the card tap did not open Plain Dev")
                 settle(3)
                 shot("\(place)-after")

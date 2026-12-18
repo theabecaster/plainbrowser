@@ -233,6 +233,38 @@ import Testing
         await stop(ana)
     }
 
+    /// A chat unpinned and pinned again, then another pinned, while the server cannot be
+    /// reached; the write's answer is lost and the list goes again on the record that has it.
+    /// The order stays the one shown: the chat pinned again does not move behind the newer pin
+    /// (Codex on this lane: `[unpin a, pin a, pin b]` gave `[b, a]` on a replay).
+    @Test func aLostAnswerKeepsThePinOrder() async throws {
+        let ana = await device()
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await online(ana)
+        // Real chats: the order a phone sends is the one its list shows.
+        let ben = try await signUp("ben"), cy = try await signUp("cy")
+        let a = try await dm(ana, with: "ben"), b = try await dm(ana, with: "cy")
+        await ana.engine.setPinned(true, conversationID: a)
+        try await eventually("a pinned on the account") {
+            let settled = await !settingsPending(ana), pins = await recordPins(ana)
+            return settled && pins == [a]
+        }
+        await server.fail("/v1/account/settings", times: 10_000)
+        await ana.engine.setPinned(false, conversationID: a)
+        await ana.engine.setPinned(true, conversationID: a)
+        await ana.engine.setPinned(true, conversationID: b)
+        #expect(await stored(ana) == [a, b])
+        await server.loseAnswer("PUT /v1/account/settings", times: 1)
+        await server.fail("/v1/account/settings", times: 0)
+        await ana.engine.syncSettings()
+        try await eventually("the first write's answer lost") { await server.lostAnswers["PUT /v1/account/settings"] == 0 }
+        await ana.engine.syncSettings()
+        try await eventually("written again") { await !settingsPending(ana) }
+        let pins = await recordPins(ana)
+        #expect(pins == [a, b], "the order shown, after the replay")
+        await stop(ana, ben, cy)
+    }
+
     // MARK: Helpers
 
     private func device(_ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {

@@ -346,6 +346,14 @@ extension MessagesEngine {
             }
             pending.append(op)
             try applyLocally([op], in: db)
+            // A chat pinned again after an unpin still waiting goes last here; the pending list
+            // put again on a record that already has it (a lost answer) would unpin and pin it
+            // again, moving it behind the pins made after it (Codex on fix-pin-resend-drop). The
+            // order shown here then goes with it, so a replay ends in the same order.
+            if case .pin(_, true) = op, pending.dropLast().contains(where: { if case .pin(_, false) = $0 { true } else { false } }) {
+                let order = try localPins(in: db)
+                if order.count > 1 { pending.append(.pinOrder(order)) }
+            }
         }
         try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
     }

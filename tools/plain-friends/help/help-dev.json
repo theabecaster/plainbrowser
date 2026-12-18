@@ -14901,6 +14901,28 @@
      "text": "Opening Plain again no longer flashes the start screen before your last tab."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "chat-list",
+     "text": "To order pinned chats, touch and hold one, then drag it to its place; the order is the same on all your devices."
+    },
+    {
+     "kind": "Changed",
+     "article": "chat-list",
+     "text": "A chat's info has a new look: its actions are tiles, and its name sits by Back as you scroll."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A pinned chat no longer drops off the list when an answer from the server is lost."
+    }
+   ]
   }
  ]
 }

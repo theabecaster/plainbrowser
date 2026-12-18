@@ -1877,6 +1877,39 @@ extension MessagesFixtureModel {
             entries.append(sent)
             entries.append(TeamEntry(date: at(9.5), role: .assistant, text: HelpLine.sent.fallback))
         }
+        let teamArguments = ProcessInfo.processInfo.arguments
+        // `-PlainFixtureTeamLines` (team-chat-ui captures): the chat's other lines instead of the
+        // answer states above: a place that can't open here, a report on its way, one that did
+        // not go, and the day's limit.
+        if scenario == .team, teamArguments.contains("-PlainFixtureTeamLines") {
+            var sending = TeamEntry(
+                date: at(30), role: .assistant, text: HelpLine.passOn.fallback,
+                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001303", subject: "Tabs vanish after a restart",
+                                        words: "tabs vanish after a restart")
+            )
+            sending.reportState = .sending
+            var failed = TeamEntry(
+                date: at(20), role: .assistant, text: HelpLine.passOn.fallback,
+                report: TeamReportDraft(id: "00000000-0000-4000-8000-000000001304", subject: "Reader drops the pictures",
+                                        words: "reader drops the pictures")
+            )
+            failed.reportFailed = true
+            entries = [
+                TeamEntry(date: at(40), role: .me, text: "where are my downloads"),
+                TeamEntry(date: at(40), role: .assistant, text: "In Downloads.", places: [HelpPlace.downloads.id], layer: 2, ai: true),
+                TeamEntry(date: at(30), role: .me, text: "tell the team tabs vanish after a restart"),
+                sending,
+                TeamEntry(date: at(20), role: .me, text: "tell the team reader drops the pictures"),
+                failed,
+                TeamEntry(date: at(10), role: .me, text: "tell the team the share sheet is slow"),
+                TeamEntry(date: at(10), role: .assistant, text: HelpLine.tooMany.fallback),
+            ]
+        }
+        // `-PlainFixtureTeamEmpty` (team-chat-ui captures): a chat opened before its welcome came.
+        if teamArguments.contains("-PlainFixtureTeamEmpty") {
+            messages = []
+            entries = []
+        }
         // `-PlainFixtureTeamLink`: Plain Team sent a link, so Info's gallery has Links to show
         // (its heading over them); without it the help chat's gallery is empty.
         if trusted, ProcessInfo.processInfo.arguments.contains("-PlainFixtureTeamLink") { addTeamLink(team, at: at(1), to: &messages) }

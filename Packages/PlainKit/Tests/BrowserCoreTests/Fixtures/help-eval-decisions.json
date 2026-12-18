@@ -159,8 +159,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "downloads",
-   "fix-downloads"
+   "fix-downloads",
+   "downloads"
   ]
  },
  {
@@ -653,8 +653,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "downloads",
-   "fix-downloads"
+   "fix-downloads",
+   "downloads"
   ]
  },
  {
@@ -1324,8 +1324,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "downloads",
-   "fix-downloads"
+   "fix-downloads",
+   "downloads"
   ]
  },
  {
@@ -1516,8 +1516,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "fix-control-missing",
-   "reopen-tab"
+   "reopen-tab",
+   "fix-control-missing"
   ]
  },
  {

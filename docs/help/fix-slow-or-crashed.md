@@ -1,7 +1,7 @@
 ---
 title: Plain is slow or crashed
 title_es: Plain va lento o se cerró
-keys: { en: [plain crashed, plain is slow, app crashed, app keeps crashing, app closes by itself, plain is laggy, plain froze, app freezes], es: [plain se cerró, plain va lento, la app se cierra sola, la app se traba, plain se congela, la app va lenta] }
+keys: { en: [plain crashed, plain is slow, app crashed, app keeps crashing, app closes by itself, plain is laggy, plain froze, app freezes, plain closed by itself, lost my tabs after a crash], es: [plain se cerró, plain va lento, la app se cierra sola, la app se traba, plain se congela, la app va lenta, se cerró solo, se cerró y perdí] }
 context: { en: "Troubleshooting: Plain closing by itself or running slow, step by step.", es: "Solución de problemas: Plain se cierra solo o va lento, paso a paso." }
 place: none
 kind: fix

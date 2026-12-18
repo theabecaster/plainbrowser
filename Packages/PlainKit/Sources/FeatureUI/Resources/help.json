@@ -2556,14 +2556,19 @@
      "menu is gone",
      "option is missing",
      "button not showing anymore",
-     "button went missing"
+     "button went missing",
+     "button missing",
+     "can't find the button",
+     "the button is gone"
     ],
     "es": [
      "falta un botón",
      "el botón desapareció",
      "el menú ya no está",
      "no aparece la opción",
-     "ya no veo el botón"
+     "ya no veo el botón",
+     "no encuentro el botón",
+     "el botón no está"
     ]
    },
    "context": {
@@ -2596,13 +2601,17 @@
      "download won't finish",
      "can't find my download",
      "file didn't download",
-     "download not working"
+     "download not working",
+     "download disappeared",
+     "my download is gone"
     ],
     "es": [
      "la descarga falló",
      "no encuentro mi descarga",
      "la descarga no termina",
-     "el archivo no se descargó"
+     "el archivo no se descargó",
+     "la descarga desapareció",
+     "mi descarga no está"
     ]
    },
    "context": {
@@ -2924,7 +2933,9 @@
      "app closes by itself",
      "plain is laggy",
      "plain froze",
-     "app freezes"
+     "app freezes",
+     "plain closed by itself",
+     "lost my tabs after a crash"
     ],
     "es": [
      "plain se cerró",
@@ -2932,7 +2943,9 @@
      "la app se cierra sola",
      "la app se traba",
      "plain se congela",
-     "la app va lenta"
+     "la app va lenta",
+     "se cerró solo",
+     "se cerró y perdí"
     ]
    },
    "context": {

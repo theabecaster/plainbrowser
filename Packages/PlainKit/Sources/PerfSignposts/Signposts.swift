@@ -613,7 +613,7 @@ public enum Signposts {
     public static let appLinkTabClosed: StaticString = "appLink.tabClosed"
     /// Event: a deferred side-pane change finished after a newer pane request and was dropped (message: the door).
     public static let staleIntentDropped: StaticString = "Stale intent dropped"
-    /// Event: Shortcuts, Siri, a widget, a control or a Spotlight result asked for a command
+    /// Event: Shortcuts, Siri, a widget, a control or a Spotlight action asked for a command
     /// (search, a tab, the tab switcher); the message names it. Its tab or gallery interval follows.
     public static let systemCommand: StaticString = "system.command"
 

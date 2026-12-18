@@ -32,8 +32,8 @@ the sanitizers: `PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests`,
 Tests on the owner's device are isolated. Every UI, perf and capture launch goes through `XCUIApplication.isolated()`, which adds `-PlainInMemoryStore` (or a test adds `-PlainTestStore`), and the app honors these in Debug and Release (`TestIsolation` in BrowserCore). An isolated run uses a temporary database, tab state, thumbnails, downloads and TipKit store, a separate defaults suite, its own website data store (never the default one, so the owner's cookies and logins are never read or changed) and a private pasteboard. It never changes the Home Screen icon or adds to Photos. Browse for Me's hidden pages (results and sources) always load in a non-persistent store made for each run, in tests and in real use, so they never touch the tabs' store; UI tests run them scripted (`-PlainTestSummaries`: no network, a scripted model) and the engine tests read saved pages from a local server. Apple Intelligence's availability is fixed in isolated runs too: an ineligible phone, or the states listed by the Debug `-PlainAIAvailability off,available` (one per check, the last kept; `OnDeviceAI` in ShellUI). Only WebKit's compiled blocking lists stay shared: a cache built from the bundled lists, with no user data.
 `IsolatedApplication` refuses to launch without the argument and terminates the app if no `plainTestIsolation` marker shows. Once the database is open, migrated and attached, the marker's value gains `store:ready` (`waitForStoreReady()`): tests wait for the store with it instead of driving the UI, so it works in every layout.
 The system hooks are isolated too: an isolated run's App Group is a folder of its own
-(`AppGroup.containerURL`), and it never indexes into or clears Spotlight, reloads widgets, offers
-Handoff or updates the App Shortcuts' parameters (`SystemSync.live` gives it stand-ins, and
+(`AppGroup.containerURL`), and it never clears Spotlight, reloads widgets or offers Handoff
+(`SystemSync.live` gives it stand-ins, and
 `CoreSpotlightIndex`, `WidgetCenterReloader` and Handoff check `TestIsolation.isActive` again).
 The hosted unit tests (`PlainTests`) get `-PlainInMemoryStore` for their host app from
 `Smoke.xctestplan` and `Check.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
@@ -268,8 +268,8 @@ Simulator builds sign without a team, and the group works there too. Tests:
 - `PlainUITests/SystemTests` (Smoke): the `plainbrowser:` links end to end, with the scheme of the
   app under test (`PlainLinkScheme` in `PlainUITests/Info.plist`), so a Plain Dev run never sends a
   link to the TestFlight app.
-- `SystemIntegrationTests` (PlainKit): links, the shared file, the Spotlight sync against a fake
-  index and the widget timeline run with `swift test`; on a simulator they also render the widget
+- `SystemIntegrationTests` (PlainKit): links, the shared file, the sync and its one-time
+  Spotlight clear against a fake index (nothing ever indexed) and the widget timeline run with `swift test`; on a simulator they also render the widget
   faces to PNGs:
   `TEST_RUNNER_PLAIN_WIDGET_SHOTS=$PWD/build/widgetshots xcodebuild test -scheme PlainKit-Package -destination id=<udid> -only-testing:SystemIntegrationTests`.
 - `PlainUITests/SystemCaptureTests`: the widgets on the Home Screen and Plain's actions in

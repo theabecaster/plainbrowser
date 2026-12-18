@@ -10,7 +10,7 @@ import WebEngine
 // MARK: - Commands from the system
 
 extension BrowserViewController {
-    /// Does what Shortcuts, Siri, a widget, a control or a Spotlight result asked
+    /// Does what Shortcuts, Siri, a widget, a control or a Spotlight action asked
     /// (docs/research/system-integration.md). Whatever was on screen (a sheet, the gallery) gives
     /// way first, as for a link from another app. Each command ends on the screen a tap in Plain
     /// would reach: a new tab with the search field, a page, or the tab switcher.

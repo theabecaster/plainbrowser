@@ -433,7 +433,6 @@ Tabs › Reorder and drag tabs out	(drag a tab out of the strip or sidebar)	open
 Tabs › Shake or Command-Z to undo a close		brings back the tab you just closed	after you close a regular tab; never in a private window (by design)	5. The tabs menu | Reopen Closed Tab#ae59c576
 Search › Rows under the field and while typing		shows recent pages, Reading List and suggestions, and fills in sites you visited	before typing: recent and closed pages, unread Reading List; while typing: matches and search suggestions; private tabs show no history, send nothing (by design)	Search field | Rows before typing#3a52ae58; Search field | Suggestions#e8e55801; Search field | Inline completion#93b354bb
 Outside the app › Handoff		continues the page you have open on your other Apple devices	for a web page in a regular tab with Handoff on; never for private tabs (by design)	
-Outside the app › Favorites in Spotlight		opens a favorite in Plain from iPhone search	when you search for a favorite's name in Spotlight	
 Settings › Import: another file, cancel, result	Choose Another File…	picks a different file before importing	after a file is read, before you tap Import	
 Settings › Import: another file, cancel, result	Import Another File…	starts a new import	after an import finishes, under what it added	
 Plain Team › Tour		a short tour of what people do in Plain and what this chat can do	in Plain Team's chat, when you ask what Plain or the chat can do, how to use it or what features it has	

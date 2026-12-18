@@ -1965,7 +1965,8 @@ simulator's 24 pt status bar had hidden this.
   (`FixedChoices.intentsUseSettingsEngine`). It adopts `.system.searchInApp` (iOS 27), the one
   schema that fits without new entities. The `.browser` schema domain is Shortcuts-only and wants
   tab and window entities; snippets add nothing when every action ends in the app.
-- **Spotlight: favorites only.** History stays out (`FixedChoices.spotlightIndexesHistory`):
+- **Spotlight: favorites only.** (Superseded 2026-12-18 by "Spotlight: no pages": Plain puts
+  nothing in Spotlight.) History stays out (`FixedChoices.spotlightIndexesHistory`):
   nobody expects everything they read in system search, Safari keeps it out, and it would need
   chasing on every clear. Private tabs reach nothing. Classic `CSSearchableItem`s behind a
   `SpotlightIndexing` seam, not `IndexedEntity`: same result for a short list, testable on macOS.
@@ -2421,7 +2422,8 @@ Research: docs/research/groups-profiles.md.
 - **Widgets, Spotlight and Shortcuts follow the window's profile.** `SystemSync` follows the
   favorites of the window's profile's database, switching when the window moves to another
   profile, so the Search widget, Spotlight and "Open <favorite>" offer the favorites you see above
-  the keyboard. Their commands (search, open a link or a favorite) and links from other apps open
+  the keyboard. (2026-12-18: Spotlight and the "Open <favorite>" phrase no longer show favorites;
+  see "Spotlight: no pages".) Their commands (search, open a link or a favorite) and links from other apps open
   in the window's profile, as a typed address would. Handoff sends the page on screen, whichever
   profile it is in; private tabs never.
 - **Perf:** nothing on the launch path for one profile. A second profile's database opens once
@@ -18712,3 +18714,35 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
 - **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
   is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.
+
+## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
+
+- **Owner: "Spotlight exclusion: yes".** Plain puts no page in iPhone search or Siri suggestions:
+  no favorite, tab, history entry or Reading List page, by title, address or text
+  (`FixedChoices.spotlightGetsNoPages`). It replaces "Spotlight: favorites only" (2026-11-27).
+  Why (the owner gave the decision, not a reason; this is the lane's): what someone browses
+  stays in the browser, and anyone who swipes down on the phone sees Spotlight. No setting: one
+  default fits.
+- **What was there (audit, origin/dev 614f7e919):** Core Spotlight indexed every favorite (title,
+  address, host as keyword, no expiry) through `SystemSync`, with a record `spotlight.json` in the
+  App Group; tapping a result opened it (`SystemActivity`). The Open Favorite App Shortcut had the
+  phrase "Open <favorite> in Plain", and `updateAppShortcutParameters()` ran after each favorites
+  change, which shows one Spotlight tile per favorite name. History, tabs and Reading List were
+  never indexed. Handoff's activity was already never eligible for search or prediction.
+- **Removed:** the indexing (`SpotlightItem`, `replace`, the record), the Spotlight result path,
+  the parameter phrase and the `updateAppShortcutParameters` call (with `SystemSync`'s `onChange`).
+- **Kept (no browsing data):** the six App Shortcuts and their action tiles in Spotlight (Search,
+  New Tab, New Private Tab, Open Favorite, Show Tabs, Open URL); Open Favorite asks which favorite
+  when it runs, inside Shortcuts or Siri, and "Open a favorite in Plain" still works. The Open
+  Favorite action in the Shortcuts app with its favorites list (an App Entity, not indexed).
+  Handoff (never eligible for search or prediction). Messages' communication-notification
+  donations (`INSendMessageIntent`: who wrote, never a page). TipKit events (in-app only).
+- **Cleanup once:** the first `SystemSync.follow` of a launch, 5 s after launch at background
+  priority, calls `CSSearchableIndex.deleteAllSearchableItems` and
+  `NSUserActivity.deleteAllSavedUserActivities`, deletes `spotlight.json`, then writes the marker
+  `spotlight-cleared` in the App Group. A failed clear writes no marker and is tried at the next
+  launch. Clear History and Data still runs the same clear (whatever iOS kept), with nothing put
+  back.
+- **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
+  activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
+  parameter in app code.

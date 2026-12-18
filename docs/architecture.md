@@ -57,7 +57,7 @@ session file and the shared Keychain group, never the app's browsing data.
 | `Soundtrack` | nonisolated; `Soundtrack` and `SoundtrackRun` MainActor, `SoundtrackPlayer` an actor on its own serial queue | AVFAudio, BrowserCore (`FixedChoices`), PerfSignposts | The intro's music (docs/research/intro-sound.md): `Soundtrack` (begin a run, events, audibility), `SoundtrackRun` (move to a cue, accent, end), `SoundtrackRules` (pure: conditions in, commands out), `SoundtrackGraph` (one engine, a player per stem and four one-shot voices on one clock), `SoundtrackTimeline` and `SoundtrackEvent` (the clock a follower reads), `SoundtrackScore` (score.json beside the clips). A leaf the UI calls; nothing below the UI does |
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
 | `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
-| `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
+| `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: the App Group file, widget timelines; empties Spotlight once per install of what older builds indexed, and on Clear History), `SpotlightClearing` seam + `CoreSpotlightIndex` (clear only: Plain indexes nothing), `WidgetReloading` seam, `SystemActivity` (Handoff activities to commands) |
 | `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` holds its state and Add Friends shows it (the Passport's drop-down was removed 2026-12-08) |
 | `CloudSync` | nonisolated | Storage, BrowserCore, PerfSignposts, CloudKit | iCloud sync (docs/decisions.md, "iCloud sync"): `CloudKitSync` (`CKSyncEngine` over the app's databases), `SyncCoordinator`, `SyncRecords` (record mapping, fields encrypted on the device). The app wires it to the shell (`AppSyncHost`) |
 | `MessagesCore` | nonisolated | Foundation, CryptoKit, BrowserCore (TestIsolation) | Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical bytes, seal and open, device lists, membership, trust and its snapshot, `ResetProofVault`, `AccountLifecycle`, the wire models (`Wire/`), as pure code |
@@ -200,7 +200,7 @@ and compile to nothing on macOS.
   the new engine. Tab layout and archive interval are stored and held there for the tab features.
 - **Clear History and Data.** `LiveBrowsingDataClearer`: history through the recorder, favicons,
   then `WKWebsiteDataStore.default().removeData` for every type (the pool's configuration uses
-  the default store), then the app's hook (Spotlight, see System integration).
+  the default store), then the app's hook (Spotlight's clear, see System integration).
 - **History writes.** `AppDatabase.historyRecorder` is the one writer. Visits are recorded when a
   load ends on a new back-forward item (a failed or stopped load is not recorded twice); title
   changes only once that item is recorded, so a title never renames an earlier visit. History
@@ -212,8 +212,8 @@ docs/research/system-integration.md has the API facts and choices.
 
 1. **One way in.** Everything the system asks for is a `PlainCommand`: App Intents (Shortcuts,
    Siri, Spotlight action tiles, the controls) send one to `CommandInbox`; widget taps are
-   `plainbrowser:` links (`PlainLink`); Spotlight results and Handoff pages are activities
-   (`SystemActivity`). `SceneDelegate` queues them until the browser is up (a search also waits
+   `plainbrowser:` links (`PlainLink`); Handoff pages are activities (`SystemActivity`). Plain
+   puts nothing in Spotlight, so no search result comes back (`FixedChoices.spotlightGetsNoPages`). `SceneDelegate` queues them until the browser is up (a search also waits
    for the saved engine), skips the intro for them, then calls `BrowserViewController.perform`,
    which ends where a tap would: a new tab with the field, a page, or the gallery.
 2. **Intents** live in the app target (`Plain/Intents`), so their metadata is extracted there.
@@ -222,15 +222,16 @@ docs/research/system-integration.md has the API facts and choices.
    Group file, never the database.
 3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a
    database observation (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
-   the App Group file, replaces Plain's Spotlight domain, reloads widget timelines and updates the
-   App Shortcuts' parameters. Operations run one at a time, to the end, in order. What Spotlight
-   took is remembered apart (`spotlight.json`, written only on success), so a failed index is
-   retried. An unchanged list on launch costs two small file reads. It starts
+   the App Group file and reloads widget timelines; nothing goes to Spotlight. Operations run one
+   at a time, to the end, in order. The first follow of a launch empties what builds before
+   2026-12-18 put in Spotlight, once per install (marker `spotlight-cleared` in the App Group; a
+   failed clear is tried at the next launch). An unchanged list on launch costs one small file
+   read. It starts
    `FixedChoices.systemSyncLaunchDelay` after the database opens, at background priority.
    The app makes it with `SystemSync.live`: in an isolated test run the App Group is the run's own
-   folder and Spotlight, widget reloads and App Shortcuts are stand-ins (Handoff is skipped too).
+   folder and Spotlight and widget reloads are stand-ins (Handoff is skipped too).
 4. **Clear History and Data** ends with `FeatureSheets.didClearBrowsingData`: Spotlight is
-   emptied (and iOS's saved activities), then the favorites, which the clear keeps, go back.
+   emptied (and iOS's saved activities); nothing goes back.
 5. **Handoff.** `tabChanged` and `clearPage` call `updateHandoff`: the responder's
    `userActivity` is a browsing-web activity for the page on screen, or nil for a private tab,
    the start screen, a failed load or the reader. Never eligible for search or prediction.
@@ -302,7 +303,7 @@ exactly what the app emits.
 | `tab.snapshot` | interval | thumbnail `takeSnapshot` → image returned |
 | `tab.crash` | event | a tab's WebContent process terminated |
 | `tab.open` / `tab.close` / `tab.select` | interval | shell, around the `TabStore` call → page on screen |
-| `system.command` | event | a shortcut, Siri, widget, control or Spotlight result asked for a command (named in the message) |
+| `system.command` | event | a shortcut, Siri, widget, control or Spotlight action asked for a command (named in the message) |
 | `tab.archive` | interval | shell, around `archiveIdleTabs` (launch, foreground) |
 | `tab.unarchive` / `tab.reopen` / `tab.closeAll` | event | archive restore / Reopen Closed Tab / Close All Tabs |
 | `tab.sessionLoad` / `tab.save` | interval | Storage: launch read / one batched write, off main |

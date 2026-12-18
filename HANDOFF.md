@@ -14,4 +14,5 @@ Built:
 Not run (by brief): any eval that calls the model or records. The lead runs smoke, retrieval, notes on dev, then -suite known once a title exists.
 Go tests ran through the local queue: workdesk unreachable (Tailscale timeout; LAN host key changed, likely booted into Windows).
 
+Results (6e992edf8): Go tests all packages ok (local queue); check.sh --lint ok; tier 1 (mac1) PASS but 1 FLAKY: PlainUITests/ImportCaptureTests/testImportFromSettingsShowsInFavoritesAndHistory (failed, then passed alone; unrelated); offline retrieval: existing cases 935/952 (98.2 %, same as base), flow rows 62/63, all 997/1015 (98.2 %, baseline re-recorded). Codex round 1: fix first; fixed items 2,4,5,7,8,9,11,12,13,15,16,17; open for the lead: 1 (known titles certified on help-dev like the smoke record), 3, 6 (same-account concurrency), 10 (3 a minute cap vs fast flows).
 Worktrees: team-fix-flows (this), team-fix-flows-run (detached, queue runs). Proof: ~/plainbrowser/build/team-fix-flows-proof/.

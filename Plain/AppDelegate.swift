@@ -20,6 +20,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // A countdown card's button can launch Plain in the background: its intent starts
         // Messages if nothing has (chat-timer-plan §5.2).
         CountdownActivityActions.answer = { key, answer, accountTag in
+            #if DEBUG
+            // A probe card's button (CountdownCardButtonsTests): written down, nothing sent.
+            if CountdownActivityProbe.noteAnswer(key: key, answer: answer, accountTag: accountTag) { return }
+            #endif
             _ = AppServices.shared.startMessages()
             await CountdownActivities.answer(key: key, raw: answer, accountTag: accountTag)
         }

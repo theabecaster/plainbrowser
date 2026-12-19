@@ -155,11 +155,13 @@ import DesignSystem
         #expect(Self.find("chat.reactions.filter.all", in: card)?.accessibilityTraits.contains(.selected) == true)
         let mine = try #require(Self.find("chat.reactions.mine", in: card))
         let tall = card.card.frame.height
+        let opened = card.card.frame
         card.select("😂")
         stage.layoutIfNeeded()
         #expect(card.filter == "😂")
         #expect(Self.visibleRows(in: card).count == 1)
         #expect(card.card.frame.height < tall, "the card follows its rows")
+        #expect(abs(card.card.frame.maxY - opened.maxY) < 1, "above the message it keeps its foot, never jumps")
         #expect(mine.superview == nil, "your row is filtered out, not gone")
         card.select(nil)
         stage.layoutIfNeeded()
@@ -190,6 +192,22 @@ import DesignSystem
         card.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
         card.layoutIfNeeded()
         try selectionUnderPick()
+        card.dismiss(animated: false)
+    }
+
+    /// A card that opened below the message (no room above) stays below when a pick shortens it.
+    @Test func aPickKeepsTheSide() throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let c = Self.cases[3]
+        let (stage, _, _) = Self.stage(width: 402, height: 874, own: false, reactions: c.reactions)
+        // The message near the top: the thirty do not fit above it.
+        let bubble = CGRect(x: 16, y: 120, width: 220, height: 40), pill = CGRect(x: 150, y: 152, width: 120, height: 26)
+        let card = ChatReactionsCard(ChatReactors(c.reactions, me: Self.me, countdown: false))
+        card.show(from: pill, message: bubble, in: stage, own: false)
+        #expect(card.card.frame.minY >= pill.maxY)
+        card.select("🙏")
+        #expect(card.card.frame.minY >= pill.maxY, "still below: \(card.card.frame)")
         card.dismiss(animated: false)
     }
 

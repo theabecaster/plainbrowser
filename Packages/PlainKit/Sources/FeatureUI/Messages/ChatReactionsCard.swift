@@ -56,6 +56,9 @@ final class ChatReactionsCard: UIView {
     /// composer); nil: the container's safe area.
     private var area: CGRect?
     private var own = false
+    /// Where the card stood when it showed, kept for every later placement.
+    private enum Side { case above, below, between }
+    private var side: Side?
 
     static let width: CGFloat = 300
     static let corner: CGFloat = 22
@@ -338,13 +341,22 @@ final class ChatReactionsCard: UIView {
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
         let above = message.minY - ChatMetrics.s - size.height
         let below = anchor.maxY + ChatMetrics.s
+        // Once shown, the card keeps the side it opened on (a pick that shortens it never makes
+        // it jump over the message); a side with no room any more gives way.
+        let fitsAbove = above >= safe.minY + margin, fitsBelow = below + size.height <= safe.maxY - margin
         let y: CGFloat
-        if above >= safe.minY + margin {
+        if fitsAbove, side != .below {
             y = above
-        } else if below + size.height <= safe.maxY - margin {
+            side = .above
+        } else if fitsBelow {
             y = below
+            side = .below
+        } else if fitsAbove {
+            y = above
+            side = .above
         } else {
             y = max(safe.minY + margin, safe.maxY - margin - size.height)
+            side = side ?? .between
         }
         let frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         let strip = tabsHeight

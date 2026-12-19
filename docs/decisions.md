@@ -18788,6 +18788,17 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
     limits, replies and cursor carry over. A reply to a message the Mac no longer remembers still
     goes to `plainbrowser/lead`. No server or wire change; the new build needs the owner's
     `plain-dev adopt` once.
+- **Countdowns (owner, 2026-12-19, so he can try the Live Activity's In/Late/Can't buttons):**
+  `plain-dev send --from <task> --countdown <5|10|20|30|60> "<text>"`. The minutes are the app's
+  choices (`FixedChoices.messagesCountdownPresets`). The message is built by the same code as the
+  phone smoke's countdown (`agentCountdown`: the `countdown` body member with its "\n⏱ N min"
+  line, and the bundle's keyed member), so it is the app's countdown on the wire; no new kind.
+  The text keeps the scope lock and the 1,000 cap, which counts the prefix and the time line; it
+  counts as one message toward every limit. Only once the owner has accepted (exit 8 before): a
+  countdown never rides on the request. His answer, a `reaction` with `answer` to a countdown of
+  `@plain.dev`, is kept as `countdown answer: In 👍` (`Late ⏳`, `Can't 👎`) and routed like a reply
+  to that countdown; a plain reaction or a removal is still dropped, so a cleared answer does not
+  show. Proof: the dev dry run (`agent_e2e_test.go`, the lane's countdown and the stand-in's In).
 
 ## Plain Team troubleshooting flows and known problems (2026-12-18, team-fix-flows)
 

@@ -22,10 +22,23 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     /// - Parameters:
     ///   - source: the control it hangs on; `rect` within it (its bounds when nil).
-    public init(suggestion: String, source: UIView?, rect: CGRect? = nil, onSave: @escaping (String) -> Void) {
+    ///   - dockedIn: regular width in a chat (the Duo open, iPad): the card sits across this pane,
+    ///     just above the keyboard, inside the pane's safe area, as the compact sheet does. Hung on
+    ///     the strip's glyph instead, the popover was pushed up past the pane's top by the keyboard,
+    ///     under the status bar (design lead, 2026-12-19).
+    public init(suggestion: String, source: UIView?, rect: CGRect? = nil, dockedIn pane: UIView? = nil, onSave: @escaping (String) -> Void) {
         self.suggestion = suggestion
         self.onSave = onSave
         super.init(nibName: nil, bundle: nil)
+        if let pane {
+            // Decided before anything asks for `popoverPresentationController`: once made, UIKit
+            // presents through it whatever the style says afterwards.
+            let dock = KeyboardDock(pane: pane)
+            self.dock = dock
+            modalPresentationStyle = .custom
+            transitioningDelegate = dock
+            return
+        }
         modalPresentationStyle = .popover
         if let popover = popoverPresentationController {
             popover.sourceView = source
@@ -49,17 +62,6 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    /// Regular width in a chat (the Duo open, iPad): the card sits across `pane`, just above the
-    /// keyboard, inside the pane's safe area, as the compact sheet does. Hung on the strip's glyph
-    /// instead, the popover was pushed up past the pane's top by the keyboard, under the status
-    /// bar (design lead, 2026-12-19).
-    public func docksAboveKeyboard(in pane: UIView) {
-        let dock = KeyboardDock(pane: pane)
-        self.dock = dock
-        modalPresentationStyle = .custom
-        transitioningDelegate = dock
-    }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -150,7 +152,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 }
 
-/// `PackageNameCard.docksAboveKeyboard(in:)`'s presentation.
+/// `PackageNameCard(dockedIn:)`'s presentation.
 private final class KeyboardDock: NSObject, UIViewControllerTransitioningDelegate {
     weak var pane: UIView?
 

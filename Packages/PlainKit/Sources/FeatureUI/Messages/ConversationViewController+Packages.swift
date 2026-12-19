@@ -83,16 +83,16 @@ extension ConversationViewController {
         }
         let first = message.sender.name.split(separator: " ").first.map(String.init)
         let suggestion = PackagesWording.suggestion(carrier: code.carrier, from: message.isOwn ? nil : first)
-        let card = PackageNameCard(suggestion: suggestion, source: source, rect: rect) { [weak self, weak packages] name in
+        // The window's width decides, as it does the popover's adaptation: the chat's pane may
+        // be compact inside a regular window (the Duo open).
+        let docks = (view.window?.traitCollection ?? traitCollection).horizontalSizeClass == .regular
+        let card = PackageNameCard(suggestion: suggestion, source: source, rect: rect, dockedIn: docks ? view : nil) { [weak self, weak packages] name in
             guard let packages else { return }
             Task { @MainActor [weak self] in
                 await packages.save(code, name: name)
                 self?.refreshPackageStrips(animated: true)
             }
         }
-        // The window's width decides, as it does the popover's adaptation: the chat's pane may
-        // be compact inside a regular window (the Duo open).
-        if (view.window?.traitCollection ?? traitCollection).horizontalSizeClass == .regular { card.docksAboveKeyboard(in: view) }
         present(card, animated: true) {
             Signposts.signposter.endInterval(Signposts.packageSaveCard, interval)
         }

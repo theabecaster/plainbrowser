@@ -7,7 +7,7 @@ package main
 // macOS only: its keys, session and state live in one login-Keychain item
 // that only this exact binary may read (agent_keychain_darwin.go).
 //
-//	plain-dev send --from <task> "<text>"       (or the text on stdin)
+//	plain-dev send --from <task> [--countdown <min>] "<text>"   (or the text on stdin)
 //	plain-dev inbox --for <task> [--since <id>] [--wait <s>] [--json]
 //	plain-dev status [--for <task>] [--json]
 //	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget [--keep-account]
@@ -27,6 +27,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -44,6 +45,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -189,9 +191,13 @@ func agentRun(args []string, sys *agentSys) error {
 	asJSON := fs.Bool("json", false, "JSON lines")
 	verbose := fs.Bool("verbose", false, "protocol log on stderr (never message text)")
 	keepAccount := fs.Bool("keep-account", false, "forget: delete only the Keychain item")
+	countdown := fs.Int("countdown", 0, "send: a countdown of this many minutes (5, 10, 20, 30 or 60)")
 	if err := fs.Parse(args[1:]); err != nil {
 		// The parser's message may quote an argument, which may be text.
-		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account", cmd)
+		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account, --countdown", cmd)
+	}
+	if *countdown != 0 && cmd != "send" {
+		return fail(exitUsage, "--countdown is for send only")
 	}
 	if _, ok := sys.Servers[*env]; !ok {
 		return fail(exitUsage, "--env is prod or dev")
@@ -199,7 +205,7 @@ func agentRun(args []string, sys *agentSys) error {
 	r := &agentRunner{sys: sys, env: *env, verbose: *verbose}
 	switch cmd {
 	case "send":
-		return r.send(*from, fs.Args())
+		return r.send(*from, fs.Args(), *countdown)
 	case "inbox":
 		return r.inbox(*forName, *since, *wait, *asJSON)
 	case "status":
@@ -304,6 +310,24 @@ func agentBody(agent, text string) (string, error) {
 		return "", fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
 	}
 	return body, nil
+}
+
+// agentCountdownMinutes are the app's choices (FixedChoices
+// messagesCountdownPresets: 300, 600, 1200, 1800, 3600 seconds).
+var agentCountdownMinutes = []int{5, 10, 20, 30, 60}
+
+// agentCountdown is a countdown's body (text with its time line) and the
+// bundle's countdown member, as smoke.go's countdown builds them.
+func agentCountdown(text string, line, minutes int, conv, sender, client proto.ID) ([]byte, map[string]any) {
+	body := mustJSON(map[string]any{"t": "text", "text": text, "countdown": map[string]any{"duration_s": minutes * 60, "line": line}})
+	return body, map[string]any{"key": countdownKey(conv, sender, client), "duration_s": minutes * 60}
+}
+
+func checkCountdown(minutes int) error {
+	if minutes == 0 || slices.Contains(agentCountdownMinutes, minutes) {
+		return nil
+	}
+	return fail(exitUsage, "--countdown is 5, 10, 20, 30 or 60 minutes, the app's choices")
 }
 
 // --- limits -----------------------------------------------------------------
@@ -671,19 +695,32 @@ func (r *agentRunner) observe(in *Incoming) {
 	if b.Text != nil {
 		rec.Text = cleanText(*b.Text)
 	}
+	reply := h.Reply // a countdown answer routes as a reply to its countdown
 	switch b.T {
 	case "text":
 	case "card":
 		rec.Text = strings.TrimSpace(rec.Text + " " + b.URL)
 	case "media", "file":
 		rec.Note = "an attachment the CLI does not show"
+	case "reaction":
+		// Only a countdown answer to one of @plain.dev's messages is kept;
+		// a plain reaction is dropped, as before.
+		if b.Target == nil || b.TAuthor == nil || *b.TAuthor != r.item.Account {
+			return
+		}
+		a := countdownAnswer(in.Raw)
+		if a == "" {
+			return
+		}
+		rec.Text = "countdown answer: " + agentAnswerWords[a]
+		reply = &proto.Reply{ClientID: *b.Target, SenderAccount: r.item.Account}
 	default:
 		return
 	}
-	if h.Reply != nil && h.Reply.SenderAccount == r.item.Account {
+	if reply != nil && reply.SenderAccount == r.item.Account {
 		found := false
 		for _, s := range r.item.Sent {
-			if s.Client == h.Reply.ClientID {
+			if s.Client == reply.ClientID {
 				rec.Agent, found = canonAgent(s.Agent), true
 			}
 		}
@@ -699,6 +736,10 @@ func (r *agentRunner) observe(in *Incoming) {
 		saveFailed(r.f, fmt.Errorf("log: %w", err))
 	}
 }
+
+// agentAnswerWords are the app's answer chips (docs/messages-protocol.md,
+// "Countdowns").
+var agentAnswerWords = map[string]string{"in": "In 👍", "late": "Late ⏳", "out": "Can't 👎"}
 
 // --- commands ---------------------------------------------------------------
 
@@ -762,9 +803,12 @@ func (r *agentRunner) ownerState(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-func (r *agentRunner) send(given string, args []string) error {
+func (r *agentRunner) send(given string, args []string, minutes int) error {
 	agent, err := r.agentName(given)
 	if err != nil {
+		return err
+	}
+	if err := checkCountdown(minutes); err != nil {
 		return err
 	}
 	var text string
@@ -790,6 +834,15 @@ func (r *agentRunner) send(given string, args []string) error {
 	body, err := agentBody(agent, t)
 	if err != nil {
 		return err
+	}
+	// A countdown is the app's: the words, then "\n⏱ N min" for builds
+	// before countdowns (smoke.go's countdownText), all inside the cap.
+	line := 0
+	if minutes > 0 {
+		body, line = countdownText(body, minutes)
+		if n := len([]rune(body)); n > agentMaxText {
+			return fail(exitScope, "the countdown with its prefix and its time line is %d characters; the limit is %d (never cut: shorten it)", n, agentMaxText)
+		}
 	}
 	if err := r.lockState(); err != nil {
 		return err
@@ -818,6 +871,9 @@ func (r *agentRunner) send(given string, args []string) error {
 		return err
 	}
 	first := false
+	if state != "accepted" && minutes > 0 {
+		return fail(exitPending, "a countdown goes only once the owner has accepted @plain.dev (state %q): nothing sent", state)
+	}
 	if state != "accepted" {
 		if r.item.Requested {
 			return fail(exitPending, "the owner has not accepted @plain.dev's request yet (state %q): nothing sent", state)
@@ -857,8 +913,16 @@ func (r *agentRunner) send(given string, args []string) error {
 	})
 	plain := r.f.c.HTTP
 	r.f.c.HTTP = &hc
-	_, _, err = r.f.sendAs(ctx, Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
-		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}, client)
+	msg := Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
+		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}
+	var res api.SendResult
+	if minutes > 0 {
+		// Built as the phone smoke builds one (smoke.go, countdown): the
+		// body's countdown member, and the bundle's, keyed on this client id.
+		msg.Body, msg.Countdown = agentCountdown(body, line, minutes, r.dm(), r.item.Account, client)
+		msg.Result = &res
+	}
+	_, _, err = r.f.sendAs(ctx, msg, client)
 	r.f.c.HTTP = plain
 	if err != nil {
 		if !posted || notSent(err) {
@@ -883,6 +947,10 @@ func (r *agentRunner) send(given string, args []string) error {
 	}
 	if first {
 		fmt.Fprintf(r.sys.Stdout, "sent %d (a request: the owner accepts it once in Plain)\n", id)
+	} else if minutes > 0 {
+		// "skipped": the server made no Live Activity for it (another
+		// countdown runs in the chat); the message itself went.
+		fmt.Fprintf(r.sys.Stdout, "sent %d (countdown %d min: %s)\n", id, minutes, cmp.Or(res.Countdown, "no answer"))
 	} else {
 		fmt.Fprintf(r.sys.Stdout, "sent %d\n", id)
 	}

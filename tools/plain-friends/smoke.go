@@ -460,11 +460,11 @@ func (s *smoke) countdown(ctx context.Context, words string, minutes int) int {
 	// The key names the bundle's client id, which send makes: so the bundle
 	// is built here with a client id chosen first.
 	client = proto.NewV7(time.Now())
-	key := countdownKey(s.dm, f.st.AccountID, client)
-	body := mustJSON(map[string]any{"t": "text", "text": text, "countdown": map[string]any{"duration_s": minutes * 60, "line": line}})
+	body, member := agentCountdown(text, line, minutes, s.dm, f.st.AccountID, client)
+	key := member["key"].(string)
 	_, seq, err := f.sendAs(ctx, Send{Conv: s.dm, Body: body, Class: proto.ClassMessage,
 		Notify:    func(proto.ID) uint8 { return proto.NotifyNormal },
-		Countdown: map[string]any{"key": key, "duration_s": minutes * 60}, Result: &res}, client)
+		Countdown: member, Result: &res}, client)
 	if err != nil {
 		return s.fail(err)
 	}

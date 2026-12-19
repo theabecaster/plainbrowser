@@ -912,3 +912,112 @@ func TestAgentPendingSecret(t *testing.T) {
 		t.Fatal("the next secret did not become the secret")
 	}
 }
+
+// A countdown: the app's choices only, inside the cap with its time line,
+// built as the phone smoke builds one, and send only.
+func TestAgentCountdown(t *testing.T) {
+	for _, m := range []int{0, 5, 10, 20, 30, 60} {
+		if err := checkCountdown(m); err != nil {
+			t.Errorf("%d: %v", m, err)
+		}
+	}
+	for _, m := range []int{-5, 1, 4, 7, 15, 45, 61, 240} {
+		if errCode(checkCountdown(m)) != exitUsage {
+			t.Errorf("%d is not a choice", m)
+		}
+	}
+	sys, _, _, _ := testSys(t)
+	p := len("[" + leadAgent + "] ")
+	_, line := countdownText("", 60)
+	for name, tc := range map[string]struct {
+		args []string
+		want int
+	}{
+		"not a choice":     {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "7", "hi"}, exitUsage},
+		"not on inbox":     {[]string{"inbox", "--env", "dev", "--for", "lead", "--countdown", "5"}, exitUsage},
+		"not on status":    {[]string{"status", "--env", "dev", "--countdown", "5"}, exitUsage},
+		"line over cap":    {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "60", strings.Repeat("x", agentMaxText-p-line+1)}, exitScope},
+		"credential":       {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "5", "the key is sk-live-0123456789abcdefghij"}, exitScope},
+		"name still holds": {[]string{"send", "--env", "dev", "--from", "Lead", "--countdown", "5", "hi"}, exitScope},
+	} {
+		if code := run(sys, "", tc.args...); code != tc.want {
+			t.Errorf("%s: %d, want %d", name, code, tc.want)
+		}
+	}
+	// At the cap exactly, the countdown passes the scope lock (and stops at
+	// the missing Keychain item, before the network).
+	if code := run(sys, "", "send", "--env", "dev", "--from", "lead", "--countdown", "60", strings.Repeat("x", agentMaxText-p-line)); code != exitKeychain {
+		t.Errorf("at the cap: %d", code)
+	}
+
+	conv, self, client := proto.NewV4(), mustID(testAccount), proto.NewV7(time.Now())
+	text, ln := countdownText("[plainbrowser/lead] Game in 10?", 10)
+	body, member := agentCountdown(text, ln, 10, conv, self, client)
+	if text != "[plainbrowser/lead] Game in 10?\n⏱ 10 min" || ln != 9 {
+		t.Fatalf("text %q line %d", text, ln)
+	}
+	pb, err := proto.ParseBody(body)
+	if err != nil || pb.T != "text" || *pb.Text != text || countdownOf(body) != 600 {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	var raw struct {
+		Countdown map[string]any `json:"countdown"`
+	}
+	json.Unmarshal(body, &raw)
+	if raw.Countdown["line"] != float64(9) || len(raw.Countdown) != 2 {
+		t.Fatalf("countdown member %v", raw.Countdown)
+	}
+	if member["key"] != countdownKey(conv, self, client) || member["duration_s"] != 600 || len(member) != 2 {
+		t.Fatalf("bundle member %v", member)
+	}
+}
+
+// The owner's countdown answers reach the sender of the countdown; plain
+// reactions and reactions to his own messages are dropped.
+func TestAgentCountdownAnswers(t *testing.T) {
+	sys, _, _, _ := testSys(t)
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.openDir(); err != nil {
+		t.Fatal(err)
+	}
+	self, owner := mustID(testAccount), mustID(testOwner)
+	asked := proto.NewV7(time.Now())
+	r.item = &agentItem{Account: self, Owner: owner, Sent: []agentSent{{Agent: "aloud/fix-crash", Client: asked}}}
+	dm := proto.DMConversationID(self, owner)
+	react := func(target, author proto.ID, answer string, remove bool) *Incoming {
+		c := proto.NewV7(time.Now())
+		m := map[string]any{"t": "reaction", "target": target.String(), "target_author": author.String(), "emoji": "👍", "remove": remove}
+		if answer != "" {
+			m["answer"] = answer
+		}
+		rm := remove
+		return &Incoming{Header: &proto.Header{SenderAccount: owner, ConversationID: dm, Class: proto.ClassMessage, ClientID: c,
+			SenderTS: proto.V7Millis(c)}, Body: &proto.Body{T: "reaction", Target: &target, TAuthor: &author, Emoji: "👍", Remove: &rm},
+			Raw: mustJSON(m)}
+	}
+	r.observe(react(asked, self, "in", false))
+	r.observe(react(asked, self, "late", false))
+	r.observe(react(asked, self, "", false))                      // a plain reaction
+	r.observe(react(asked, self, "out", true))                    // a removal
+	r.observe(react(asked, owner, "in", false))                   // his own message
+	r.observe(react(asked, self, "maybe", false))                 // not an answer
+	r.observe(react(proto.NewV7(time.Now()), self, "out", false)) // a countdown this Mac forgot
+	recs, err := r.readLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range recs {
+		got = append(got, x.Agent+":"+x.Text)
+	}
+	want := []string{"aloud/fix-crash:countdown answer: In 👍", "aloud/fix-crash:countdown answer: Late ⏳", leadAgent + ":countdown answer: Can't 👎"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("log %q", got)
+	}
+	if !strings.Contains(recs[2].Note, "older message") {
+		t.Fatalf("note %q", recs[2].Note)
+	}
+	if m := inboxMatches(recs, "aloud/fix-crash", 0); len(m) != 2 {
+		t.Fatalf("inbox %v", m)
+	}
+}

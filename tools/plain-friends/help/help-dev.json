@@ -15021,6 +15021,18 @@
      "text": "Tap a tracking code in a message to open the carrier's page, or save it with a name. Saved ones are in More › Packages."
     }
    ]
+  },
+  {
+   "build": 2612191358,
+   "order": 2612191358,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "After an update, the Packages intro now shows on your first launch even when you're signed in to Messages."
+    }
+   ]
   }
  ]
 }

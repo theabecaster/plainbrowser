@@ -594,3 +594,14 @@ across zero (first frame +0.0%, search field focus +1.6%, last-tab launch +4.1%)
 touches no launch code. They go to the end-of-work perf pass. iPad `testCollapsePerf`, 3
 interleaved rounds of 5: `toolbar.scrollStep` median 103 µs on dev, 97 µs on the branch; scroll
 drag and deceleration 2.167 s on both.
+
+## perf-pass-1217 step 1: tab-switch key hand-off (dev 049106c30, 2026-12-18)
+
+A tab switch hides a web view that held the keys and hands them to the new page on the next turn,
+out of the swipe. A waiting hand-off runs before UIKit dispatches any key; New Tab's field takes
+the keys at once. `perf-ab.sh` against the tag `perf-baseline`, test Mac 1, 5 rounds: swipe
+295.2 ms vs 304.1 ms (+4.4 ms, interval -5.1 to +13.8, same); New Tab 462.5 vs 471.2 ms (+9.7 ms,
+interval +1.0 to +18.4, same). The swipe's key hand-off is 19 ms (20 at baseline, 50 on dev before).
+Memory after the 10-tab test stays worse (+4.2 MB) and is not this change: a build without the claim
+showed it too. Probes point at about 22 more views with layers plus heap; the hunt continues in
+perf-pass-1217.

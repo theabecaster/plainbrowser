@@ -38,6 +38,8 @@ final class PackageStripTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Speakers")
         app.buttons["package.nameSave"].tap()
         XCTAssertTrue(card.waitForAbsence(timeout: 5), "the card folds away")
+        // The card takes its keyboard with it, before any menu could put the keys down.
+        XCTAssertTrue(keyboard.waitForAbsence(timeout: 3), "the keyboard goes with the card")
         let saved = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.save' AND label == %@", "Saved, Speakers")
         ).firstMatch

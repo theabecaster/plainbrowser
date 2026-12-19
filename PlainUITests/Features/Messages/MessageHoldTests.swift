@@ -425,9 +425,10 @@ extension XCUIApplication {
     /// steps should still count: a field that holds the focus fails, as does any keyboard on a
     /// phone; on a simulator a keyboard with no field in focus is its own and passes, noted.
     func assertNoFieldHoldsTheKeyboard(file: StaticString = #filePath, line: UInt = #line) {
-        guard keyboards.firstMatch.exists else { return }
+        // The focus first, keyboard or not: with a hardware keyboard none is drawn for a field.
         let focused = descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-        XCTAssertFalse(focused.exists, "a field holds the keyboard under the menu: \(focused.debugDescription)", file: file, line: line)
+        XCTAssertFalse(focused.exists, "a field holds the keys under the menu: \(focused.debugDescription)", file: file, line: line)
+        guard keyboards.firstMatch.exists else { return }
         #if targetEnvironment(simulator)
         XCTContext.runActivity(named: "the simulator drew a keyboard for the press with no field in focus") { _ in }
         #else

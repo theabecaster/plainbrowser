@@ -375,7 +375,7 @@ private final class FakeHost: UpdateIntroHost {
         let (attempt, host, defaults) = pending()
         #expect(attempt.holdsKeyboard)
         attempt.splashEnded("metal", checkWait: .milliseconds(20))
-        for _ in 0 ..< 100 where attempt.holdsKeyboard { try await Task.sleep(for: .milliseconds(20)) }
+        await attempt.waitSettled()
         #expect(!attempt.holdsKeyboard)
         #expect(attempt.phase == .pending, "late is not the end")
         #expect(host.releases == [true], "the keyboard comes back at the wait's end")
@@ -391,7 +391,7 @@ private final class FakeHost: UpdateIntroHost {
     @Test func aLateCheckAfterThePersonMovedOnShowsNothing() async throws {
         let (attempt, host, defaults) = pending()
         attempt.splashEnded("metal", checkWait: .milliseconds(20))
-        for _ in 0 ..< 100 where attempt.holdsKeyboard { try await Task.sleep(for: .milliseconds(20)) }
+        await attempt.waitSettled()
         host.blocker = "busy"
         attempt.checkAnswered(.show, generation: attempt.generation)
         #expect(attempt.phase == .abandoned)
@@ -402,7 +402,7 @@ private final class FakeHost: UpdateIntroHost {
         // A late "not needed" still marks it.
         let (needed, _, neededDefaults) = pending()
         needed.splashEnded("metal", checkWait: .milliseconds(20))
-        for _ in 0 ..< 100 where needed.holdsKeyboard { try await Task.sleep(for: .milliseconds(20)) }
+        await needed.waitSettled()
         needed.checkAnswered(.notNeeded("session"), generation: needed.generation)
         #expect(needed.phase == .abandoned)
         #expect(UpdateIntroGate.isSeen(intro(), defaults: neededDefaults))

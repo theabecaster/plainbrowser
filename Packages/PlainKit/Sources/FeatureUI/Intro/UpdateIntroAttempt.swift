@@ -274,6 +274,11 @@ public final class UpdateIntroAttempt {
         }
     }
 
+    /// Tests: returns once the wait for the check after the splash's end is over (late or not).
+    func waitSettled() async {
+        await waitTask?.value
+    }
+
     /// Tests: returns once no check is running (a fall-through starts the next one).
     func checksSettled() async {
         var last: Task<Void, Never>?

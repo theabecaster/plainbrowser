@@ -132,6 +132,12 @@ final class PackagesPlaceTests: XCTestCase {
     }
 
     private func closeMessages(_ app: XCUIApplication) {
+        // From a chat on a phone: back to the list first, where Done is.
+        let back = app.buttons["chat.back"].firstMatch
+        if back.exists, back.isHittable {
+            back.tap()
+            pause(0.6)
+        }
         let done = app.buttons["messages.done"].firstMatch
         if done.waitFor(timeout: 3), done.isHittable { done.tap() }
         pause(1)

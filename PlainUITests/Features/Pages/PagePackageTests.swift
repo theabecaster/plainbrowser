@@ -37,6 +37,8 @@ final class PagePackageTests: XCTestCase {
 
     func testAPrivateTabNeverOffersIt() throws {
         let app = launch()
+        // The tabs menu is on a page's bar (the launch search hides it): a page first.
+        app.go(to: server.address("/a"), heading: "Page A")
         app.pickInTabsMenu("menu.newPrivateTab")
         app.go(to: server.address("/order"), heading: "Your order")
         pause(1.5)

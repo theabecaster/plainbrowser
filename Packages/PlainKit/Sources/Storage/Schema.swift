@@ -268,6 +268,12 @@ extension Schema {
             try db.execute(sql: #"CREATE TABLE "package" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "key" TEXT NOT NULL UNIQUE, "code" TEXT NOT NULL, "carrier" TEXT NOT NULL, "name" TEXT NOT NULL, "savedAt" DATETIME NOT NULL, "receivedAt" DATETIME, "sourceURL" TEXT, "sourceTitle" TEXT)"#)
             try db.execute(sql: #"CREATE INDEX "package_on_receivedAt_savedAt" ON "package"("receivedAt", "savedAt")"#)
         }
+
+        // Saved packages sync like the reading list (docs/decisions.md, "Package tracking codes"):
+        // triggers mark a saved, renamed, received or removed package, keyed by its code.
+        migrator.registerMigration("v17.packagesSync") { db in
+            try SyncSchema.createPackages(in: db)
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

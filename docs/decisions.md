@@ -18958,3 +18958,10 @@ owner's decisions below override it where they differ.
 - **Saved packages are browser data, not Messages data.** They live in the profile's database
   (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
   does not clear them, as it does not clear the reading list.
+- **Packages sync with iCloud like the reading list.** Each saved package is one `Package`
+  record in the profile's zone, keyed by its code (`SyncKind.package`, key `SavedPackage.key`).
+  The code, carrier, name and source page are encrypted fields; only the saved and received
+  dates are plain, as the reading list's dates are. Triggers (migration v17.packagesSync) mark a
+  package saved, renamed, marked received or removed; the newer change wins, and a package
+  removed on one device is removed on the others. Where a code was mentioned in Messages is
+  never synced: each device finds that in its own messages.

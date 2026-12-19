@@ -24,6 +24,9 @@ public enum SyncKind: String, Sendable, Hashable, CaseIterable {
     case profile
     /// This device's open tabs (main database only, key "").
     case device
+    /// A saved package, keyed by its code (`SavedPackage.key`). Where it was mentioned in Messages
+    /// never syncs.
+    case package
 }
 
 /// One synced thing.
@@ -78,6 +81,32 @@ public struct SyncedReadingItem: Hashable, Sendable {
         self.excerpt = excerpt
         self.addedAt = addedAt
         self.readAt = readAt
+    }
+}
+
+/// A saved package as it syncs, keyed by `key` (the code normalized, `PackageCodes.key`).
+public struct SyncedPackage: Hashable, Sendable {
+    public var key: String
+    public var code: String
+    public var carrier: PackageCarrier
+    public var name: String
+    public var savedAt: Date
+    public var receivedAt: Date?
+    public var sourceURL: URL?
+    public var sourceTitle: String?
+
+    public init(
+        key: String, code: String, carrier: PackageCarrier, name: String, savedAt: Date, receivedAt: Date?,
+        sourceURL: URL?, sourceTitle: String?
+    ) {
+        self.key = key
+        self.code = code
+        self.carrier = carrier
+        self.name = name
+        self.savedAt = savedAt
+        self.receivedAt = receivedAt
+        self.sourceURL = sourceURL
+        self.sourceTitle = sourceTitle
     }
 }
 
@@ -205,6 +234,7 @@ public enum SyncPayload: Hashable, Sendable {
     case historyClear(SyncedHistoryClear)
     case profile(id: ProfileID, name: String, position: Int)
     case device(tabs: [DeviceTab])
+    case package(SyncedPackage)
 }
 
 /// One record fetched from iCloud, applied as part of a batched write.
@@ -365,7 +395,7 @@ extension AppDatabase {
                 // Another account: what is here now stays here.
                 for (kind, table, column) in [
                     (SyncKind.favorite, Schema.favorite, "url"), (.readingItem, Schema.readingListItem, "url"),
-                    (.profile, Schema.profile, "id"),
+                    (.profile, Schema.profile, "id"), (.package, Schema.package, "key"),
                 ] {
                     try db.execute(
                         sql: "INSERT OR IGNORE INTO \(Schema.syncExcluded) (kind, key) SELECT ?, \(column) FROM \(table)",
@@ -409,6 +439,9 @@ extension AppDatabase {
         try run(
             "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.readingListItem)",
             [SyncKind.readingItem.rawValue, stamp])
+        try run(
+            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, key, ? FROM \"\(Schema.package)\"",
+            [SyncKind.package.rawValue, stamp])
         try run(
             """
             INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt)
@@ -1191,6 +1224,13 @@ extension AppDatabase {
                 url: item.url, title: item.title.map(SyncLimits.text), siteName: item.siteName.map(SyncLimits.text),
                 excerpt: item.excerpt.map { String($0.prefix(SyncLimits.excerpt)) },
                 addedAt: item.addedAt, readAt: item.readAt))
+        case .package:
+            guard let package = try Self.package(key: entity.key, in: db) else { return nil }
+            return .package(SyncedPackage(
+                key: package.key, code: package.code, carrier: package.carrier, name: SyncLimits.text(package.name),
+                savedAt: package.savedAt, receivedAt: package.receivedAt,
+                sourceURL: package.sourceURL.flatMap { $0.absoluteString.count <= SyncLimits.url ? $0 : nil },
+                sourceTitle: package.sourceTitle.map(SyncLimits.text)))
         case .historyPage:
             guard let url = URL(string: entity.key) else { return nil }
             let rows = try Row.fetchAll(
@@ -1388,6 +1428,7 @@ extension AppDatabase {
         case .historyClear(let clear): SyncEntity(.historyClear, clear.id)
         case .profile(let id, _, _): SyncEntity(.profile, id.uuidString)
         case .device: SyncEntity(.device, "")
+        case .package(let package): SyncEntity(.package, package.key)
         }
     }
 
@@ -1535,6 +1576,30 @@ extension AppDatabase {
                     copyLength: nil)
                 try item.insert(db)
             }
+        case .package(let synced):
+            guard !localIsNewer else { break }
+            let table = "\"\(Schema.package)\""
+            if let package = try Self.package(key: synced.key, in: db) {
+                try db.execute(
+                    sql: """
+                    UPDATE \(table) SET "code" = ?, "carrier" = ?, "name" = ?, "savedAt" = ?, "receivedAt" = ?,
+                    "sourceURL" = ?, "sourceTitle" = ? WHERE "id" = ?
+                    """,
+                    arguments: [
+                        synced.code, synced.carrier.rawValue, synced.name, synced.savedAt, synced.receivedAt,
+                        (synced.sourceURL ?? package.sourceURL)?.absoluteString, synced.sourceTitle ?? package.sourceTitle, package.id,
+                    ])
+            } else {
+                try db.execute(
+                    sql: """
+                    INSERT INTO \(table) ("key", "code", "carrier", "name", "savedAt", "receivedAt", "sourceURL", "sourceTitle")
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    arguments: [
+                        synced.key, synced.code, synced.carrier.rawValue, synced.name, synced.savedAt, synced.receivedAt,
+                        synced.sourceURL?.absoluteString, synced.sourceTitle,
+                    ])
+            }
         case .historyPage(let url, let title, let visits):
             try mergeVisits(url: url, title: title, visits: visits, in: db)
         case .historyClear(let clear):
@@ -1638,9 +1703,9 @@ extension AppDatabase {
         try rebuildPlaces(urls, in: db)
     }
 
-    /// Applies a record deletion fetched from iCloud. A favorite or reading list page deleted on
-    /// another device goes here too, unless it changed here since (then it is saved again, as a
-    /// new record). A history page record's deletion only means it aged out of the window or its
+    /// Applies a record deletion fetched from iCloud. A favorite, reading list page or saved
+    /// package deleted on another device goes here too, unless it changed here since (then it is
+    /// saved again, as a new record). A history page record's deletion only means it aged out of the window or its
     /// visits went by a history delete (which arrives on its own): local visits stay.
     public func applySyncDeletion(recordName: String) async throws {
         try await applySyncDeletions(recordNames: [recordName])
@@ -1664,6 +1729,8 @@ extension AppDatabase {
                         deletedFavorite = true
                     case .readingItem:
                         try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [entity.key])
+                    case .package:
+                        try db.execute(sql: "DELETE FROM \"\(Schema.package)\" WHERE \"key\" = ?", arguments: [entity.key])
                     case .historyClear:
                         try db.execute(sql: "DELETE FROM \(Schema.syncHistoryClear) WHERE id = ?", arguments: [entity.key])
                     case .historyPage, .favoritesOrder, .profile, .device:
@@ -1887,6 +1954,11 @@ extension SyncPayload {
             return [
                 "r", item.url.absoluteString, item.title ?? "-", item.siteName ?? "-", item.excerpt ?? "-",
                 ms(item.addedAt), ms(item.readAt),
+            ].joined(separator: separator)
+        case .package(let package):
+            return [
+                "k", package.key, package.code, package.carrier.rawValue, package.name, ms(package.savedAt), ms(package.receivedAt),
+                package.sourceURL?.absoluteString ?? "-", package.sourceTitle ?? "-",
             ].joined(separator: separator)
         case .historyPage(let url, let title, let visits):
             return (["h", url.absoluteString, title ?? "-"] + visits.map { "\(ms($0.date)):\($0.kind.rawValue)" })

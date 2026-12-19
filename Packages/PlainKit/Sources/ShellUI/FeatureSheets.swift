@@ -111,7 +111,7 @@ public final class FeatureSheets {
             ("1Z999AA10123456784", .ups, "Speakers"), ("9400111899223197428490", .usps, "Book from Ana"),
             ("TBA123456789012", .amazon, "Phone case"), ("449044304137821", .fedex, "Desk lamp"),
             ("PQ4F6P0703673180128001A", .correos, "Sneakers"), ("1234567890", .dhl, "Coffee beans"),
-            ("RB123456785US", .post("US"), "Birthday gift"),
+            ("RB123456785GB", .post("GB"), "Birthday gift"),
         ]
         Task {
             for index in 0..<count {

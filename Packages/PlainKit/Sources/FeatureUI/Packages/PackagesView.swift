@@ -171,58 +171,61 @@ struct PackageDetailView: View {
 
     var body: some View {
         List {
-            if let package {
-                Section {
-                    TextField(PackagesWording.name, text: $name)
-                        .font(.title3.weight(.semibold))
-                        .submitLabel(.done)
-                        .onSubmit { rename(package) }
-                        .accessibilityIdentifier("package.detail.name")
-                    Button {
-                        Signposts.signposter.emitEvent(Signposts.packageTrack, "detail")
-                        actions.track(package)
-                    } label: {
-                        Label(PackagesWording.trackPackage, systemImage: "shippingbox")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .listRowSeparator(.hidden)
-                    .accessibilityIdentifier("package.detail.track")
-                }
-                Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(package.carrier.name).font(.footnote).foregroundStyle(.secondary)
-                            Text(package.code).font(.body.monospaced()).textSelection(.enabled)
+            Group {
+                if let package {
+                    Section {
+                        TextField(PackagesWording.name, text: $name)
+                            .font(.title3.weight(.semibold))
+                            .submitLabel(.done)
+                            .onSubmit { rename(package) }
+                            .accessibilityIdentifier("package.detail.name")
+                        Button {
+                            Signposts.signposter.emitEvent(Signposts.packageTrack, "detail")
+                            actions.track(package)
+                        } label: {
+                            Label(PackagesWording.trackPackage, systemImage: "shippingbox")
+                                .frame(maxWidth: .infinity)
                         }
-                        Spacer()
-                        Button(PackagesWording.copyCode, systemImage: copied ? "checkmark" : "doc.on.doc") { copy(package) }
-                            .labelStyle(.iconOnly)
-                            .contentTransition(.symbolEffect(.replace))
-                            .accessibilityIdentifier("package.detail.copy")
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("package.detail.track")
                     }
-                    Text(savedLine(package)).font(.footnote).foregroundStyle(.secondary)
-                }
-                if let mentions, !mentions.isEmpty {
-                    Section(PackagesWording.mentionedIn) {
-                        ForEach(mentions) { mention in
-                            Button { actions.openMention(mention) } label: { mentionRow(mention) }
-                                .tint(.primary)
-                                .accessibilityIdentifier("package.detail.mention")
+                    Section {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(package.carrier.name).font(.footnote).foregroundStyle(.secondary)
+                                Text(package.code).font(.body.monospaced()).textSelection(.enabled)
+                            }
+                            Spacer()
+                            Button(PackagesWording.copyCode, systemImage: copied ? "checkmark" : "doc.on.doc") { copy(package) }
+                                .labelStyle(.iconOnly)
+                                .contentTransition(.symbolEffect(.replace))
+                                .accessibilityIdentifier("package.detail.copy")
+                        }
+                        Text(savedLine(package)).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let mentions, !mentions.isEmpty {
+                        Section(PackagesWording.mentionedIn) {
+                            ForEach(mentions) { mention in
+                                Button { actions.openMention(mention) } label: { mentionRow(mention) }
+                                    .tint(.primary)
+                                    .accessibilityIdentifier("package.detail.mention")
+                            }
                         }
                     }
-                }
-                Section {
-                    Button(package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
-                           systemImage: package.isReceived ? "shippingbox" : "checkmark") {
-                        Task { await model.setReceived(package, !package.isReceived) }
+                    Section {
+                        Button(package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
+                               systemImage: package.isReceived ? "shippingbox" : "checkmark") {
+                            Task { await model.setReceived(package, !package.isReceived) }
+                        }
+                        .accessibilityIdentifier("package.detail.received")
+                        Button(PackagesWording.deletePackage, systemImage: "trash", role: .destructive) { asksDelete = true }
+                            .accessibilityIdentifier("package.detail.delete")
                     }
-                    .accessibilityIdentifier("package.detail.received")
-                    Button(PackagesWording.deletePackage, systemImage: "trash", role: .destructive) { asksDelete = true }
-                        .accessibilityIdentifier("package.detail.delete")
                 }
             }
+            .paperRows()
         }
         .paperSheet()
         .navigationTitle(package?.carrier.name ?? "")

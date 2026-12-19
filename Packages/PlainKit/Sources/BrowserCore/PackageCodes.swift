@@ -24,7 +24,12 @@ public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
     public static func post(_ country: String) -> PackageCarrier { PackageCarrier(rawValue: "post(\(country.uppercased()))") }
 
     /// The carrier's name as people know it (proper names: the same in every language).
-    public var name: String { Self.table[rawValue]?.name ?? rawValue }
+    /// The carrier's name; a carrier this build doesn't know (synced from a later one) reads as
+    /// "Post" for a country's post, else its id.
+    public var name: String {
+        if let entry = Self.table[rawValue] { return entry.name }
+        return rawValue.hasPrefix("post(") ? String(localized: "Post") : rawValue
+    }
 
     /// The carrier's own tracking page for `key` (Plain's template, never Apple's redirect or a
     /// neutral tracker), or nil when the carrier has no address that takes the code.

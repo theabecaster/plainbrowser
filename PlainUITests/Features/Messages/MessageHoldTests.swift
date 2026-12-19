@@ -38,14 +38,14 @@ final class MessageHoldTests: XCTestCase {
         let paper = try XCTUnwrap(own, "an own message above").frame
         let control = CGRect(x: frame.minX + 16, y: paper.minY, width: 28, height: min(paper.height, 28))
 
-        let before = XCUIScreen.main.screenshot().image
+        let before = app.screenshot().image
         let face = tint(of: column, against: control, in: before)
         XCTAssertGreaterThan(face.strength, 0.02, "the face shows beside the message at rest")
 
         // The message's text: past the face, on the bubble's first line.
         hold(row, at: CGVector(dx: 16 + 28 + 6 + 24, dy: bubbleLine(of: row)), in: app, showing: "chat.menu.reply")
         pause(0.8)
-        let during = XCUIScreen.main.screenshot().image
+        let during = app.screenshot().image
         attach(during, "hold-group-menu")
         try app.skipForTheSimulatorsKeyboard()
         let held = tint(of: column, against: control, in: during)
@@ -59,7 +59,7 @@ final class MessageHoldTests: XCTestCase {
 
         closeMenu(in: app)
         pause(1)
-        let after = XCUIScreen.main.screenshot().image
+        let after = app.screenshot().image
         attach(after, "hold-group-after")
         XCTAssertEqual(row.frame, frame, "the row is where it was")
         XCTAssertLessThan(difference(before, after, in: frame), 1.5, "the row looks as it did before the hold")
@@ -79,14 +79,14 @@ final class MessageHoldTests: XCTestCase {
         pause(1)
         for (row, name, offset) in [(theirs, "theirs", CGVector(dx: 40, dy: 18)), (own, "own", CGVector(dx: own.frame.width - 44, dy: 18))] {
             let frame = row.frame
-            let before = XCUIScreen.main.screenshot().image
+            let before = app.screenshot().image
             hold(row, at: offset, in: app, showing: "chat.menu.reply")
             pause(0.8)
-            let during = XCUIScreen.main.screenshot().image
+            let during = app.screenshot().image
             attach(during, "hold-direct-\(name)-menu")
             closeMenu(in: app)
             pause(1)
-            let after = XCUIScreen.main.screenshot().image
+            let after = app.screenshot().image
             XCTAssertEqual(row.frame, frame, "\(name): the row is where it was")
             XCTAssertLessThan(difference(before, after, in: frame), 1.5, "\(name): the row looks as it did before the hold")
         }
@@ -329,6 +329,9 @@ final class MessageHoldTests: XCTestCase {
     // MARK: Reading the screen
 
     /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
+    // Shots are the app's own (`app.screenshot()`), read in its frame's points: on the Duo
+    // unfolded `XCUIScreen.main` is the outer screen, dark while the app is on the inner one, so
+    // the face read 0 there (fix-duo-menu-keyboard, 2026-12-19, failing on dev too).
     private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {
         let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
         let scale = image.scale

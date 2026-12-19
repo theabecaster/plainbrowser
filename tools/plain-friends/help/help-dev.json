@@ -14940,6 +14940,23 @@
      "text": "Opening Plain no longer leaves blank New Tabs nobody opened; one left unused closes after the archive time."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "countdown",
+     "text": "A countdown on the Lock Screen now shows the answer you tap on it right away."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "With Messages filling the Duo's inner screen, Tabs opens over the chat and Done brings it back with its bar."
+    }
+   ]
   }
  ]
 }

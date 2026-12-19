@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,21 +22,21 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// testSys is a plain-dev with a memory Keychain, a temporary folder, a lane
-// worktree "lane-a", and a guard that passes. No server: the tests below
+// testSys is a plain-dev with a memory Keychain, a temporary folder, run
+// from a repository "plainbrowser", and a guard that passes. No server: the tests below
 // stop before the network, or never reach it.
 func testSys(t *testing.T) (*agentSys, *bytes.Buffer, *bytes.Buffer, map[string]*memStore) {
 	t.Helper()
 	dir := t.TempDir()
-	wt := filepath.Join(dir, "worktrees")
-	if err := os.MkdirAll(filepath.Join(wt, "lane-a"), 0o700); err != nil {
+	repo := filepath.Join(dir, "plainbrowser")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	stores := map[string]*memStore{"prod": {}, "dev": {}}
 	var out, errOut bytes.Buffer
 	sys := &agentSys{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut, Getenv: func(string) string { return "" },
 		Store: func(env string) secretStore { return stores[env] }, Dir: filepath.Join(dir, "state"),
-		Guard: func() error { return nil }, Worktrees: wt,
+		Guard: func() error { return nil }, Getwd: func() (string, error) { return repo, nil },
 		Servers: map[string]string{"prod": "http://127.0.0.1:1", "dev": "http://127.0.0.1:1"},
 		Poll:    10 * time.Millisecond, Now: time.Now}
 	return sys, &out, &errOut, stores
@@ -137,29 +138,256 @@ func mustID(s string) proto.ID {
 func TestAgentNames(t *testing.T) {
 	sys, _, _, _ := testSys(t)
 	r := &agentRunner{sys: sys}
-	for _, ok := range []string{"lead", "lane-a"} {
-		if err := r.checkAgent(ok); err != nil {
-			t.Errorf("%s: %v", ok, err)
+	for given, want := range map[string]string{
+		"lead":                      leadAgent,
+		"plainbrowser/lead":         leadAgent,
+		"lane-a":                    "plainbrowser/lane-a",
+		"plainbrowser/fix-crash":    "plainbrowser/fix-crash",
+		"a":                         "plainbrowser/a",
+		"fix-crash-2":               "plainbrowser/fix-crash-2",
+		strings.Repeat("a", 32):     "plainbrowser/" + strings.Repeat("a", 32),
+		"plainbrowser/" + "x-y-z-9": "plainbrowser/x-y-z-9",
+	} {
+		got, err := r.agentName(given)
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", given, got, err, want)
 		}
 	}
 	for name, want := range map[string]int{
-		"":                      exitUsage,
-		"lane-b":                exitScope, // no such worktree
-		"Lead":                  exitScope,
-		"../lane-a":             exitScope,
-		"lane-a/..":             exitScope,
-		"owner":                 exitScope,
-		"a b":                   exitScope,
-		"-lane":                 exitScope,
-		"x\nlead":               exitScope,
-		strings.Repeat("a", 41): exitScope,
+		"":                                exitUsage,
+		"Lead":                            exitScope,
+		"../lane-a":                       exitScope,
+		"lane-a/..":                       exitScope,
+		"owner/":                          exitScope,
+		"/lead":                           exitScope,
+		"a/b/c":                           exitScope,
+		"plainbrowser/Lead":               exitScope,
+		"aloud/fix-crash":                 exitScope, // not this folder's project
+		"fix_crash":                       exitScope,
+		"fix.crash":                       exitScope,
+		"fïx":                             exitScope,
+		"a b":                             exitScope,
+		"-lane":                           exitScope,
+		"x\nlead":                         exitScope,
+		"lead ":                           exitScope,
+		strings.Repeat("a", 33):           exitScope,
+		strings.Repeat("a", 33) + "/lead": exitScope,
 	} {
-		err := r.checkAgent(name)
-		var ae *agentErr
-		if !errors.As(err, &ae) || ae.code != want {
-			t.Errorf("%q: %v", name, err)
+		_, err := r.agentName(name)
+		if errCode(err) != want {
+			t.Errorf("%q: %v, want %d", name, err, want)
 		}
 	}
+	// Outside every repository there is no project: refused, never "~".
+	sys.Getwd = func() (string, error) { return t.TempDir(), nil }
+	if _, err := r.agentName("fix-crash"); errCode(err) != exitScope || !strings.Contains(err.Error(), "no git repository") {
+		t.Errorf("no repository: %v", err)
+	}
+	// "lead" is Plain's lead from any folder.
+	if got, err := r.agentName("lead"); err != nil || got != leadAgent {
+		t.Errorf("lead outside a repository: %q %v", got, err)
+	}
+	sys.Getwd = func() (string, error) { return "", errors.New("gone") }
+	if _, err := r.agentName("fix-crash"); errCode(err) != exitScope {
+		t.Errorf("no folder: %v", err)
+	}
+}
+
+func TestAgentGitProject(t *testing.T) {
+	root := t.TempDir()
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write := func(path, s string) {
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A main repository, from a folder deep inside it.
+	mk("plainbrowser", ".git")
+	deep := mk("plainbrowser", "tools", "plain-friends")
+	// A worktree inside it (an absolute gitdir), and one beside it (relative).
+	mk("plainbrowser", ".git", "worktrees", "lane")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane", "commondir"), "../..\n")
+	lane := mk("plainbrowser", ".claude", "worktrees", "lane")
+	write(filepath.Join(lane, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane")+"\n")
+	mk("plainbrowser", ".git", "worktrees", "side")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "side", "commondir"), "../..\n")
+	side := mk("side-wt")
+	write(filepath.Join(side, ".git"), "gitdir: ../plainbrowser/.git/worktrees/side\n")
+	// A bare main repository with a worktree.
+	mk("Aloud.git", "worktrees", "x")
+	write(filepath.Join(root, "Aloud.git", "worktrees", "x", "commondir"), "../..\n")
+	aloudWT := mk("aloud-fix")
+	write(filepath.Join(aloudWT, ".git"), "gitdir: "+filepath.Join(root, "Aloud.git", "worktrees", "x"))
+	// A submodule: its gitdir has no commondir; it is its own project.
+	mk("parent", ".git", "modules", "sub")
+	sub := mk("parent", "sub")
+	write(filepath.Join(sub, ".git"), "gitdir: ../.git/modules/sub\n")
+	// Folder names that need making into a name.
+	mk("plainbrowserAndroid", ".git")
+	mk("abuelo_uchy_home", ".git")
+	mk("My Project!!", ".git")
+	mk("___", ".git")
+	long := strings.Repeat("ab", 20)
+	mk(long, ".git")
+	// A broken .git file.
+	broken := mk("broken")
+	write(filepath.Join(broken, ".git"), "nonsense\n")
+	none := mk("none")
+
+	for dir, want := range map[string]string{
+		filepath.Join(root, "plainbrowser"): "plainbrowser",
+		deep:                                "plainbrowser",
+		lane:                                "plainbrowser",
+		filepath.Join(lane, "sub"):          "plainbrowser",
+		side:                                "plainbrowser",
+		aloudWT:                             "aloud",
+		sub:                                 "sub",
+		filepath.Join(root, "plainbrowserAndroid"): "plainbrowserandroid",
+		filepath.Join(root, "abuelo_uchy_home"):    "abuelo-uchy-home",
+		filepath.Join(root, "My Project!!"):        "my-project",
+		filepath.Join(root, long):                  long[:32],
+	} {
+		if dir == filepath.Join(lane, "sub") {
+			mk("plainbrowser", ".claude", "worktrees", "lane", "sub")
+		}
+		got, err := gitProject(dir)
+		if err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", strings.TrimPrefix(dir, root), got, err, want)
+		}
+	}
+	for _, dir := range []string{filepath.Join(root, "___"), broken, none} {
+		if got, err := gitProject(dir); err == nil {
+			t.Errorf("%s: %q, want an error", strings.TrimPrefix(dir, root), got)
+		}
+	}
+	// From the worktree, a task gets the main repository's project.
+	sys, _, _, _ := testSys(t)
+	sys.Getwd = func() (string, error) { return lane, nil }
+	r := &agentRunner{sys: sys}
+	if got, err := r.agentName("lane"); err != nil || got != "plainbrowser/lane" {
+		t.Errorf("worktree: %q %v", got, err)
+	}
+	sys.Getwd = func() (string, error) { return aloudWT, nil }
+	if got, err := r.agentName("fix-crash"); err != nil || got != "aloud/fix-crash" {
+		t.Errorf("aloud: %q %v", got, err)
+	}
+	if _, err := r.agentName("plainbrowser/fix-crash"); errCode(err) != exitScope {
+		t.Errorf("another project's name: %v", err)
+	}
+}
+
+// Names stored before names had a project ("lead", a lane's name) are
+// Plain's: they count toward the same limits, cursor and replies.
+func TestAgentLegacyNames(t *testing.T) {
+	for stored, want := range map[string]string{
+		"":                "",
+		"lead":            leadAgent,
+		"lane-a":          "plainbrowser/lane-a",
+		leadAgent:         leadAgent,
+		"aloud/fix-crash": "aloud/fix-crash",
+	} {
+		if got := canonAgent(stored); got != want {
+			t.Errorf("%q: %q, want %q", stored, got, want)
+		}
+	}
+	now := time.Now()
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	// One old "lead" and one new: the lead's burst is full; others are free.
+	sent := []agentSent{{Agent: "lead", At: ago(5 * time.Minute)}, {Agent: leadAgent, At: ago(time.Minute)}}
+	if err := rateCheck(sent, leadAgent, now); errCode(err) != exitRate {
+		t.Fatalf("mixed names: %v", err)
+	}
+	if err := rateCheck(sent, "aloud/lead", now); err != nil {
+		t.Fatalf("another project's lead: %v", err)
+	}
+	sent = []agentSent{{Agent: "lane-a", At: ago(30 * time.Minute)}, {Agent: "lane-a", At: ago(25 * time.Minute)},
+		{Agent: "plainbrowser/lane-a", At: ago(20 * time.Minute)}, {Agent: "plainbrowser/lane-a", At: ago(15 * time.Minute)}}
+	if err := rateCheck(sent, "plainbrowser/lane-a", now); errCode(err) != exitRate || !strings.Contains(err.Error(), "in an hour") {
+		t.Fatalf("lane hour: %v", err)
+	}
+	if err := rateCheck(sent, "aloud/lane-a", now); err != nil {
+		t.Fatalf("the same task in another project: %v", err)
+	}
+	if h, d := countSent(sent, "plainbrowser/lane-a", now); h != 4 || d != 4 {
+		t.Fatalf("count %d %d", h, d)
+	}
+	// Replies: old records route to the new names.
+	recs := []agentRecord{{ID: 1, Dir: "out", Agent: "lane-a"}, {ID: 2, Dir: "in", Agent: "lane-a"},
+		{ID: 3, Dir: "in", Agent: "lead"}, {ID: 4, Dir: "in", Agent: "aloud/fix-crash"}, {ID: 5, Dir: "in"}}
+	ids := func(rs []agentRecord) (out []int64) {
+		for _, x := range rs {
+			out = append(out, x.ID)
+		}
+		return
+	}
+	for agent, want := range map[string]string{
+		"plainbrowser/lane-a": "[2 5]",
+		leadAgent:             "[3 5]",
+		"aloud/fix-crash":     "[4 5]",
+		"aloud/lane-a":        "[5]",
+	} {
+		if got := fmt.Sprint(ids(inboxMatches(recs, agent, 0))); got != want {
+			t.Errorf("%s: %s, want %s", agent, got, want)
+		}
+	}
+	if s := defaultSince(recs, "plainbrowser/lane-a", 0); s != 1 {
+		t.Fatalf("since %d", s)
+	}
+	// Cursors: an old key counts, and the next write replaces it.
+	sys, _, _, _ := testSys(t)
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.openDir(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.cursorPath(), []byte(`{"lead":5,"lane-a":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.cursor(leadAgent) != 5 || r.cursor("plainbrowser/lane-a") != 3 || r.cursor("aloud/lead") != 0 {
+		t.Fatal("old cursors")
+	}
+	if err := r.setCursor(leadAgent, 4); err != nil || r.cursor(leadAgent) != 5 {
+		t.Fatal("the cursor went back")
+	}
+	if err := r.setCursor(leadAgent, 7); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(r.cursorPath())
+	var m map[string]int64
+	json.Unmarshal(b, &m)
+	if len(m) != 2 || m[leadAgent] != 7 || m["lane-a"] != 3 {
+		t.Fatalf("cursors %v", m)
+	}
+}
+
+func TestAgentPrefix(t *testing.T) {
+	body, err := agentBody("aloud/fix-crash", "Need a call on the crash fix.")
+	if err != nil || body != "[aloud/fix-crash] Need a call on the crash fix." {
+		t.Fatalf("%q %v", body, err)
+	}
+	p := len("[" + leadAgent + "] ")
+	if _, err := agentBody(leadAgent, strings.Repeat("x", agentMaxText-p)); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if _, err := agentBody(leadAgent, strings.Repeat("x", agentMaxText-p+1)); errCode(err) != exitScope {
+		t.Fatalf("over the cap: %v", err)
+	}
+}
+
+func errCode(err error) int {
+	var ae *agentErr
+	if errors.As(err, &ae) {
+		return ae.code
+	}
+	if err == nil {
+		return exitOK
+	}
+	return -1
 }
 
 func TestAgentText(t *testing.T) {
@@ -216,24 +444,24 @@ func TestAgentRateLimits(t *testing.T) {
 		}
 		return 0
 	}
-	if err := rateCheck(nil, "lead", now); err != nil {
+	if err := rateCheck(nil, leadAgent, now); err != nil {
 		t.Fatal(err)
 	}
 	// Burst: 2 in 10 minutes.
 	sent := []agentSent{{Agent: "lead", At: ago(9 * time.Minute)}, {Agent: "lead", At: ago(time.Minute)}}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "retry_after_s=60") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "retry_after_s=60") {
 		t.Fatalf("burst: %v", err)
 	}
-	if err := rateCheck(sent, "lane-a", now); err != nil {
+	if err := rateCheck(sent, "aloud/fix-crash", now); err != nil {
 		t.Fatalf("another agent: %v", err)
 	}
 	// 4 an hour.
 	sent = []agentSent{{Agent: "lead", At: ago(50 * time.Minute)}, {Agent: "lead", At: ago(40 * time.Minute)},
 		{Agent: "lead", At: ago(30 * time.Minute)}, {Agent: "lead", At: ago(20 * time.Minute)}}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate {
 		t.Fatalf("hour: %v", err)
 	}
-	if err := rateCheck(sent, "lead", now.Add(11*time.Minute)); err != nil {
+	if err := rateCheck(sent, leadAgent, now.Add(11*time.Minute)); err != nil {
 		t.Fatalf("an hour later: %v", err)
 	}
 	// 12 an hour in all, 40 a day in all.
@@ -241,14 +469,14 @@ func TestAgentRateLimits(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		sent = append(sent, agentSent{Agent: "lane-" + string(rune('a'+i)), At: ago(time.Duration(i+1) * 4 * time.Minute)})
 	}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "all agents in an hour") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "all agents in an hour") {
 		t.Fatalf("all hour: %v", err)
 	}
 	sent = nil
 	for i := 0; i < 40; i++ {
 		sent = append(sent, agentSent{Agent: "lane-" + string(rune('a'+i%26)), At: ago(time.Duration(i+2) * 30 * time.Minute)})
 	}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "in a day") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "in a day") {
 		t.Fatalf("all day: %v", err)
 	}
 }
@@ -272,7 +500,8 @@ func TestAgentSendRefusedBeforeTheNetwork(t *testing.T) {
 		want int
 	}{
 		{[]string{"send", "--env", "dev", "--from", "lead", "hello"}, "", exitRate},
-		{[]string{"send", "--env", "dev", "--from", "nobody", "hello"}, "", exitScope},
+		{[]string{"send", "--env", "dev", "--from", "aloud/nobody", "hello"}, "", exitScope}, // another project
+		{[]string{"send", "--env", "dev", "--from", "No-Body", "hello"}, "", exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a", "the key is sk-live-0123456789abcdefghij"}, "", exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a"}, strings.Repeat("x", 1001), exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a", "a", "b"}, "", exitUsage},
@@ -405,7 +634,7 @@ func TestAgentObserveAndInbox(t *testing.T) {
 	for _, x := range recs {
 		texts = append(texts, x.Agent+":"+x.Text)
 	}
-	want := []string{"lane-a:yes, go ahead", ":good morning, everyone", ":twice", ":look " + url, ":"}
+	want := []string{"plainbrowser/lane-a:yes, go ahead", ":good morning, everyone", ":twice", ":look " + url, ":"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("log %q", texts)
 	}
@@ -425,28 +654,28 @@ func TestAgentObserveAndInbox(t *testing.T) {
 		}
 		return
 	}
-	if got := ids(inboxMatches(recs, "lane-a", 0)); len(got) != 5 {
+	if got := ids(inboxMatches(recs, "plainbrowser/lane-a", 0)); len(got) != 5 {
 		t.Fatalf("lane-a %v", got)
 	}
-	if got := ids(inboxMatches(recs, "lead", 0)); len(got) != 4 || got[0] != 2 {
+	if got := ids(inboxMatches(recs, leadAgent, 0)); len(got) != 4 || got[0] != 2 {
 		t.Fatalf("lead %v", got)
 	}
-	if got := ids(inboxMatches(recs, "lead", 3)); len(got) != 2 {
+	if got := ids(inboxMatches(recs, leadAgent, 3)); len(got) != 2 {
 		t.Fatalf("lead after 3 %v", got)
 	}
 	// The default start: the cursor, else the agent's first sent message.
 	withOut := append([]agentRecord{{ID: 2, Dir: "out", Agent: "lead"}}, recs...)
 	withOut = append(withOut, agentRecord{ID: 9, Dir: "out", Agent: "lead"})
-	if s := defaultSince(withOut, "lead", 0); s != 2 {
+	if s := defaultSince(withOut, leadAgent, 0); s != 2 {
 		t.Fatalf("since %d: the first sent message, not the newest", s)
 	}
-	if s := defaultSince(withOut, "lead", 4); s != 4 {
+	if s := defaultSince(withOut, leadAgent, 4); s != 4 {
 		t.Fatalf("cursor %d", s)
 	}
-	if err := r.setCursor("lead", 4); err != nil || r.cursor("lead") != 4 || r.cursor("lane-a") != 0 {
+	if err := r.setCursor(leadAgent, 4); err != nil || r.cursor(leadAgent) != 4 || r.cursor("plainbrowser/lane-a") != 0 {
 		t.Fatalf("cursor: %v", err)
 	}
-	if err := r.setCursor("lead", 2); err != nil || r.cursor("lead") != 4 {
+	if err := r.setCursor(leadAgent, 2); err != nil || r.cursor(leadAgent) != 4 {
 		t.Fatal("the cursor went back")
 	}
 }
@@ -580,7 +809,7 @@ func TestAgentReviewFixes(t *testing.T) {
 		Body: &proto.Body{T: "text", Text: &txt}})
 	recs, _ = r.readLog()
 	last := recs[len(recs)-1]
-	if last.Text != txt || last.Agent != "lead" || !strings.Contains(last.Note, "older message") {
+	if last.Text != txt || last.Agent != leadAgent || !strings.Contains(last.Note, "older message") {
 		t.Fatalf("an unrouted reply goes to the lead: %+v", last)
 	}
 

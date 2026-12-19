@@ -219,7 +219,7 @@ func TestAgentE2E(t *testing.T) {
 			t.Fatalf("first send: %q", out)
 		}
 		acceptRequest()
-		if len(fromAgents) != 1 || fromAgents[0].text != "[lead] Dry run: the first message, which is the request." {
+		if len(fromAgents) != 1 || fromAgents[0].text != "[plainbrowser/lead] Dry run: the first message, which is the request." {
 			t.Fatalf("the owner got %+v", fromAgents)
 		}
 	}
@@ -230,7 +230,7 @@ func TestAgentE2E(t *testing.T) {
 	code, _, _ = cli(nil, "", "send", "--from", lane, "Dry run: a question from the lane.")
 	want(code, 0, "lane send")
 	drain(owner)
-	if len(fromAgents) != n+1 || fromAgents[n].text != "[plain-dev-cli] Dry run: a question from the lane." {
+	if len(fromAgents) != n+1 || fromAgents[n].text != "[plainbrowser/plain-dev-cli] Dry run: a question from the lane." {
 		t.Fatalf("the owner got %+v", fromAgents)
 	}
 	if _, _, err := owner.sayText(ctx, dm, "Dry run: the answer for the lane.", &proto.Reply{ClientID: fromAgents[n].client, SenderAccount: agentID}); err != nil {
@@ -318,9 +318,9 @@ func TestAgentE2E(t *testing.T) {
 	want(code, exitScope, "an unknown agent")
 	drain(owner)
 	// Three either way: request, lane, second; or lane, first, second.
-	wantTexts := []string{"[lead] Dry run: the first message, which is the request.", "[plain-dev-cli] Dry run: a question from the lane.", "[lead] Dry run: the second from lead."}
+	wantTexts := []string{"[plainbrowser/lead] Dry run: the first message, which is the request.", "[plainbrowser/plain-dev-cli] Dry run: a question from the lane.", "[plainbrowser/lead] Dry run: the second from lead."}
 	if n == 0 {
-		wantTexts = []string{wantTexts[1], "[lead] Dry run: the first from lead.", wantTexts[2]}
+		wantTexts = []string{wantTexts[1], "[plainbrowser/lead] Dry run: the first from lead.", wantTexts[2]}
 	}
 	if len(fromAgents) != 3 {
 		t.Fatalf("the owner got %+v", fromAgents)

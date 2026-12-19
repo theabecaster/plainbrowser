@@ -7,17 +7,18 @@ package main
 // macOS only: its keys, session and state live in one login-Keychain item
 // that only this exact binary may read (agent_keychain_darwin.go).
 //
-//	plain-dev send --from <agent> "<text>"       (or the text on stdin)
-//	plain-dev inbox --for <agent> [--since <id>] [--wait <s>] [--json]
-//	plain-dev status [--for <agent>] [--json]
+//	plain-dev send --from <task> "<text>"       (or the text on stdin)
+//	plain-dev inbox --for <task> [--since <id>] [--wait <s>] [--json]
+//	plain-dev status [--for <task>] [--json]
 //	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget [--keep-account]
 //
 // Every command takes --env prod|dev (default prod). The scope lock is
 // enforced here, not by flags: one recipient (the owner's account, fixed
 // in the Keychain item at provisioning), text only, 1,000 characters,
 // a credential filter, rate limits, and every message starts with the
-// agent's name, which must be "lead" or a lane's worktree name. The name
-// is a label, not an identity: any agent on the Mac can use any name.
+// sender's name, "[<project>/<task>] " (agent_names.go): the project is the
+// git repository the command runs in, the task the session's label. The
+// name is a label, not an identity: any agent on the Mac can use any task.
 //
 // Exit codes: 0 ok, 1 usage, 2 refused by the scope lock, 3 rate limited,
 // 4 remote session or root, 5 not provisioned, Keychain or sign-in
@@ -101,12 +102,12 @@ type agentSys struct {
 	Dir string
 	// Guard refuses a remote session or root (agent_guard.go).
 	Guard func() error
-	// Worktrees is the folder whose subfolders are the lanes' names.
-	Worktrees string
-	Servers   map[string]string
-	HTTP      *http.Client
-	Poll      time.Duration
-	Now       func() time.Time
+	// Getwd is the current folder, whose git repository is the project.
+	Getwd   func() (string, error)
+	Servers map[string]string
+	HTTP    *http.Client
+	Poll    time.Duration
+	Now     func() time.Time
 }
 
 // agentItem is the whole Keychain item: config, secret, protocol state,
@@ -175,7 +176,7 @@ func agentRun(args []string, sys *agentSys) error {
 		return fail(exitUsage, "usage: plain-dev send|inbox|status|provision|enroll|rotate-secret|rotate-device|adopt|repin|forget [flags]")
 	}
 	cmd := args[0]
-	if !laneName.MatchString(cmd) {
+	if !cmdName.MatchString(cmd) {
 		return fail(exitUsage, "unknown command")
 	}
 	fs := flag.NewFlagSet("plain-dev "+cmd, flag.ContinueOnError)
@@ -233,24 +234,8 @@ type agentRunner struct {
 
 // --- names and text --------------------------------------------------------
 
-var laneName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-
-// checkAgent allows "lead" and the name of an existing lane worktree.
-func (r *agentRunner) checkAgent(name string) error {
-	if name == "" {
-		return fail(exitUsage, "--from/--for: the agent's name (lead, or your lane's worktree name)")
-	}
-	if name == "lead" {
-		return nil
-	}
-	if !laneName.MatchString(name) {
-		return fail(exitScope, "%q is not an agent name: lead, or a lane's worktree name", name)
-	}
-	if st, err := os.Stat(filepath.Join(r.sys.Worktrees, name)); err != nil || !st.IsDir() {
-		return fail(exitScope, "%q is not an agent name: no lane worktree has it", name)
-	}
-	return nil
-}
+// cmdName is a command's shape; sender names are agent_names.go's.
+var cmdName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 // cleanText applies the protocol's text rules (§9: NFC, no control
 // characters but newlines, no bidi controls) and trims.
@@ -311,6 +296,16 @@ func checkText(text string) (string, error) {
 	return t, nil
 }
 
+// agentBody is the message as the owner reads it: "[<project>/<task>] "
+// and the text. The cap holds for the whole message, prefix included.
+func agentBody(agent, text string) (string, error) {
+	body := "[" + agent + "] " + text
+	if n := len([]rune(body)); n > agentMaxText {
+		return "", fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
+	}
+	return body, nil
+}
+
 // --- limits -----------------------------------------------------------------
 
 // rateCheck refuses a send past the limits; the answer names the wait.
@@ -327,12 +322,12 @@ func rateCheck(sent []agentSent, agent string, now time.Time) error {
 		if age < time.Hour {
 			allHour++
 			oldestAll = min(oldestAll, s.At)
-			if s.Agent == agent {
+			if canonAgent(s.Agent) == agent {
 				mineHour++
 				oldestMine = min(oldestMine, s.At)
 			}
 		}
-		if age < agentBurstWindow && s.Agent == agent {
+		if age < agentBurstWindow && canonAgent(s.Agent) == agent {
 			mineBurst++
 			oldestBurst = min(oldestBurst, s.At)
 		}
@@ -689,13 +684,13 @@ func (r *agentRunner) observe(in *Incoming) {
 		found := false
 		for _, s := range r.item.Sent {
 			if s.Client == h.Reply.ClientID {
-				rec.Agent, found = s.Agent, true
+				rec.Agent, found = canonAgent(s.Agent), true
 			}
 		}
 		if !found {
 			// A reply to a message this Mac no longer remembers: the lead
 			// sorts it out, no lane sees it as its own.
-			rec.Agent = "lead"
+			rec.Agent = leadAgent
 			rec.Note = strings.TrimSpace(rec.Note + " a reply to an older message this Mac no longer remembers")
 		}
 	}
@@ -767,8 +762,9 @@ func (r *agentRunner) ownerState(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-func (r *agentRunner) send(agent string, args []string) error {
-	if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) send(given string, args []string) error {
+	agent, err := r.agentName(given)
+	if err != nil {
 		return err
 	}
 	var text string
@@ -791,10 +787,9 @@ func (r *agentRunner) send(agent string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The cap holds for the whole message, its name prefix included.
-	body := "[" + agent + "] " + t
-	if n := len([]rune(body)); n > agentMaxText {
-		return fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
+	body, err := agentBody(agent, t)
+	if err != nil {
+		return err
 	}
 	if err := r.lockState(); err != nil {
 		return err
@@ -911,8 +906,9 @@ func (f agentRoundTrip) RoundTrip(q *http.Request) (*http.Response, error) { ret
 // since: replies to its own messages and messages that reply to nobody.
 // Without --since it starts after what the agent was last shown, else
 // after its first sent message (defaultSince).
-func (r *agentRunner) inbox(agent string, since int64, wait int, asJSON bool) error {
-	if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) inbox(given string, since int64, wait int, asJSON bool) error {
+	agent, err := r.agentName(given)
+	if err != nil {
 		return err
 	}
 	if wait < 0 || wait > agentMaxWait {
@@ -931,7 +927,7 @@ func (r *agentRunner) inbox(agent string, since int64, wait int, asJSON bool) er
 		if len(got) > 0 {
 			for _, x := range got {
 				if asJSON {
-					b, _ := json.Marshal(map[string]any{"id": x.ID, "at": x.At, "for": x.Agent, "text": x.Text, "note": x.Note})
+					b, _ := json.Marshal(map[string]any{"id": x.ID, "at": x.At, "for": canonAgent(x.Agent), "text": x.Text, "note": x.Note})
 					fmt.Fprintln(r.sys.Stdout, string(b))
 					continue
 				}
@@ -959,7 +955,7 @@ func defaultSince(recs []agentRecord, agent string, cursor int64) int64 {
 		return cursor
 	}
 	for _, x := range recs {
-		if x.Dir == "out" && x.Agent == agent {
+		if x.Dir == "out" && canonAgent(x.Agent) == agent {
 			return x.ID
 		}
 	}
@@ -976,7 +972,19 @@ func (r *agentRunner) cursor(agent string) int64 {
 	}
 	var m map[string]int64
 	json.Unmarshal(b, &m)
-	return m[agent]
+	return cursorOf(m, agent)
+}
+
+// cursorOf is the agent's cursor; one stored before names had a project
+// ("lead", a lane's name) counts as its "plainbrowser/" name.
+func cursorOf(m map[string]int64, agent string) int64 {
+	var c int64
+	for k, v := range m {
+		if canonAgent(k) == agent {
+			c = max(c, v)
+		}
+	}
+	return c
 }
 
 func (r *agentRunner) setCursor(agent string, id int64) error {
@@ -988,8 +996,13 @@ func (r *agentRunner) setCursor(agent string, id int64) error {
 	if b, err := os.ReadFile(r.cursorPath()); err == nil {
 		json.Unmarshal(b, &m)
 	}
-	if id <= m[agent] {
+	if id <= cursorOf(m, agent) {
 		return nil
+	}
+	for k := range m {
+		if canonAgent(k) == agent {
+			delete(m, k)
+		}
 	}
 	m[agent] = id
 	b, _ := json.Marshal(m)
@@ -1005,7 +1018,7 @@ func (r *agentRunner) setCursor(agent string, id int64) error {
 func inboxMatches(recs []agentRecord, agent string, since int64) []agentRecord {
 	var got []agentRecord
 	for _, x := range recs {
-		if x.Dir == "in" && x.ID > since && (x.Agent == "" || x.Agent == agent) {
+		if x.Dir == "in" && x.ID > since && (x.Agent == "" || canonAgent(x.Agent) == agent) {
 			got = append(got, x)
 		}
 	}
@@ -1036,9 +1049,11 @@ func (r *agentRunner) fetch() ([]agentRecord, error) {
 	return recs, nil
 }
 
-func (r *agentRunner) status(agent string, asJSON bool) error {
-	if agent != "" {
-		if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) status(given string, asJSON bool) error {
+	agent := ""
+	if given != "" {
+		var err error
+		if agent, err = r.agentName(given); err != nil {
 			return err
 		}
 	}
@@ -1102,7 +1117,7 @@ func (r *agentRunner) status(agent string, asJSON bool) error {
 
 func countSent(sent []agentSent, agent string, now time.Time) (hour, day int) {
 	for _, s := range sent {
-		if agent != "" && s.Agent != agent {
+		if agent != "" && canonAgent(s.Agent) != agent {
 			continue
 		}
 		age := now.UnixMilli() - s.At

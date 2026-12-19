@@ -403,7 +403,7 @@ func TestPackagesNoLogs(t *testing.T) {
 	p.setDown(true)
 	e.clock.Advance(2 * time.Hour)
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(codes...)), 200, "")
-	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": codes}), 204, "")
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": codes}), 503, "unavailable")
 	e.run("packages_sweep")
 	p.setDown(false)
 	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(codes[0], codes[0])), 400, "malformed")

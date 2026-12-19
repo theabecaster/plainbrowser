@@ -560,7 +560,7 @@ is the time since the app last left the foreground; "long" is `FixedChoices.fres
 | Return, away ≥ 4 h, the start screen | Search, keyboard up | |
 | Return, away ≥ 4 h, but the gallery, a sheet or the field is open, or the page plays media, is fullscreen or downloads | Exactly where the user left off | The user is in the middle of something (Chrome leaves its tab grid alone too). |
 | Return to locked private tabs | The locked screen (below), never a fresh search over it | Nothing opens over private tabs until they are unlocked. |
-| Cold launch from any path (a link, a widget, Handoff, Spotlight, scene restoration, the Duo folding during launch) | Regular, never private; the kept private tabs wait locked behind the switcher's Private side. The one stated exception is the New Private Tab shortcut (App Intent), which asks for a new empty private tab: it opens behind the lock with the kept ones (owner, 2026-12-02: "Keep it") | Owner, 2026-12-02: "a cold start never starts in private tabs ever". |
+| Cold launch from any path (a link, a widget, a shortcut, Handoff, scene restoration, the Duo folding during launch) | Regular, never private; the kept private tabs wait locked behind the switcher's Private side. The one stated exception is the New Private Tab shortcut (App Intent), which asks for a new empty private tab: it opens behind the lock with the kept ones (owner, 2026-12-02: "Keep it") | Owner, 2026-12-02: "a cold start never starts in private tabs ever". |
 
 ### Private lock
 
@@ -597,7 +597,7 @@ above still says what it shows, and the splash only covers it.
 |---|---|---|
 | Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame with the P's corner lying flat; it turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (0.66 s, a build-up of taps to its end). On a search-first launch the keyboard rises as the dive lands; a touch or typing ends the splash at any point, fold included. The first frame never waits for the fold's pictures: late ones mean the dive alone | The owner: "for the startup"; 2026-12-07: "All should do this" (the fold and the haptics on every splash) |
 | First run | Plays, as above, and the dive opens onto the intro. Its first frame alone may wait up to 0.35 s for the pictures, behind the system's launch screen (the intro is up too soon for them otherwise) | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
-| Cold launch by a link from another app, a widget, a shortcut, a Spotlight result or Handoff | None | A link always wins: the page comes first. |
+| Cold launch by a link from another app, a widget, a shortcut or Handoff | None | A link always wins: the page comes first. |
 | Return from the background (the app still running), however long away | None | Not a startup; the user is where they left off. |
 | A second window (Open in New Window), or a scene the system makes later | None | Once per launch. |
 | A touch anywhere, typing, a link arriving, the screen rotating or folding | Ends at once (a 0.12 s fade); the touch that ended it does nothing else, the next goes to the app | A tap on what cannot be seen must not act on it. |
@@ -627,7 +627,7 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 | Typing or a key command during the splash, a tapped link, a closed or opened search, another tab, a sheet | No, next time | The person started something |
 | A fold or rotation during the splash, the splash missed (its pictures late) | Yes | Nothing the person started |
 | The app left during the splash | No, next time | They went elsewhere |
-| A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |
+| A link, a widget, a shortcut, Handoff, a new window | No, next time, whatever that launch opens to | A link always wins |
 | A return from the background | Never | Not a startup |
 | The intro's own "not now" conditions (e.g. offline) | No, next time | It could only fail |
 | The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |
@@ -736,7 +736,7 @@ can get annoying"; `docs/research/lobby-music.md`).
 | "Open this link in another app?" (Cancel / Open) | A page on screen goes to another app's scheme: any tap; without a tap, the page itself (not an iframe), at most 2 per 10 s per tab. Mail, Messages, phone and FaceTime links only when not really tapped (a tapped one opens at once; with VoiceOver or Switch Control running they ask, since their activation cannot be told from a script's). Shortcuts links always. | Untapped iframes; background tabs; after a Cancel, until a real tap or a navigation the user starts; `intent:` links (a tap loads their web fallback, else nothing). |
 | Toast "Couldn't open this link." | A custom-scheme open failed (after Open, or a tapped mail, message or call link with no app). | More than once per tab per page; for a background tab. |
 | Toast "No app opened this link." | A post card's Open in App found no app. | — |
-| A new tab for a link from another app | iOS said no app claims the link, or `appLinkArrivalWait` (3 s) passed since the link arrived with no answer (the tab then shows the address and the load bar, and loads on a late "no"). In arrival order. | When the app took the link: Plain stays as it was. For a widget, Siri, Shortcuts, Spotlight or Handoff link the app is never tried. |
+| A new tab for a link from another app | iOS said no app claims the link, or `appLinkArrivalWait` (3 s) passed since the link arrived with no answer (the tab then shows the address and the load bar, and loads on a late "no"). In arrival order. | When the app took the link: Plain stays as it was. For a widget, Siri, Shortcuts or Handoff link the app is never tried. |
 | A tab Plain made for an outside link closes by itself | An app took a redirect hop of that link before any page committed. No Reopen toast; the tab that was on screen before shows again. | After a commit, Stop, a finger down on the page, the address field, Back or another load in the tab; in a private tab; for a post frame's own tab. |
 
 ### Closing a tab (one close for every surface, docs/research/tab-model-2026-11-30.md, F3)
@@ -1483,7 +1483,7 @@ to such a post from outside the platform's site. Code: `WebEngine/PostFrame.swif
 | Control or state | Shows when | Not when |
 |---|---|---|
 | A card's tap opens the platform's app | An installed app claims the card's link (iOS's universal links). Nothing of Plain's shows | No app claims it: the viewer opens |
-| Post View in a tab, in place of the page | The tab's navigation was answered with a post of a Post View platform, coming from outside that platform's site and met inside Plain: a chat link, a tapped link on another site, a typed address, a share link's redirect. It fades in over the page the link was on | A link from outside Plain (another app with Plain as the default browser, a widget, Shortcuts, Spotlight, Handoff) and its redirects: the post's own page loads (owner, 2026-12-09), until the user navigates in that tab (an address, Back, Forward, a real tap on a link); Back, Forward, Reload, a form, a restore; a navigation inside the platform's site; the user chose Show Website for that post in that tab; an app took the link |
+| Post View in a tab, in place of the page | The tab's navigation was answered with a post of a Post View platform, coming from outside that platform's site and met inside Plain: a chat link, a tapped link on another site, a typed address, a share link's redirect. It fades in over the page the link was on | A link from outside Plain (another app with Plain as the default browser, a widget, Shortcuts, Handoff) and its redirects: the post's own page loads (owner, 2026-12-09), until the user navigates in that tab (an address, Back, Forward, a real tap on a link); Back, Forward, Reload, a form, a restore; a navigation inside the platform's site; the user chose Show Website for that post in that tab; an app took the link |
 | The frame: header (platform symbol, author, handle and platform) over the embed | The tab's page is the frame (`Tab.showsPostFrame`). Black under a video, Plain's ground under a post. The address field shows the post's real address | The user went on to the full site |
 | The pill's lead "Post View" (its glyph where narrow) | Post View is the tab's page | Private: "Private" leads |
 | Show Website (header, a tinted capsule) | Always while Post View shows. Loads the post's page in the tab (or the viewer); Post View's picture stays until the page has drawn, then crossfades. Kept for that post in that tab | The fallback card is up (it has the same button) |

@@ -329,6 +329,6 @@ Tabs	Reorder and drag tabs out	(touch and hold a card, then drag) | (drag a tab 
 Tabs	Shake or Command-Z to undo a close	Undo Close Tab | Undo	Shake, or Command-Z	dev	reopen-tab	covered	
 Search	Rows under the field and while typing	(recent pages, Reading List, search suggestions, inline completion)	Bar › tap or type in the address bar	dev	address-suggestions	covered	
 Outside the app	Handoff	(Handoff)	Other device's Dock or app switcher	dev	handoff	covered	
-Outside the app	Favorites in Spotlight	(Spotlight result)	iPhone search	dev	spotlight	covered	
+Outside the app	Plain in iPhone search	(Spotlight)	iPhone search	dev	spotlight	covered	
 Settings	Import: another file, cancel, result	Choose Another File… | Import Another File…	Settings › Import from Another Browser	dev	import-steps	covered	
 Outside the app	Plain links	(plainbrowser links)	Any app or shortcut	dev	plain-links	covered	

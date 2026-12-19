@@ -8588,51 +8588,52 @@
   },
   {
    "id": "spotlight",
-   "title": "Find your favorites in iPhone search",
+   "title": "Plain in iPhone search",
    "titles": {
-    "en": "Find your favorites in iPhone search",
-    "es": "Encontrar tus favoritos en la búsqueda del iPhone"
+    "en": "Plain in iPhone search",
+    "es": "Plain en la búsqueda del iPhone"
    },
    "keys": {
     "en": [
      "spotlight",
-     "search my iphone for a favorite",
-     "favorites in spotlight",
+     "iphone search",
      "home screen search",
-     "open a favorite from search"
+     "search my iphone for a favorite"
     ],
     "es": [
      "spotlight",
      "buscar en el iphone",
-     "favoritos en spotlight",
-     "búsqueda del iphone"
+     "búsqueda del iphone",
+     "favoritos en spotlight"
     ]
    },
    "context": {
-    "en": "Spotlight lists Plain's favorites; tap one to open it in Plain.",
-    "es": "Spotlight muestra tus favoritos de Plain; toca uno para abrirlo."
+    "en": "Why Plain's pages don't show in iPhone search (Spotlight).",
+    "es": "Por qué las páginas de Plain no salen en la búsqueda del iPhone (Spotlight)."
    },
    "asks": {
     "en": [
      "can i find my favorites from the home screen",
+     "why don't my favorites show in spotlight",
      "plain favorites show up in spotlight",
      "remove plain from spotlight"
     ],
     "es": [
      "puedo buscar mis favoritos desde la pantalla de inicio",
+     "por que mis favoritos no salen en spotlight",
      "mis favoritos salen en spotlight"
     ]
    },
    "place": null,
-   "kind": "howto",
+   "kind": "absent",
    "since": 2612091530,
    "answer": {
-    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
-    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
+    "en": "Plain keeps your pages out of iPhone search: no favorites, tabs, history or Reading List. Spotlight shows only Plain's actions, like Search in Plain and Open Favorite.",
+    "es": "Plain no pone tus páginas en la búsqueda del iPhone: ni favoritos, ni pestañas, ni historial, ni Reading List. Spotlight solo muestra las acciones de Plain, como Search in Plain y Open Favorite."
    },
    "body": {
-    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
-    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
+    "en": "Plain keeps your pages out of iPhone search: no favorites, tabs, history or Reading List. Spotlight shows only Plain's actions, like Search in Plain and Open Favorite.",
+    "es": "Plain no pone tus páginas en la búsqueda del iPhone: ni favoritos, ni pestañas, ni historial, ni Reading List. Spotlight solo muestra las acciones de Plain, como Search in Plain y Open Favorite."
    },
    "changed": []
   },
@@ -14355,14 +14356,14 @@
    ]
   },
   {
-   "row": "Outside the app › Favorites in Spotlight",
+   "row": "Outside the app › Plain in iPhone search",
    "name": "",
    "where": "iPhone search",
-   "does": "opens a favorite in Plain from iPhone search",
-   "shows": "when you search for a favorite's name in Spotlight",
+   "does": "shows only Plain's actions, never a favorite, tab, history or Reading List page",
+   "shows": "when you search on the iPhone (Spotlight)",
    "article": "spotlight",
    "match": [
-    "Spotlight result"
+    "Spotlight"
    ]
   },
   {
@@ -14994,6 +14995,18 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "A pinned chat you drag now moves itself and lands in its place with no fade."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "spotlight",
+     "text": "Plain's pages no longer show in iPhone search; favorites already there are removed."
     }
    ]
   }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Something the system asks Plain to do: from an App Intent (Shortcuts, Siri, Spotlight, a
-/// Control Center control), a widget tap, a Spotlight result or a Handoff. The app turns each into
+/// Control Center control), a widget tap or a Handoff. The app turns each into
 /// one browser action (`BrowserViewController.perform`).
 public enum PlainCommand: Hashable, Sendable {
     /// The search field, focused, in a new tab (the widget, the "Search in Plain" control).
@@ -28,7 +28,7 @@ public enum PlainCommand: Hashable, Sendable {
 public enum LinkOrigin: Hashable, Sendable {
     /// Another app or a notification opened a web link, and Plain is the default browser.
     case otherApp
-    /// The user asked for Plain: a widget, an App Intent, a Spotlight result, Handoff.
+    /// The user asked for Plain: a widget, an App Intent, Handoff.
     case system
 }
 

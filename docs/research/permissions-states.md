@@ -143,7 +143,7 @@ Show. Nothing changed.
 | Screen Time content limits | WebKit's built-in filter blocks a page (WebKit error 105, FrameLoadBlockedByContentFilter, or 106, FrameLoadBlockedByRestrictions; `WKErrorRef.h`) | Before: "Plain couldn't open this page." Now: "This site is restricted on this device." Where the filter has its own page, WebKit loads it next and Plain's line clears. 104 (FrameLoadBlockedByContentBlocker) is Plain's own content blocking, not Screen Time: until 2026-12-05 it was read as Screen Time by mistake; now "Plain's ad and tracker blocking stopped this page." with Go Back and Open Anyway |
 | Screen Time per-website time limits | Needs `STWebpageController` per tab | Not integrated (open, see below) |
 | Siri and Shortcuts | App Shortcuts and intents | Work in Shortcuts whatever Siri's state; nothing in the app depends on Siri. Silent, correct |
-| Spotlight off for Plain | Favorites indexed | iOS hides them; indexing calls still succeed. Silent, correct |
+| Spotlight off for Plain | Nothing: Plain puts no page in Spotlight (2026-12-18); only its App Shortcut tiles show there | iOS hides the tiles. Silent, correct |
 | Background App Refresh | Not used (downloads use `beginBackgroundTask`, which it doesn't affect) | Nothing to handle |
 | Handoff off | Current page offered to other devices | iOS doesn't offer it. Silent, correct |
 | Notifications | Not used (no web push) | Nothing to handle |

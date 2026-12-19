@@ -99,7 +99,7 @@ struct PackageAddView: View {
             read = (text, code)
         }
         .task { await lookAtClipboard() }
-        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification, object: UIPasteboard.pasted)) { _ in
             Task { await lookAtClipboard() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -178,10 +178,15 @@ struct PackageAddView: View {
     }
 
     /// Whether the clipboard holds what looks like a code, by Apple's detector's patterns only:
-    /// no text is read, so iOS shows no paste alert. An isolated test run looks at its private
-    /// board (`UIPasteboard.plain`), never the owner's clipboard.
+    /// no text is read, so iOS shows no paste alert. An isolated test run never looks (and the
+    /// field's own Paste still works): its private board is made on each look, which posts a
+    /// change, which would look again.
     private func lookAtClipboard() async {
-        let board = UIPasteboard.plain
+        guard !TestIsolation.isActive else {
+            offersPaste = false
+            return
+        }
+        let board = UIPasteboard.pasted
         let change = board.changeCount
         guard board.hasStrings else {
             offersPaste = false

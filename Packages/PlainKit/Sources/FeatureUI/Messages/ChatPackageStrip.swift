@@ -117,9 +117,11 @@ nonisolated extension ChatMeasurer {
             else { return .zero }
             let glyph = manager.glyphIndexForCharacter(at: chip.index)
             let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            let baseline = line.minY + manager.location(forGlyphAt: glyph).y
             let bounds = attachment.bounds
-            return CGRect(x: line.minX + manager.location(forGlyphAt: glyph).x, y: baseline - bounds.maxY, width: bounds.width, height: bounds.height)
+            // Centered in its line, which the chip never makes taller (`packageChipHeight`): the
+            // placeholder is clear, so the chip view only has to sit in the room it keeps.
+            let y = (line.minY + (line.height - bounds.height) / 2).rounded()
+            return CGRect(x: line.minX + manager.location(forGlyphAt: glyph).x, y: y, width: bounds.width, height: bounds.height)
         }
     }
 }

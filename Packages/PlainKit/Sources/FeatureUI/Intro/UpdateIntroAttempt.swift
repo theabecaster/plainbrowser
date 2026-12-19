@@ -32,6 +32,21 @@ public nonisolated enum UpdateIntroRules {
         return ships && introSeen && !seen && instanceMightShow
     }
 
+    /// The intros the attempt may fall through to, in order, when an earlier one's check answers
+    /// `.notNeeded` (§3.3, "Falling through"; owner bug, build 2612191241): the declared intros
+    /// after `current` that are unseen, ship (or run under `-PlainRespectUpdateIntroSeen`) and
+    /// whose `mightShow()` is true. None under a forced argument: it is about `current` alone.
+    public static func followers(
+        of current: UpdateIntro, declared: [UpdateIntro], override: UpdateIntroOverride,
+        isSeen: (UpdateIntro) -> Bool, instanceMightShow: (UpdateIntro) -> Bool
+    ) -> [UpdateIntro] {
+        guard !override.forcesDue, override != .off else { return [] }
+        return declared.filter { intro in
+            intro.sequence > current.sequence && (intro.ships || override == .respectSeen) && !isSeen(intro)
+                && instanceMightShow(intro)
+        }
+    }
+
     /// The splash ended before the check answered (a `missed` splash always does: it ends before
     /// the first frame, and the check starts after it; a scripted check answers as it starts):
     /// validation waits for the answer, at most `FixedChoices.updateIntroCheckWait`.
@@ -111,6 +126,9 @@ public final class UpdateIntroAttempt {
     public private(set) var phase = Phase.idle
     public private(set) var generation = 0
     public private(set) var intro: UpdateIntro?
+    /// The intros still to try, in order, when the current one's check answers `.notNeeded`
+    /// (`UpdateIntroRules.followers`). Each takes the same splash and the same check wait.
+    private var followers: [UpdateIntro] = []
     private var override = UpdateIntroOverride.none
     private var answer: UpdateIntroCheck?
     private weak var host: (any UpdateIntroHost)?
@@ -128,11 +146,14 @@ public final class UpdateIntroAttempt {
     /// Before the first frame, after `UpdateIntroRules.mightShow` said yes and the browser took
     /// its second keyboard hold. Once per process.
     @discardableResult
-    public func begin(_ intro: UpdateIntro, override: UpdateIntroOverride, host: any UpdateIntroHost) -> Bool {
+    public func begin(
+        _ intro: UpdateIntro, followers: [UpdateIntro] = [], override: UpdateIntroOverride, host: any UpdateIntroHost
+    ) -> Bool {
         guard phase == .idle else { return false }
         phase = .pending
         generation += 1
         self.intro = intro
+        self.followers = followers
         self.override = override
         self.host = host
         Signposts.signposter.emitEvent(Signposts.updateIntroEligible, "\(intro.id, privacy: .public)")
@@ -147,17 +168,25 @@ public final class UpdateIntroAttempt {
             if let ending = waitingEnding { decide(ending) }
             return
         }
+        runCheck(intro)
+    }
+
+    private func runCheck(_ intro: UpdateIntro) {
         let generation = generation
+        let id = intro.id
         let eligibility = intro.eligibility
-        checkInterval = Signposts.signposter.beginInterval(Signposts.updateIntroChecks, "\(intro.id, privacy: .public)")
+        checkInterval = Signposts.signposter.beginInterval(Signposts.updateIntroChecks, "\(id, privacy: .public)")
         checkTask = Task { [weak self] in
             let answer = await Task.detached(priority: .utility) { await eligibility.check() }.value
-            self?.checkAnswered(answer, generation: generation)
+            self?.checkAnswered(answer, generation: generation, introID: id)
         }
     }
 
-    /// The check's answer, hopped to the main actor.
-    func checkAnswered(_ answer: UpdateIntroCheck, generation: Int) {
+    /// The check's answer, hopped to the main actor. `introID`: the intro it answers for (nil in
+    /// tests: the current one), so an answer for an intro already fallen through is ignored.
+    func checkAnswered(_ answer: UpdateIntroCheck, generation: Int, introID: String? = nil) {
+        // An answer for an intro already fallen through owns no interval and decides nothing.
+        if let introID, introID != intro?.id { return }
         if let checkInterval {
             Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "\(String(describing: answer), privacy: .public)")
             self.checkInterval = nil
@@ -170,10 +199,38 @@ public final class UpdateIntroAttempt {
             if let ending = waitingEnding { decide(ending) }
         case .notNeeded(let reason):
             UpdateIntroGate.markSeen(intro, defaults: defaults)
-            abandon("notNeeded:\(reason)")
+            // Not needed is final for this intro, never for the launch: the next unseen declared
+            // intro checks now, under the same splash and the same check wait (a waiting splash
+            // end keeps its deadline). At most one intro still shows: the attempt shows once.
+            // Signposts: the attempt still decides once (`updateIntro.decide`, for the intro it
+            // ends on); the fallen-through intro's answer is in its `updateIntro.checks` interval.
+            guard let next = nextFollower() else { return abandon("notNeeded:\(reason)") }
+            self.intro = next
+            self.answer = nil
+            checkTask = nil
+            runCheck(next)
         case .notNow(let reason):
+            // Not now keeps its turn: the later intros stay queued behind it (§1.2).
             abandon("notNow:\(reason)")
         }
+    }
+
+    /// Tests: returns once no check is running (a fall-through starts the next one).
+    func checksSettled() async {
+        var last: Task<Void, Never>?
+        while let task = checkTask, task != last {
+            last = task
+            await task.value
+        }
+    }
+
+    /// The next follower still unseen (another writer, such as a sign-in, may have marked one).
+    private func nextFollower() -> UpdateIntro? {
+        while !followers.isEmpty {
+            let next = followers.removeFirst()
+            if !UpdateIntroGate.isSeen(next, defaults: defaults) { return next }
+        }
+        return nil
     }
 
     /// The launch splash ended (`LaunchSplash.Ending`'s raw value): validate, then show or

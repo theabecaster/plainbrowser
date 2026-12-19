@@ -473,6 +473,8 @@ extension BrowserViewController {
             self.dismissPostViewer()
         }
         controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url, cause: .user) }
+        controller.packages = sheets.packages()
+        controller.onShowPackage = { [weak self] key in self?.showPackage(key: key, from: "messages") }
         controller.takeLateOpener = { [weak self, weak controller] in
             guard let self else { return MessagesLateOpener(openLink: { _ in }, openPost: { _ in }) }
             let ticket = self.sidePaneUI.ticket()

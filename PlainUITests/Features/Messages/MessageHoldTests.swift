@@ -38,14 +38,14 @@ final class MessageHoldTests: XCTestCase {
         let paper = try XCTUnwrap(own, "an own message above").frame
         let control = CGRect(x: frame.minX + 16, y: paper.minY, width: 28, height: min(paper.height, 28))
 
-        let before = XCUIScreen.main.screenshot().image
+        let before = shot(of: app)
         let face = tint(of: column, against: control, in: before)
         XCTAssertGreaterThan(face.strength, 0.02, "the face shows beside the message at rest")
 
         // The message's text: past the face, on the bubble's first line.
         hold(row, at: CGVector(dx: 16 + 28 + 6 + 24, dy: bubbleLine(of: row)), in: app, showing: "chat.menu.reply")
         pause(0.8)
-        let during = XCUIScreen.main.screenshot().image
+        let during = shot(of: app)
         attach(during, "hold-group-menu")
         try app.skipForTheSimulatorsKeyboard()
         let held = tint(of: column, against: control, in: during)
@@ -59,7 +59,7 @@ final class MessageHoldTests: XCTestCase {
 
         closeMenu(in: app)
         pause(1)
-        let after = XCUIScreen.main.screenshot().image
+        let after = shot(of: app)
         attach(after, "hold-group-after")
         XCTAssertEqual(row.frame, frame, "the row is where it was")
         XCTAssertLessThan(difference(before, after, in: frame), 1.5, "the row looks as it did before the hold")
@@ -79,14 +79,14 @@ final class MessageHoldTests: XCTestCase {
         pause(1)
         for (row, name, offset) in [(theirs, "theirs", CGVector(dx: 40, dy: 18)), (own, "own", CGVector(dx: own.frame.width - 44, dy: 18))] {
             let frame = row.frame
-            let before = XCUIScreen.main.screenshot().image
+            let before = shot(of: app)
             hold(row, at: offset, in: app, showing: "chat.menu.reply")
             pause(0.8)
-            let during = XCUIScreen.main.screenshot().image
+            let during = shot(of: app)
             attach(during, "hold-direct-\(name)-menu")
             closeMenu(in: app)
             pause(1)
-            let after = XCUIScreen.main.screenshot().image
+            let after = shot(of: app)
             XCTAssertEqual(row.frame, frame, "\(name): the row is where it was")
             XCTAssertLessThan(difference(before, after, in: frame), 1.5, "\(name): the row looks as it did before the hold")
         }
@@ -329,6 +329,22 @@ final class MessageHoldTests: XCTestCase {
     // MARK: Reading the screen
 
     /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
+    /// The app's window as a picture laid out in the points its elements' frames use. Not
+    /// `XCUIScreen.main`: on the Duo unfolded that is the outer screen, dark while the app is on
+    /// the inner one, and the inner screen's own shot is landscape while XCUITest's frames there
+    /// are upright, so the face read 0 (fix-duo-menu-keyboard, 2026-12-19, on dev too). The
+    /// window's own picture comes in its frame's shape, wherever the window is.
+    private func shot(of app: XCUIApplication) -> UIImage {
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let image = window.screenshot().image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1, image.scale)
+        return UIGraphicsImageRenderer(size: CGSize(width: frame.maxX, height: frame.maxY), format: format).image { _ in
+            image.draw(in: frame)
+        }
+    }
+
     private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {
         let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
         let scale = image.scale
@@ -416,6 +432,21 @@ extension XCUIApplication {
         XCTAssertFalse(focused.exists, "a field holds the keyboard under the menu: \(focused.debugDescription)", file: file, line: line)
         #if targetEnvironment(simulator)
         throw XCTSkip("the simulator drew a keyboard for the press with no field in focus (a Mac with no real keyboard)")
+        #else
+        XCTFail("a keyboard stands under the menu on a phone", file: file, line: line)
+        #endif
+    }
+
+    /// `skipForTheSimulatorsKeyboard` for a check at the end of a longer test, whose earlier
+    /// steps should still count: a field that holds the focus fails, as does any keyboard on a
+    /// phone; on a simulator a keyboard with no field in focus is its own and passes, noted.
+    func assertNoFieldHoldsTheKeyboard(file: StaticString = #filePath, line: UInt = #line) {
+        // The focus first, keyboard or not: with a hardware keyboard none is drawn for a field.
+        let focused = descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertFalse(focused.exists, "a field holds the keys under the menu: \(focused.debugDescription)", file: file, line: line)
+        guard keyboards.firstMatch.exists else { return }
+        #if targetEnvironment(simulator)
+        XCTContext.runActivity(named: "the simulator drew a keyboard for the press with no field in focus") { _ in }
         #else
         XCTFail("a keyboard stands under the menu on a phone", file: file, line: line)
         #endif

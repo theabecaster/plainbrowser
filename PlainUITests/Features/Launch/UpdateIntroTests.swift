@@ -66,6 +66,37 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro is still up", file: file, line: line)
     }
 
+    /// The Packages slide's Done, once a person could see it: the slide's parts arrive one after
+    /// another (`Entrance`), and an undrawn button takes no touch.
+    private func tapDone(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let done = app.buttons["updateIntroDone"]
+        XCTAssertTrue(done.waitFor(timeout: 5), "no Done on the slide", file: file, line: line)
+        XCTAssertTrue(done.waitForStableFrame(), "Done came to rest", file: file, line: line)
+        pause(0.8)
+        done.tap()
+    }
+
+    /// Packages' intro (after Messages', shown here with its fixture): one informational slide
+    /// with "New in Plain", no Skip and no buttons of its own; its demo plays (the glyph fills in,
+    /// the saved package rises in), and Done ends in the focused search, keyboard up. Two shots
+    /// apart prove the demo moves.
+    func testPackagesDoneEndsInTheSearch() {
+        let app = launchUpdate(["-PlainUpdateIntroFixture", "packages"])
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
+        XCTAssertTrue(app.descendants(matching: .any)["intro.packages"].exists, "the Packages slide is not the one shown")
+        XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
+        XCTAssertFalse(app.buttons["introNotNow"].exists, "an informational slide has no Not Now")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].exists, "the demo is not on the slide")
+        pause(0.6)
+        shot("update-packages-start-\(tag)")
+        pause(3)
+        shot("update-packages-\(tag)")
+        tapDone(app)
+        assertSearchFieldFocused(app)
+        pause(0.8)
+        shot("update-closed-\(tag)")
+    }
+
     /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
     func testMessagesNotNowEndsInTheSearch() {
         let app = launchUpdate()
@@ -204,14 +235,80 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-over-last-tab-closed-\(tag)")
         app.terminate()
 
-        // Never twice: the next cold launch, with the same splash, shows the page alone.
+        // Never twice: the next cold launch shows the next intro (Packages', declared after
+        // Messages'), not Messages' again; it closes to the page too.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the next intro did not show")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].firstMatch.waitFor(timeout: 5), "the next intro is Packages'")
+        XCTAssertFalse(app.descendants(matching: .any)["introMessagesLine"].firstMatch.exists, "Messages' intro showed a second time")
+        tapDone(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
+        app.terminate()
+
+        // And then none: the launch after shows the page alone.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+    }
+
+    /// Someone signed in to Messages updates (owner bug, build 2612191241): Messages' check
+    /// answers "not needed" (`-PlainUpdateIntroSignedIn`), and the same first cold launch falls
+    /// through to Packages' intro. The real keys and checks decide (`-PlainRespectUpdateIntroSeen`).
+    /// Done; the next launch shows none.
+    func testASignedInUpdaterSeesPackagesOnTheFirstLaunch() {
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainUpdateIntroSignedIn", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "no update intro on the update's first launch")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].firstMatch.waitFor(timeout: 5), "the intro is not Packages'")
+        XCTAssertFalse(app.descendants(matching: .any)["introMessagesLine"].firstMatch.exists, "Messages' intro showed to someone signed in")
+        pause(1.2)
+        shot("update-signed-in-packages-\(tag)")
+        tapDone(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+    }
+
+    /// A new install (owner, 2026-12-19): onboarding, and never an update intro, in that launch
+    /// or the next. Skip ends onboarding; the update intros' real keys and checks decide.
+    func testANewUserGetsOnboardingAndNoUpdateIntro() {
+        let arguments = ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainRespectUpdateIntroSeen", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 15), "a new install did not get onboarding")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro before onboarding")
+        skip.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro in onboarding's launch")
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.buttons["introSkip"].exists, "onboarding showed twice")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro")
     }
 
     /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still

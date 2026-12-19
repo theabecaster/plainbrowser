@@ -40,6 +40,7 @@ enum Schema {
     static let syncHistoryClear = "syncHistoryClear"
     static let syncDevice = "syncDevice"
     static let syncState = "syncState"
+    static let package = "package"
 }
 
 extension AppDatabase {
@@ -257,6 +258,21 @@ extension Schema {
         // syncs and never for a change sync itself applies (`SyncFlags`).
         migrator.registerMigration("v16.sync") { db in
             try SyncSchema.create(in: db)
+        }
+
+        // Saved packages (docs/research/tracking-codes.md §8.1): a code the user saved from a chat
+        // or a page, with its name, until it is received (and 30 days after). `key` is the code
+        // normalized (`PackageCodes.key`), one row per package; `carrier` Plain's carrier id. Sync
+        // marks it through its own triggers (`SyncSchema.createPackages`).
+        migrator.registerMigration("v17.packages") { db in
+            try db.execute(sql: #"CREATE TABLE "package" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "key" TEXT NOT NULL UNIQUE, "code" TEXT NOT NULL, "carrier" TEXT NOT NULL, "name" TEXT NOT NULL, "savedAt" DATETIME NOT NULL, "receivedAt" DATETIME, "sourceURL" TEXT, "sourceTitle" TEXT)"#)
+            try db.execute(sql: #"CREATE INDEX "package_on_receivedAt_savedAt" ON "package"("receivedAt", "savedAt")"#)
+        }
+
+        // Saved packages sync like the reading list (docs/decisions.md, "Package tracking codes"):
+        // triggers mark a saved, renamed, received or removed package, keyed by its code.
+        migrator.registerMigration("v17.packagesSync") { db in
+            try SyncSchema.createPackages(in: db)
         }
     }
 

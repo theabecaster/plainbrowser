@@ -714,6 +714,8 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// Plain Team, while this build's anchor is set and its key is the shipped one: New Message
     /// always offers it, so its chat is reachable after a delete (never an Add row for it).
     var plainTeamPerson: ChatPerson? { get }
+    /// The messages that mention a saved package's code, newest first (tracking-codes §8.2).
+    func packageMentions(key: String) async -> [PackageMentionItem]
     /// Plain Team's account while this build has an anchor, whatever its trust: never offered for
     /// a group, and offered for a new chat only as `plainTeamPerson`.
     var plainTeamID: UUID? { get }
@@ -1002,6 +1004,29 @@ enum MessagesObservation {
             }
         }
     }
+}
+
+/// A message that mentions a saved package (tracking-codes §8.2): its chat and when.
+nonisolated public struct PackageMentionItem: Identifiable, Hashable, Sendable {
+    public var conversationID: UUID
+    public var messageID: UUID
+    public var sentAt: Date
+    public var isOwn: Bool
+    public var senderName: String?
+    public var id: UUID { messageID }
+
+    public init(conversationID: UUID, messageID: UUID, sentAt: Date, isOwn: Bool, senderName: String?) {
+        self.conversationID = conversationID
+        self.messageID = messageID
+        self.sentAt = sentAt
+        self.isOwn = isOwn
+        self.senderName = senderName
+    }
+}
+
+/// Where a package was mentioned: none in a model with no index of its own (a test's).
+public extension MessagesUIModel {
+    func packageMentions(key: String) async -> [PackageMentionItem] { [] }
 }
 
 /// The call shapes without mentions: what screens that never pick a name (Send in Plain, the

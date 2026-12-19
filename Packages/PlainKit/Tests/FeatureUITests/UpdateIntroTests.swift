@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import Storage
 import Testing
 @testable import FeatureUI
 
@@ -57,12 +58,24 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(two.integer(forKey: UpdateIntroGate.newestKey) == 2)
     }
 
-    /// A new user's onboarding (finish or skip) spends the current intro, whatever its ships flag.
-    @Test func onboardingMarksTheCurrentIntro() throws {
+    /// A new user's onboarding (finish or skip) spends every declared intro, whatever its ships
+    /// flag: nothing is left to show.
+    @Test func onboardingMarksEveryIntro() {
         let defaults = freshDefaults()
-        let current = try #require(UpdateIntros.current)
         UpdateIntroGate.onboardingFinished(defaults: defaults)
-        #expect(UpdateIntroGate.isSeen(current, defaults: defaults))
+        #expect(UpdateIntros.declared.allSatisfy { UpdateIntroGate.isSeen($0, defaults: defaults) })
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
+    }
+
+    /// Each declared intro in turn: Messages' first, Packages' once Messages' is seen, then none.
+    /// A newer intro never retires an older one this device hasn't met.
+    @Test func introsShowInTurn() {
+        let defaults = freshDefaults()
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.messages.id)
+        UpdateIntroGate.markSeen(.messages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.packages.id)
+        UpdateIntroGate.markSeen(.packages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
 
@@ -72,16 +85,27 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         let history = UpdateIntros.history
         #expect(Set(history.map(\.id)).count == history.count)
         #expect(zip(history, history.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
-        let current = try #require(UpdateIntros.current)
-        #expect(history.contains { $0.id == current.id && $0.sequence == current.sequence })
-        #expect(current.sequence == history.last?.sequence)
-        #expect(!current.slides.isEmpty)
+        let declared = UpdateIntros.declared
+        #expect(declared.map(\.id) == Array(history.suffix(declared.count)).map(\.id))
+        #expect(declared.map(\.sequence) == Array(history.suffix(declared.count)).map(\.sequence))
+        #expect(declared.allSatisfy { !$0.slides.isEmpty })
     }
 
     @Test func messagesIsTheFirst() {
         #expect(UpdateIntro.messages.id == "messages-2026-12")
         #expect(UpdateIntro.messages.sequence == 1)
         #expect(UpdateIntro.messages.slides == [.messages])
+    }
+
+    @Test func packagesIsTheSecond() {
+        #expect(UpdateIntro.packages.id == "packages-2026-12")
+        #expect(UpdateIntro.packages.sequence == 2)
+        #expect(UpdateIntro.packages.slides == [.packages])
+    }
+
+    /// No off switch (owner, 2026-12-11): every build ships it.
+    @Test func packagesShipsInEveryBuild() {
+        #expect(UpdateIntro.packages.ships)
     }
 
     /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
@@ -136,6 +160,8 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["packages"]) == [.packages])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
     }
     #endif
 }
@@ -525,5 +551,199 @@ private final class FakeHost: UpdateIntroHost {
         #expect(eligibility().stillDue())
         #expect(!eligibility(signedIn: true).stillDue())
         #expect(eligibility().mightShow())
+    }
+}
+
+@Suite struct PackagesUpdateEligibilityTests {
+    private func eligibility(saved: Bool?) -> PackagesUpdateEligibility {
+        PackagesUpdateEligibility(probe: PackagesUpdateProbe(hasSavedPackage: { saved }))
+    }
+
+    /// packages-update-intro.md §1.2, every outcome.
+    @Test func checks() async {
+        #expect(await eligibility(saved: false).check() == .show)
+        #expect(await eligibility(saved: true).check() == .notNeeded("saved"))
+        #expect(await eligibility(saved: nil).check() == .notNow("store"))
+    }
+
+    /// Unwired (no database handed over yet), the store reads as unreadable: not now, never a
+    /// showing to someone who may have saved packages.
+    @Test func unwiredWaits() async {
+        #expect(await PackagesUpdateEligibility(probe: PackagesUpdateProbe()).check() == .notNow("store"))
+    }
+
+    /// The live read against a real database: empty shows, one saved package is not needed.
+    @Test func liveRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let live = PackagesUpdateEligibility(probe: .live(database: { database }))
+        #expect(await live.check() == .show)
+        try await database.savePackage(key: "1Z999AA10123456784", code: "1Z999AA10123456784", carrier: .ups, name: "Shoes")
+        #expect(await live.check() == .notNeeded("saved"))
+        let closed = PackagesUpdateEligibility(probe: .live(database: { nil }))
+        #expect(await closed.check() == .notNow("store"))
+    }
+
+    @MainActor @Test func mightShowAndStillDue() {
+        #expect(eligibility(saved: false).mightShow())
+        #expect(eligibility(saved: false).stillDue())
+    }
+}
+
+/// An eligibility with one fixed answer.
+private nonisolated struct Answers: UpdateIntroEligibility {
+    let answer: UpdateIntroCheck
+    func mightShow() -> Bool { true }
+    nonisolated func check() async -> UpdateIntroCheck { answer }
+    func stillDue() -> Bool { true }
+}
+
+/// Falling through (update-intro.md §3.3; owner bug, build 2612191241): an intro whose check
+/// answers "not needed" (Messages for someone signed in) hands the same launch to the next
+/// unseen declared intro (Packages), so the first intro that should show does show. At most one
+/// shows per launch; "not now" keeps its turn; a new user never meets one.
+@MainActor
+@Suite struct UpdateIntroFallThroughTests {
+    private func pair(_ first: UpdateIntroCheck, _ second: UpdateIntroCheck) -> (UpdateIntro, UpdateIntro) {
+        (UpdateIntro(id: "first-2026-12", sequence: 1, slides: [.messages], ships: true, eligibility: Answers(answer: first)),
+         UpdateIntro(id: "second-2026-12", sequence: 2, slides: [.packages], ships: true, eligibility: Answers(answer: second)))
+    }
+
+    /// One cold launch on `defaults`, as the scene runs it: the current intro and its followers,
+    /// the check after the first frame, the splash's natural end. Returns the attempt once it has
+    /// decided.
+    private func launch(
+        _ declared: [UpdateIntro], defaults: UserDefaults, host: FakeHost = FakeHost(), onboarded: Bool = false,
+        introSeen: Bool = true
+    ) async throws -> UpdateIntroAttempt? {
+        guard let current = UpdateIntros.current(defaults: defaults, declared: declared) else { return nil }
+        let might = UpdateIntroRules.mightShow(
+            current: current, override: .none, introSeen: introSeen, seen: UpdateIntroGate.isSeen(current, defaults: defaults),
+            onboardedThisLaunch: onboarded, instanceMightShow: true, launchedForCommand: false, hasSplash: true)
+        guard might else { return nil }
+        let followers = UpdateIntroRules.followers(
+            of: current, declared: declared, override: .none,
+            isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { _ in true })
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        #expect(attempt.begin(current, followers: followers, override: .none, host: host))
+        attempt.splashEnded("metal", checkWait: .seconds(60))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        #expect(attempt.phase != .pending)
+        return attempt
+    }
+
+    @Test func notNeededFallsThroughToTheNextInTheSameLaunch() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.notNeeded("session"), .show)
+        let host = FakeHost()
+        let attempt = try #require(try await launch([first, second], defaults: defaults, host: host))
+        #expect(attempt.phase == .shown)
+        #expect(attempt.intro?.id == second.id)
+        #expect(host.presented.count == 1, "one intro per launch")
+        #expect(UpdateIntroGate.isSeen(first, defaults: defaults))
+        #expect(UpdateIntroGate.isSeen(second, defaults: defaults))
+        // Never again: the next launch has nothing.
+        #expect(try await launch([first, second], defaults: defaults) == nil)
+    }
+
+    @Test func firstAlreadySeenTheSecondShows() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.notNeeded("session"), .show)
+        UpdateIntroGate.markSeen(first, defaults: defaults)
+        let host = FakeHost()
+        let attempt = try #require(try await launch([first, second], defaults: defaults, host: host))
+        #expect(attempt.phase == .shown)
+        #expect(attempt.intro?.id == second.id)
+        #expect(host.presented.count == 1)
+    }
+
+    @Test func notNowKeepsBothQueued() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.notNow("offline"), .show)
+        let host = FakeHost()
+        let attempt = try #require(try await launch([first, second], defaults: defaults, host: host))
+        #expect(attempt.phase == .abandoned)
+        #expect(host.presented.isEmpty)
+        #expect(!UpdateIntroGate.isSeen(first, defaults: defaults))
+        #expect(!UpdateIntroGate.isSeen(second, defaults: defaults))
+        #expect(UpdateIntros.current(defaults: defaults, declared: [first, second])?.id == first.id)
+    }
+
+    @Test func bothNotNeededShowNothingAndMarkBoth() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.notNeeded("session"), .notNeeded("saved"))
+        let host = FakeHost()
+        let attempt = try #require(try await launch([first, second], defaults: defaults, host: host))
+        #expect(attempt.phase == .abandoned)
+        #expect(host.presented.isEmpty)
+        #expect(host.releases == [true])
+        #expect(UpdateIntroGate.isSeen(first, defaults: defaults))
+        #expect(UpdateIntroGate.isSeen(second, defaults: defaults))
+        #expect(UpdateIntros.current(defaults: defaults, declared: [first, second]) == nil)
+    }
+
+    /// The first not needed, the second not now: nothing this launch, the second next launch.
+    @Test func notNowAfterAFallThroughWaitsForTheNextLaunch() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.notNeeded("session"), .notNow("store"))
+        let attempt = try #require(try await launch([first, second], defaults: defaults))
+        #expect(attempt.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(first, defaults: defaults))
+        #expect(!UpdateIntroGate.isSeen(second, defaults: defaults))
+        #expect(UpdateIntros.current(defaults: defaults, declared: [first, second])?.id == second.id)
+    }
+
+    /// Both would show: only the first, this launch; the second on the next; then none. Each once.
+    @Test func atMostOnePerLaunchEachOnce() async throws {
+        let defaults = freshDefaults()
+        let (first, second) = pair(.show, .show)
+        let one = FakeHost(), two = FakeHost()
+        let attempt = try #require(try await launch([first, second], defaults: defaults, host: one))
+        #expect(attempt.intro?.id == first.id)
+        #expect(one.presented.count == 1)
+        #expect(!attempt.begin(second, override: .none, host: one), "one attempt per process")
+        #expect(!UpdateIntroGate.isSeen(second, defaults: defaults))
+        let next = try #require(try await launch([first, second], defaults: defaults, host: two))
+        #expect(next.intro?.id == second.id)
+        #expect(two.presented.count == 1)
+        #expect(try await launch([first, second], defaults: defaults) == nil)
+    }
+
+    /// A new install: onboarding (finished, skipped or interrupted) and never an update intro,
+    /// in that launch or later.
+    @Test func aNewUserNeverMeetsOne() async throws {
+        let (first, second) = pair(.show, .show)
+        // Before onboarding finishes (first launch, or onboarding interrupted by a kill or a link):
+        // the intro key is unset, so nothing is due, whatever the update intros' keys say.
+        let interrupted = freshDefaults()
+        #expect(try await launch([first, second], defaults: interrupted, introSeen: false) == nil)
+        // The launch onboarding showed in: never.
+        #expect(try await launch([first, second], defaults: freshDefaults(), onboarded: true) == nil)
+        // Onboarding finished or skipped (one writer, `IntroViewController.finished`): every
+        // declared intro is spent, so no later launch has one.
+        let onboarded = freshDefaults()
+        UpdateIntroGate.onboardingFinished(defaults: onboarded)
+        #expect(UpdateIntros.declared.allSatisfy { UpdateIntroGate.isSeen($0, defaults: onboarded) })
+        #expect(UpdateIntros.current(defaults: onboarded) == nil)
+    }
+
+    @Test func followers() {
+        let defaults = freshDefaults()
+        let a = intro("a-2026-12", sequence: 1), b = intro("b-2026-12", sequence: 2)
+        let off = intro("c-2026-12", sequence: 3, ships: false), d = intro("d-2026-12", sequence: 4)
+        let all = [a, b, off, d]
+        let seen: (UpdateIntro) -> Bool = { UpdateIntroGate.isSeen($0, defaults: defaults) }
+        let ids = { (o: UpdateIntroOverride) in
+            UpdateIntroRules.followers(of: a, declared: all, override: o, isSeen: seen, instanceMightShow: { _ in true }).map(\.id)
+        }
+        #expect(ids(.none) == ["b-2026-12", "d-2026-12"], "after the current one, shipping only")
+        #expect(ids(.respectSeen) == ["b-2026-12", "c-2026-12", "d-2026-12"])
+        #expect(ids(.show).isEmpty, "a forced run is about the current intro alone")
+        #expect(ids(.due(scriptedCheck: false)).isEmpty)
+        #expect(ids(.off).isEmpty)
+        UpdateIntroGate.markSeen(b, defaults: defaults)
+        #expect(ids(.none) == ["d-2026-12"])
+        #expect(UpdateIntroRules.followers(
+            of: a, declared: all, override: .none, isSeen: seen, instanceMightShow: { $0.id != "d-2026-12" }).isEmpty)
     }
 }

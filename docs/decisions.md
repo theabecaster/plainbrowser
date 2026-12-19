@@ -19034,6 +19034,80 @@ grouped or filtered by emoji, with counts), in Plain's own look.
   picture twice (a new view fades its photo in).
 - Signpost: `messages.reactions.filter` (event, the rows it shows).
 
+## Package tracking codes (2026-12-18, tracking-codes)
+
+Owner: recognize tracking codes in messages, tap to track on the carrier's own page, save with a
+name, a Packages place, synced. Design brief: `docs/research/tracking-codes.md`; the
+owner's decisions below override it where they differ.
+
+- **Recognition is Plain's own rules plus Apple's.** Strong forms are recognized anywhere because
+  their check digit makes a false match rare: UPS `1Z` (mod 10 over 15 characters), USPS IMpb
+  (92-95 + 20 digits, mod 10 with weights 3,1), UPU S10 (`AA123456785US`, weights 8,6,4,2,3,5,9,7)
+  for posts with a known page (US, ES, MX, CA, GB, DE, FR, AR), Amazon `TBA/TBC/TBM` + 12 digits,
+  Correos `PQ`. Weak forms are digits only (FedEx 12 and 15, DHL 10, Estafeta 22): they need
+  Apple's DataDetector (`.shipmentTrackingNumber`, iOS 26) to agree and a cue word in the message
+  (`FixedChoices.packageCueWords`), so phone numbers, IBANs, cards and order numbers stay text.
+  Canada Post's 16 digits and FedEx's 96 form are left out: they clash with card numbers.
+  The check-digit rules follow jkeen/tracking_number_data (MIT, compatible with AGPL-3.0-only);
+  the rules were written again in Swift and checked with known codes, no file was copied.
+- **Apple's detector is async, the chat measurer is sync.** Apple's answer is cached by message
+  text (`PackageAgreements`); a row measured before it is marked pending, asked off the main
+  actor after the rows apply, and measured once more only when the answer is new.
+- **The carrier's own page, never Apple's.** `trackingURL` from DataDetector goes through
+  Apple's redirect; Plain builds the carrier's address itself (`PackageCarrier.trackingURL`).
+  Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
+  the code, say "Code copied" and open their tracking page.
+- **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
+  two (`FixedChoices.packageStripsPerMessage`), then "+N more". Codes are not recognized in
+  messages still sending or failed, nor in automatic answers.
+- **Saved packages are browser data, not Messages data.** They live in the profile's database
+  (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
+  does not clear them, as it does not clear the reading list.
+- **Packages sync with iCloud like the reading list.** Each saved package is one `Package`
+  record in the profile's zone, keyed by its code (`SyncKind.package`, key `SavedPackage.key`).
+  The code, carrier, name and source page are encrypted fields; only the saved and received
+  dates are plain, as the reading list's dates are. Triggers (migration v17.packagesSync) mark a
+  package saved, renamed, marked received or removed; the newer change wins, and a package
+  removed on one device is removed on the others. Where a code was mentioned in Messages is
+  never synced: each device finds that in its own messages.
+- **No live status** (owner, 2026-12-18 21:35). Plain makes no server calls for packages and
+  shows no status: tapping a code or a saved package opens the carrier's own tracking page in a
+  new tab with the code filled in, from Plain's own carrier templates; a carrier with no such
+  link opens its tracking page and copies the code. An earlier plan for status through Plain's
+  server (docs/messages-api.md §16b) was built and removed the same day.
+
+## Packages' update intro (owner, 2026-12-18, tracking-codes)
+
+The owner's order, 2026-12-18 (update-intro.md §13 item 1): "A new reusable what's-new intro for
+Packages with the FULL onboarding look, feel and sound. Reuse FeatureUI/Intro,
+MessagesService+UpdateIntro and Soundtrack. Shown once per id. Do NOT change onboarding except to
+add Packages as one entry in its smaller-features list." Instance doc:
+`docs/research/packages-update-intro.md`.
+
+- **Id `packages-2026-12`, sequence 2,** one slide, `.packages`: a new intro step type
+  (`IntroPackagesStep.swift`) in the intro's own look (the dawn as a band, `DisplayText`, the
+  entrances, the wide layouts), informational, so its way out is the update's Done. It shows the
+  feature with its real pieces: a chat bubble with a code, the package strip under it whose glyph
+  fills in the accent, and the saved package as Packages lists it, with the way to its carrier's
+  page; no status. Under Reduce Motion it shows that end at once.
+- **It does not replace Messages' intro** (lead, 2026-12-18). Both stay declared
+  (`UpdateIntros.declared`); the current one is the oldest this device hasn't seen, so someone
+  who never met Messages' sees it first and Packages' on a later launch, each once. Onboarding
+  marks every declared intro seen. update-intro.md §1 and §13 items 3 and 8 say so now.
+- **No ships flag** for Packages' intro: the owner forbids feature flags and off switches
+  (2026-12-11), so it passes `ships: true`. Messages' intro keeps its flag as it was.
+- **Eligibility reads the database.** `check()` reads one row of the saved packages from the
+  database the launch already opens (`PackagesUpdateProbe.live(database:)`, wired after the first
+  frame): a saved package is `.notNeeded("saved")`, an unreadable store `.notNow("store")`. Only
+  the main (Personal) profile's database: opening the others during the splash would cost the
+  launch. `stillDue()` is true: no in-memory mirror of every window's packages exists, and a save
+  needs a chat or a page the splash covers.
+- **Music and haptics:** nothing new (update-intro.md §7). One slide plays the update ladder's
+  rung 4; the step has no cues or haptics of its own, as the other informational steps.
+- **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
+  rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
+  step already scrolls, so it still fits the Duo's outer screen.
+
 ## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
 
 - **Owner: "Spotlight exclusion: yes".** Plain puts no page in iPhone search or Siri suggestions:
@@ -19068,3 +19142,22 @@ grouped or filtered by emoji, with counts), in Plain's own look.
 - **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
   activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
   parameter in app code.
+
+## Update intros fall through a "not needed" (2026-12-19, fix-intro-fallthrough)
+
+Owner, build 2612191241: "I don't get the update intro for packages like I asked for?!!" The
+current intro is the oldest unseen declared one, and a launch tried only that one. For someone
+signed in to Messages, Messages' check answers `.notNeeded("session")`: the attempt marked it seen
+and gave up, so no intro showed, and Packages' waited for another cold launch.
+
+- **Decision:** `.notNeeded` marks the intro seen and the same attempt goes on to the next unseen
+  declared intro (`UpdateIntroRules.followers`), under the same splash and check wait. The first
+  intro that should show does show (update-intro.md §3.3, "Falling through").
+- **Kept:** at most one intro per launch; each once, counted when visible; `.notNow` keeps its turn
+  (later intros stay queued behind it, so a deferred older intro is never skipped); no intro on a
+  launch where onboarding showed (a host blocker `onboarded` beside the `PlainIntroSeen` rule); a
+  new install's onboarding, finished or skipped, marks every declared intro, and one interrupted
+  leaves `PlainIntroSeen` unset, so no update intro is ever due before it (owner, 2026-12-19:
+  update intros are for updaters only).
+- **Why not show Packages first:** the order stays the owner's (Messages, then Packages); only an
+  intro that cannot apply to this person gives way.

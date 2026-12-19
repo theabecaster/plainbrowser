@@ -1733,19 +1733,20 @@ public final class CountdownIntakeJournal: @unchecked Sendable {
                 await giveUpAsync(hold)
                 throw CancellationError()
             }
-            let remaining = ContinuousClock.now.duration(to: deadline)
-            if remaining <= .zero {
-                await giveUpAsync(hold)
-                throw Failure.lockTimedOut
-            }
             if hold.isStarting {
-                // The shared assertion is still starting: resumed the moment it answers; the start
-                // has its own bound and does not use up this lock's deadline.
+                // The shared assertion is still starting: resumed the moment it answers, then one
+                // try at once (as the effect lock and the records do); the start has its own bound
+                // and does not use up this lock's deadline.
                 guard await hold.awaitStart(extending: &deadline) else {
                     await giveUpAsync(hold)
                     throw Failure.lockTimedOut
                 }
             } else {
+                let remaining = ContinuousClock.now.duration(to: deadline)
+                if remaining <= .zero {
+                    await giveUpAsync(hold)
+                    throw Failure.lockTimedOut
+                }
                 do {
                     try await Task.sleep(for: min(remaining, pollInterval))
                 } catch {

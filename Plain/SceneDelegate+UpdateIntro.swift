@@ -2,6 +2,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import ShellUI
+import Storage
 import UIKit
 
 // Update intros in the app (docs/research/update-intro.md): this scene holds the attempt when its
@@ -22,7 +23,13 @@ extension SceneDelegate: UpdateIntroHost {
             launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil || newWindowRequest != nil,
             hasSplash: true
         )
-        guard might, UpdateIntroAttempt.shared.begin(current, override: override, host: self) else { return }
+        guard might else { return }
+        // An intro whose check answers "not needed" hands the launch to the next one (§3.3).
+        let followers = UpdateIntroRules.followers(
+            of: current, declared: UpdateIntros.declared, override: override,
+            isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { $0.eligibility.mightShow() }
+        )
+        guard UpdateIntroAttempt.shared.begin(current, followers: followers, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
         // What a touch or a key during the splash started decides whether it still shows (§3.1).
         window.watchesLaunchInput = true
@@ -66,6 +73,10 @@ extension SceneDelegate: UpdateIntroHost {
     func updateIntroAfterFirstFrame() {
         guard let current = UpdateIntros.current else { return }
         UpdateIntroGate.raiseNewest(to: current)
+        // Packages' check reads the database the launch already opens (packages-update-intro.md
+        // §1.2): one row, off the main thread, never a second opening.
+        let database = AppServices.shared.database
+        PackagesUpdateEligibility.probe = .live(database: { await database.value })
         UpdateIntroAttempt.shared.startCheck()
     }
 
@@ -73,6 +84,9 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
+        // Never on a launch where onboarding showed (a new user): onboarding marks every declared
+        // intro, and this keeps it so even if an attempt began in another scene first.
+        if IntroGate.wasSeenThisLaunch { return "onboarded" }
         // A key reached the app (a key command, or typing), or a finger is still down: the person
         // is at work. A touch that lifted counts only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {

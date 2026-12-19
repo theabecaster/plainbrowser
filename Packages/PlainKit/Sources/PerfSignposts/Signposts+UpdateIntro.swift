@@ -20,4 +20,7 @@ extension Signposts {
     /// Event: a tap on the Messages step's sign-in buttons (onboarding or an update intro); the
     /// message names the button.
     public static let introMessagesAction: StaticString = "intro.messagesAction"
+    /// Animation interval: the Packages slide's demo (the strip's glyph filling in, the status
+    /// moving on), by itself on arrival.
+    public static let introPackagesDemo: StaticString = "intro.packagesDemo"
 }

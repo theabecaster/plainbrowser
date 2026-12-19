@@ -480,6 +480,8 @@ extension BrowserViewController {
         relayOutOnReturn()
         noteActiveForAppLinks()
         offerArchiveNotice()
+        // Packages other devices saved meanwhile (iCloud) reach More's row and the chat strips.
+        sheets.refreshPackages()
     }
 
     /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.

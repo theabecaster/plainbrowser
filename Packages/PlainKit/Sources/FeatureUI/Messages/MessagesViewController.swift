@@ -50,6 +50,13 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         // A conversation already open reads the new one too.
         didSet { conversation?.helpPlaces = helpPlaces }
     }
+    /// The profile's saved packages (tracking-codes): what a conversation's package strips show
+    /// and save to. Set by the shell.
+    public weak var packages: PackagesModel? {
+        didSet { conversation?.packages = packages }
+    }
+    /// A saved package's glyph, or Show Package: its detail (Packages), by key.
+    public var onShowPackage: ((String) -> Void)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
@@ -228,6 +235,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
             controller.helpPlaces = helpPlaces
+            controller.packages = packages
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
         }
@@ -362,6 +370,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         onOpenLink?(url)
     }
 
+    func conversation(_ conversation: ConversationViewController, showPackage key: String) {
+        onShowPackage?(key)
+    }
+
     func makeLateOpener() -> MessagesLateOpener {
         takeLateOpener?() ?? MessagesLateOpener(
             openLink: { [weak self] url in self?.onOpenLink?(url) },
@@ -487,6 +499,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
             controller.helpPlaces = helpPlaces
+            controller.packages = packages
             controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: false)
         }

@@ -1,0 +1,293 @@
+#if os(iOS)
+import BrowserCore
+import PerfSignposts
+import Storage
+import SwiftUI
+
+/// What the Packages place and a package's detail ask of the window (tracking-codes §7.5, §7.6).
+@MainActor
+public struct PackagesActions {
+    /// Opens the carrier's own page for the package in a new tab (the presenter dismisses).
+    public var track: (SavedPackage) -> Void
+    /// The messages that mention a code (its key), newest first; none without Messages.
+    public var mentions: (String) async -> [PackageMentionItem]
+    /// A chat's name, for a mention.
+    public var chatTitle: (UUID) -> String?
+    /// Opens the chat at the message (the presenter dismisses).
+    public var openMention: (PackageMentionItem) -> Void
+
+    public init(
+        track: @escaping (SavedPackage) -> Void, mentions: @escaping (String) async -> [PackageMentionItem],
+        chatTitle: @escaping (UUID) -> String?, openMention: @escaping (PackageMentionItem) -> Void
+    ) {
+        self.track = track
+        self.mentions = mentions
+        self.chatTitle = chatTitle
+        self.openMention = openMention
+    }
+}
+
+/// The Packages sheet: saved packages on their way first, then received ones (kept 30 days),
+/// searchable. A tap opens the detail; swipe right marks received or not, left deletes.
+public struct PackagesView: View {
+    @Bindable private var model: PackagesModel
+    private let actions: PackagesActions
+    private let onDone: (() -> Void)?
+    @State private var path: [String]
+
+    /// `opening`: a package's key to show its detail at once (a strip's saved glyph).
+    public init(model: PackagesModel, opening: String? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil) {
+        self.model = model
+        self.actions = actions
+        self.onDone = onDone
+        _path = State(initialValue: opening.map { [$0] } ?? [])
+    }
+
+    public var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                SheetSearchRow(prompt: PackagesWording.search, text: $model.query)
+                if !model.onTheWay.isEmpty {
+                    Section { rows(model.onTheWay) }
+                }
+                if !model.received.isEmpty {
+                    Section(PackagesWording.received) { rows(model.received) }
+                }
+            }
+            .paperSheet()
+            .animation(.snappy(duration: 0.25), value: model.packages)
+            .overlay {
+                if model.isLoaded, model.onTheWay.isEmpty, model.received.isEmpty {
+                    if model.query.isEmpty {
+                        PaperEmptyState(message: PackagesWording.empty, systemImage: "shippingbox")
+                    } else {
+                        ContentUnavailableView.search(text: model.query)
+                    }
+                }
+            }
+            .sheetTitle(PackagesWording.packages, onDone: onDone)
+            .navigationDestination(for: String.self) { key in
+                PackageDetailView(model: model, key: key, actions: actions)
+            }
+        }
+        .tint(Style.accent)
+        .task {
+            Signposts.signposter.emitEvent(Signposts.packagesShow)
+            await model.reload()
+        }
+    }
+
+    private func rows(_ packages: [SavedPackage]) -> some View {
+        ForEach(packages) { package in
+            NavigationLink(value: package.key) {
+                PackageRow(package: package)
+            }
+            .accessibilityIdentifier("packages.row")
+            .swipeActions(edge: .leading) {
+                Button(
+                    package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
+                    systemImage: package.isReceived ? "shippingbox" : "checkmark"
+                ) {
+                    Task { await model.setReceived(package, !package.isReceived) }
+                }
+                .tint(Style.accent)
+            }
+            .swipeActions(edge: .trailing) {
+                Button(PackagesWording.delete, role: .destructive) {
+                    Task { await model.remove(package) }
+                }
+                .tint(Style.destructive)
+            }
+            // As Reading List's rows: the row's own actions on a long press.
+            .contextMenu {
+                Button(PackagesWording.trackPackage, systemImage: "arrow.up.forward.app") {
+                    Signposts.signposter.emitEvent(Signposts.packageTrack, "list")
+                    actions.track(package)
+                }
+                Button(PackagesWording.copyCode, systemImage: "doc.on.doc") {
+                    Signposts.signposter.emitEvent(Signposts.packageCopy, "list")
+                    UIPasteboard.plain.string = package.key
+                }
+                Button(
+                    package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
+                    systemImage: package.isReceived ? "shippingbox" : "checkmark"
+                ) {
+                    Task { await model.setReceived(package, !package.isReceived) }
+                }
+                Section {
+                    Button(PackagesWording.delete, systemImage: "trash", role: .destructive) {
+                        Task { await model.remove(package) }
+                    }
+                }
+            }
+        }
+        .paperRows()
+    }
+}
+
+/// A row in Reading List's shape: the name, then one footnote line with the carrier (its mark,
+/// as words), the code short and the day it was saved.
+///
+/// No live status in v1 (owner, 2026-12-18). Should a carrier's status come later, its mark joins
+/// the footnote line; nothing is held for it now.
+struct PackageRow: View {
+    let package: SavedPackage
+
+    private var detail: String {
+        [package.carrier.name, PackageCode.shortened(package.key), package.savedAt.formatted(.dateTime.month(.abbreviated).day())]
+            .joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(package.name)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(package.isReceived ? PackagesWording.received : "")
+    }
+}
+
+/// One package: its name (edited in place), Track, the code with Copy, where it was mentioned,
+/// Received and Delete.
+struct PackageDetailView: View {
+    @Bindable var model: PackagesModel
+    let key: String
+    let actions: PackagesActions
+    @State private var name = ""
+    /// The person typed in the name: only then does leaving write it (a rename from another
+    /// device meanwhile is never undone by closing the detail).
+    @State private var edited = false
+    @State private var mentions: [PackageMentionItem]?
+    @State private var asksDelete = false
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var package: SavedPackage? { model.package(forKey: key) }
+
+    var body: some View {
+        List {
+            Group {
+                if let package {
+                    Section {
+                        TextField(PackagesWording.name, text: Binding(get: { name }, set: { name = $0; edited = true }))
+                            .font(.title3.weight(.semibold))
+                            .submitLabel(.done)
+                            .onSubmit { rename(package) }
+                            .accessibilityIdentifier("package.detail.name")
+                        Button {
+                            Signposts.signposter.emitEvent(Signposts.packageTrack, "detail")
+                            actions.track(package)
+                        } label: {
+                            Label(PackagesWording.trackPackage, systemImage: "shippingbox")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("package.detail.track")
+                    }
+                    Section {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(package.carrier.name).font(.footnote).foregroundStyle(.secondary)
+                                Text(package.code).font(.body.monospaced()).textSelection(.enabled)
+                            }
+                            Spacer()
+                            Button(PackagesWording.copyCode, systemImage: copied ? "checkmark" : "doc.on.doc") { copy(package) }
+                                .labelStyle(.iconOnly)
+                                .contentTransition(.symbolEffect(.replace))
+                                .accessibilityIdentifier("package.detail.copy")
+                        }
+                        Text(savedLine(package)).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let mentions, !mentions.isEmpty {
+                        Section(PackagesWording.mentionedIn) {
+                            ForEach(mentions) { mention in
+                                Button { actions.openMention(mention) } label: { mentionRow(mention) }
+                                    .tint(.primary)
+                                    .accessibilityIdentifier("package.detail.mention")
+                            }
+                        }
+                    }
+                    Section {
+                        Button(package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
+                               systemImage: package.isReceived ? "shippingbox" : "checkmark") {
+                            Task { await model.setReceived(package, !package.isReceived) }
+                        }
+                        .accessibilityIdentifier("package.detail.received")
+                        Button(PackagesWording.deletePackage, systemImage: "trash", role: .destructive) { asksDelete = true }
+                            .accessibilityIdentifier("package.detail.delete")
+                    }
+                }
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        // The sheet's own pinned header with Back, as every pushed screen in a sheet: the system
+        // bar put Back in the Duo's outer status rail, outside the sheet (design lead, 2026-12-19).
+        .sheetTitle(package?.carrier.name ?? "")
+        .confirmationDialog(PackagesWording.deleteQuestion(package?.name ?? ""), isPresented: $asksDelete, titleVisibility: .visible) {
+            Button(PackagesWording.delete, role: .destructive) {
+                guard let package else { return }
+                Task {
+                    await model.remove(package)
+                    dismiss()
+                }
+            }
+        }
+        .onAppear { name = package?.name ?? "" }
+        // A name changed elsewhere shows here unless the person is editing it.
+        .onChange(of: package?.name) { _, stored in if !edited, let stored { name = stored } }
+        .onDisappear { if let package { rename(package) } }
+        .task(id: key) {
+            Signposts.signposter.emitEvent(Signposts.packageDetail, "show")
+            mentions = await actions.mentions(key)
+        }
+    }
+
+    private func mentionRow(_ mention: PackageMentionItem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(actions.chatTitle(mention.conversationID) ?? mention.senderName ?? "")
+                .lineLimit(1)
+            Text(mention.sentAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    private func rename(_ package: SavedPackage) {
+        guard edited else { return }
+        edited = false
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != package.name else { return }
+        Task { await model.rename(package, to: trimmed) }
+    }
+
+    /// "Saved Dec 18", or "Saved Dec 18 from shop.example".
+    private func savedLine(_ package: SavedPackage) -> String {
+        let day = package.savedAt.formatted(.dateTime.month(.abbreviated).day())
+        guard let host = package.sourceURL?.host() else { return PackagesWording.savedOn(day) }
+        return PackagesWording.savedOn(day, from: host)
+    }
+
+    private func copy(_ package: SavedPackage) {
+        Signposts.signposter.emitEvent(Signposts.packageCopy, "detail")
+        UIPasteboard.plain.string = package.key
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
+    }
+}
+#endif

@@ -1003,6 +1003,8 @@ actor PreviewBackend: MessagesBackend {
 
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
 
+    func packageMentions(key: String) -> [PackageMention] { [] }
+
     func deleteConversation(conversationID: String) throws {
         // A friend stays one with no chat (api §8 "Friends"), as the engine keeps the server's list.
         if let c = byID[conversationID], !c.isRequest, !outgoingWaiting.contains(conversationID), c.summary.kind == .dm, var peer = c.summary.peer {

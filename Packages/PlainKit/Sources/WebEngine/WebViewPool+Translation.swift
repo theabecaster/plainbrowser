@@ -39,6 +39,30 @@ extension WebViewPool {
         tab.set(\.pageLanguage, nil)
         tab.set(\.translationTarget, nil)
         tab.set(\.translation, .original)
+        tab.set(\.pagePackageCodes, [])
+        tab.set(\.pagePackageCodesURL, nil)
+    }
+
+    /// The page's pieces of text with six digits in a row: its package codes, strong forms only
+    /// (a page has no cue a chat has), recognized off the main thread. Never in a private tab.
+    func receivePageCodes(_ text: String, in slot: Slot) {
+        guard let tab = slot.tab, !tab.isPrivate else { return }
+        let page = slot.translation.page
+        let document = slot.webView.url
+        guard PackageCodes.mightContain(text) else {
+            tab.set(\.pagePackageCodes, [])
+            tab.set(\.pagePackageCodesURL, nil)
+            return
+        }
+        Task { [weak slot, weak tab] in
+            let codes = await Task.detached(priority: .utility) {
+                var seen = Set<String>()
+                return PackageCodes.recognize(text).filter { $0.isStrong && seen.insert($0.key).inserted }
+            }.value
+            guard let slot, let tab, slot.translation.page == page, slot.tab === tab else { return }
+            tab.set(\.pagePackageCodes, codes)
+            tab.set(\.pagePackageCodesURL, document)
+        }
     }
 
     /// The language check reported. Recognized off the main thread, then the shell's translator
@@ -182,6 +206,7 @@ extension WebViewPool {
         case "language":
             guard !fromReader else { return nil }
             receivePageLanguage(declared: body["lang"] as? String ?? "", sample: body["sample"] as? String ?? "", in: slot)
+            receivePageCodes(body["codes"] as? String ?? "", in: slot)
             return nil
         case "translate":
             guard let translator, let pair = slot.translation.pair, let units = body["units"] as? [[String]] else { return nil }

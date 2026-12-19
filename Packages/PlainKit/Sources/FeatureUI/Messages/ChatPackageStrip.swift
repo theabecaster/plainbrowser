@@ -29,7 +29,10 @@ nonisolated extension ChatMeasurer {
         let interval = Signposts.signposter.beginInterval(Signposts.packageRecognize)
         defer { Signposts.signposter.endInterval(Signposts.packageRecognize, interval) }
         let apple = PackageAgreements.shared.cached(text)
-        if apple == nil, PackageCodes.needsAgreement(text, excluding: links) { pending = true }
+        if apple == nil, PackageCodes.needsAgreement(text, excluding: links) {
+            pending = true
+            PackageAgreements.shared.noteWaiting(text)
+        }
         return PackageCodes.recognize(text, apple: apple ?? [], excluding: links)
     }
 

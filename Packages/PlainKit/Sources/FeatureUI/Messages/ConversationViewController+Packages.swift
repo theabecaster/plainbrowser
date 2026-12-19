@@ -195,13 +195,10 @@ extension ConversationViewController {
     /// off the main thread; the history is measured again only when an answer is new.
     func askPackageAgreements() {
         guard !packageAgreementsInFlight else { return }
-        var texts: [String] = []
-        for row in rows where row.packageAgreementPending {
-            if let text = row.attributedText?.string { texts.append(text) }
-        }
-        guard !texts.isEmpty else { return }
+        // What the measures left waiting, not a walk of the rows.
+        let asked = PackageAgreements.shared.takeWaiting()
+        guard !asked.isEmpty else { return }
         packageAgreementsInFlight = true
-        let asked = texts
         Task { [weak self] in
             let changed = await Self.checkAgreements(asked)
             guard let self else { return }
@@ -211,7 +208,7 @@ extension ConversationViewController {
     }
 
     @concurrent
-    nonisolated private static func checkAgreements(_ texts: [String]) async -> Bool {
+    nonisolated private static func checkAgreements(_ texts: Set<String>) async -> Bool {
         await PackageAgreements.shared.check(texts)
     }
 }

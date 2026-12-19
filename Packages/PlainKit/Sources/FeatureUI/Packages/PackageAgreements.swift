@@ -18,8 +18,25 @@ nonisolated final class PackageAgreements: Sendable {
     private let answers = Mutex<[String: [PackageAppleMatch]]>([:])
     private static let limit = FixedChoices.packageAgreementsKept
 
+    /// Texts the measurer left plain for want of an answer, asked about after the measure. Kept
+    /// here as they are measured, so the conversation never walks its rows to find them (a message
+    /// coming in costs the main thread what changed, not the history).
+    private let waiting = Mutex<Set<String>>([])
+
     func cached(_ text: String) -> [PackageAppleMatch]? {
         answers.withLock { $0[text] }
+    }
+
+    func noteWaiting(_ text: String) {
+        waiting.withLock { _ = $0.insert(text) }
+    }
+
+    /// The texts waiting since the last call, emptied.
+    func takeWaiting() -> Set<String> {
+        waiting.withLock { set in
+            defer { set.removeAll() }
+            return set
+        }
     }
 
     /// Asks Apple's detector about each text not asked yet; returns whether any answer is new.

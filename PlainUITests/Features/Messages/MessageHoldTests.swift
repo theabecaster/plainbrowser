@@ -329,24 +329,21 @@ final class MessageHoldTests: XCTestCase {
     // MARK: Reading the screen
 
     /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
-    /// The screen the app is on, whole, in the points its elements' frames use. On the Duo
-    /// unfolded `XCUIScreen.main` (and the app's own shot) is the outer screen, dark while the app
-    /// is on the inner one, so the face read 0 there (fix-duo-menu-keyboard, 2026-12-19, on dev
-    /// too): the screen whose size is the app's frame, else the brightest.
+    /// The app's window as a picture laid out in the points its elements' frames use. Not
+    /// `XCUIScreen.main`: on the Duo unfolded that is the outer screen, dark while the app is on
+    /// the inner one, and the inner screen's own shot is landscape while XCUITest's frames there
+    /// are upright, so the face read 0 (fix-duo-menu-keyboard, 2026-12-19, on dev too). The
+    /// window's own picture comes in its frame's shape, wherever the window is.
     private func shot(of app: XCUIApplication) -> UIImage {
-        let size = app.frame.size
-        let shots = XCUIScreen.screens.map { $0.screenshot().image }
-        print("hold-shot app=\(size) screens=\(shots.map(\.size))")
-        if let match = shots.first(where: { abs($0.size.width - size.width) < 2 && abs($0.size.height - size.height) < 2 }) {
-            return match
+        let window = app.windows.firstMatch
+        let frame = window.frame
+        let image = window.screenshot().image
+        print("hold-shot window=\(frame) image=\(image.size)")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1, image.scale)
+        return UIGraphicsImageRenderer(size: CGSize(width: frame.maxX, height: frame.maxY), format: format).image { _ in
+            image.draw(in: frame)
         }
-        return shots.max { brightness($0) < brightness($1) } ?? XCUIScreen.main.screenshot().image
-    }
-
-    private func brightness(_ image: UIImage) -> Double {
-        let middle = CGRect(x: image.size.width / 4, y: image.size.height / 4, width: image.size.width / 2, height: image.size.height / 2)
-        let all = pixels(of: middle.insetBy(dx: middle.width / 2 - 20, dy: middle.height / 2 - 20), in: image)
-        return all.reduce(0) { $0 + $1[0] + $1[1] + $1[2] }
     }
 
     private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {

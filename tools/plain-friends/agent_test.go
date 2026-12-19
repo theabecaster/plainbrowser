@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -30,6 +31,9 @@ func testSys(t *testing.T) (*agentSys, *bytes.Buffer, *bytes.Buffer, map[string]
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "plainbrowser")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stores := map[string]*memStore{"prod": {}, "dev": {}}
@@ -207,38 +211,64 @@ func TestAgentGitProject(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	gitDir := func(parts ...string) string {
+		p := mk(parts...)
+		write(filepath.Join(p, "HEAD"), "ref: refs/heads/main\n")
+		return p
+	}
 	// A main repository, from a folder deep inside it.
-	mk("plainbrowser", ".git")
+	gitDir("plainbrowser", ".git")
 	deep := mk("plainbrowser", "tools", "plain-friends")
 	// A worktree inside it (an absolute gitdir), and one beside it (relative).
-	mk("plainbrowser", ".git", "worktrees", "lane")
+	gitDir("plainbrowser", ".git", "worktrees", "lane")
 	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane", "commondir"), "../..\n")
 	lane := mk("plainbrowser", ".claude", "worktrees", "lane")
 	write(filepath.Join(lane, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane")+"\n")
-	mk("plainbrowser", ".git", "worktrees", "side")
+	gitDir("plainbrowser", ".git", "worktrees", "side")
 	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "side", "commondir"), "../..\n")
 	side := mk("side-wt")
 	write(filepath.Join(side, ".git"), "gitdir: ../plainbrowser/.git/worktrees/side\n")
 	// A bare main repository with a worktree.
-	mk("Aloud.git", "worktrees", "x")
+	gitDir("Aloud.git")
+	gitDir("Aloud.git", "worktrees", "x")
 	write(filepath.Join(root, "Aloud.git", "worktrees", "x", "commondir"), "../..\n")
 	aloudWT := mk("aloud-fix")
 	write(filepath.Join(aloudWT, ".git"), "gitdir: "+filepath.Join(root, "Aloud.git", "worktrees", "x"))
 	// A submodule: its gitdir has no commondir; it is its own project.
-	mk("parent", ".git", "modules", "sub")
+	gitDir("parent", ".git")
+	gitDir("parent", ".git", "modules", "sub")
 	sub := mk("parent", "sub")
 	write(filepath.Join(sub, ".git"), "gitdir: ../.git/modules/sub\n")
 	// Folder names that need making into a name.
-	mk("plainbrowserAndroid", ".git")
-	mk("abuelo_uchy_home", ".git")
-	mk("My Project!!", ".git")
-	mk("___", ".git")
+	gitDir("plainbrowserAndroid", ".git")
+	gitDir("abuelo_uchy_home", ".git")
+	gitDir("My Project!!", ".git")
+	gitDir("___", ".git")
 	long := strings.Repeat("ab", 20)
-	mk(long, ".git")
-	// A broken .git file.
+	gitDir(long, ".git")
+	// Broken metadata is refused, never guessed: a .git file that is no
+	// gitdir line, or names a missing folder; an empty .git folder; a
+	// worktree whose commondir names a missing folder or cannot be read.
 	broken := mk("broken")
 	write(filepath.Join(broken, ".git"), "nonsense\n")
+	dangling := mk("dangling")
+	write(filepath.Join(dangling, ".git"), "gitdir: "+filepath.Join(root, "nowhere")+"\n")
+	empty := filepath.Dir(mk("empty", ".git"))
+	gitDir("plainbrowser", ".git", "worktrees", "lost")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "lost", "commondir"), "../../../gone\n")
+	lost := mk("lost-wt")
+	write(filepath.Join(lost, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "lost"))
+	gitDir("plainbrowser", ".git", "worktrees", "locked")
+	mk("plainbrowser", ".git", "worktrees", "locked", "commondir") // a folder: not readable as a file
+	locked := mk("locked-wt")
+	write(filepath.Join(locked, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "locked"))
 	none := mk("none")
+	// A symlink into the repository names the repository, not where it sits.
+	gitDir("elsewhere", ".git") // a repository around the link must not win
+	link := filepath.Join(root, "elsewhere", "pb")
+	if err := os.Symlink(deep, link); err != nil {
+		t.Fatal(err)
+	}
 
 	for dir, want := range map[string]string{
 		filepath.Join(root, "plainbrowser"): "plainbrowser",
@@ -252,6 +282,7 @@ func TestAgentGitProject(t *testing.T) {
 		filepath.Join(root, "abuelo_uchy_home"):    "abuelo-uchy-home",
 		filepath.Join(root, "My Project!!"):        "my-project",
 		filepath.Join(root, long):                  long[:32],
+		link:                                       "plainbrowser",
 	} {
 		if dir == filepath.Join(lane, "sub") {
 			mk("plainbrowser", ".claude", "worktrees", "lane", "sub")
@@ -261,7 +292,7 @@ func TestAgentGitProject(t *testing.T) {
 			t.Errorf("%s: %q %v, want %q", strings.TrimPrefix(dir, root), got, err, want)
 		}
 	}
-	for _, dir := range []string{filepath.Join(root, "___"), broken, none} {
+	for _, dir := range []string{filepath.Join(root, "___"), broken, dangling, empty, lost, locked, none} {
 		if got, err := gitProject(dir); err == nil {
 			t.Errorf("%s: %q, want an error", strings.TrimPrefix(dir, root), got)
 		}
@@ -286,11 +317,13 @@ func TestAgentGitProject(t *testing.T) {
 // Plain's: they count toward the same limits, cursor and replies.
 func TestAgentLegacyNames(t *testing.T) {
 	for stored, want := range map[string]string{
-		"":                "",
-		"lead":            leadAgent,
-		"lane-a":          "plainbrowser/lane-a",
-		leadAgent:         leadAgent,
-		"aloud/fix-crash": "aloud/fix-crash",
+		"":                                   "",
+		"lead":                               leadAgent,
+		"lane-a":                             "plainbrowser/lane-a",
+		leadAgent:                            leadAgent,
+		"aloud/fix-crash":                    "aloud/fix-crash",
+		strings.Repeat("a", 31) + "-bcdefgh": "plainbrowser/" + strings.Repeat("a", 31), // 40: first 32, hyphen cut
+		strings.Repeat("b", 40):              "plainbrowser/" + strings.Repeat("b", 32),
 	} {
 		if got := canonAgent(stored); got != want {
 			t.Errorf("%q: %q, want %q", stored, got, want)
@@ -934,6 +967,11 @@ func TestAgentCountdown(t *testing.T) {
 		want int
 	}{
 		"not a choice":     {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "7", "hi"}, exitUsage},
+		"zero":             {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "0", "hi"}, exitUsage},
+		"leading zero":     {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "05", "hi"}, exitUsage},
+		"hex":              {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "0x14", "hi"}, exitUsage},
+		"empty":            {[]string{"send", "--env", "dev", "--from", "lead", "--countdown=", "hi"}, exitUsage},
+		"secret name":      {[]string{"send", "--env", "dev", "--from", "sk-live-0123456789abcdefghij", "hi"}, exitScope},
 		"not on inbox":     {[]string{"inbox", "--env", "dev", "--for", "lead", "--countdown", "5"}, exitUsage},
 		"not on status":    {[]string{"status", "--env", "dev", "--countdown", "5"}, exitUsage},
 		"line over cap":    {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "60", strings.Repeat("x", agentMaxText-p-line+1)}, exitScope},
@@ -982,11 +1020,14 @@ func TestAgentCountdownAnswers(t *testing.T) {
 	}
 	self, owner := mustID(testAccount), mustID(testOwner)
 	asked := proto.NewV7(time.Now())
-	r.item = &agentItem{Account: self, Owner: owner, Sent: []agentSent{{Agent: "aloud/fix-crash", Client: asked}}}
+	plain := proto.NewV7(time.Now())
+	r.item = &agentItem{Account: self, Owner: owner, Sent: []agentSent{{Agent: "aloud/fix-crash", Client: asked, Countdown: true},
+		{Agent: "aloud/fix-crash", Client: plain}}}
 	dm := proto.DMConversationID(self, owner)
 	react := func(target, author proto.ID, answer string, remove bool) *Incoming {
 		c := proto.NewV7(time.Now())
-		m := map[string]any{"t": "reaction", "target": target.String(), "target_author": author.String(), "emoji": "👍", "remove": remove}
+		emoji := cmp.Or(answerEmoji[answer], "👍")
+		m := map[string]any{"t": "reaction", "target": target.String(), "target_author": author.String(), "emoji": emoji, "remove": remove}
 		if answer != "" {
 			m["answer"] = answer
 		}
@@ -997,10 +1038,14 @@ func TestAgentCountdownAnswers(t *testing.T) {
 	}
 	r.observe(react(asked, self, "in", false))
 	r.observe(react(asked, self, "late", false))
-	r.observe(react(asked, self, "", false))                      // a plain reaction
-	r.observe(react(asked, self, "out", true))                    // a removal
-	r.observe(react(asked, owner, "in", false))                   // his own message
-	r.observe(react(asked, self, "maybe", false))                 // not an answer
+	r.observe(react(asked, self, "", false))      // a plain reaction
+	r.observe(react(asked, self, "out", true))    // a removal
+	r.observe(react(asked, owner, "in", false))   // his own message
+	r.observe(react(asked, self, "maybe", false)) // not an answer
+	r.observe(react(plain, self, "in", false))    // a message that was no countdown
+	wrong := react(asked, self, "late", false)    // an answer with another emoji
+	wrong.Raw = []byte(strings.Replace(string(wrong.Raw), "⏳", "👍", 1))
+	r.observe(wrong)
 	r.observe(react(proto.NewV7(time.Now()), self, "out", false)) // a countdown this Mac forgot
 	recs, err := r.readLog()
 	if err != nil {

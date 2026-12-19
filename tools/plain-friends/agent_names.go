@@ -27,10 +27,15 @@ const (
 )
 
 // canonAgent is a stored name in today's form: a name without a project
-// (stored before 2026-12-19) was Plain's. "" (a reply to nobody) stays "".
+// (stored before 2026-12-19) was Plain's. Those allowed 40 characters; a
+// longer one keeps its first 32 (trailing hyphens cut), the name its lane
+// would type now. "" (a reply to nobody) stays "".
 func canonAgent(stored string) string {
 	if stored == "" || strings.Contains(stored, "/") {
 		return stored
+	}
+	if len(stored) > 32 {
+		stored = strings.TrimRight(stored[:32], "-")
 	}
 	return legacyProject + "/" + stored
 }
@@ -68,22 +73,33 @@ func (r *agentRunner) agentName(given string) (string, error) {
 
 var errNoRepo = errors.New("this folder is in no git repository, so it names no project")
 
+var errBadRepo = errors.New("this folder's git repository cannot be read")
+
 // gitProject is the project of the repository dir is in: the main
 // repository's folder name, so every worktree of a repository has one
-// project. It reads .git itself and never runs git.
+// project. It reads .git itself and never runs git. Paths are physical
+// (symlinks resolved), so every way into a repository names one project.
 func gitProject(dir string) (string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return "", errNoRepo
 	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return "", errNoRepo
+	}
 	for {
 		dotGit := filepath.Join(dir, ".git")
-		if st, err := os.Stat(dotGit); err == nil {
-			if st.IsDir() {
+		if st, err := os.Lstat(dotGit); err == nil {
+			switch {
+			case st.IsDir():
+				if !isGitDir(dotGit) {
+					return "", errBadRepo
+				}
 				return projectName(filepath.Base(dir))
-			}
-			if st.Mode().IsRegular() {
+			case st.Mode().IsRegular():
 				return linkedProject(dir, dotGit)
+			default:
+				return "", errBadRepo // a symlink or other: refused, never guessed
 			}
 		}
 		parent := filepath.Dir(dir)
@@ -107,17 +123,32 @@ func linkedProject(top, dotGit string) (string, error) {
 	if !ok || strings.TrimSpace(gd) == "" {
 		return "", errNoRepo
 	}
-	gd = abs(top, strings.TrimSpace(gd))
-	c, err := readSmall(filepath.Join(gd, "commondir"))
-	if err != nil {
-		return projectName(filepath.Base(top))
+	gd, err = filepath.EvalSymlinks(abs(top, strings.TrimSpace(gd)))
+	if err != nil || !isGitDir(gd) {
+		return "", errBadRepo
 	}
-	common := abs(gd, strings.TrimSpace(string(c)))
+	c, err := readSmall(filepath.Join(gd, "commondir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return projectName(filepath.Base(top)) // a submodule
+	}
+	if err != nil {
+		return "", errBadRepo
+	}
+	common, err := filepath.EvalSymlinks(abs(gd, strings.TrimSpace(string(c))))
+	if err != nil || !isGitDir(common) {
+		return "", errBadRepo
+	}
 	if filepath.Base(common) == ".git" {
 		return projectName(filepath.Base(filepath.Dir(common)))
 	}
 	// A bare main repository, "<name>.git" or "<name>".
 	return projectName(strings.TrimSuffix(filepath.Base(common), ".git"))
+}
+
+// isGitDir: a git folder holds HEAD (git itself requires it).
+func isGitDir(dir string) bool {
+	st, err := os.Stat(filepath.Join(dir, "HEAD"))
+	return err == nil && st.Mode().IsRegular()
 }
 
 func abs(base, p string) string {

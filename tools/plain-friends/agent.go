@@ -45,7 +45,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -127,10 +126,11 @@ type agentItem struct {
 }
 
 type agentSent struct {
-	Agent  string   `json:"agent"`
-	Client proto.ID `json:"client"`
-	At     int64    `json:"at"`
-	Log    int64    `json:"log"`
+	Agent     string   `json:"agent"`
+	Client    proto.ID `json:"client"`
+	At        int64    `json:"at"`
+	Log       int64    `json:"log"`
+	Countdown bool     `json:"countdown,omitempty"` // a countdown: only these take answers
 }
 
 // agentRecord is one line of log.jsonl.
@@ -191,13 +191,22 @@ func agentRun(args []string, sys *agentSys) error {
 	asJSON := fs.Bool("json", false, "JSON lines")
 	verbose := fs.Bool("verbose", false, "protocol log on stderr (never message text)")
 	keepAccount := fs.Bool("keep-account", false, "forget: delete only the Keychain item")
-	countdown := fs.Int("countdown", 0, "send: a countdown of this many minutes (5, 10, 20, 30 or 60)")
+	countdown := fs.String("countdown", "", "send: a countdown of this many minutes (5, 10, 20, 30 or 60)")
 	if err := fs.Parse(args[1:]); err != nil {
 		// The parser's message may quote an argument, which may be text.
 		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account, --countdown", cmd)
 	}
-	if *countdown != 0 && cmd != "send" {
-		return fail(exitUsage, "--countdown is for send only")
+	minutes := 0
+	countdownSet := false
+	fs.Visit(func(f *flag.Flag) { countdownSet = countdownSet || f.Name == "countdown" })
+	if countdownSet {
+		if cmd != "send" {
+			return fail(exitUsage, "--countdown is for send only")
+		}
+		var err error
+		if minutes, err = countdownMinutes(*countdown); err != nil {
+			return err
+		}
 	}
 	if _, ok := sys.Servers[*env]; !ok {
 		return fail(exitUsage, "--env is prod or dev")
@@ -205,7 +214,7 @@ func agentRun(args []string, sys *agentSys) error {
 	r := &agentRunner{sys: sys, env: *env, verbose: *verbose}
 	switch cmd {
 	case "send":
-		return r.send(*from, fs.Args(), *countdown)
+		return r.send(*from, fs.Args(), minutes)
 	case "inbox":
 		return r.inbox(*forName, *since, *wait, *asJSON)
 	case "status":
@@ -313,8 +322,17 @@ func agentBody(agent, text string) (string, error) {
 }
 
 // agentCountdownMinutes are the app's choices (FixedChoices
-// messagesCountdownPresets: 300, 600, 1200, 1800, 3600 seconds).
-var agentCountdownMinutes = []int{5, 10, 20, 30, 60}
+// messagesCountdownPresets: 300, 600, 1200, 1800, 3600 seconds), as typed.
+var agentCountdownMinutes = map[string]int{"5": 5, "10": 10, "20": 20, "30": 30, "60": 60}
+
+// countdownMinutes reads --countdown: exactly one of the app's choices, in
+// decimal ("0", "05" or "0x14" are refused).
+func countdownMinutes(v string) (int, error) {
+	if m, ok := agentCountdownMinutes[v]; ok {
+		return m, nil
+	}
+	return 0, fail(exitUsage, "--countdown is 5, 10, 20, 30 or 60 minutes, the app's choices")
+}
 
 // agentCountdown is a countdown's body (text with its time line) and the
 // bundle's countdown member, as smoke.go's countdown builds them.
@@ -323,8 +341,14 @@ func agentCountdown(text string, line, minutes int, conv, sender, client proto.I
 	return body, map[string]any{"key": countdownKey(conv, sender, client), "duration_s": minutes * 60}
 }
 
+// checkCountdown holds send's minutes to the choices (0: no countdown).
 func checkCountdown(minutes int) error {
-	if minutes == 0 || slices.Contains(agentCountdownMinutes, minutes) {
+	for _, m := range agentCountdownMinutes {
+		if m == minutes {
+			return nil
+		}
+	}
+	if minutes == 0 {
 		return nil
 	}
 	return fail(exitUsage, "--countdown is 5, 10, 20, 30 or 60 minutes, the app's choices")
@@ -712,6 +736,11 @@ func (r *agentRunner) observe(in *Incoming) {
 		if a == "" {
 			return
 		}
+		for _, s := range r.item.Sent {
+			if s.Client == *b.Target && !s.Countdown {
+				return // an answer to a message that was no countdown
+			}
+		}
 		rec.Text = "countdown answer: " + agentAnswerWords[a]
 		reply = &proto.Reply{ClientID: *b.Target, SenderAccount: r.item.Account}
 	default:
@@ -835,6 +864,11 @@ func (r *agentRunner) send(given string, args []string, minutes int) error {
 	if err != nil {
 		return err
 	}
+	// The whole message passes the credential filter: a name may not carry
+	// what the text may not.
+	if looksSecret(body) {
+		return fail(exitScope, "the message with its name looks like it holds a credential or key: refused")
+	}
 	// A countdown is the app's: the words, then "\n⏱ N min" for builds
 	// before countdowns (smoke.go's countdownText), all inside the cap.
 	line := 0
@@ -888,7 +922,7 @@ func (r *agentRunner) send(given string, args []string, minutes int) error {
 	if len(r.item.Sent) >= agentKeepSent {
 		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent+1:]
 	}
-	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli()})
+	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli(), Countdown: minutes > 0})
 	r.item.Requested = true
 	if err := r.f.st.save(); err != nil {
 		return err

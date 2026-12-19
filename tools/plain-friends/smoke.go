@@ -106,14 +106,15 @@ func countdownText(words string, minutes int) (string, int) {
 func countdownAnswer(raw []byte) string {
 	var b struct {
 		T      string `json:"t"`
+		Emoji  string `json:"emoji"`
 		Answer string `json:"answer"`
 		Remove bool   `json:"remove"`
 	}
 	if json.Unmarshal(raw, &b) != nil || b.T != "reaction" || b.Remove {
 		return ""
 	}
-	switch b.Answer {
-	case "in", "late", "out":
+	// An answer comes with its own emoji (protocol §9, "Countdowns").
+	if e, ok := answerEmoji[b.Answer]; ok && e == b.Emoji {
 		return b.Answer
 	}
 	return ""

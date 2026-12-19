@@ -18770,12 +18770,16 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   sees `[<project>/<task>] ` in front of each text (`[plainbrowser/lead]`, `[aloud/fix-crash]`).
   - **The project is derived, never typed:** the folder name of the git repository the command
     runs in, a worktree counting as its main repository (read from `.git` and `commondir`, no git
-    run), made lowercase with every other run of characters one hyphen, at most 32. `--from`
+    run; paths resolved through symlinks, so every way into a repository names one project;
+    metadata it cannot read, or a git folder without `HEAD`, is refused, never guessed), made
+    lowercase with every other run of characters one hyphen, at most 32. `--from`
     gives the task (`--from fix-crash`); a full `<project>/<task>` is taken only when its project
     is that one, so a session cannot speak for another project.
   - **The task** is the session's short label: its Rex session name or its lane. Each part is 1
-    to 32 of a-z, 0-9 and hyphens, starting with a letter or digit; anything else exits 2.
-  - **Outside every git repository the CLI refuses (exit 2), never `~`.** A `~` project would put
+    to 32 of a-z, 0-9 and hyphens, starting with a letter or digit; anything else exits 2. The
+    credential filter reads the whole message, name included.
+  - **Outside every git repository the CLI refuses (exit 2), never `~`** (the one exception is
+    `lead`, below). A `~` project would put
     every home-folder session under one rate budget and one inbox, so one could read replies
     meant for another, and the owner could not tell where a text came from. A session there
     `cd`s into its project first.
@@ -18785,7 +18789,9 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
     tells two projects' same task apart, and at most 68 characters of the 1,000 go to it.
   - **Old state keeps working:** a name stored before this (`lead`, a lane's worktree name, in the
     sent records, the log and the cursors) was Plain's and reads as `plainbrowser/<name>`, so its
-    limits, replies and cursor carry over. A reply to a message the Mac no longer remembers still
+    limits, replies and cursor carry over. Old names allowed 40 characters: a longer one reads as
+    its first 32 (a trailing hyphen cut), the name its lane types now; two old lanes alike in
+    their first 32 would share it, a cost accepted for old records only. A reply to a message the Mac no longer remembers still
     goes to `plainbrowser/lead`. No server or wire change; the new build needs the owner's
     `plain-dev adopt` once.
 - **Countdowns (owner, 2026-12-19, so he can try the Live Activity's In/Late/Can't buttons):**
@@ -18793,11 +18799,16 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   choices (`FixedChoices.messagesCountdownPresets`). The message is built by the same code as the
   phone smoke's countdown (`agentCountdown`: the `countdown` body member with its "\n⏱ N min"
   line, and the bundle's keyed member), so it is the app's countdown on the wire; no new kind.
+  `--countdown` takes exactly `5`, `10`, `20`, `30` or `60` as typed (`0`, `05`, `0x14` exit 1).
   The text keeps the scope lock and the 1,000 cap, which counts the prefix and the time line; it
   counts as one message toward every limit. Only once the owner has accepted (exit 8 before): a
-  countdown never rides on the request. His answer, a `reaction` with `answer` to a countdown of
-  `@plain.dev`, is kept as `countdown answer: In 👍` (`Late ⏳`, `Can't 👎`) and routed like a reply
-  to that countdown; a plain reaction or a removal is still dropped, so a cleared answer does not
+  countdown never rides on the request. Every session sends from the one `@plain.dev`, so a new
+  countdown replaces a running one from another session (the server's rule for one sender); the
+  CLI prints the server's `accepted` or `skipped` for the countdown's record, which says nothing
+  about any one phone's Live Activity. His answer, a `reaction` with `answer` and its own emoji to
+  a message sent as a countdown (the sent record marks it), is kept as `countdown answer: In 👍`
+  (`Late ⏳`, `Can't 👎`) and routed like a reply to that countdown; a plain reaction, a removal, a
+  mismatched emoji or an answer to a plain message is still dropped, so a cleared answer does not
   show. Proof: the dev dry run (`agent_e2e_test.go`, the lane's countdown and the stand-in's In).
 
 ## Plain Team troubleshooting flows and known problems (2026-12-18, team-fix-flows)

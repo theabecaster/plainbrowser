@@ -14979,6 +14979,23 @@
      "text": "A link opened from another app now shows its page even when Messages was open; your chat and draft stay."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "reactions",
+     "text": "Tapping the reactions under a message opens who reacted with what again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A pinned chat you drag now moves itself and lands in its place with no fade."
+    }
+   ]
   }
  ]
 }

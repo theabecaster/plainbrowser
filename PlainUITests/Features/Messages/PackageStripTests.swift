@@ -38,6 +38,8 @@ final class PackageStripTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Speakers")
         app.buttons["package.nameSave"].tap()
         XCTAssertTrue(card.waitForAbsence(timeout: 5), "the card folds away")
+        // The card takes its keyboard with it, before any menu could put the keys down.
+        XCTAssertTrue(keyboard.waitForAbsence(timeout: 3), "the keyboard goes with the card")
         let saved = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.save' AND label == %@", "Saved, Speakers")
         ).firstMatch
@@ -46,11 +48,11 @@ final class PackageStripTests: XCTestCase {
         // Saved: the menu offers Show Package instead of Save Package….
         holdMessage(saying: "The speakers shipped", in: app)
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.showPackage"].firstMatch.waitFor(timeout: 3))
-        // The menu has the screen: no keyboard behind it after the card (it was never typing).
-        // Not on the iPhone Duo: there any message's menu brings a keyboard up, on dev too
-        // (an app-wide bug reported 2026-12-19, not the card's).
-        if !isDuoDevice { XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard with the menu") }
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.savePackage"].firstMatch.exists)
+        // The menu has the screen: the card's field let go of the keys (it was never typing).
+        // Every row, the Duo's too (fix-duo-menu-keyboard, 2026-12-19: the keyboard the Duo
+        // showed there is the simulator's, drawn with no field in focus).
+        app.assertNoFieldHoldsTheKeyboard()
     }
 
     func testTheMenuOffersTrackSaveAndCopy() throws {

@@ -114,6 +114,15 @@ extension FixedChoices {
     /// published in between must not put the tiles back and forth. Past this the model's order is
     /// the truth again (a move the account refused, such as one made while signed out).
     public static let messagesPinMoveHold: Double = 2
+    /// A pinned chat's tile under a finger: dimmed as a press. Undimmed again once the hold lifts
+    /// its face (the menu, a drag), so the face carried is the face that lands.
+    public static let messagesPinnedPressAlpha: CGFloat = 0.55
+    /// An avatar up to this wide (points) is a row's: its photo is decoded at
+    /// `messagesRowAvatarPixels`; a wider one (a pinned face, Info's header) at the photo's own
+    /// size (`profilePhotoSide`). Two sizes cover every place.
+    public static let messagesRowAvatarMaxSide: CGFloat = 48
+    /// A row's avatar photo, in pixels: 48 points at 3x.
+    public static let messagesRowAvatarPixels = 144
     /// The most a conversation's window holds, in stored rows, however far up its screens read
     /// (lead, 2026-12-11, class C of chat-send-scroll). Screens on one chat share one window, so
     /// this bounds the chat whatever the number of windows: 6,000 messages are about 10-25 MB with

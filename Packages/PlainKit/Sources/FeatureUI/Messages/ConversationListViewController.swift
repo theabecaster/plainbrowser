@@ -1647,7 +1647,10 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         super.prepareForReuse()
         drag = nil
         dropped = nil
-        for tile in grid.tiles.values { tile.alpha = 1 }
+        for tile in grid.tiles.values {
+            tile.isLiftedAway = false
+            tile.isLifting = false
+        }
     }
 
     func show(_ pinned: [ChatSummary], open: @escaping (UUID) -> Void, menu: @escaping (UUID) -> UIMenu?) {
@@ -1758,7 +1761,8 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         _ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
         highlightPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
-        facePreview(interaction.view)
+        (interaction.view as? PinnedTile)?.isLifting = true
+        return facePreview(interaction.view)
     }
 
     func contextMenuInteraction(
@@ -1801,6 +1805,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
 
     func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
         guard let id = tileID(interaction), let tile = grid.tiles[id], tile.avatarView.window != nil else { return nil }
+        tile.isLifting = true
         // The face lifts, round.
         let parameters = UIDragPreviewParameters()
         parameters.visiblePath = UIBezierPath(ovalIn: tile.avatarView.bounds)
@@ -1818,7 +1823,7 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         started.home = grid.order
         drag = started
         // The lifted face stands in for the tile while it moves; its place is the gap.
-        grid.tiles[id]?.alpha = 0
+        grid.tiles[id]?.isLiftedAway = true
         // The lift played the system's haptic; ours are the places and the drop.
         Haptic.selection.prepare(in: self)
         Haptic.drop.prepare(in: self)
@@ -1838,20 +1843,20 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         showTile(after: animator, of: item)
     }
 
-    /// The lifted tile shows again when `item`'s landing ends, unless a newer drag hides it.
+    /// The lifted tile shows again as `item`'s landing starts, unless a newer drag hides it.
+    /// The landing draws the tile itself (live, in the flying face's place) and holds it there
+    /// a moment after the flight: a tile still hidden then is an empty place until the landing's
+    /// completion, and the face pops in late.
     private func showTile(after animator: any UIDragAnimating, of item: UIDragItem) {
-        guard let ended = item.localObject as? PinDrag else { return }
-        animator.addCompletion { [weak self] _ in
-            guard let self, self.drag == nil || self.drag === ended else { return }
-            self.grid.tiles[ended.id]?.alpha = 1
-        }
+        guard let ended = item.localObject as? PinDrag, drag == nil || drag === ended else { return }
+        grid.tiles[ended.id]?.isLiftedAway = false
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
         // After the drop's or the cancel's animation: whatever happened, the tile shows again.
         guard let current = current(session) else { return }
         drag = nil
-        grid.tiles[current.id]?.alpha = 1
+        grid.tiles[current.id]?.isLiftedAway = false
         guard operation != .move else { return }
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "cancel")
         restore(current.home)
@@ -2027,6 +2032,7 @@ final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
     /// The face: what lifts in a drag.
     var avatarView: UIView { avatar }
+    var avatarForTest: ChatAvatarView { avatar }
     /// The name under the face, for VoiceOver's Move Before and Move After.
     private(set) var shortName = ""
     private let name = UILabel()
@@ -2165,8 +2171,33 @@ final class PinnedTile: UIControl {
         largeContentTitle = summary.title
     }
 
+    /// The press dims the tile; a hold that lifts the face (the menu, a drag) undims it first, so
+    /// the lifted face is the face as it rests, and the drop lands the same picture it carried
+    /// (owner, TestFlight 2026-12-18: the dimmed face lifted, and the full one snapped in at the
+    /// drop). One owner for the tile's alpha: these three flags.
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.55 : 1 }
+        didSet {
+            if !isHighlighted { isLifting = false }
+            updateAlpha()
+        }
+    }
+
+    /// The face is lifted (the menu's preview, a drag's): no press dim under it.
+    var isLifting = false {
+        didSet { if isLifting != oldValue { updateAlpha() } }
+    }
+
+    /// A drag carries the face: the tile's place is the gap until the face lands.
+    var isLiftedAway = false {
+        didSet {
+            // The face is back in its place: the next press dims it again.
+            if !isLiftedAway { isLifting = false }
+            if isLiftedAway != oldValue { updateAlpha() }
+        }
+    }
+
+    private func updateAlpha() {
+        alpha = isLiftedAway ? 0 : (isHighlighted && !isLifting ? FixedChoices.messagesPinnedPressAlpha : 1)
     }
 }
 

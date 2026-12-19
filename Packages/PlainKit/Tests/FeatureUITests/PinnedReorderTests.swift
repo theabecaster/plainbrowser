@@ -139,15 +139,13 @@ import UIKit
         let ids = tiles.compactMap(\.chatID)
         cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[2].center],
                           inside: false)
-        await Self.flushMain()
-        controller.view.layoutIfNeeded()
+        try await Self.landed(cell, controller)
         #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == ids, "let go away: home")
         #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [10, 11, 12])
 
         tiles = controller.pinnedTilesForTest
         cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[1].center])
-        await Self.flushMain()
-        controller.view.layoutIfNeeded()
+        try await Self.landed(cell, controller)
         #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == [ids[1], ids[0], ids[2]])
         #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 12])
     }
@@ -187,6 +185,14 @@ import UIKit
         return (model, controller, window)
     }
     #endif
+
+    /// Until the carried tile has sprung into its place.
+    private static func landed(_ cell: PinnedCell, _ controller: ConversationListViewController) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while cell.isCarryingForTest, Date() < deadline { await flushMain() }
+        #expect(!cell.isCarryingForTest, "the landing ends")
+        controller.view.layoutIfNeeded()
+    }
 
     private static func flushMain() async {
         await Task.yield()

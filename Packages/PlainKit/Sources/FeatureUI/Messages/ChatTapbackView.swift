@@ -34,7 +34,6 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     /// Where the card sits over the message (before any lift above the keyboard).
     private var restingFrame: CGRect = .zero
     private var pickerInterval: OSSignpostIntervalState?
-    private var keyboardObserver: NSObjectProtocol?
     private(set) var isPicking = false
 
     init(emojis: [String], selected: String?, anyEmoji: Bool = false) {
@@ -109,10 +108,6 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    deinit {
-        if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
-    }
 
     private func add(_ button: UIButton) {
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -192,11 +187,9 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         configuration?.baseForegroundColor = Palette.accentOnPaper
         moreButton.configuration = configuration
         moreButton.isSelected = true
-        keyboardObserver = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            MainActor.assumeIsolated { self?.keyboardMoves(note) }
-        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardMoves(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil
+        )
         if !field.becomeFirstResponder() {
             // No keyboard can come (a hardware keyboard's own emoji panel, a refusal): the row
             // stays as it is.
@@ -206,7 +199,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
 
     /// The card stays over its message unless the keyboard would cover it: then it rides just
     /// above the keyboard, with it.
-    private func keyboardMoves(_ note: Notification) {
+    @objc private func keyboardMoves(_ note: Notification) {
         guard isPicking, let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let keyboard = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
         var target = restingFrame
@@ -240,10 +233,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
 
     func dismiss(animated: Bool) {
         guard superview != nil else { return }
-        if let keyboardObserver {
-            NotificationCenter.default.removeObserver(keyboardObserver)
-            self.keyboardObserver = nil
-        }
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         endPickerInterval()
         if field.isFirstResponder { field.resignFirstResponder() }
         isPicking = false

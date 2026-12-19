@@ -485,8 +485,8 @@ extension MessagesEngine {
     }
 
     /// The quick row for this account now, from the store.
-    nonisolated static func quickReactions(in db: Database, nowMs: UInt64) throws -> [String] {
-        try reactionUses(in: db).quickRow(now: nowMs / 1000)
+    nonisolated static func quickReactions(in db: Database, nowMs: UInt64) throws -> QuickReactions {
+        try reactionUses(in: db).quickReactions(now: nowMs / 1000)
     }
 
     /// A reaction the person added: kept for the account, and the row shown again. Not
@@ -495,7 +495,7 @@ extension MessagesEngine {
         guard let s = scope, let store = s.store, s.live, ReactionEmoji.single(emoji) != nil else { return }
         let key = s.key
         let now = nowMs
-        let row = await store.attempt("messages.noteReactionUse") { db -> [String] in
+        let row = await store.attempt("messages.noteReactionUse") { db -> QuickReactions in
             try Self.keepSettings([.reactionUse(emoji, at: now / 1000)], in: db)
             return try Self.quickReactions(in: db, nowMs: now)
         }
@@ -505,11 +505,11 @@ extension MessagesEngine {
     }
 
     /// The quick row as the store holds it now; the defaults signed out.
-    func quickReactions() async -> [String] {
-        await withSession(orElse: FixedChoices.messagesQuickReactions) {
-            guard let store else { return FixedChoices.messagesQuickReactions }
+    func quickReactions() async -> QuickReactions {
+        await withSession(orElse: QuickReactions.defaults) {
+            guard let store else { return QuickReactions.defaults }
             let now = nowMs
-            return (try? await store.read { db in try Self.quickReactions(in: db, nowMs: now) }) ?? FixedChoices.messagesQuickReactions
+            return (try? await store.read { db in try Self.quickReactions(in: db, nowMs: now) }) ?? QuickReactions.defaults
         }
     }
 

@@ -113,6 +113,10 @@ extension FixedChoices {
     /// 14 days: one use stays 16 days (0.5^(17/14) = 0.43, below ❓'s 0.45, on the 17th); daily use
     /// keeps an emoji for good; a phase of a week fades within a month.
     public static let messagesReactionHalfLife: Double = 14 * 24 * 3600
+    /// The message menu's quick reactions: five, then the emoji button, in the six slots the menu
+    /// held before (UIKit's menu is about 250 pt wide; a seventh was cut off, first capture
+    /// 2026-12-19). The same rule as the six, with the six's lowest-ranked left out (❓ at first).
+    public static let messagesMenuQuickReactions = 5
     /// A default's head start: under one fresh use (1), so a single reaction with a new emoji
     /// enters the row, as iMessage's suggestions take the emoji used last.
     public static let messagesReactionDefaultWeight: Double = 0.5

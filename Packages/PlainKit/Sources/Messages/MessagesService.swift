@@ -33,7 +33,7 @@ public final class MessagesService {
 
     /// The quick reactions' row: the defaults, adapted to the emoji this account reacts with
     /// (`ReactionUses.quickRow`; any-emoji-reactions). Ready before any hold: the menu reads it.
-    public private(set) var quickReactions = FixedChoices.messagesQuickReactions
+    public private(set) var quickReactions = QuickReactions.defaults
 
     /// Every account this one blocked, not only friends.
     public private(set) var blockedAccountIDs: Set<String> = []
@@ -227,7 +227,7 @@ public final class MessagesService {
                     // A read for the account that left is never kept.
                     plainTeamTrustKept = plainTeamTrustTickets
                     // Another account's emoji are not this one's: the defaults until its own come.
-                    if quickReactions != FixedChoices.messagesQuickReactions { quickReactions = FixedChoices.messagesQuickReactions }
+                    if quickReactions != .defaults { quickReactions = .defaults }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }

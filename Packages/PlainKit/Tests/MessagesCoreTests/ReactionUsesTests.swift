@@ -70,6 +70,20 @@ import Testing
         #expect(a.quickRow(now: now) == b.quickRow(now: now))
     }
 
+    /// The menu's five: the same rule, the six's lowest-ranked left out, the rest in row order.
+    @Test func theMenuHoldsFiveOfTheSix() {
+        #expect(QuickReactions.defaults.menu == ["❤️", "👍", "👎", "😂", "‼️"])
+        var uses = ReactionUses()
+        uses.note("🦖", at: now)
+        let both = uses.quickReactions(now: now)
+        #expect(both.row == ["❤️", "👍", "👎", "😂", "‼️", "🦖"])
+        #expect(both.menu == ["❤️", "👍", "👎", "😂", "🦖"])
+        // A used ❓ outranks the unused defaults in the menu too.
+        uses.note("❓", at: now); uses.note("❓", at: now - 1)
+        #expect(uses.quickReactions(now: now).menu == ["❤️", "👍", "👎", "🦖", "❓"])
+        for row in [both.row, both.menu] { #expect(Set(row).count == row.count) }
+    }
+
     /// The user's own reaction shows in the row (the last slot) when the row does not hold it.
     @Test func theUsersOwnReactionShows() {
         #expect(ReactionUses.row(defaults, showing: "🦖") == ["❤️", "👍", "👎", "😂", "‼️", "🦖"])

@@ -125,7 +125,7 @@ extension MessagesEngine {
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
             /// The quick reactions' row (`ReactionUses.quickRow`).
-            var quickReactions = FixedChoices.messagesQuickReactions
+            var quickReactions = QuickReactions.defaults
         }
         let waits = waitsSQL()
         // Countdowns are read against server time, shown on this phone's clock (§14 G2).

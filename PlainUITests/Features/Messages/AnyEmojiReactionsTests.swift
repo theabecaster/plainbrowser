@@ -18,11 +18,12 @@ final class AnyEmojiReactionsTests: XCTestCase {
         let row = noorsMessage(in: app)
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
 
-        // The menu: six quick reactions, the defaults, then the emoji button.
+        // The menu: five quick reactions, the defaults, then the emoji button.
         hold(row, in: app)
         let more = app.descendants(matching: .any)["chat.react.more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 5), "the emoji button ends the quick reactions")
-        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "‼️", "❓"], "the defaults first")
+        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "‼️"], "the defaults first")
+        XCTAssertTrue(more.isHittable, "the emoji button shows in the row")
         shot("any-emoji-menu")
 
         // The emoji button: the card over the message, the emoji keyboard up (two shots apart:
@@ -55,11 +56,11 @@ final class AnyEmojiReactionsTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForAbsence(timeout: 5), "the keyboard goes with the card")
         shot("any-emoji-reacted")
 
-        // Held again: 🦖 took the slot of the last default, picked.
+        // Held again: 🦖 took the slot of the last default there, picked.
         pause(0.8)
         hold(reacted, in: app)
         XCTAssertTrue(more.waitFor(timeout: 5))
-        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "‼️", "🦖"], "the row learnt it, in place")
+        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "🦖"], "the row learnt it, in place")
         let dino = app.descendants(matching: .any)["chat.react.🦖"].firstMatch
         XCTAssertTrue(dino.isSelected || (dino.value as? String) == "1", "the user's own is marked")
         shot("any-emoji-menu-learnt")

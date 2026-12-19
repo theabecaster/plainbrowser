@@ -74,7 +74,7 @@ enum MessagesBackendEvent: Sendable {
     case joinedKey(Bool)
     /// The quick reactions' row for the account now (`ReactionUses.quickRow`), worked out off
     /// the main thread so a hold on a message reads it at once.
-    case quickReactions([String])
+    case quickReactions(QuickReactions)
 }
 
 /// Outcome of storing an outgoing message in the backend.

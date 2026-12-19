@@ -214,21 +214,21 @@ import Testing
         let id = await ben.send("hi Ana", in: chat)
         try await eventually("ana has it") { await ana1.texts(in: chat).count == 1 }
         let ana2 = try await phone(of: ana1, name: "ana")
-        #expect(await ana2.engine.quickReactions() == FixedChoices.messagesQuickReactions)
+        #expect(await ana2.engine.quickReactions() == QuickReactions.defaults)
         try await ana1.engine.react(emoji: "🦖", messageID: id, conversationID: chat)
-        #expect(await ana1.engine.quickReactions().last == "🦖", "at once on the phone that reacted")
-        try await eventually("ana2 learns it") { await ana2.engine.quickReactions().contains("🦖") }
+        #expect(await ana1.engine.quickReactions().row.last == "🦖", "at once on the phone that reacted")
+        try await eventually("ana2 learns it") { await ana2.engine.quickReactions().row.contains("🦖") }
         // A removal teaches nothing; a skin-toned ZWJ emoji is one emoji.
         try await eventually("ana2 has the message") { await ana2.texts(in: chat).count == 1 }
         try await ana2.engine.react(emoji: nil, messageID: id, conversationID: chat)
         try await ana2.engine.react(emoji: "👩🏽‍🚀", messageID: id, conversationID: chat)
-        try await eventually("ana1 learns the second") { await ana1.engine.quickReactions().contains("👩🏽‍🚀") }
-        #expect(await ana1.engine.quickReactions().contains("🦖"), "both phones' uses kept")
+        try await eventually("ana1 learns the second") { await ana1.engine.quickReactions().row.contains("👩🏽‍🚀") }
+        #expect(await ana1.engine.quickReactions().row.contains("🦖"), "both phones' uses kept")
         // Text is refused, here as on every recipient.
         await #expect(throws: (any Error).self) { try await ana1.engine.react(emoji: "ok", messageID: id, conversationID: chat) }
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("a new phone has them") {
-            let row = await ana3.engine.quickReactions()
+            let row = await ana3.engine.quickReactions().row
             return row.contains("🦖") && row.contains("👩🏽‍🚀")
         }
         await stop(ana1, ana2, ana3, ben)

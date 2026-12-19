@@ -31,8 +31,10 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     private var moreButton: UIButton?
     /// The field the emoji keyboard types into: never seen, it only holds the keyboard.
     private let field = EmojiField()
-    /// Where the card sits over the message (before any lift above the keyboard).
-    private var restingFrame: CGRect = .zero
+    /// The message the card stands over, and its side: the history may scroll under the card
+    /// while the keyboard comes, and the card follows its message.
+    private weak var focus: UIView?
+    private var own = false
     private var pickerInterval: OSSignpostIntervalState?
     private(set) var isPicking = false
 
@@ -147,6 +149,8 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
                 size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
             }
         }
+        self.focus = focus
+        self.own = own
         let anchor = focus.convert(focus.bounds, to: container)
         var x = own ? anchor.maxX - size.width : anchor.minX
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
@@ -159,7 +163,6 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         let origin = CGPoint(x: own ? card.bounds.maxX : 0, y: below ? 0 : card.bounds.maxY)
         card.layer.anchorPoint = CGPoint(x: origin.x / card.bounds.width, y: origin.y / card.bounds.height)
         card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
-        restingFrame = card.frame
         if Motion.prefersCrossfade {
             card.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.card.alpha = 1 }
@@ -190,24 +193,47 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardMoves(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil
         )
-        if !field.becomeFirstResponder() {
-            // No keyboard can come (a hardware keyboard's own emoji panel, a refusal): the row
-            // stays as it is.
-            endPickerInterval()
-        }
+        focusField(tries: 4)
     }
 
-    /// The card stays over its message unless the keyboard would cover it: then it rides just
-    /// above the keyboard, with it.
+    /// The field takes the keyboard. Just after a menu closes, the menu's window can still hold
+    /// the focus: a few short tries, then the row stays as it is (as the composer's own return
+    /// after a menu, `restoreKeyboardAfterMenu`).
+    private func focusField(tries: Int) {
+        guard isPicking, window != nil else { return }
+        if field.becomeFirstResponder() { return }
+        guard tries > 1 else { return endPickerInterval() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.focusField(tries: tries - 1) }
+    }
+
+    /// The card stays with its message (the history scrolls for the keyboard): above it, below
+    /// it where there is no room above, and never under the keyboard, riding just above it where
+    /// the message itself is covered.
     @objc private func keyboardMoves(_ note: Notification) {
         guard isPicking, let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let keyboard = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
-        var target = restingFrame
-        if keyboard.height > 0, keyboard.minY < bounds.maxY, target.maxY > keyboard.minY - Spacing.s {
-            target.origin.y = max(safeAreaInsets.top + Spacing.s, keyboard.minY - Spacing.s - target.height)
-        }
+        let shown = keyboard.height > 0 && keyboard.minY < bounds.maxY
+        if shown { endPickerInterval() }
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        if keyboard.height > 0, keyboard.minY < bounds.maxY { endPickerInterval() }
+        // A turn later: the history has taken its new offset for the keyboard by then.
+        DispatchQueue.main.async { [weak self] in
+            self?.follow(keyboardTop: shown ? keyboard.minY : nil, duration: duration)
+        }
+    }
+
+    private func follow(keyboardTop: CGFloat?, duration: Double) {
+        guard isPicking, superview != nil else { return }
+        superview?.layoutIfNeeded()
+        var target = card.frame
+        let safe = safeAreaLayoutGuide.layoutFrame
+        if let focus, focus.window != nil {
+            let anchor = focus.convert(focus.bounds, to: self)
+            target.origin.y = anchor.minY - target.height - Spacing.s
+            if target.minY < safe.minY + 56 { target.origin.y = anchor.maxY + Spacing.s }
+        }
+        if let keyboardTop, target.maxY > keyboardTop - Spacing.s {
+            target.origin.y = max(safe.minY + Spacing.s, keyboardTop - Spacing.s - target.height)
+        }
         guard target != card.frame else { return }
         if Motion.prefersCrossfade || duration == 0 {
             card.frame = target

@@ -623,3 +623,37 @@ account, screenshots every ~2 s, a log in the App Group's `Library/` that device
   session all present. A run on an app installed by `xcodebuild test-without-building` wrote no
   log line from any process; that is the test install, not the extension.
 
+
+## Tapbacks with any emoji in Messages (checked 2026-12-19, any-emoji-reactions)
+
+- **The row (iOS 18 to 27):** a hold or a double tap on a message shows the six classic
+  Tapbacks (heart, thumbs up, thumbs down, haha, !!, ?), redesigned in iOS 18 in color. Swiping
+  the row left shows "suggested emoji and stickers"; a grey emoji face at the end of the row
+  opens the emoji keyboard, whose category icons sit to its right; a sticker button opens Live
+  Stickers ([Apple: React with Tapbacks, iPhone User Guide, iOS 27/26/18](https://support.apple.com/guide/iphone/react-with-tapbacks-iph018d3c336/ios) [V];
+  [MacRumors how-to](https://www.macrumors.com/how-to/ios-use-new-tapback-reactions-messages) [I];
+  [iPhone Life](https://iphonelife.com/content/iphone-tapback-imessage-emojis) [I]).
+- **Recents in the row:** the suggestions after the six follow the emoji used, and the person
+  cannot edit them ([iGeeksBlog](https://www.igeeksblog.com/how-to-use-emoji-tapbacks-in-imessage/) [I];
+  [Gadget Hacks](https://apple.gadgethacks.com/how-to/apples-tapback-reactions-messages-got-huge-makeover-with-more-options-heres-whats-new-0385586) [I]).
+  Apple does not say how many or in what order [U]. The six classics never give way: Messages
+  adds recents behind a swipe; it does not replace defaults.
+- **One per person:** "You can add only one Tapback per message"; tap a different emoji to change
+  it, the same one to remove it; only your own (Apple guide above) [V].
+- **Older software:** Apple requires iOS 18, iPadOS 18, macOS Sequoia, watchOS 11 or visionOS 2
+  on both sides for emoji Tapbacks "to work as intended"; an older device shows the reaction as a
+  message, `Reacted 🦖 to "…"` ([MacRumors guide](https://www.macrumors.com/guide/ios-18-messages/) [I];
+  forum report in the how-to above [I]).
+- **HIG:** no page on Tapbacks or emoji pickers (`/design/human-interface-guidelines/emoji` is a
+  404) [V]. The Keyboards and Menus pages apply: use the system keyboard, keep a menu's actions
+  short.
+- **APIs (iOS 27.3 SDK headers and `UIKit.swiftinterface`, grep `emoji`):** no emoji picker and no
+  emoji `UIKeyboardType` [V]. The public way to ask for the emoji keyboard is a responder whose
+  `textInputMode` returns the active mode whose `primaryLanguage` is `"emoji"`
+  (`UITextInputMode.activeInputModes`, `UIResponder.textInputMode`) [V]; when the person turned
+  the emoji keyboard off, their own keyboard comes and its globe key still reaches emoji.
+- **What is one emoji:** Swift's `Character` is an extended grapheme cluster, so a skin tone, a
+  ZWJ family, a flag (two regional indicators, or a tag sequence) and a keycap are each one;
+  `Unicode.Scalar.Properties.isEmoji` is true for ASCII digits, `#` and `*` too, which are
+  emoji only as keycaps [V]. An emoji newer than the phone's Unicode tables has an unassigned
+  scalar in U+1F000 to U+1FAFF.

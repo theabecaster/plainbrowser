@@ -19142,3 +19142,55 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
   activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
   parameter in app code.
+
+## Messages: react with any emoji; the quick row learns (owner, 2026-12-19, any-emoji-reactions)
+
+Owner: "I want a horizontal list like we have now but I want to add the ability to react with
+any emoji and the whole thing be smart enough so the ones you use ... show in the quick list ...
+have a default few that are what we have now and replace as users get usages." Research:
+docs/research/notes.md, "Tapbacks with any emoji in Messages".
+
+- **The row:** six emoji, then an emoji button (`face.smiling`, Messages' grey face), in the
+  message menu and on the double tap's card. Six is today's length: the menu's one-row width rule
+  and the side pane's two rows stay. The button brings up the system emoji keyboard (no custom
+  grid: the keyboard has search, skin tones, recents and every new emoji, at no cost to Plain).
+  The double tap's card stays over the message while the keyboard is up, riding above it where the
+  keyboard would cover it; the menu's button opens that card once the message has landed. The
+  typed emoji reacts and closes; a tap outside closes; a letter does nothing.
+- **Learning, unlike iMessage:** Messages keeps its six and adds recents behind a swipe. The owner
+  asked for defaults that give way, so Plain's row replaces them in place, one slot at a time
+  from the right. The rule is frecency (`FixedChoices.messagesReactionHalfLife`): uses worth 1
+  each, halving every 14 days; defaults start at 0.5 minus 0.01 per place. One fresh use takes
+  ❓'s slot and holds it 16 days; a default the person uses stays; what stays never moves; a
+  newcomer takes the slot of the default it beat. The row is worked out when uses change, never
+  while a menu is open, so nothing jumps under the finger. No setting.
+- **The user's own reaction** shows in the row (last slot) when the row lacks it, so it can be
+  taken back where it was made.
+- **Account data, not device:** the uses ride the account's settings record (`reaction_uses`,
+  protocol §9B; docs/messages-account-data.md §3): emoji → up to 8 newest use times (seconds),
+  the 24 emoji used last. Sealed under `settings_key`; the server never reads them. The merge
+  is a union of times then the same cut, so two phones noting uses at once and a pass that
+  applies its pending list twice converge. Not CloudKit: Messages' other account data lives in
+  this record, and it follows the Plain account, not the Apple ID.
+- **What is a reaction:** one emoji (`ReactionEmoji`): a single one, a skin tone, a ZWJ
+  sequence, a flag, a keycap; never letters, digits or a run of emoji. Senders refuse anything
+  else; recipients treat a reaction whose first grapheme is not an emoji as `malformed` (a
+  failure record, nothing shown). Builds before this one only ever sent the six and ⏳, so no
+  sender breaks. An emoji newer than the phone's Unicode tables still counts.
+- **No server change:** reactions are end-to-end encrypted bodies; the server never sees the
+  emoji. The protocol already allowed one grapheme of up to 32 bytes; one reaction per person
+  per message is unchanged. Older builds show any emoji as a chip and in notifications already
+  (they never checked it against the six); an emoji their iOS cannot draw shows as the system
+  draws it, as in Messages.
+- **Countdowns unchanged:** 👍, ⏳, 👎 on someone else's running countdown are the vote, from the
+  row or the keyboard; the double tap there still offers In, Late, Can't. The menu's emoji
+  button on a running countdown opens the keyboard (a plain reaction clears a vote, as any other
+  emoji always did).
+- **Cost:** the row is one stored `[String]` on `MessagesService`, published off the main thread
+  with the lists and after each reaction; the menu reads it, nothing else. A reaction adds one
+  settings write (the record is small). Signposts `messages.react.picker` (tap to keyboard) and
+  `messages.react.any`.
+- **Rollback:** a build before this one that reads a pending settings list holding a
+  `reactionUse` operation drops that list (its decoder does not know the case); the record's
+  members stay (unknown members are kept). Downgrades are rare (TestFlight only); left as is,
+  like the pre-sync rollback.

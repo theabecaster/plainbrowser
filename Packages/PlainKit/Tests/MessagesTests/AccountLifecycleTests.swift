@@ -13049,7 +13049,7 @@ import UserNotifications
                 #expect(joined == false)
             case .quickReactions(let row):
                 // Never the account's own emoji: only the defaults.
-                #expect(row == FixedChoices.messagesQuickReactions)
+                #expect(row == .defaults)
             case .connection(let conn):
                 #expect(conn == .offline)
             case .setupStep(let step):

@@ -1209,13 +1209,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// The made-up account's reaction uses, learnt as the engine learns them (in memory only).
     @ObservationIgnored private var reactionUses = ReactionUses()
-    public private(set) var quickReactions = FixedChoices.messagesQuickReactions
+    public private(set) var quickReactions = QuickReactions.defaults
 
     public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         let mine = historyMessage(message, in: conversation)?.reactions.first { $0.isMine }?.emoji
         if mine != emoji {
             reactionUses.note(emoji, at: UInt64(Date().timeIntervalSince1970))
-            quickReactions = reactionUses.quickRow(now: UInt64(Date().timeIntervalSince1970))
+            quickReactions = reactionUses.quickReactions(now: UInt64(Date().timeIntervalSince1970))
         }
         change(message, in: conversation) { message in
             // One reaction per person: a new one replaces the user's old one.

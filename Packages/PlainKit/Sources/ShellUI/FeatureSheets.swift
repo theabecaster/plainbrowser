@@ -97,13 +97,6 @@ public final class FeatureSheets {
         return model
     }
 
-    /// The Packages sheet over the window's profile's packages, at a package's detail when
-    /// `opening` names one; nil while the database opens.
-    func packagesSheet(opening: String?, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
-        guard let model = packages() else { return nil }
-        return Self.sheet(PackagesView(model: model, opening: opening, actions: actions, onDone: onDone), identifier: "packagesSheet")
-    }
-
     /// The window's import over its profile's data; nil while that is not open.
     ///
     /// One per window, whatever its profile: each import writes into the profile the window shows
@@ -235,6 +228,13 @@ public final class FeatureSheets {
         host.view.backgroundColor = .clear
         host.view.accessibilityIdentifier = "sidePane.history"
         return host
+    }
+
+    /// The Packages sheet over the window's profile's packages, at a package's detail when
+    /// `opening` names one; nil while the database opens.
+    func packagesSheet(opening: String?, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
+        guard let model = packages() else { return nil }
+        return Self.sheet(PackagesView(model: model, opening: opening, actions: actions, onDone: onDone), identifier: "packagesSheet")
     }
 
     /// The reading list of the window's profile. `onOpen` gets the page the user tapped (already

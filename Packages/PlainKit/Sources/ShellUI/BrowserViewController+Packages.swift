@@ -80,7 +80,7 @@ extension BrowserViewController {
             Task { await model.save(code, name: name, sourceURL: url, sourceTitle: title) }
         }
         // After the page sheet has gone: one sheet at a time.
-        let show = { [weak self] in
+        let show = { [weak self] () -> Void in
             self?.present(card, animated: true) { Signposts.signposter.endInterval(Signposts.packageSaveCard, interval) }
         }
         if presentedViewController != nil { closeSheet(then: show) } else { show() }

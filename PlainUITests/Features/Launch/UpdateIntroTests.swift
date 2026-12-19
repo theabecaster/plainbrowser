@@ -1,8 +1,7 @@
 import XCTest
 
-/// The update intro (docs/research/update-intro.md), its current slide, Packages
-/// (packages-update-intro.md), and the intro's Messages step (messages-placement.md §7), with
-/// screenshots of each state for the lead to read.
+/// The update intro (docs/research/update-intro.md) and the intro's Messages step
+/// (messages-placement.md §7), with screenshots of each state for the lead to read.
 /// `-PlainShowUpdateIntro` makes it due whatever the keys say; the splash must play, since an
 /// update intro comes in only as a launch splash ends.
 @MainActor
@@ -77,11 +76,12 @@ final class UpdateIntroTests: XCTestCase {
         done.tap()
     }
 
-    /// The current intro, Packages: one informational slide with "New in Plain", no Skip and no
-    /// buttons of its own; its demo plays (the glyph fills in, the status moves on), and Done ends
-    /// in the focused search, keyboard up. Two shots apart prove the demo moves.
+    /// Packages' intro (after Messages', shown here with its fixture): one informational slide
+    /// with "New in Plain", no Skip and no buttons of its own; its demo plays (the glyph fills in,
+    /// the saved package rises in), and Done ends in the focused search, keyboard up. Two shots
+    /// apart prove the demo moves.
     func testPackagesDoneEndsInTheSearch() {
-        let app = launchUpdate()
+        let app = launchUpdate(["-PlainUpdateIntroFixture", "packages"])
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
         XCTAssertTrue(app.descendants(matching: .any)["intro.packages"].exists, "the Packages slide is not the one shown")
         XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
@@ -97,13 +97,27 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-closed-\(tag)")
     }
 
-    /// The Messages slide under the update's flavor (a fixture since Packages replaced its
-    /// intro): Continue with Apple starts the sign-in and the step stays. An isolated run talks
-    /// to the dev server, so what follows the tap depends on it: the server answers and the
-    /// system's Apple sheet comes up over the step (the button busy under it), or it is out of
-    /// reach and the step says Messages can't be reached. Either way the step and its Not Now stay.
+    /// One slide: "New in Plain", no Skip; Not Now ends in the focused search, keyboard up.
+    func testMessagesNotNowEndsInTheSearch() {
+        let app = launchUpdate()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 10), "the update intro did not show")
+        XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
+        XCTAssertTrue(app.buttons["introMessagesApple"].exists)
+        XCTAssertFalse(app.buttons["introMessagesPasskey"].exists, "Apple is the only way in")
+        pause(1.2)
+        shot("update-messages-\(tag)")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+        pause(0.8)
+        shot("update-closed-\(tag)")
+    }
+
+    /// Continue with Apple starts the sign-in and the step stays. An isolated run talks to the
+    /// dev server, so what follows the tap depends on it: the server answers and the system's
+    /// Apple sheet comes up over the step (the button busy under it), or it is out of reach and
+    /// the step says Messages can't be reached. Either way the step and its Not Now stay.
     func testContinueWithAppleStartsTheSignIn() {
-        let app = launchUpdate(["-PlainUpdateIntroFixture", "messages"])
+        let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
         XCTAssertTrue(apple.waitFor(timeout: 10))
         // The step's parts arrive one after another, each after a short delay (`Entrance`): the
@@ -187,7 +201,7 @@ final class UpdateIntroTests: XCTestCase {
         pause(1.5)
         app.windowPoint(CGVector(dx: 0.5, dy: 0.45)).doubleTap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a double tap that started nothing deferred the update intro")
-        tapDone(app)
+        app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the last tab")
@@ -210,7 +224,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard over the update intro")
         pause(1.2)
         shot("update-over-last-tab-\(tag)")
-        tapDone(app)
+        app.buttons["introNotNow"].tap()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
         pause(0.8)
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
@@ -242,7 +256,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(report.waitFor(timeout: 3))
         XCTAssertEqual((report.value as? String)?.hasPrefix("skipped"), true)
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 5), "a touch during the splash deferred the update intro")
-        tapDone(app)
+        app.buttons["introNotNow"].tap()
         assertSearchFieldFocused(app)
     }
 

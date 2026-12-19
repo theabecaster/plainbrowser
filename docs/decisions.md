@@ -18984,14 +18984,12 @@ add Packages as one entry in its smaller-features list." Instance doc:
   feature with its real pieces: a chat bubble with a code, the package strip under it whose glyph
   fills in the accent, and the saved package as Packages lists it, with the way to its carrier's
   page; no status. Under Reduce Motion it shows that end at once.
-- **It replaces Messages' intro** (§13 item 3): `UpdateIntro.messages`, `MessagesUpdateEligibility`
-  and its probe, `MessagesService.updateIntroReads` and the three writers that marked
-  `messages-2026-12` seen on a sign-in are gone; the id stays in `UpdateIntros.history`. The
-  Messages slide type stays (onboarding's step), reachable in an update's flavor only through the
-  Debug fixture `-PlainUpdateIntroFixture messages`.
-- **No ships flag.** The owner forbids feature flags and off switches (2026-12-11), which is newer
-  than §13 item 8: the intro passes `ships: true`, and `FixedChoices.updateIntroMessagesShips` is
-  deleted (onboarding's Messages step, which read it, is on in every build as it already was).
+- **It does not replace Messages' intro** (lead, 2026-12-18). Both stay declared
+  (`UpdateIntros.declared`); the current one is the oldest this device hasn't seen, so someone
+  who never met Messages' sees it first and Packages' on a later launch, each once. Onboarding
+  marks every declared intro seen. update-intro.md §1 and §13 items 3 and 8 say so now.
+- **No ships flag** for Packages' intro: the owner forbids feature flags and off switches
+  (2026-12-11), so it passes `ships: true`. Messages' intro keeps its flag as it was.
 - **Eligibility reads the database.** `check()` reads one row of the saved packages from the
   database the launch already opens (`PackagesUpdateProbe.live(database:)`, wired after the first
   frame): a saved package is `.notNeeded("saved")`, an unreadable store `.notNow("store")`. Only

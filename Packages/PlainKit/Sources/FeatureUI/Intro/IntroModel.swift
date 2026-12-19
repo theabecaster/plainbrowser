@@ -30,9 +30,9 @@ final class IntroModel {
 
     /// The steps in order. Browse for Me only where Apple Intelligence can run (`IntroSetup`),
     /// decided once before the first step; the icon step only where the icon can change
-    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages in every build (an isolated
-    /// test run only when asked); the default-browser step only when its prompts are on. An
-    /// update intro's slides are fixed.
+    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages only where it ships
+    /// (`FixedChoices.updateIntroMessagesShips`); the default-browser step only when its prompts
+    /// are on. An update intro's slides are fixed.
     private(set) var steps: [Step]
     /// The step on screen; nil during the splash and after the intro ends.
     private(set) var step: Step?
@@ -70,7 +70,7 @@ final class IntroModel {
     private(set) var aiBecameReady = false
     /// The Browse for Me demo has run its one automatic play.
     var browseDemoPlayed = false
-    /// The Packages demo has played (the glyph filled, the status moved on): a fold rebuilds the
+    /// The Packages demo has played (the glyph filled, the saved package shown): a fold rebuilds the
     /// step at its end, never plays it again (update-intro.md §5.3).
     var packagesDemoPlayed = false
 
@@ -129,9 +129,7 @@ final class IntroModel {
             return false
             #endif
         }
-        // Every build since the Messages release (owner, 2026-12-06); its ships flag went with
-        // Messages' update intro (2026-12-18), since the owner forbids off switches.
-        return true
+        return FixedChoices.updateIntroMessagesShips
     }
 
     /// The steps before the model's answer (Browse for Me is added by `setAIAvailability`).

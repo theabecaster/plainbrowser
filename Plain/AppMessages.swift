@@ -78,6 +78,8 @@ extension AppServices {
                 activityKit = kit
             }
         }
+        // A sign-in in this process counts for the update intro at once.
+        MessagesUpdateEligibility.probe = .live(service: { service })
         // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
         // page with Site Comments at the comment, after a fresh catch-up and the check; else the
         // chat, as any row, through the route's own chat path, so its checks hold until the chat
@@ -150,7 +152,8 @@ extension AppServices {
         // step (`passport.otherWindow`) on the front browser otherwise.
         let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
             BrowserViewController.preparePassportSignDelivery(
-                frontBrowser: { [weak self] in self?.frontBrowser }
+                frontBrowser: { [weak self] in self?.frontBrowser },
+                beforeOpen: { UpdateIntroGate.markSeen(.messages) }
             )
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
@@ -227,8 +230,12 @@ extension AppServices {
             // Beside the database; an in-memory run keeps the liked hearts in memory.
             dataDirectory: options.inMemory ? nil : options.directory,
             showPassport: { _, closed in
+                let done: @MainActor () -> Void = {
+                    if service.account.account != nil { UpdateIntroGate.markSeen(.messages) }
+                    closed()
+                }
                 // No Passport came up (none is installed): the sheet goes on as it was.
-                if PassportHost.shared.present(onClosed: closed) == nil { closed() }
+                if PassportHost.shared.present(onClosed: done) == nil { closed() }
             },
             sendInMessages: { [weak browser] card, over in browser?.sendInMessages(card: card, from: over) }
         )

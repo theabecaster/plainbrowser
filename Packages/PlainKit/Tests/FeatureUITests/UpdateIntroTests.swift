@@ -4,9 +4,8 @@ import Storage
 import Testing
 @testable import FeatureUI
 
-// The update intro mechanism (docs/research/update-intro.md §12.2) and its current instance,
-// Packages (packages-update-intro.md §4): keys, arguments, rules, the attempt's state machine,
-// eligibility.
+// The update intro mechanism (docs/research/update-intro.md §12.2) and its Messages instance
+// (messages-update-intro.md §7): keys, arguments, rules, the attempt's state machine, eligibility.
 
 private func freshDefaults() -> UserDefaults {
     let name = "UpdateIntroTests-\(UUID().uuidString)"
@@ -59,12 +58,24 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(two.integer(forKey: UpdateIntroGate.newestKey) == 2)
     }
 
-    /// A new user's onboarding (finish or skip) spends the current intro, whatever its ships flag.
-    @Test func onboardingMarksTheCurrentIntro() throws {
+    /// A new user's onboarding (finish or skip) spends every declared intro, whatever its ships
+    /// flag: nothing is left to show.
+    @Test func onboardingMarksEveryIntro() {
         let defaults = freshDefaults()
-        let current = try #require(UpdateIntros.current)
         UpdateIntroGate.onboardingFinished(defaults: defaults)
-        #expect(UpdateIntroGate.isSeen(current, defaults: defaults))
+        #expect(UpdateIntros.declared.allSatisfy { UpdateIntroGate.isSeen($0, defaults: defaults) })
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
+    }
+
+    /// Each declared intro in turn: Messages' first, Packages' once Messages' is seen, then none.
+    /// A newer intro never retires an older one this device hasn't met.
+    @Test func introsShowInTurn() {
+        let defaults = freshDefaults()
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.messages.id)
+        UpdateIntroGate.markSeen(.messages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.packages.id)
+        UpdateIntroGate.markSeen(.packages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
 
@@ -74,26 +85,34 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         let history = UpdateIntros.history
         #expect(Set(history.map(\.id)).count == history.count)
         #expect(zip(history, history.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
-        let current = try #require(UpdateIntros.current)
-        #expect(history.contains { $0.id == current.id && $0.sequence == current.sequence })
-        #expect(current.sequence == history.last?.sequence)
-        #expect(!current.slides.isEmpty)
+        let declared = UpdateIntros.declared
+        #expect(declared.map(\.id) == Array(history.suffix(declared.count)).map(\.id))
+        #expect(declared.map(\.sequence) == Array(history.suffix(declared.count)).map(\.sequence))
+        #expect(declared.allSatisfy { !$0.slides.isEmpty })
     }
 
-    /// Messages was the first (retired, its id kept); Packages is the second and current
-    /// (owner, 2026-12-18).
-    @Test func packagesIsTheSecond() throws {
-        #expect(UpdateIntros.history.first?.id == "messages-2026-12")
-        #expect(UpdateIntros.history.first?.sequence == 1)
+    @Test func messagesIsTheFirst() {
+        #expect(UpdateIntro.messages.id == "messages-2026-12")
+        #expect(UpdateIntro.messages.sequence == 1)
+        #expect(UpdateIntro.messages.slides == [.messages])
+    }
+
+    @Test func packagesIsTheSecond() {
         #expect(UpdateIntro.packages.id == "packages-2026-12")
         #expect(UpdateIntro.packages.sequence == 2)
         #expect(UpdateIntro.packages.slides == [.packages])
-        #expect(try #require(UpdateIntros.current).id == UpdateIntro.packages.id)
     }
 
     /// No off switch (owner, 2026-12-11): every build ships it.
     @Test func packagesShipsInEveryBuild() {
         #expect(UpdateIntro.packages.ships)
+    }
+
+    /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
+    /// as under `swift test`) ships the update intro, so updaters meet Messages once.
+    @Test func messagesShipsInEveryBuild() {
+        #expect(UpdateIntro.messages.ships)
+        #expect(FixedChoices.updateIntroMessagesShips)
     }
 
     #if os(iOS)
@@ -138,10 +157,11 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
 
     @Test func fixtures() {
         let isolated = ["-PlainInMemoryStore", "-PlainUpdateIntroFixture"]
-        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["one"]) == [.inside])
-        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["packages"]) == [.packages])
         #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
-        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.packages])
     }
     #endif
 }
@@ -497,6 +517,40 @@ private final class FakeHost: UpdateIntroHost {
         attempt.closed(generation: attempt.generation)
         #expect(attempt.replay(intro(), host: host))
         #expect(host.presented.count == 2)
+    }
+}
+
+@Suite struct MessagesUpdateEligibilityTests {
+    private func eligibility(
+        session: MessagesPresence = .absent, key: MessagesPresence = .absent, online: Bool = true, signedIn: Bool = false
+    ) -> MessagesUpdateEligibility {
+        MessagesUpdateEligibility(probe: MessagesUpdateProbe(
+            session: { session }, accountKey: { key }, hasSession: { signedIn }, networkSatisfied: { online }))
+    }
+
+    /// messages-update-intro.md §1.2, every outcome.
+    @Test func checks() async {
+        #expect(await eligibility().check() == .show)
+        #expect(await eligibility(session: .present).check() == .notNeeded("session"))
+        #expect(await eligibility(key: .present).check() == .notNeeded("accountKey"))
+        #expect(await eligibility(session: .present, key: .unavailable).check() == .notNeeded("session"))
+        #expect(await eligibility(session: .unavailable, key: .present).check() == .notNeeded("accountKey"))
+        #expect(await eligibility(session: .unavailable).check() == .notNow("keychain"))
+        #expect(await eligibility(key: .unavailable).check() == .notNow("keychain"))
+        #expect(await eligibility(online: false).check() == .notNow("offline"))
+    }
+
+    /// The live reads answer true, false or nil (unreadable).
+    @Test func presenceFromAKeychainRead() {
+        #expect(MessagesPresence(true) == .present)
+        #expect(MessagesPresence(false) == .absent)
+        #expect(MessagesPresence(nil) == .unavailable)
+    }
+
+    @MainActor @Test func stillDueUntilASignIn() {
+        #expect(eligibility().stillDue())
+        #expect(!eligibility(signedIn: true).stillDue())
+        #expect(eligibility().mightShow())
     }
 }
 

@@ -26,8 +26,8 @@ extension UpdateIntro {
 }
 ```
 
-`UpdateIntros.current` is `.packages`. It replaced Messages' intro (`messages-2026-12`, sequence
-1), whose id stays in `UpdateIntros.history`.
+Declared after Messages' intro (`UpdateIntros.declared`): it never replaces it. A device that
+has not seen Messages' intro sees that first, and Packages' on a later launch; each once.
 
 ### 1.2 Eligibility (`FeatureUI/Intro/UpdateIntroPackages.swift`)
 

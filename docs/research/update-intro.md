@@ -22,8 +22,8 @@ doc for its slides, eligibility and strings. Instances:
 
 | Id | Feature | Doc |
 |---|---|---|
-| `messages-2026-12` | Messages (retired 2026-12-18) | `messages-update-intro.md` |
-| `packages-2026-12` | Packages (current) | `packages-update-intro.md` |
+| `messages-2026-12` | Messages | `messages-update-intro.md` |
+| `packages-2026-12` | Packages | `packages-update-intro.md` |
 
 ## Depends on
 
@@ -43,9 +43,11 @@ doc for its slides, eligibility and strings. Instances:
 - **Who:** an install whose onboarding finished or was skipped, that has not seen the current
   intro's id, and that the intro's own eligibility allows. **Once per id per device, counted the
   moment it is visible.** A new user's onboarding marks the current id as seen.
-- **Replacing:** a new intro retires the old one from the code. Someone who saw the old one sees
-  the new one once. Someone who never saw the old one never will. Someone who updates across two
-  sees only the current one.
+- **In turn, not replacing** (lead, 2026-12-18, with Packages' intro): every declared intro stays
+  declared (`UpdateIntros.declared`, in sequence order), and the current one is the oldest this
+  device has not seen. Someone who never saw the older one sees it first, and the newer one on a
+  later launch; at most one shows per launch. Onboarding marks every declared intro seen. The
+  older text below that says a new intro retires the old one is superseded by this.
 - **When:** the **first cold launch** after the update (owner, 2026-12-07): a cold launch from
   the Home Screen or the app switcher, with no link waiting, whatever it opens to (a search, a
   fresh search over the last tab, or the last tab itself). It comes in as the splash ends; the
@@ -66,12 +68,12 @@ struct UpdateIntro {
     let id: String              // "<feature>-<yyyy-mm>", never reused: "messages-2026-12"
     let sequence: Int           // strictly increasing across all intros ever declared: 1, 2, ...
     let slides: [IntroModel.Step]          // 1...N, never empty
-    let ships: Bool             // true: no off switches (owner, 2026-12-11; §13 item 8)
+    let ships: Bool             // a FixedChoices flag, e.g. updateIntroMessagesShips
     let eligibility: any UpdateIntroEligibility
 }
 
 enum UpdateIntros {
-    static let current: UpdateIntro? = .packages   // nil when no intro is current
+    static let current: UpdateIntro? = .messages   // nil when no intro is current
 }
 ```
 
@@ -92,9 +94,8 @@ enum UpdateIntros {
   5. run its async work with the slide generation of §3.4, so a late callback never draws on a
      slide that was left;
   6. list the system sheets and dialogs it can raise, so a command can close them (§4.3).
-- **Ships** is `true`, passed directly: the owner forbids feature flags and off switches
-  (2026-12-11; §13 item 8). The field stays for the mechanism's rules: off, the intro is
-  declared and current, never shown, and onboarding still marks it seen (§2.3).
+- **Ships** is a `FixedChoices` flag with its reason. Off: the intro is declared and current, never
+  shown, and onboarding still marks it seen (§2.3). On: shown to those eligible.
 - `current` is `nil` when the build has no intro, or when its feature is not in the build.
 
 ### 1.2 Eligibility
@@ -546,7 +547,7 @@ New in `FixedChoices.swift`, with its reason as the comment:
 
 | Name | Value | Reason |
 |---|---|---|
-| None since 2026-12-18: each intro passes `ships: true` (no off switches, owner 2026-12-11; §13 item 8). `updateIntroMessagesShips` went with Messages' intro | — | — |
+| One `ships` flag per intro (`updateIntroMessagesShips` today) | Per instance | Each instance's doc gives its value and reason |
 
 Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `IntroMotion` value,
 `Motion.crossfadeDuration`, `introButtonMaxWidth`, `introWideMaxWidth`.
@@ -709,9 +710,8 @@ feature, never two current at once.
    feature, and that it gets an update intro.
 2. **Id and sequence.** `<feature>-<yyyy-mm>` of the build it ships in; sequence = last + 1. Add
    both to `UpdateIntrosHistoryTests`' list. Never reuse either.
-3. **Replace, don't add.** Change `UpdateIntros.current` to the new intro and delete the old one's
-   declaration and its eligibility code. Leave the old id in the history list. Delete its ships
-   flag from `FixedChoices` if it had one.
+3. **Add after, don't replace** (2026-12-18). Append the new intro to `UpdateIntros.declared`;
+   leave every earlier one and its eligibility as it is. Each shows once, in turn.
 4. **Slides.** Usually one: the feature's own step type. More only when the order asks. Each meets
    §1.1's slide rules. If the feature has no step type, one is designed under the order; whether
    it also joins onboarding is a separate onboarding decision.
@@ -723,9 +723,8 @@ feature, never two current at once.
    (every string earns its place).
 7. **Eligibility.** Write `mightShow`, `check` and `stillDue` for the feature: who already uses
    it (`.notNeeded`), when it could only fail (`.notNow`). Unit tests per rule.
-8. **No ships flag.** The owner forbids feature flags and off switches (2026-12-11), which is
-   newer than this checklist's flag: pass `ships: true` in the declaration with a one-line
-   comment why, and add nothing to `FixedChoices`. The intro ships in the build it lands in.
+8. **No ships flag** for a new intro: the owner forbids feature flags and off switches
+   (2026-12-11), so it passes `ships: true`. Earlier intros keep their flags as they are.
 9. **Music and haptics.** Nothing: the update ladder and the companion cover any slide count
    (§7). A new step type plays its rung with no cues of its own until those lanes add some.
 10. **Instance doc.** A short `docs/research/<feature>-update-intro.md`: id, slides, eligibility,

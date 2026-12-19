@@ -19163,11 +19163,11 @@ experience should just be improved over all".
   stay out. The field's own Paste (the edit menu) works for anything the detector missed. An
   isolated test run never looks at the clipboard.
 - **The code field asks for tracking numbers** (`textContentType(.shipmentTrackingNumber)`), so
-  iOS offers codes from Mail and Messages above the keyboard, and the keyboard comes up with the
-  screen. In an isolated test run only, the field is not focused on appear and the tests tap it:
-  a keyboard rising during the push left XCUITest waiting 60 s for animations that had ended
-  (Plain's main thread idle in the spindump, iPhone 17, 2026-12-19). Taking the content type
-  away did not change that, so it stays for everyone.
+  iOS offers codes from Mail and Messages above the keyboard. The keyboard comes up once the
+  screen has arrived (`onArrival`: after the push's transition), never during it: rising
+  mid-push drops frames on a phone, and it left XCUITest waiting 60 s for animations that had
+  ended (Plain's main thread idle in the spindump, iPhone 17, 2026-12-19). The tests run this
+  same path; nothing is different in a test run.
 - **A code saved already says so** ("Saved as “Speakers”"), Save stays dimmed, and a tap opens
   that package: never two of one code.
 - **The update intro's demo** shows the new look: the friend's words, then their message that is

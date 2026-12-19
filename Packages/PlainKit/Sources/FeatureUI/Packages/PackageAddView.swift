@@ -106,10 +106,9 @@ struct PackageAddView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await lookAtClipboard() }
         }
-        // The keyboard comes up with the screen. Not in an isolated test run: a keyboard rising
-        // during the push leaves XCUITest waiting for animations that already ended (the app's
-        // main thread idle in the spindump, 2026-12-19); those tests tap the field.
-        .onAppear { if !TestIsolation.isActive { focus = .code } }
+        // The keyboard comes up once the screen has arrived, never during the push: rising
+        // mid-push drops frames, and left XCUITest waiting on animations already ended (2026-12-19).
+        .onArrival { focus = .code }
     }
 
     /// The line under the code: its carrier, "Carrier unknown", "Not a tracking code", or the

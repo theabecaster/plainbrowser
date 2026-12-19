@@ -140,11 +140,6 @@ final class PackageStripTests: XCTestCase {
         return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10)
     }
 
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
+    private func shot(_ name: String) { attachShowingScreen(name) }
 }
 #endif

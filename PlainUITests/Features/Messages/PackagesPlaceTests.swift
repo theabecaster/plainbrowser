@@ -99,12 +99,7 @@ final class PackagesPlaceTests: XCTestCase {
         }
     }
 
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
+    private func shot(_ name: String) { attachShowingScreen(name) }
 
     // MARK: Helpers
 

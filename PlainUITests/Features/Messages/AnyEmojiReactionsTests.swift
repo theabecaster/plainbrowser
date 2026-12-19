@@ -18,12 +18,18 @@ final class AnyEmojiReactionsTests: XCTestCase {
         let row = noorsMessage(in: app)
         XCTAssertTrue(row.waitForStableFrame(timeout: 5))
 
-        // The menu: five quick reactions, the defaults, then the emoji button.
+        // The menu: one row of as many defaults as fit (five on a phone, fewer in the Duo's side
+        // pane, the lowest-ranked left out), then the emoji button.
         hold(row, in: app)
         let more = app.descendants(matching: .any)["chat.react.more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 5), "the emoji button ends the quick reactions")
-        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "‼️"], "the defaults first")
-        XCTAssertTrue(more.isHittable, "the emoji button shows in the row")
+        // No field holds the keys under the menu, the hidden emoji field least of all: it takes
+        // the focus only on the emoji button's tap (lead's design review).
+        app.assertNoFieldHoldsTheKeyboard()
+        let fit = reactions(in: app).count
+        XCTAssertTrue((1...5).contains(fit), "one to five fit: \(fit)")
+        XCTAssertEqual(reactions(in: app), Array(["❤️", "👍", "👎", "😂", "‼️"].prefix(fit)), "the defaults first")
+        assertOneRow(endingWith: more, in: app)
         shot("any-emoji-menu")
 
         // The emoji button: the card over the message, the emoji keyboard up (two shots apart:
@@ -60,7 +66,9 @@ final class AnyEmojiReactionsTests: XCTestCase {
         pause(0.8)
         hold(reacted, in: app)
         XCTAssertTrue(more.waitFor(timeout: 5))
-        XCTAssertEqual(reactions(in: app), ["❤️", "👍", "👎", "😂", "🦖"], "the row learnt it, in place")
+        app.assertNoFieldHoldsTheKeyboard()
+        XCTAssertEqual(reactions(in: app), Array(["❤️", "👍", "👎", "😂"].prefix(fit - 1)) + ["🦖"], "the row learnt it, in place")
+        assertOneRow(endingWith: more, in: app)
         let dino = app.descendants(matching: .any)["chat.react.🦖"].firstMatch
         XCTAssertTrue(dino.isSelected || (dino.value as? String) == "1", "the user's own is marked")
         shot("any-emoji-menu-learnt")
@@ -124,6 +132,25 @@ final class AnyEmojiReactionsTests: XCTestCase {
     }
 
     /// The quick reactions in the open menu, leading to trailing (the emoji button left out).
+    /// The quick reactions and the emoji button: one row, the button last, every one whole on
+    /// the screen. Prints the frames, the measure behind `messagesMenuReactionCount`.
+    private func assertOneRow(endingWith more: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.react.'"))
+            .allElementsBoundByIndex.filter(\.exists)
+        let window = app.windows.firstMatch.frame
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let reply = app.buttons["Reply"].firstMatch
+        print("ANY-EMOJI-MENU window=\(window) conversation=\(conversation.exists ? conversation.frame : .zero) reply=\(reply.exists ? reply.frame : .zero) items=\(items.map { "\($0.identifier)@\($0.frame)" })")
+        for item in items {
+            XCTAssertEqual(item.frame.midY, more.frame.midY, accuracy: 2, "one row: \(item.identifier)", file: file, line: line)
+            XCTAssertTrue(item.isHittable, "whole on the screen: \(item.identifier)", file: file, line: line)
+            XCTAssertTrue(window.contains(item.frame), "inside the window: \(item.identifier) \(item.frame)", file: file, line: line)
+            if item.identifier != "chat.react.more" {
+                XCTAssertLessThan(item.frame.maxX, more.frame.minX + 1, "the emoji button last: \(item.identifier)", file: file, line: line)
+            }
+        }
+    }
+
     private func reactions(in app: XCUIApplication) -> [String] {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.react.' AND identifier != 'chat.react.more'"))
             .allElementsBoundByIndex.filter(\.exists)

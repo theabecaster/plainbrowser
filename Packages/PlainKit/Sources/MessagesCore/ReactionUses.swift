@@ -104,6 +104,15 @@ public struct ReactionUses: Sendable, Equatable {
     /// `count`: fewer slots than defaults (the message menu holds five and the emoji button): the
     /// same rule, the lowest-ranked of the six left out, the rest in their row order.
     public func quickRow(defaults: [String] = FixedChoices.messagesQuickReactions, count: Int? = nil, now: UInt64) -> [String] {
+        let ranked = ranked(defaults: defaults, count: count, now: now)
+        let place = Set(defaults)
+        let chosen = Set(ranked)
+        var newcomers = ranked.filter { !place.contains($0) }.makeIterator()
+        return defaults.compactMap { chosen.contains($0) ? $0 : newcomers.next() }
+    }
+
+    /// The row's emoji, best first: the defaults' weights plus each one's score.
+    public func ranked(defaults: [String] = FixedChoices.messagesQuickReactions, count: Int? = nil, now: UInt64) -> [String] {
         var totals: [String: Double] = [:]
         for (i, emoji) in defaults.enumerated() {
             totals[emoji] = FixedChoices.messagesReactionDefaultWeight - FixedChoices.messagesReactionDefaultStep * Double(i) + score(emoji, now: now)
@@ -118,14 +127,12 @@ public struct ReactionUses: Sendable, Equatable {
             if ta != tb { return ta > tb }
             return a.key < b.key
         }.prefix(min(count ?? defaults.count, defaults.count)).map(\.key)
-        let chosen = Set(ranked)
-        var newcomers = ranked.filter { place[$0] == nil }.makeIterator()
-        return defaults.compactMap { chosen.contains($0) ? $0 : newcomers.next() }
+        return ranked
     }
 
     /// Both rows: the double tap's card (six) and the message menu's (`messagesMenuQuickReactions`).
     public func quickReactions(now: UInt64) -> QuickReactions {
-        QuickReactions(row: quickRow(now: now), menu: quickRow(count: FixedChoices.messagesMenuQuickReactions, now: now))
+        QuickReactions(row: quickRow(now: now), ranked: ranked(now: now))
     }
 
     /// The row with the person's own reaction on this message in it: one that is not in the row
@@ -136,16 +143,23 @@ public struct ReactionUses: Sendable, Equatable {
     }
 }
 
-/// The quick reactions as shown: the double tap's card holds six, the message menu five (UIKit's
-/// menu is about 250 pt wide: six small emoji and the emoji button do not fit, the button was cut
-/// off). Both follow the same rule; the menu leaves out the six's lowest-ranked.
+/// The quick reactions as shown: the double tap's card holds the six; the message menu holds as
+/// many as fit its width in one row with the emoji button (`messagesMenuReactionCount`), leaving
+/// out the lowest-ranked first, the rest in the row's order.
 public struct QuickReactions: Sendable, Equatable {
     public var row: [String]
-    public var menu: [String]
+    /// The row's emoji, best first.
+    public var ranked: [String]
 
-    public init(row: [String], menu: [String]) {
+    public init(row: [String], ranked: [String]) {
         self.row = row
-        self.menu = menu
+        self.ranked = ranked
+    }
+
+    /// The row with only its `count` best, in the row's order.
+    public func menu(fitting count: Int) -> [String] {
+        let kept = Set(ranked.prefix(max(1, count)))
+        return row.filter(kept.contains)
     }
 
     public static let defaults = ReactionUses().quickReactions(now: 0)

@@ -113,7 +113,7 @@ extension FixedChoices {
     /// 14 days: one use stays 16 days (0.5^(17/14) = 0.43, below ❓'s 0.45, on the 17th); daily use
     /// keeps an emoji for good; a phase of a week fades within a month.
     public static let messagesReactionHalfLife: Double = 14 * 24 * 3600
-    /// The message menu's quick reactions: five, then the emoji button, in the six slots the menu
+    /// The message menu's quick reactions at most: five, then the emoji button, in the six slots the menu
     /// held before (UIKit's menu is about 250 pt wide; a seventh was cut off, first capture
     /// 2026-12-19). The same rule as the six, with the six's lowest-ranked left out (❓ at first).
     public static let messagesMenuQuickReactions = 5
@@ -130,11 +130,22 @@ extension FixedChoices {
     /// The emoji kept in the record, those used last: four rows' worth, more than any row
     /// needs, and about 2.5 KB of the record's 64 KB at most.
     public static let messagesReactionEmojiKept = 24
-    /// The conversation's width below which a message menu's reactions go in two rows of three:
-    /// UIKit's menu is about 250 pt wide and holds the six small reactions in one row; in a
-    /// narrower conversation (the side pane at its narrowest, about 250 pt) the menu shrinks with
-    /// it and the sixth was cut off. Same six, same order, everywhere (lead, 2026-12-16).
-    public static let messagesReactionsOneRowMinWidth: Double = 300
+    /// A message menu's quick reactions stay in one row, the emoji button always last (lead,
+    /// any-emoji-reactions 2026-12-19; they wrapped into two rows of three in the Duo's side pane):
+    /// as many as fit the menu's width, up to `messagesMenuQuickReactions`. UIKit's menu is at
+    /// most `messagesMenuMaxWidth` wide and narrower in a narrow pane (its side margins,
+    /// `messagesMenuSideMargin`), and a small palette element takes `messagesMenuPaletteSlot`
+    /// inside the palette's insets (`messagesMenuPaletteInset`), measured on the iPhone 17 and the
+    /// Duo's side pane.
+    public static func messagesMenuReactionCount(width: Double) -> Int {
+        let menu = min(messagesMenuMaxWidth, width - 2 * messagesMenuSideMargin)
+        let slots = Int(((menu - 2 * messagesMenuPaletteInset) / messagesMenuPaletteSlot).rounded(.down))
+        return max(1, min(messagesMenuQuickReactions, slots - 1))
+    }
+    public static let messagesMenuMaxWidth: Double = 250
+    public static let messagesMenuSideMargin: Double = 16
+    public static let messagesMenuPaletteInset: Double = 8
+    public static let messagesMenuPaletteSlot: Double = 38
     /// How often the Messages list looks again at an order that waits for the person's hands
     /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
     /// enough that the move reads as an answer to letting go, rare enough to cost nothing.

@@ -4,20 +4,21 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// A message menu's six quick reactions: one row where the menu holds six, two rows of three in
-/// the same order where the conversation is narrower (`messagesReactionsOneRowMinWidth`).
+/// A message menu's quick reactions are one row, never two: as many as fit the menu's width, then
+/// the emoji button (`FixedChoices.messagesMenuReactionCount`; lead, any-emoji-reactions).
 @MainActor @Suite struct ReactionRowsTests {
-    @Test func sixInOneRowWhereTheyFitThreeAndThreeWhereNot() {
-        let six = FixedChoices.messagesQuickReactions
-        let line = CGFloat(FixedChoices.messagesReactionsOneRowMinWidth)
-        #expect(ConversationViewController.reactionRows(six, width: 402) == [six], "a phone: one row")
-        #expect(ConversationViewController.reactionRows(six, width: line) == [six], "at the line: one row")
-        let narrow = ConversationViewController.reactionRows(six, width: 250)
-        #expect(narrow == [Array(six.prefix(3)), Array(six.suffix(3))], "a narrow pane: three and three, same order")
-        #expect(narrow.flatMap { $0 } == six)
-        // The line itself, in points: 300 holds six, anything narrower splits.
-        #expect(ConversationViewController.reactionRows(six, width: 300).count == 1)
-        #expect(ConversationViewController.reactionRows(six, width: 299.5).count == 2)
+    @Test func asManyAsFitInOneRow() {
+        func count(_ width: Double) -> Int { FixedChoices.messagesMenuReactionCount(width: width) }
+        #expect(count(402) == 5, "a phone: five and the button")
+        #expect(count(1_000) == 5, "never more than five")
+        #expect(count(250) == 4, "the Duo's side pane at its narrowest: four and the button")
+        #expect(count(100) >= 1, "always one at least")
+        // Narrower never holds more.
+        var last = Int.max
+        for width in stride(from: 600.0, through: 120, by: -2) {
+            #expect(count(width) <= last)
+            last = count(width)
+        }
     }
 }
 #endif

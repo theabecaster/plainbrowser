@@ -19151,10 +19151,13 @@ have a default few that are what we have now and replace as users get usages." R
 docs/research/notes.md, "Tapbacks with any emoji in Messages".
 
 - **The row:** on the double tap's card six emoji, then an emoji button (`face.smiling`,
-  Messages' grey face). In the message menu five, then the button: UIKit's menu is about 250 pt
-  wide and the first capture cut a seventh element off; five and the button keep the menu's six
-  slots, its one-row width rule and the side pane's two rows. The menu's five follow the same
-  rule with the six's lowest-ranked left out (❓ at first; the user's own reaction always shows). The button brings up the system emoji keyboard (no custom
+  Messages' grey face). In the message menu one row, never two (lead's design review): as many as
+  fit the menu's width, at most five, then the button always last. UIKit's menu is about 250 pt
+  wide (the first capture cut a seventh element off) and narrower in a narrow pane, so the
+  count comes from the conversation's width (`FixedChoices.messagesMenuReactionCount`: five on
+  a phone, fewer in the Duo's side pane). The ones left out are the lowest-ranked (❓ first at
+  the start); the rest keep the row's order, and the user's own reaction always shows. This
+  replaces the side pane's two rows of three (ui-reaction-rows, 2026-12-16). The button brings up the system emoji keyboard (no custom
   grid: the keyboard has search, skin tones, recents and every new emoji, at no cost to Plain).
   The double tap's card stays over the message while the keyboard is up, riding above it where the
   keyboard would cover it; the menu's button opens that card once the message has landed. The

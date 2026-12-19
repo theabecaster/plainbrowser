@@ -4455,7 +4455,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let mine = message.reactions.first { $0.isMine }?.emoji
             // The account's row (it learns the emoji the person uses), with the user's own reaction
             // in it however it was made, then the emoji button (any-emoji-reactions).
-            var quick = ReactionUses.row(model.quickReactions.menu, showing: mine).map { emoji in
+            // As many as the menu holds in one row with the emoji button (its width shrinks in a
+            // narrow pane), the lowest-ranked left out first.
+            let count = FixedChoices.messagesMenuReactionCount(width: Double(collectionView.bounds.width))
+            var quick = ReactionUses.row(model.quickReactions.menu(fitting: count), showing: mine).map { emoji in
                 let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message) }
                 action.state = emoji == mine ? .on : .off
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
@@ -4466,11 +4469,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             more.accessibilityIdentifier = "chat.react.more"
             quick.append(more)
-            for row in Self.reactionRows(quick, width: collectionView.bounds.width) {
-                let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: row)
-                palette.preferredElementSize = .small
-                sections.append(palette)
-            }
+            let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: quick)
+            palette.preferredElementSize = .small
+            sections.append(palette)
         }
         var actions: [UIMenuElement] = []
         if failed {
@@ -4554,16 +4555,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         action.accessibilityIdentifier = "chat.menu.removeMyName"
         return action
-    }
-
-    /// The quick reactions as palette rows: one row of six, or two rows of three, in the same
-    /// order, where the conversation is too narrow for the menu to hold six
-    /// (`FixedChoices.messagesReactionsOneRowMinWidth`; from the bounds the menu gets, never the
-    /// device).
-    static func reactionRows<Element>(_ quick: [Element], width: CGFloat) -> [[Element]] {
-        guard width < CGFloat(FixedChoices.messagesReactionsOneRowMinWidth), quick.count > 3 else { return [quick] }
-        let half = (quick.count + 1) / 2
-        return [Array(quick.prefix(half)), Array(quick.dropFirst(half))]
     }
 
     /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):
@@ -4660,11 +4651,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         let configuration = UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
-        }
-        // Two rows of reactions read top to bottom wherever the menu opens: the system's own
-        // order would flip them when the menu sits above the message (Codex, ui-reaction-rows).
-        if Self.reactionRows(Array(repeating: 0, count: FixedChoices.messagesMenuQuickReactions + 1), width: collectionView.bounds.width).count > 1 {
-            configuration.preferredMenuElementOrder = .fixed
         }
         return configuration
     }

@@ -83,7 +83,7 @@ import Testing
         #expect(uses.quickReactions(now: now).menu(fitting: 5) == ["❤️", "👍", "👎", "🦖", "❓"])
         // Fewer where the menu is narrower: the lowest-ranked go first, the rest in row order.
         #expect(both.menu(fitting: 4) == ["❤️", "👍", "👎", "🦖"])
-        #expect(both.menu(fitting: 1) == ["❤️"])
+        #expect(both.menu(fitting: 1) == ["🦖"], "the one just used ranks first")
         for row in [both.row, both.menu(fitting: 5)] { #expect(Set(row).count == row.count) }
     }
 

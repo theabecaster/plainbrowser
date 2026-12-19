@@ -18927,7 +18927,6 @@ Late and Can't (the vote reached the chat), but the card never changed: no chose
 - **Considered:** the answer itself in the content state (the record already has it, and every
   other record change would still not redraw); a timestamp above the server's stamp (a server
   update could then be older than Plain's and be dropped).
-||||||| parent of 5771199f0 (Decisions: package tracking codes)
 
 ## Package tracking codes (2026-12-18, tracking-codes)
 

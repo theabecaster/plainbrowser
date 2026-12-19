@@ -461,7 +461,7 @@ func (s *Service) one(ctx, callCtx context.Context, now time.Time, code, carrier
 		return unavailable, nil
 	}
 	if prev.usable(name) && prev.trackingID != "" {
-		res, err := s.Provider.Get(callCtx, prev.trackingID)
+		res, err := s.Provider.Get(callCtx, prev.trackingID, code)
 		switch {
 		case err == nil:
 			return s.save(ctx, now, code, key, res, prev, false)
@@ -478,7 +478,7 @@ func (s *Service) one(ctx, callCtx context.Context, now time.Time, code, carrier
 	// A forgotten row whose stop failed: stop it first, so its id is
 	// never lost under a new registration.
 	if prev != nil && prev.stopPending && prev.trackingID != "" {
-		if err := s.stop(callCtx, prev.provider, prev.trackingID); err != nil {
+		if err := s.stop(callCtx, prev.provider, prev.trackingID, code); err != nil {
 			return unavailable, nil
 		}
 	}
@@ -502,7 +502,7 @@ func (s *Service) one(ctx, callCtx context.Context, now time.Time, code, carrier
 	defer cancel()
 	v, err := s.save(saveCtx, now, code, key, res, prev, true)
 	if err != nil && res.ID != "" {
-		_ = s.Provider.Stop(saveCtx, res.ID)
+		_ = s.Provider.Stop(saveCtx, res.ID, code)
 	}
 	return v, err
 }
@@ -592,8 +592,8 @@ func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
-	for _, key := range keys {
-		if err := s.forget(ctx, callCtx, key); err != nil {
+	for i, key := range keys {
+		if err := s.forget(ctx, callCtx, key, body.Codes[i]); err != nil {
 			return err
 		}
 	}
@@ -603,7 +603,7 @@ func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 
 // forget clears one code's entry at once and stops its tracking; a stop
 // that fails stays marked for the sweep.
-func (s *Service) forget(ctx, callCtx context.Context, key []byte) error {
+func (s *Service) forget(ctx, callCtx context.Context, key []byte, code string) error {
 	unlock := s.locks.lock(key)
 	defer unlock()
 	var provider, id string
@@ -615,7 +615,7 @@ func (s *Service) forget(ctx, callCtx context.Context, key []byte) error {
 	if err != nil {
 		return err
 	}
-	if callCtx.Err() != nil || s.stop(callCtx, provider, id) != nil {
+	if callCtx.Err() != nil || s.stop(callCtx, provider, id, code) != nil {
 		return nil // stop_pending stays: the sweep retries
 	}
 	_, err = s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND stop_pending`, key)
@@ -626,12 +626,19 @@ func (s *Service) forget(ctx, callCtx context.Context, key []byte) error {
 // of the fake or of no provider, has nothing to stop. A row of another real
 // aggregator (after a switch) can't be stopped by this one: it stays until
 // GiveUp.
-func (s *Service) stop(ctx context.Context, provider, id string) error {
+func (s *Service) stop(ctx context.Context, provider, id, code string) error {
 	switch {
 	case id == "":
 		return nil
 	case provider == s.Provider.Name():
-		return s.Provider.Stop(ctx, id)
+		err := s.Provider.Stop(ctx, id, code)
+		if errors.Is(err, ErrNeedsCode) {
+			// The sweep has no code: the aggregator's own lifecycle ends
+			// the tracking (17TRACK: 30 days without an event, 15 days after
+			// delivery; deleted 90 days after it stops).
+			return nil
+		}
+		return err
 	case provider == FakeName || provider == (Unconfigured{}).Name():
 		return nil
 	}
@@ -696,7 +703,7 @@ func (s *Service) sweepOne(ctx context.Context, now time.Time, key []byte) error
 		return err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = s.stop(callCtx, provider, id)
+	err = s.stop(callCtx, provider, id, "")
 	cancel()
 	if err != nil && now.Sub(registered) < GiveUp {
 		// Keep it marked, entry cleared; the next run tries again.

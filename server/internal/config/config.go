@@ -169,9 +169,10 @@ type Config struct {
 }
 
 // Packages is the tracking aggregator's settings. Provider is
-// PLAIN_PACKAGES_PROVIDER: "aftership" (with PLAIN_PACKAGES_API_KEY), "fake"
-// (dev only), or unset: the fake in dev, none in prod (every entry answers
-// unavailable). DailyBudget is PLAIN_PACKAGES_DAILY_BUDGET, new codes a UTC
+// PLAIN_PACKAGES_PROVIDER: "17track" (the default, owner 2026-12-18) or
+// "aftership", each with PLAIN_PACKAGES_API_KEY; "fake" (dev only); or unset:
+// 17TRACK when PLAIN_PACKAGES_API_KEY is set, else the fake in dev and none in
+// prod (every entry answers unavailable). DailyBudget is PLAIN_PACKAGES_DAILY_BUDGET, new codes a UTC
 // day for everyone; 0 is the default.
 type Packages struct {
 	Provider    string
@@ -587,10 +588,13 @@ func Load(get Getenv) (Config, error) {
 func loadPackages(get Getenv, env string) (Packages, []string) {
 	p := Packages{Provider: get("PLAIN_PACKAGES_PROVIDER"), APIKey: get("PLAIN_PACKAGES_API_KEY")}
 	var errs []string
+	if p.Provider == "" && p.APIKey != "" {
+		p.Provider = "17track"
+	}
 	switch p.Provider {
-	case "aftership":
+	case "17track", "aftership":
 		if p.APIKey == "" {
-			errs = append(errs, "PLAIN_PACKAGES_PROVIDER=aftership needs PLAIN_PACKAGES_API_KEY")
+			errs = append(errs, "PLAIN_PACKAGES_PROVIDER="+p.Provider+" needs PLAIN_PACKAGES_API_KEY")
 		}
 	case "fake":
 		if env != "dev" {
@@ -600,11 +604,8 @@ func loadPackages(get Getenv, env string) (Packages, []string) {
 			errs = append(errs, "PLAIN_PACKAGES_API_KEY is set but PLAIN_PACKAGES_PROVIDER is fake")
 		}
 	case "":
-		if p.APIKey != "" {
-			errs = append(errs, "PLAIN_PACKAGES_API_KEY needs PLAIN_PACKAGES_PROVIDER")
-		}
 	default:
-		errs = append(errs, "PLAIN_PACKAGES_PROVIDER must be aftership or fake")
+		errs = append(errs, "PLAIN_PACKAGES_PROVIDER must be 17track, aftership or fake")
 	}
 	if v := get("PLAIN_PACKAGES_DAILY_BUDGET"); v != "" {
 		n, err := strconv.Atoi(v)

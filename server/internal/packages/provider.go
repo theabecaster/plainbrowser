@@ -74,12 +74,17 @@ type Provider interface {
 	// "". A code the aggregator refuses as invalid or with no carrier is
 	// a Result with Status NotFound and no ID, not an error.
 	Register(ctx context.Context, code, carrier string) (Result, error)
-	// Get answers the current state of a tracking Register started.
-	// ErrGone when the aggregator no longer has it.
-	Get(ctx context.Context, id string) (Result, error)
-	// Stop ends the tracking and deletes it at the aggregator. A tracking
+	// Get answers the current state of a tracking Register started. code
+	// is the asked code, passed in from the request (17TRACK looks trackings
+	// up by number); it is never stored. ErrGone when the aggregator no
+	// longer has it.
+	Get(ctx context.Context, id, code string) (Result, error)
+	// Stop ends the tracking and deletes it at the aggregator. code is the
+	// code when the caller has it (forget, wire §16b) and "" when it doesn't
+	// (the sweep): a provider that needs the code then returns ErrNeedsCode
+	// and leaves the tracking to the aggregator's own lifecycle. A tracking
 	// the aggregator no longer has is stopped already: nil.
-	Stop(ctx context.Context, id string) error
+	Stop(ctx context.Context, id, code string) error
 }
 
 // The provider errors. None carries detail.
@@ -89,6 +94,9 @@ var (
 	ErrUnavailable = errors.New("packages: aggregator unavailable")
 	// ErrGone: the aggregator has no tracking with this id any more.
 	ErrGone = errors.New("packages: tracking gone")
+	// ErrNeedsCode: the aggregator stops trackings by code, and the caller
+	// has none (the sweep). The aggregator ends it by itself.
+	ErrNeedsCode = errors.New("packages: stop needs the code")
 )
 
 // freshness is how long an answer with status s is served from the cache,

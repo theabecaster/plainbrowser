@@ -16,7 +16,9 @@ type countingProvider struct {
 	mu                  sync.Mutex
 	register, get, stop int
 	stopped             []string
+	stopCodes           []string
 	down                bool
+	needCode            bool // stops by code, as 17TRACK does
 }
 
 func (c *countingProvider) Register(ctx context.Context, code, carrier string) (packages.Result, error) {
@@ -39,7 +41,7 @@ func (c *countingProvider) Register(ctx context.Context, code, carrier string) (
 	return r, err
 }
 
-func (c *countingProvider) Get(ctx context.Context, id string) (packages.Result, error) {
+func (c *countingProvider) Get(ctx context.Context, id, code string) (packages.Result, error) {
 	c.mu.Lock()
 	c.get++
 	down := c.down
@@ -47,17 +49,21 @@ func (c *countingProvider) Get(ctx context.Context, id string) (packages.Result,
 	if down {
 		return packages.Result{}, packages.ErrUnavailable
 	}
-	return c.Fake.Get(ctx, id)
+	return c.Fake.Get(ctx, id, code)
 }
 
-func (c *countingProvider) Stop(ctx context.Context, id string) error {
+func (c *countingProvider) Stop(ctx context.Context, id, code string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stop++
 	if c.down {
 		return packages.ErrUnavailable
 	}
+	if c.needCode && code == "" {
+		return packages.ErrNeedsCode
+	}
 	c.stopped = append(c.stopped, id)
+	c.stopCodes = append(c.stopCodes, code)
 	return nil
 }
 
@@ -65,6 +71,12 @@ func (c *countingProvider) counts() (int, int, int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.register, c.get, c.stop
+}
+
+func (c *countingProvider) codes() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.stopCodes...)
 }
 
 func (c *countingProvider) setDown(v bool) {
@@ -295,6 +307,9 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	if _, _, stop := p.counts(); stop != 1 || e.count(`SELECT count(*) FROM package_status`) != 3 {
 		t.Fatalf("forget: %d stops, %d rows", stop, e.count(`SELECT count(*) FROM package_status`))
 	}
+	if got := p.codes(); len(got) != 1 || got[0] != a {
+		t.Fatal("forget's stop did not carry the code")
+	}
 	// Forget b while the aggregator is down: the entry is gone, the stop
 	// waits for the sweep.
 	p.setDown(true)
@@ -338,6 +353,33 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM package_status`) != 0 {
 		t.Fatal("a row outlived 60 days")
+	}
+}
+
+// TestPackagesSweepWithoutCode: an aggregator that stops by code (17TRACK)
+// gets the code from forget; the sweep has none, so its rows go and the
+// aggregator's own lifecycle ends the tracking.
+func TestPackagesSweepWithoutCode(t *testing.T) {
+	e, p := packagesEnv(t)
+	p.mu.Lock()
+	p.needCode = true
+	p.mu.Unlock()
+	person, _, ana := e.signUp("ana")
+	person.first(ana)
+	a, b := e.secret("NEEDCODE11"), e.secret("NEEDCODE12")
+	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a, b)), 200, "")
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{a}}), 204, "")
+	if got := p.codes(); len(got) != 1 || got[0] != a || e.count(`SELECT count(*) FROM package_status`) != 1 {
+		t.Fatalf("forget: %d rows", e.count(`SELECT count(*) FROM package_status`))
+	}
+	// A forget whose stop failed: the sweep can't stop it without the code,
+	// so the row goes anyway.
+	p.setDown(true)
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b}}), 204, "")
+	p.setDown(false)
+	e.run("packages_sweep")
+	if e.count(`SELECT count(*) FROM package_status`) != 0 || len(p.codes()) != 1 {
+		t.Fatalf("sweep: %d rows, %d stops", e.count(`SELECT count(*) FROM package_status`), len(p.codes()))
 	}
 }
 

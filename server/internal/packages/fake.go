@@ -97,11 +97,11 @@ func (f *Fake) Register(_ context.Context, code, carrier string) (Result, error)
 		return Result{Status: NotFound, Carrier: carrier}, nil
 	}
 	id := string(code[len(code)-1]) + "." + carrier + "." + hex.EncodeToString(sum[:12])
-	return f.Get(context.Background(), id)
+	return f.Get(context.Background(), id, code)
 }
 
 // Get implements Provider.
-func (f *Fake) Get(_ context.Context, id string) (Result, error) {
+func (f *Fake) Get(_ context.Context, id, _ string) (Result, error) {
 	parts := strings.SplitN(id, ".", 3)
 	if len(parts) != 3 || len(parts[0]) != 1 || len(parts[2]) != 24 {
 		return Result{}, ErrGone
@@ -139,7 +139,7 @@ func (f *Fake) Get(_ context.Context, id string) (Result, error) {
 }
 
 // Stop implements Provider: nothing to stop.
-func (f *Fake) Stop(context.Context, string) error { return nil }
+func (f *Fake) Stop(context.Context, string, string) error { return nil }
 
 // fakeNames are display names for the fake's carriers.
 var fakeNames = map[string]string{"ups": "UPS", "usps": "USPS", "fedex": "FedEx", "dhl": "DHL",
@@ -159,7 +159,9 @@ func (Unconfigured) Register(context.Context, string, string) (Result, error) {
 }
 
 // Get implements Provider.
-func (Unconfigured) Get(context.Context, string) (Result, error) { return Result{}, ErrUnavailable }
+func (Unconfigured) Get(context.Context, string, string) (Result, error) {
+	return Result{}, ErrUnavailable
+}
 
 // Stop implements Provider.
-func (Unconfigured) Stop(context.Context, string) error { return ErrUnavailable }
+func (Unconfigured) Stop(context.Context, string, string) error { return ErrUnavailable }

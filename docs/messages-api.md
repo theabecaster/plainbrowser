@@ -1389,8 +1389,9 @@ Fixtures: `comment-hosts.json`, `comment-links.json`, `comment-index.json`,
 
 Saved packages (`docs/research/tracking-codes.md`) show a live status: in transit, out for
 delivery, delivered, exception. The phone can't ask a tracking service itself (every service
-needs a secret key), so Plain's server asks one aggregator for it. The server never logs a code
-and keeps no list of who tracks what: only a short-lived cache row per code, keyed by a hash.
+needs a secret key), so Plain's server asks one aggregator for it: 17TRACK by default, AfterShip as
+an option (`docs/decisions.md`, "Package status"). The server never logs or stores a code and keeps
+no list of who tracks what: only a short-lived cache row per code, keyed by a hash.
 
 **Who may call.** Any session of an active, unbanned account: an unbound session too (no Messages
 device is needed). No session is 401 `session_invalid`; a banned account 403 `account_banned`.
@@ -1401,7 +1402,7 @@ Codes travel only in request bodies, never in a path or query, so no access log 
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/packages/status` | `{"packages": [{"code", "carrier"?}]}`, 1 to 20 entries | 200 `{"packages": [...]}`, one entry per asked code, in the asked order |
-| `POST /v1/packages/forget` | `{"codes": [...]}`, 1 to 100 codes | 204. The server stops tracking each code with the aggregator and deletes its cache row now, whoever asked for it. A code it doesn't track is the same 204 |
+| `POST /v1/packages/forget` | `{"codes": [...]}`, 1 to 100 codes | 204. The server stops tracking each code with the aggregator and deletes its cache row now, whoever asked for it. A code it doesn't track is the same 204. The codes themselves travel here because 17TRACK stops and deletes a tracking by its number, and the server keeps no code to send |
 
 - `code`: the package's `key` as the app stores it (`docs/research/tracking-codes.md` §8.1): uppercase ASCII letters
   and digits only, 6 to 40 of them. Anything else, an empty list, a list over its cap or the same
@@ -1410,10 +1411,12 @@ Codes travel only in request bodies, never in a path or query, so no access log 
   `usps`, `fedex`, `dhl`, `amazon`, `correos`, `correosMX`, `estafeta`, `canadaPost`, or `post(XX)`
   with a two-letter country (S10 codes). An unknown id is ignored, not refused, so the app can
   learn carriers before the server does. The hint is used only the first time the server sees a
-  code; later answers keep the carrier found then. With AfterShip (the aggregator chosen,
-`docs/decisions.md`), the hint becomes AfterShip's courier slug for the ids it maps; `post(XX)` and
-unknown ids are left to AfterShip's own detection, and its answer's `carrier` is then `null` unless
-the carrier it found maps back to a Plain id.
+  code; later answers keep the carrier found then. The hint becomes the aggregator's carrier code
+  for the ids it maps (17TRACK: `ups` 100002, `usps` 21051, `fedex` 100003, `dhl` 100001,
+  `amazon` 100308, `correos` 19181, `correosMX` 13141, `estafeta` 100139, `canadaPost` 3041;
+  AfterShip: its courier slugs). `post(XX)` and unknown ids are left to the aggregator's own
+  detection, and a hint the aggregator calls wrong for the code is dropped and detection runs. The
+  answer's `carrier` is `null` unless the carrier found maps back to a Plain id.
 
 ### A package entry
 
@@ -1438,7 +1441,11 @@ the carrier it found maps back to a Plain id.
 | `exception` | Failed attempt, returned, held, damaged, lost, customs hold | "Problem" with `last_event.text` |
 | `not_found` | The carrier has no record of the code (yet, or a mistyped code) | No word |
 
-  A status the app doesn't know (a later server) is shown as no word.
+  A status the app doesn't know (a later server) is shown as no word. 17TRACK's main statuses map
+  as: `InfoReceived` `pending`; `InTransit` `in_transit`; `OutForDelivery` `out_for_delivery`;
+  `Delivered` and `AvailableForPickup` `delivered`; `DeliveryFailure` (failed attempt) and
+  `Exception` `exception`; `NotFound` `not_found`; `Expired` (no news for a long time)
+  `exception` when it has an event, else `not_found`; none yet, or one added later, `pending`.
 - `carrier`: Plain's carrier id when the server knows the mapping, else `null`; `carrier_name`
   the carrier's display name from the aggregator, or `null`.
 - `tracking_url`: the carrier's own tracking page for the code, or `null`. Users never get an
@@ -1450,7 +1457,9 @@ the carrier it found maps back to a Plain id.
   amazon.es, amazon.com.mx, amazon.ca; `correos` correos.es; `correosMX` correosdemexico.gob.mx;
   `estafeta` estafeta.com; `canadaPost` canadapost-postescanada.ca, canadapost.ca. Any other link,
   and any link for a carrier with no Plain id (`post(XX)`, unknown), is left out (`null`). The app
-  may use a non-null value; its own template wins when both exist.
+  may use a non-null value; its own template wins when both exist. 17TRACK gives no per-code
+  carrier link (only the carrier's home page), so with 17TRACK this is always `null`; the example
+  above is AfterShip's.
 - `last_event`: the newest carrier event, or `null`. `text` is the carrier's words as the
   aggregator gives them, up to 200 characters, in the carrier's language; `place` a short
   "City, Region, CC" or `null`; `at` Unix milliseconds.
@@ -1512,7 +1521,8 @@ Over an account limit the whole request is 429 `rate_limited` with `retry_after_
 
 One row per code (`package_status`, migration 0050): HMAC-SHA256 of the code under a key derived
 from the service's rate key (never the code itself), the aggregator's name and its own id for the
-tracking (all the server needs to stop it), the last normalized entry and four times (registered,
+tracking (with 17TRACK, its numeric carrier code, which with the code names the tracking; with
+AfterShip, its tracking id), the last normalized entry and four times (registered,
 last asked, last checked, last changed). No account id, no device id, no address. The row and
 the aggregator's tracking end at the first of:
 
@@ -1521,10 +1531,14 @@ the aggregator's tracking end at the first of:
 - 14 days with nobody asking;
 - 60 days after the server first registered it.
 
-An hourly job (`packages_sweep`) stops the aggregator's tracking and deletes those rows. A stop
-the aggregator doesn't confirm keeps the row (entry cleared) and is tried again each hour; 90 days
-after registration the row goes anyway (the aggregator ends idle trackings by itself). The request
-log has the route, status and duration only (operations 9.4), never a body.
+On `forget`, and when someone asks again for a code whose stop is pending, the server stops the
+tracking with the code from the request. An hourly job (`packages_sweep`) deletes the other rows.
+It has no code, so with 17TRACK it cannot stop the tracking: the row goes, and 17TRACK's own
+lifecycle ends the tracking (it stops tracking a number 30 days after its last event or 15 days
+after delivery, and deletes stopped numbers 90 days later). With AfterShip, which stops by its own
+id, the sweep stops the tracking first; a stop AfterShip doesn't confirm keeps the row (entry
+cleared) and is tried again each hour, and 90 days after registration the row goes anyway. The
+request log has the route, status and duration only (operations 9.4), never a body.
 
 ### Without an aggregator key
 

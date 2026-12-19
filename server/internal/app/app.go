@@ -67,7 +67,7 @@ type Deps struct {
 	// log, or off). Tests pass a mail.Recorder.
 	Mail mail.Sender
 	// Packages is Package status's aggregator. Nil: from the config
-	// (AfterShip with its key, the fake in dev, none in prod).
+	// (17TRACK or AfterShip with its key, the fake in dev, none in prod).
 	Packages packages.Provider
 }
 
@@ -682,6 +682,8 @@ func packageProvider(cfg config.Config, deps Deps) packages.Provider {
 	switch {
 	case deps.Packages != nil:
 		return deps.Packages
+	case cfg.Packages.Provider == "17track":
+		return &packages.SeventeenTrack{Key: cfg.Packages.APIKey}
 	case cfg.Packages.Provider == "aftership":
 		return &packages.AfterShip{Key: cfg.Packages.APIKey}
 	case cfg.Packages.Provider == "fake" || cfg.Env == "dev":

@@ -77,7 +77,7 @@ func TestFakeDeterminism(t *testing.T) {
 		if strings.Contains(a.ID, code) {
 			t.Errorf("%s: id holds the code", code)
 		}
-		g, err := f.Get(ctx, a.ID)
+		g, err := f.Get(ctx, a.ID, code)
 		if err != nil || !reflect.DeepEqual(a, g) {
 			t.Errorf("%s: Get differs from Register: %v", code, err)
 		}
@@ -95,7 +95,7 @@ func TestFakeDeterminism(t *testing.T) {
 	if r, _ := f.Register(ctx, "RB123456785US", "RB123456785US"); r.Carrier != "" || strings.Contains(r.ID, "RB123456785US") {
 		t.Errorf("an unknown hint was kept: %+v", r)
 	}
-	if _, err := f.Get(ctx, "nonsense"); !errors.Is(err, ErrGone) {
+	if _, err := f.Get(ctx, "nonsense", ""); !errors.Is(err, ErrGone) {
 		t.Errorf("bad id: %v", err)
 	}
 }
@@ -257,19 +257,19 @@ func TestAfterShip(t *testing.T) {
 	if err != nil || r.ID == "" {
 		t.Fatalf("wrong slug: %+v %v", r, err)
 	}
-	if _, err := a.Get(ctx, "5b74f4958776db0e00b6f5ed"); err != nil {
+	if _, err := a.Get(ctx, "5b74f4958776db0e00b6f5ed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Get(ctx, "unknownid"); !errors.Is(err, ErrGone) {
+	if _, err := a.Get(ctx, "unknownid", ""); !errors.Is(err, ErrGone) {
 		t.Fatalf("gone: %v", err)
 	}
-	if _, err := a.Get(ctx, "../../etc"); !errors.Is(err, ErrGone) {
+	if _, err := a.Get(ctx, "../../etc", ""); !errors.Is(err, ErrGone) {
 		t.Fatalf("path id: %v", err)
 	}
-	if err := a.Stop(ctx, "5b74f4958776db0e00b6f5ed"); err != nil {
+	if err := a.Stop(ctx, "5b74f4958776db0e00b6f5ed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Stop(ctx, "gone"); err != nil {
+	if err := a.Stop(ctx, "gone", ""); err != nil {
 		t.Fatalf("stop of a gone tracking: %v", err)
 	}
 	for _, k := range fa.keys {
@@ -281,8 +281,8 @@ func TestAfterShip(t *testing.T) {
 	fa.down = true
 	for _, err := range []error{
 		func() error { _, err := a.Register(ctx, "1Z999AA10123456784", ""); return err }(),
-		func() error { _, err := a.Get(ctx, "5b74f4958776db0e00b6f5ed"); return err }(),
-		a.Stop(ctx, "5b74f4958776db0e00b6f5ed"),
+		func() error { _, err := a.Get(ctx, "5b74f4958776db0e00b6f5ed", ""); return err }(),
+		a.Stop(ctx, "5b74f4958776db0e00b6f5ed", ""),
 	} {
 		if err != ErrUnavailable {
 			t.Fatalf("down: %v", err)

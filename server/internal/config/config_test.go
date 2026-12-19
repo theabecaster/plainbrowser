@@ -715,6 +715,14 @@ func TestPackagesSettings(t *testing.T) {
 	if err != nil || c.Packages.Provider != "aftership" || c.Packages.APIKey != secret || c.Packages.DailyBudget != 900 {
 		t.Fatalf("aftership: %+v %v", c.Packages.Provider, err)
 	}
+	for _, over := range []map[string]string{
+		{"PLAIN_PACKAGES_PROVIDER": "17track", "PLAIN_PACKAGES_API_KEY": secret},
+		{"PLAIN_PACKAGES_API_KEY": secret}, // 17TRACK is the default
+	} {
+		if c, err := load(over); err != nil || c.Packages.Provider != "17track" || c.Packages.APIKey != secret {
+			t.Fatalf("17track: %q %v", c.Packages.Provider, err)
+		}
+	}
 	if c, err := load(nil); err != nil || c.Packages.Provider != "" || c.Packages.DailyBudget != 0 {
 		t.Fatalf("unset: %v", err)
 	}
@@ -723,10 +731,10 @@ func TestPackagesSettings(t *testing.T) {
 	}
 	for name, over := range map[string]map[string]string{
 		"aftership without a key": {"PLAIN_PACKAGES_PROVIDER": "aftership"},
-		"a key without provider":  {"PLAIN_PACKAGES_API_KEY": secret},
+		"17track without a key":   {"PLAIN_PACKAGES_PROVIDER": "17track"},
 		"fake with a key":         {"PLAIN_PACKAGES_PROVIDER": "fake", "PLAIN_PACKAGES_API_KEY": secret},
 		"fake in prod":            {"PLAIN_ENV": "prod", "PLAIN_PACKAGES_PROVIDER": "fake"},
-		"unknown provider":        {"PLAIN_PACKAGES_PROVIDER": "17track", "PLAIN_PACKAGES_API_KEY": secret},
+		"unknown provider":        {"PLAIN_PACKAGES_PROVIDER": "ship24", "PLAIN_PACKAGES_API_KEY": secret},
 		"bad budget":              {"PLAIN_PACKAGES_DAILY_BUDGET": "0"},
 	} {
 		_, err := load(over)

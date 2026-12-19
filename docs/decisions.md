@@ -18868,61 +18868,87 @@ Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser a
 - **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
 - **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
 
-## Package status: AfterShip, through Plain's server (owner, 2026-12-18; package-status-server)
+## Package status: 17TRACK, through Plain's server; AfterShip kept as an option (owner, 2026-12-18; package-status-server)
 
 Owner: saved packages show live status in v1 (in transit, out for delivery, delivered, exception)
-through Plain's server, using one tracking aggregator of the AfterShip or 17TRACK class; status may
-need a signed-in Plain account. Contract: `docs/messages-api.md` §16b. Code: `server/internal/packages`.
+through Plain's server, using one tracking aggregator; status may need a signed-in Plain account.
+Owner, 2026-12-18: **17TRACK, on cost.** Contract: `docs/messages-api.md` §16b. Code:
+`server/internal/packages`. The full comparison (AfterShip, 17TRACK, Ship24, TrackingMore,
+Parcels, EasyPost, Shippo, carriers direct) was the lead's, read on 2026-12-18.
 
-- **AfterShip, not 17TRACK.** Both were checked against their current API docs on 2026-12-18:
-  AfterShip's Tracking API version 2026-07 (from its official Go SDK,
-  [`AfterShip/tracking-sdk-go`, branch 2026-07](https://github.com/AfterShip/tracking-sdk-go/tree/2026-07);
-  its web docs answer 403 to scripts) and 17TRACK's Tracking API v2.4
-  ([developer docs](https://plus.17track.net/docs), [quotas and lifecycle](https://plus.17track.net/docs/guides/authentication.md),
-  [statuses](https://plus.17track.net/docs/guides/reference-data.md)).
-  - *Privacy:* AfterShip acts as a GDPR processor under a published
-    [Data Processing Agreement](https://www.aftership.com/legal/dpa), lists its
-    [subprocessors](https://www.aftership.com/legal/subprocessors) and has an EU Art. 27
-    representative ([trust centre](https://www.aftership.com/legal/gdpr)). 17TRACK publishes no DPA
-    or API privacy terms that could be found; its consumer policy covers its own site and apps, whose
-    pages carry ad trackers (`docs/research/tracking-codes.md` §3). Codes are sent to AfterShip under
-    Plain's account with no person attached; the DPA governs them.
-  - *US, Mexico, Spain:* both cover UPS, FedEx, USPS, DHL, Amazon, Correos (ES), Correos de México
-    and Estafeta (17TRACK's [carrier list](https://res.17track.net/asset/carrier/info/apicarrier.all.json):
-    3,658 carriers, with Correos Express, SEUR, MRW, GLS Spain and Paquetexpress too; AfterShip
-    about 1,300, with `spain-correos-es` and `correos-de-mexico` in its docs; its `estafeta` slug
-    is UNVERIFIED in AfterShip's own docs and is checked on the first real call). But 17TRACK
-    bills USPS as a "special channel": 5 quota a code, after a separate activation; for a browser
-    whose first market is the US that is the most common carrier at five times the price. 17TRACK's
-    wider long tail is mostly Asian posts and marketplaces.
-  - *Shape:* AfterShip answers `courier_tracking_link`, the carrier's page for the code; 17TRACK
-    gives only the carrier's homepage. Owner, 2026-12-18: users never get an aggregator's link;
-    taps open the shipper's own page, built in the app, and AfterShip is the status source only.
-    So the server passes the link on only when its host is on the carrier's own-domain allowlist
-    (wire §16b), and drops it otherwise. Stopping
-    an AfterShip tracking needs only AfterShip's id (`DELETE /trackings/{id}`), so the server never
-    keeps the code; 17TRACK's stop and delete take the number itself.
-  - *Cost:* AfterShip bills per tracking created; its plan prices for API access are UNVERIFIED
-    (sources conflict, brief §4). The service's daily budget caps spend either way.
-- **Normalization** (AfterShip tag to Plain status): `Pending`, `InfoReceived` → `pending`;
-  `InTransit` → `in_transit`; `OutForDelivery` → `out_for_delivery`; `Delivered`,
-  `AvailableForPickup` → `delivered` (the parcel waits for the person: Plain marks it Received);
-  `AttemptFail`, `Exception` → `exception`; `Expired` → `exception` with events (stuck on the
-  way), `not_found` with none (the carrier never knew the code); an unknown tag → `pending` (no
-  word shown). Codes AfterShip refuses (4005, 4012, 4017) → `not_found` with nothing registered.
-- **Behind an interface** (`packages.Provider`: Register, Get, Stop). A deterministic `Fake`
-  answers in dev without a key and in Go tests; prod without a key answers `unavailable`. The
-  provider is chosen by `PLAIN_PACKAGES_PROVIDER` (`aftership` or `fake`), the key is
-  `PLAIN_PACKAGES_API_KEY`, the daily budget `PLAIN_PACKAGES_DAILY_BUDGET` (default 500).
+- **Cost decided it.** AfterShip's API needs its Premium plan: $59 a month billed yearly, $70
+  month to month, for up to 500 shipments; no free API tier. 17TRACK gives 100 registrations a
+  month free, then about 2 to 5 cents a code on prepaid packs valid 12 months (the price list is
+  behind a login: UNVERIFIED). It bills once per registration; refreshing a tracked code is free
+  (its Real-time API costs quota per call, and Plain never uses it). USPS is a "special channel":
+  5 quota a code, after a separate activation. The service's daily budget
+  (`PLAIN_PACKAGES_DAILY_BUDGET`) and 17TRACK's own daily cap (`max_track_daily`, its dashboard)
+  bound spend.
+- **Privacy: 17TRACK may not sell or reuse the codes.** Read in a browser on 2026-12-18:
+  - Its [Data Processing Agreement](https://www.17track.net/en/about/dpa) ("Last updated: March
+    2026", VASTAR SINGAPORE TECHNOLOGY PTE. LTD): the customer is controller and 17TRACK processor
+    (§2.1); it processes "only in accordance with documented instructions from Customer" (§3.1);
+    deletes at the contract's end (§4); subprocessors under a general authorization, listed on
+    request (§6); SCCs for transfers (§7). Its purposes are backup and restore, and logistics
+    services. It has no clause for 17TRACK's own use, analytics, training or sale. Its End-User
+    definition is written for merchants' buyers, so it fits Plain's users loosely.
+  - Its [privacy policy](https://www.17track.net/en/about/privacy) (2026-11-26) covers the
+    Tracking API: numbers sent through it are processed "based on the enterprise user's
+    instructions"; it says it does not sell or share personal data (CPRA); data is on Tencent Cloud
+    in the US (accounts also in Guangzhou).
+  - Its [license agreement](https://www.17track.net/en/about/licensing) (17 December 2026) §7.1
+    names 17TRACK a data processor, and §7.3 says it will not "sell, license access to, or
+    otherwise transfer" the data without consent.
+  - **Open, for the owner before a prod key:** the license agreement §2.2.2 limits commercial use
+    to "internal business purposes" and forbids a "hosted basis for the benefit of third parties"
+    without 17TRACK's prior written consent; its only carve-out is a merchant's own customers
+    tracking their orders. Plain's users track parcels from any seller, so Plain needs that consent
+    (or an enterprise agreement) in writing. Disputes go to Shenzhen arbitration under PRC law.
+  - Plain sends 17TRACK the code and Plain's carrier hint, nothing else: no `email`, `tag`,
+    `remark`, order or consignee fields, and nothing about the person.
+- **US, Mexico, Spain:** 17TRACK covers UPS, FedEx, USPS, DHL, Amazon Shipping, Correos (ES),
+  Correos de México ("Mexico Post") and Estafeta, plus Correos Express, SEUR, MRW, GLS Spain and
+  Paquetexpress ([carrier list](https://res.17track.net/asset/carrier/info/apicarrier.all.json),
+  3,658 carriers). Amazon TBA codes are expected to be `not_found` with every aggregator; Plain
+  opens Amazon's page for them.
+- **Stop and delete take the code.** 17TRACK names a tracking by number and carrier code, so the
+  server keeps 17TRACK's carrier code as the tracking id and gets the code itself from the request:
+  `status` for a refresh, `forget` for a stop (stoptrack, then deletetrack). The server still
+  stores and logs no code. The hourly sweep has no code; for 17TRACK it deletes the row and leaves
+  the tracking to 17TRACK's lifecycle (auto-stop 30 days after the last event or 15 days after
+  delivery; stopped numbers deleted 90 days later). Rejected: keeping the code encrypted so the
+  sweep could stop it, because a stored code, even encrypted, is what the design avoids.
+- **Normalization** (17TRACK main status to Plain status): `InfoReceived` `pending`; `InTransit`
+  `in_transit`; `OutForDelivery` `out_for_delivery`; `Delivered` and `AvailableForPickup`
+  `delivered` (the parcel waits for the person: Plain marks it Received); `DeliveryFailure` and
+  `Exception` `exception`; `NotFound` `not_found`; `Expired` `exception` with an event (stuck on
+  the way), `not_found` without; none yet or unknown `pending` (no word shown). Registrations
+  17TRACK refuses as undetectable or invalid (-18019903, -18019910 with no hint, -18019911,
+  -18010011/12/15) are `not_found` with nothing registered; a wrong hint (-18019910) retries with
+  detection.
+- **Links:** users never get an aggregator's link (owner, 2026-12-18); taps open the shipper's own
+  page, built in the app. The server passes a carrier link on only when its host is on the
+  carrier's own-domain allowlist (wire §16b). 17TRACK gives no per-code link, so it is `null`.
+- **AfterShip stays an option** (`PLAIN_PACKAGES_PROVIDER=aftership`, Tracking API 2026-07, read
+  from its official Go SDK). It acts as a processor under a published
+  [DPA](https://www.aftership.com/legal/dpa) with a [subprocessor list](https://www.aftership.com/legal/subprocessors),
+  stops by its own id (so its sweep can stop trackings), and gives a carrier link. Its tags map
+  the same way: `Pending`, `InfoReceived` `pending`; `AttemptFail`, `Exception` `exception`; the
+  rest by name; refused codes (4005, 4012, 4017) `not_found`. Switching providers leaves the old
+  provider's rows unstoppable by the new one; they go within 90 days.
+- **Behind an interface** (`packages.Provider`: Register, Get, Stop; Get and Stop take the code
+  when the caller has it). A deterministic `Fake` answers in dev without a key and in Go tests;
+  prod without a key answers `unavailable`. `PLAIN_PACKAGES_PROVIDER` is `17track` (the default
+  when only a key is set), `aftership` or `fake` (dev only); the key is `PLAIN_PACKAGES_API_KEY`,
+  the daily budget `PLAIN_PACKAGES_DAILY_BUDGET` (default 500).
 - **Any signed-in session** (unbound too), not a Messages device: the account is the abuse
   control (600 codes an hour, 50 new codes a day each), and packages are browser data a person
   may save without Messages. Banned accounts are refused.
 - **No list of who tracks what.** The cache row has the code's keyed hash and the aggregator's
   id, no account. So `forget` stops a code for everyone; someone else still asking registers it
-  again (one more tracking). Rejected: a per-account interest table, which would let unregistering
-  wait for the last person but would link accounts to codes.
+  again (one more registration). Rejected: a per-account interest table, which would let
+  unregistering wait for the last person but would link accounts to codes.
 - **No push in v1.** A status push needs the aggregator's webhook and each package's device
   tokens kept on the server: the per-person list above. The app refreshes when opened and in a
   background refresh, at the pace `refresh_after_s` gives.
-- **No new dependency:** plain `net/http` against AfterShip's REST API; the SDK was read for
-  field names only.
+- **No new dependency:** plain `net/http` against each REST API.

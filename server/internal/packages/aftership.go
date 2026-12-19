@@ -222,7 +222,7 @@ func validID(id string) bool {
 }
 
 // Get implements Provider.
-func (a *AfterShip) Get(ctx context.Context, id string) (Result, error) {
+func (a *AfterShip) Get(ctx context.Context, id, _ string) (Result, error) {
 	if !validID(id) {
 		return Result{}, ErrGone
 	}
@@ -241,7 +241,7 @@ func (a *AfterShip) Get(ctx context.Context, id string) (Result, error) {
 
 // Stop implements Provider: DELETE ends the tracking and removes it from
 // the AfterShip account.
-func (a *AfterShip) Stop(ctx context.Context, id string) error {
+func (a *AfterShip) Stop(ctx context.Context, id, _ string) error {
 	if !validID(id) {
 		return nil
 	}

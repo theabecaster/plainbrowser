@@ -424,6 +424,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var loadingEarlier = false
     /// The rows measured last, so the next measure measures only what changed.
     private var measureCache = ChatMeasureCache()
+
+    /// Apple answered on weak package codes: rows measured before it are measured again.
+    func remeasureAfterPackageAgreements() {
+        measureCache.dropPackageAgreementPending()
+        measure(shownMessages(), width: columnWidth)
+    }
     /// An earlier page's signpost, until its rows show.
     private var earlierInterval: OSSignpostIntervalState?
     private var isVisible = false
@@ -575,7 +581,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The profile's saved packages (tracking-codes §7.2): the strips' glyphs and the naming card's
     /// save. Handed down by `MessagesViewController`; nil shows strips that cannot save.
     weak var packages: PackagesModel? {
-        didSet { observePackages() }
+        didSet {
+            guard packages !== oldValue else { return }
+            // Another profile's packages: follow the new model, and the strips show its state now.
+            packagesObserved = false
+            observePackages()
+            if isViewLoaded { refreshPackageStrips(animated: false) }
+        }
     }
     var packagesObserved = false
     /// Apple's word asked for rows measured without it (`PackageAgreements`), one ask at a time.

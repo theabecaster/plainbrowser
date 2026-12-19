@@ -21,4 +21,8 @@ extension FixedChoices {
     public static let packageMinimumDigits = 9
     /// Saved packages a list reads at most: years of parcels, one cheap indexed read.
     public static let packagesLimit = 1_000
+
+    /// Apple's answers on weak package codes kept by message text, at most: a chat's worth and
+    /// more, small next to the measure cache; past it the cache starts over (a re-ask is cheap).
+    public static let packageAgreementsKept = 512
 }

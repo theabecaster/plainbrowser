@@ -16,7 +16,7 @@ nonisolated final class PackageAgreements: Sendable {
 
     /// The answers, by text. Bounded: cleared whole past `limit` (a cheap ask again, never a leak).
     private let answers = Mutex<[String: [PackageAppleMatch]]>([:])
-    private static let limit = 512
+    private static let limit = FixedChoices.packageAgreementsKept
 
     func cached(_ text: String) -> [PackageAppleMatch]? {
         answers.withLock { $0[text] }

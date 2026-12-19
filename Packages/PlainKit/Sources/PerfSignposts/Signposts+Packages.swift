@@ -22,6 +22,8 @@ extension Signposts {
     public static let packagesShow: StaticString = "packages.show"
     /// A package's detail opened (event; from where).
     public static let packageDetail: StaticString = "package.detail"
+    /// Event: "+N more" under a message's strips opened its menu of the other codes.
+    public static let packageMoreMenu: StaticString = "package.moreMenu"
     /// Interval: the mentions of one key read for the detail.
     public static let packageMentions: StaticString = "package.mentions"
     /// A mention tapped: the chat opens at its message (event).

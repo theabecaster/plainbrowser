@@ -24,9 +24,10 @@ extension ConversationViewController {
         withObservationTracking {
             _ = packages.savedKeys
             _ = packages.packages
-        } onChange: { [weak self] in
+        } onChange: { [weak self, weak packages] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                // A model this conversation no longer shows (a profile change) is let go.
+                guard let self, let packages, self.packages === packages else { return }
                 self.packagesObserved = false
                 self.refreshPackageStrips(animated: true)
                 self.observePackages()
@@ -109,7 +110,8 @@ extension ConversationViewController {
         }
     }
 
-    private func packageItems(for code: PackageCode, of message: ChatMessage, named: Bool) -> [UIMenuElement] {
+    /// `inEditMenu`: from "+N more" (an edit menu, no lifted message to wait for).
+    private func packageItems(for code: PackageCode, of message: ChatMessage, named: Bool, inEditMenu: Bool = false) -> [UIMenuElement] {
         let track = UIAction(
             title: named ? PackagesWording.trackPackage(code.carrier.name) : PackagesWording.trackPackage, image: UIImage(systemName: "shippingbox")
         ) { [weak self] _ in
@@ -130,8 +132,13 @@ extension ConversationViewController {
         } else if packages != nil {
             let save = UIAction(title: PackagesWording.savePackageEllipsis, image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                 guard let self else { return }
-                self.menuLeftConversation = true
                 let id = message.id
+                if inEditMenu {
+                    let cell = self.indexByMessage[id].flatMap { self.collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) as? ChatMessageCell }
+                    self.savePackage(code, of: message, from: cell)
+                    return
+                }
+                self.menuLeftConversation = true
                 // The card hangs on the strip, which shows again once the message has landed.
                 self.afterMenuLanded = { [weak self] in
                     guard let self, let index = self.indexByMessage[id],
@@ -155,6 +162,7 @@ extension ConversationViewController {
     /// "+1 more": the codes past the strips, in a menu on the line.
     func showMenuForMore(of message: ChatMessage, cell: ChatMessageCell) {
         guard let frame = cell.packageMoreFrame else { return }
+        Signposts.signposter.emitEvent(Signposts.packageMoreMenu)
         let point = cell.convert(CGPoint(x: frame.midX, y: frame.midY), to: collectionView)
         failedMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: "package:\(message.id.uuidString)" as NSString, sourcePoint: point))
     }
@@ -166,7 +174,7 @@ extension ConversationViewController {
         return UIMenu(children: codes.map { code in
             UIMenu(
                 title: "\(code.carrier.name) · \(PackageCode.shortened(code.key))", image: UIImage(systemName: "shippingbox"),
-                children: packageItems(for: code, of: message, named: true)
+                children: packageItems(for: code, of: message, named: true, inEditMenu: true)
             )
         })
     }
@@ -198,7 +206,7 @@ extension ConversationViewController {
             let changed = await Self.checkAgreements(asked)
             guard let self else { return }
             self.packageAgreementsInFlight = false
-            if changed { self.measure(self.shownMessages(), width: self.columnWidth) }
+            if changed { self.remeasureAfterPackageAgreements() }
         }
     }
 

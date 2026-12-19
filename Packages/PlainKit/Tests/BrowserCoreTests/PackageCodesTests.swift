@@ -32,7 +32,8 @@ import Testing
     }
 
     @Test func oneDigitOffIsNotACode() {
-        for code in ["1Z999AA10123456785", "9400111201080805483017", "RB123456784US"] {
+        // A letter in the check place of a UPS code is never its digit (G would count as 8).
+        for code in ["1Z999AA10123456785", "1Z999AA1012345678G", "9400111201080805483017", "RB123456784US"] {
             #expect(keys("Here it is: \(code)").isEmpty, "\(code)")
         }
     }

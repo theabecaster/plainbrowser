@@ -40,6 +40,7 @@ public final class PackagesModel {
         self.store = store
     }
 
+    @ObservationIgnored private var generation = 0
     public var hasPackages: Bool { !packages.isEmpty }
 
     public func package(forKey key: String) -> SavedPackage? { packages.first { $0.key == key } }
@@ -47,6 +48,9 @@ public final class PackagesModel {
 
     /// Reads the list again (and drops received packages past `packageReceivedKeep` first).
     public func reload() async {
+        // Only the newest read is shown: an older one finishing later never undoes a save.
+        generation += 1
+        let mine = generation
         let store = store
         let cutoff = Date().addingTimeInterval(-FixedChoices.packageReceivedKeep)
         let (pruned, read) = await Task.detached(priority: .userInitiated) { () -> ([String], [SavedPackage]?) in
@@ -54,7 +58,7 @@ public final class PackagesModel {
             return (pruned, try? await store.packages(limit: FixedChoices.packagesLimit))
         }.value
         if !pruned.isEmpty { onForget?(pruned) }
-        guard let read else { return }
+        guard let read, mine == generation else { return }
         apply(read)
     }
 

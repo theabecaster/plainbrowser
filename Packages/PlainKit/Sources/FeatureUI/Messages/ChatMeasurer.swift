@@ -587,6 +587,13 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
     /// strings/arrays). `overflow` handles duplicate `RowID`s if a caller ever passes them.
     fileprivate(set) var byID: [ChatTimeline.RowID: Entry] = [:]
     fileprivate(set) var overflow: [Key: ChatRowLayout] = [:]
+
+    /// Forgets the layouts measured before Apple's word on a weak package code
+    /// (`packageAgreementPending`): measured again, they take the answer that came since.
+    mutating func dropPackageAgreementPending() {
+        byID = byID.filter { !$0.value.layout.packageAgreementPending }
+        overflow = overflow.filter { !$0.value.packageAgreementPending }
+    }
     /// The rows the last measure had to measure (tests: what a change costs).
     fileprivate(set) var misses = 0
 

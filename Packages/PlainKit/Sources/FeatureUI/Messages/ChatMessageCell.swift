@@ -1286,6 +1286,9 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasCardView { parts.append(cardView) }
         if hasMediaView { parts.append(mediaView) }
         for (bubble, label) in editBubbles { parts += [bubble, label] }
+        // The package strips under it name its codes: they wait unseen with it.
+        parts += packageStripViews.filter { !$0.isHidden } as [UIView]
+        if hasPackageMore { parts.append(packageMoreLabel) }
         if let only { parts = only }
         // A fade-in still running (`endCoverTransition`) stops here, not after the cover is up.
         for part in parts { part.layer.removeAnimation(forKey: "opacity") }
@@ -1464,11 +1467,16 @@ final class ChatMessageCell: UICollectionViewCell {
             let extra = max(0, (44 - reactions.frame.height) / 2)
             if reactions.frame.insetBy(dx: -4, dy: -extra).contains(inBody) { return .reactions }
         }
-        for strip in packageStrips {
-            guard let code = strip.code else { continue }
-            let local = body.convert(inBody, to: strip)
-            if strip.saveTarget.contains(local) { return .packageSave(code) }
-            if strip.bounds.insetBy(dx: 0, dy: -max(0, (44 - strip.bounds.height) / 2)).contains(local) { return .packageTrack(code) }
+        // A strip's own bounds first, then its 44 pt reach: the reach never takes a tap that is
+        // on the strip next to it.
+        for reach in [false, true] {
+            for strip in packageStrips {
+                guard let code = strip.code else { continue }
+                let local = body.convert(inBody, to: strip)
+                let grow = reach ? max(0, (44 - strip.bounds.height) / 2) : 0
+                guard strip.bounds.insetBy(dx: 0, dy: -grow).contains(local) else { continue }
+                return strip.saveTarget.contains(local) ? .packageSave(code) : .packageTrack(code)
+            }
         }
         if hasPackageMore, !packageMoreLabel.isHidden, packageMoreLabel.frame.insetBy(dx: -12, dy: -12).contains(inBody) { return .packageMore }
         // After the strips and "+N more": the footer's wide target would take the line above it.

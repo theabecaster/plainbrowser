@@ -184,7 +184,8 @@ public enum PackageCodes {
         let cue = hasCueWord(text)
         return all.compactMap { code in
             if code.isStrong { return code }
-            guard cue, let match = apple.first(where: { key($0.number) == code.key || NSIntersectionRange($0.range, code.range).length == code.range.length })
+            // Apple's match is this code: the same number, where this code is written.
+            guard cue, let match = apple.first(where: { key($0.number) == code.key && NSIntersectionRange($0.range, code.range).length == code.range.length })
             else { return nil }
             var agreed = code
             // A digits-only code that fits two carriers (DHL's 10, FedEx's 12): Apple's carrier
@@ -295,7 +296,8 @@ public enum PackageCodes {
     /// UPS: the 15 characters after `1Z`, odd places once and even places twice, mod 10.
     static func ups(_ key: String) -> Bool {
         let bytes = Array(key.utf8)
-        guard bytes.count == 18 else { return false }
+        // The check character is a digit: a letter there would pass through `value` (G is 8).
+        guard bytes.count == 18, (48...57).contains(bytes[17]) else { return false }
         var sum = 0
         for (i, byte) in bytes[2..<17].enumerated() { sum += value(byte) * (i % 2 == 1 ? 2 : 1) }
         return (10 - sum % 10) % 10 == value(bytes[17])

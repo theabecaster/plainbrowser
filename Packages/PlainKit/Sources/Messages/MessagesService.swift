@@ -715,21 +715,6 @@ public final class MessagesService {
         await backend.packageMentions(key: key)
     }
 
-    /// Saved packages' live status (docs/messages-api.md §16b): one request of at most
-    /// `FixedChoices.packageStatusBatch` codes, each with Plain's carrier id as a hint. Throws
-    /// `.notSignedIn` without a session (the UI's quiet "sign in"), `.rateLimited` over the
-    /// account's limit, `.offline` without an answer.
-    public func packageStatus(_ requests: [(code: String, carrier: String?)]) async throws -> [PackageStatusAnswer] {
-        try await backend.packageStatus(requests.map { PackageStatusRequest(code: $0.code, carrier: $0.carrier) })
-    }
-
-    /// The server stops tracking `codes` (received, deleted or pruned packages): true once it
-    /// took them, false to try again later.
-    @discardableResult
-    public func packageForget(_ codes: [String]) async -> Bool {
-        await backend.packageForget(codes)
-    }
-
     /// Pins or unpins an item for the user, on every device of the account. The gallery reads
     /// again once the store has it.
     public func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {

@@ -12,10 +12,10 @@ import SwiftUI
 
 /// The words the slide shows (EN here; Spanish in the instance doc's table).
 enum PackagesIntroWording {
-    static let line = String(localized: "Tap a code to track it, or save it to follow along.")
+    static let line = String(localized: "Tap a code to open the carrier's page, or save it with a name.")
     static let message = String(localized: "Your shoes shipped!")
     static let name = String(localized: "Shoes")
-    static let example = String(localized: "Example: a tracking code in a chat, saved, and its package out for delivery.")
+    static let example = String(localized: "Example: a tracking code in a chat, saved with a name.")
     /// A real UPS test code (its check digit is right): carriers' own examples use it.
     static let code = "1Z999AA10123456784"
     static let carrier = "UPS"
@@ -76,14 +76,13 @@ struct PackagesLine: View {
 }
 
 /// The demo: a friend's message with a code, the strip under it (`ChatPackageStripView`'s look,
-/// drawn in SwiftUI), and once its glyph fills in, the saved package's status card, whose track
-/// moves on from in transit to out for delivery. It plays once by itself; a fold rebuilds it at
+/// drawn in SwiftUI), and once its glyph fills in, the saved package as the Packages place lists
+/// it, named, with the way to its carrier's page. It plays once by itself; a fold rebuilds it at
 /// its end (`IntroModel.packagesDemoPlayed`). Under Reduce Motion it shows its end at once.
 struct PackagesDemo: View {
     @Bindable var model: IntroModel
     @State private var saved = false
     @State private var showsCard = false
-    @State private var stage = PackageStatusDisplay.Stage.inTransit
     @State private var run: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 300
@@ -151,15 +150,24 @@ struct PackagesDemo: View {
         }
     }
 
-    /// The saved package: its name, the estimate as a date, and the live track.
+    /// The saved package as Packages lists it: its name, the carrier and code, and the way to
+    /// the carrier's own page.
     private var card: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox.fill")
+                .imageScale(.large)
+                .foregroundStyle(Color(uiColor: Palette.accentOnPaper))
+            VStack(alignment: .leading, spacing: 2) {
                 Text(PackagesIntroWording.name).font(.headline)
-                Spacer(minLength: 8)
-                PackageEstimate(date: Date())
+                Text("\(PackagesIntroWording.carrier) · \(PackagesIntroWording.code)")
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(IntroStyle.text.opacity(0.6))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            PackageStatusTrack(display: PackageStatusDisplay(stage: stage))
+            Spacer(minLength: 8)
+            Image(systemName: "arrow.up.forward.app")
+                .foregroundStyle(IntroStyle.text.opacity(0.6))
         }
         .padding(14)
         .background(IntroStyle.sheet)
@@ -171,7 +179,6 @@ struct PackagesDemo: View {
             model.packagesDemoPlayed = true
             saved = true
             showsCard = true
-            stage = .outForDelivery
             return
         }
         run?.cancel()
@@ -183,8 +190,6 @@ struct PackagesDemo: View {
             model.packagesDemoPlayed = true
             guard await pause(0.45) else { return }
             withAnimation(IntroMotion.enter) { showsCard = true }
-            guard await pause(1.0) else { return }
-            withAnimation(.smooth(duration: 0.5)) { stage = .outForDelivery }
         }
     }
 

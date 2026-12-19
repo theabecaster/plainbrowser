@@ -32,23 +32,4 @@ extension FixedChoices {
     /// Characters of a page's text walked for those pieces, at most: an order page's whole text,
     /// a long article's first part, in the page's own process at load.
     public static let packagePageReadLength = 200_000
-
-    // Live status (docs/messages-api.md §16b).
-
-    /// Codes in one status request: the server's cap; more go in sequence.
-    public static let packageStatusBatch = 20
-    /// Codes in one forget: the server's cap.
-    public static let packageStatusForgetBatch = 100
-    /// The first wait after a failed ask when the server named none (or less): long enough not to
-    /// hammer a service that just failed, short enough that the next open usually gets an answer.
-    public static let packageStatusFirstBackoff: TimeInterval = 60
-    /// The longest `unavailable` back-off (§16b: doubling up to an hour): a parcel's status is
-    /// still worth having the same day. `quota` waits the server's time, which may be longer.
-    public static let packageStatusMaxBackoff: TimeInterval = 60 * 60
-    /// The wait when an answer carries no `refresh_after_s`: the server's usual freshness for a
-    /// moving parcel (30 minutes).
-    public static let packageStatusDefaultRefresh: TimeInterval = 30 * 60
-    /// Strips in a chat ask at most this often: a chat redraws its strips on every save and
-    /// scroll, and nothing a strip shows changes faster than the server's shortest freshness.
-    public static let packageStatusStripInterval: TimeInterval = 60
 }

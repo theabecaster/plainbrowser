@@ -18931,7 +18931,7 @@ Late and Can't (the vote reached the chat), but the card never changed: no chose
 ## Package tracking codes (2026-12-18, tracking-codes)
 
 Owner: recognize tracking codes in messages, tap to track on the carrier's own page, save with a
-name, a Packages place, live status, synced. Design brief: `docs/research/tracking-codes.md`; the
+name, a Packages place, synced. Design brief: `docs/research/tracking-codes.md`; the
 owner's decisions below override it where they differ.
 
 - **Recognition is Plain's own rules plus Apple's.** Strong forms are recognized anywhere because
@@ -18964,20 +18964,11 @@ owner's decisions below override it where they differ.
   package saved, renamed, marked received or removed; the newer change wins, and a package
   removed on one device is removed on the others. Where a code was mentioned in Messages is
   never synced: each device finds that in its own messages.
-- **Live status comes from Plain's server, and Track never opens its page** (owner,
-  2026-12-18 18:35). Tapping a code or Track always opens the shipper's own page, built in the
-  app from Plain's carrier table; the server's `tracking_url` is never decoded, stored or opened.
-  The server (docs/messages-api.md §16b) is only the status source, any Messages session can
-  ask, and the app asks only for saved packages still on their way, only when the answer's
-  `refresh_after_s` has passed (`PackageStatusPolicy`), backing off by doubling to an hour when
-  the server can't answer. Received, deleted and pruned packages are forgotten on the server;
-  a forget that fails (no answer, or the server's 503 when a stop isn't confirmed) waits in the database, so it survives a relaunch, and goes again after a wait that doubles from a minute to an hour. Statuses are per device
-  (`package_status`, migration v17.packageStatus, no triggers): each device asks for itself.
-- **Status is a glance, not text.** Four steps on a line (waiting, in transit, out for
-  delivery, delivered) in the accent, the current one pulsing; a problem turns its step orange
-  with a triangle; delivered is green. The estimate is a date with a calendar glyph. At most one
-  short line, the last event and its town, in the detail only; the list row shows the dots and
-  the date. Signed out of Messages, one quiet "Sign In for Live Status" row, never a prompt.
+- **No live status** (owner, 2026-12-18 21:35). Plain makes no server calls for packages and
+  shows no status: tapping a code or a saved package opens the carrier's own tracking page in a
+  new tab with the code filled in, from Plain's own carrier templates; a carrier with no such
+  link opens its tracking page and copies the code. An earlier plan for status through Plain's
+  server (docs/messages-api.md §16b) was built and removed the same day.
 
 ## Packages' update intro (owner, 2026-12-18, tracking-codes)
 
@@ -18991,8 +18982,8 @@ add Packages as one entry in its smaller-features list." Instance doc:
   (`IntroPackagesStep.swift`) in the intro's own look (the dawn as a band, `DisplayText`, the
   entrances, the wide layouts), informational, so its way out is the update's Done. It shows the
   feature with its real pieces: a chat bubble with a code, the package strip under it whose glyph
-  fills in the accent, and the saved package's `PackageStatusTrack` moving from in transit to out
-  for delivery. Under Reduce Motion it shows that end at once.
+  fills in the accent, and the saved package as Packages lists it, with the way to its carrier's
+  page; no status. Under Reduce Motion it shows that end at once.
 - **It replaces Messages' intro** (§13 item 3): `UpdateIntro.messages`, `MessagesUpdateEligibility`
   and its probe, `MessagesService.updateIntroReads` and the three writers that marked
   `messages-2026-12` seen on a sign-in are gone; the id stays in `UpdateIntros.history`. The

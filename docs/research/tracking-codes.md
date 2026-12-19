@@ -1,3 +1,9 @@
+> **Live status was dropped by the owner on 2026-12-18 (21:35).** Plain makes no server calls for
+> packages and shows no status. Tapping a code or a saved package opens the carrier's own tracking
+> page in a new tab with the code filled in (Plain's own carrier templates); a carrier with no such
+> link opens its tracking page and copies the code (D3). Sections below on live status, the
+> status server and the status display are history, not plan.
+
 # Tracking codes: research and v1 design
 
 Status: plan only, 2026-12-18. No code. Owner's idea, cleaned up: share package tracking codes in
@@ -159,6 +165,12 @@ opens the carrier's tracking page and copies the code, with the toast "Code copi
 copiado" so the user pastes it. Owner decision D3 covers the alternative.
 
 ## 4. Live status (later)
+
+> **Superseded 2026-12-18 (owner):** live status is in v1, through Plain's server, with one
+> aggregator (17TRACK by the owner's choice on cost, AfterShip kept as an option; `docs/decisions.md`
+> "Package status"), for signed-in accounts.
+> Contract: `docs/messages-api.md` §16b. Privacy policy proposal: §13 below. The research below
+> is kept as it was.
 
 | Provider | Free tier and limits | Source |
 |---|---|---|
@@ -515,3 +527,73 @@ AGENTS.md wants.
 | D7 | Weak, digits-only formats (FedEx 12/15, DHL 10, Estafeta 10) | **Recognized only with Apple's agreement and a cue word** | Never in v1 (strong forms only); always (more false positives) |
 | D8 | Live status | **Later, through Plain's server with no logs** | Never (privacy over convenience); now (needs keys, server work and a policy change) |
 | D9 | Saved packages' sync home | **iCloud, per profile, like the reading list** | The Messages account's sealed settings record (follows the Plain account, needs sign-in, 64 KB cap) |
+
+## 13. Privacy policy change for package status: PROPOSAL (owner approves the words)
+
+Status: proposal, 2026-12-18, lane `package-status-server`. Not in `docs/privacy.md` or the
+server's copy until the owner approves the words; both change together (AGENTS.md), before prod
+gets a 17TRACK key (`docs/messages-operations.md` §9.8, rollout step 4). `docs/terms.md`
+needs no change (no new service promise beyond what the policy says).
+
+What the server does (wire §16b), which the words must match: the app sends saved packages'
+codes (and Plain's carrier guess) with the account's session; the server keeps one cache row per
+code under a keyed hash, with no account; 17TRACK receives the code and the carrier guess under
+Plain's account, with nothing about the person, and keeps it on servers in the United States; when
+the package is marked Received or deleted the app sends the code once more, and the server has
+17TRACK stop and delete it and drops its row; otherwise the row goes 7 days after delivery, 14 days
+unasked, or at 60 days, and 17TRACK stops tracking on its own (30 days after the last news, or 15
+days after delivery) and deletes the code 90 days after that; no log holds a code.
+
+**1. The second paragraph's first sentence** (today: "Messages, Site Comments and reporting a
+summary are the only things that use Plain's own server, and only when you use them."):
+
+> Messages, Site Comments, reporting a summary and package status are the only things that use
+> Plain's own server, and only when you use them.
+
+And, after "Reading Site Comments needs none.":
+
+> Package status needs one too.
+
+**2. A new bullet, after "Reporting a summary":**
+
+> - **Package status:** when you save a package while signed in, Plain shows how it's doing (in
+>   transit, out for delivery, delivered or a problem). For that, your phone sends the package's
+>   tracking code and the carrier Plain guessed to Plain's server, with your account, when you
+>   open Packages or a saved package, and from time to time in the background while the package
+>   is on its way. Plain's server asks 17TRACK, a tracking service, for the status: 17TRACK gets
+>   the code and the carrier, never your account, name, address or anything else about you, and
+>   keeps them on servers in the United States. Plain's
+>   server keeps no list of whose packages these are: it keeps one copy of the latest status for each
+>   code, filed under a scrambled form of the code (never the code itself), shared by everyone who
+>   saved it, and never writes a code in its logs. Its limits count how many codes your account asks
+>   about, for at most 2 days, without the codes. When you mark a package Received or delete it, Plain
+>   tells its server, which deletes its own copy and tells 17TRACK to stop tracking the code and
+>   delete it (if 17TRACK can't be reached, Plain tries again later). Otherwise Plain's copy goes 7 days after the package is delivered, after 14 days with
+>   nobody asking, or after 60 days at most; 17TRACK stops tracking on its own 30 days after the
+>   last news or 15 days after delivery, and deletes the code 90 days later. Backups may hold
+>   Plain's copy up to 4 weeks longer. Codes in your chats are never sent: only
+>   packages you save. Signed out, or in a private tab, nothing is sent and Packages shows no status.
+
+**3. "Who else handles it"**, after the Resend sentence's list (before "notifications go
+through Apple's push service"):
+
+> 17TRACK gets the tracking codes of packages you save, to find their status (see Package
+> status);
+
+(The paragraph's next sentence, "Each handles only what its part needs, only to run Plain's
+service, under a data processing agreement that protects it as this policy does.", then covers
+17TRACK: its DPA makes it a processor bound to Plain's instructions, and its terms say it does not
+sell the data (`docs/decisions.md`, "Package status"). If the provider is switched to AfterShip,
+the name in these three places changes, and "in the United States" goes.)
+
+**Open points for the owner:**
+
+- 17TRACK's license agreement (§2.2.2) needs its prior written consent for a service that tracks
+  for third parties; get it, and accept its DPA, before prod gets a key (`docs/decisions.md`).
+
+- "Signed out, or in a private tab, nothing is sent" assumes the app lane shows no status in
+  private tabs, where saving a package is off anyway (§10). The app lane confirms.
+- The background refresh is iOS's `BGAppRefreshTask`, at times iOS picks; "from time to time" is
+  honest about that. A firmer promise ("at most every 30 minutes") is possible: the server's
+  `refresh_after_s` already sets that floor.
+

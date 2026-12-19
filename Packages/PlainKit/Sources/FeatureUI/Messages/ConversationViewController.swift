@@ -837,7 +837,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         team?.update(facts: deviceFacts())
         updateCountdownTicker()
         countdownIntroOnScreen()
-        askPackageStatuses()
         #if DEBUG
         startMediaWalkIfAsked()
         startHiddenWalkIfAsked()

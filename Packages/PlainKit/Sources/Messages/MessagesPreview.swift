@@ -1,4 +1,3 @@
-import BrowserCore
 import Foundation
 import MessagesCore
 import Synchronization
@@ -983,19 +982,6 @@ actor PreviewBackend: MessagesBackend {
     func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
 
     func packageMentions(key: String) -> [PackageMention] { [] }
-
-    /// The dev server's made-up statuses (docs/messages-api.md §16b), computed here: the code's
-    /// last character picks the state. Signed out, as the server: no session.
-    func packageStatus(_ requests: [PackageStatusRequest]) throws -> [PackageStatusAnswer] {
-        guard account.account != nil else { throw MessagesError.notSignedIn }
-        let now = Date()
-        return requests.map { request in
-            let carrier = request.carrier.map(PackageCarrier.init(rawValue:))
-            return .status(PackageStatusFake.status(for: request.code, carrierName: carrier.map(\.name), now: now))
-        }
-    }
-
-    func packageForget(_ keys: [String]) -> Bool { account.account != nil }
 
     func deleteConversation(conversationID: String) throws {
         // A friend stays one with no chat (api §8 "Friends"), as the engine keeps the server's list.

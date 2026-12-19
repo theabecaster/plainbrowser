@@ -36,8 +36,6 @@ public final class FeatureSheets {
     private var packagesModel: (database: AppDatabase, model: PackagesModel)?
     /// The window's packages changed owner (a profile change, the database opening).
     var packagesChanged: ((PackagesModel?) -> Void)?
-    /// Where the packages ask their live status (docs/messages-api.md §16b); the shell sets it.
-    var packageStatusSource: (any PackageStatusSource)?
     #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
@@ -94,34 +92,10 @@ public final class FeatureSheets {
         guard let database = activeDatabase else { return nil }
         if let packagesModel, packagesModel.database === database { return packagesModel.model }
         let model = PackagesModel(store: database)
-        model.statusSource = packageStatusSource
         packagesModel = (database, model)
         model.refresh()
-        #if DEBUG
-        Self.seedPackagesForCaptures(model)
-        #endif
         return model
     }
-
-    #if DEBUG
-    /// `-PlainPackagesSeed`, isolated Debug runs only: the `packages` design scenario's codes
-    /// saved under names, so captures show every live status state at once.
-    private static func seedPackagesForCaptures(_ model: PackagesModel) {
-        let arguments = ProcessInfo.processInfo.arguments
-        guard arguments.contains("-PlainPackagesSeed"), TestIsolation.mode(for: arguments) != .off else { return }
-        let named = [
-            ("1Z999AA10123456784", "Speakers"), ("RB123456785US", "Book from Ana"),
-            ("TBA123456789012", "Phone case"), ("PQ4F6P0703673180128001A", "Sneakers"),
-        ]
-        Task {
-            for (written, name) in named {
-                guard let code = PackageCodes.recognize(written).first else { continue }
-                _ = await model.save(code, name: name)
-            }
-            await model.refreshStatuses(reason: .opened)
-        }
-    }
-    #endif
 
     /// The window's import over its profile's data; nil while that is not open.
     ///

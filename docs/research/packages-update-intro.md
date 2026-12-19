@@ -58,13 +58,13 @@ Informational: no buttons of its own. One slide, so no rings and no Skip; Done i
 - **Demo** (`PackagesDemo`), the real pieces drawn in SwiftUI: a friend's bubble "Your shoes
   shipped! 1Z999AA10123456784" with the code underlined; under it the package strip in
   `ChatPackageStripView`'s look (a `paperCard` capsule with a hairline, "UPS" semibold, the code in
-  monospaced secondary ink truncated in the middle, `shippingbox` in ink); then a status card
-  ("Shoes", the estimate as a date, `PackageStatusTrack`).
+  monospaced secondary ink truncated in the middle, `shippingbox` in ink); then the saved
+  package as Packages lists it ("Shoes", "UPS · code", the open-the-carrier's-page glyph). No
+  status: live status was dropped by the owner on 2026-12-18.
 - **Motion:** 1 s after it arrives the glyph turns `shippingbox.fill` in the accent (a symbol
-  replace), the card rises in (`IntroMotion.enter`), and 1 s later the track moves from in
-  transit to out for delivery. It plays once (`IntroModel.packagesDemoPlayed`); a fold rebuilds
+  replace), and the card rises in (`IntroMotion.enter`). It plays once (`IntroModel.packagesDemoPlayed`); a fold rebuilds
   it at its end. **Reduce Motion:** the end at once, still. Signpost `intro.packagesDemo`.
-- **Line:** "Tap a code to track it, or save it to follow along."
+- **Line:** "Tap a code to open the carrier's page, or save it with a name."
 - **Fit:** the phone layout is a `ViewThatFits`: near the window when it fits, else one scroll
   view (the largest text sizes, the Duo's outer screen at large sizes), like Browse for Me. The
   demo caps at `.xxxLarge`, as the other demos. **Wide and regular layouts:** the headline and the
@@ -80,10 +80,10 @@ Informational: no buttons of its own. One slide, so no rings and no Skip; Done i
 | Where | English | Spanish |
 |---|---|---|
 | Headline | Packages, *tracked* | Paquetes, *rastreados* |
-| Line under the demo | Tap a code to track it, or save it to follow along. | Toca un código para rastrearlo, o guárdalo para seguirlo. |
+| Line under the demo | Tap a code to open the carrier's page, or save it with a name. | Toca un código para abrir la página de la paquetería, o guárdalo con un nombre. |
 | Demo bubble | Your shoes shipped! | ¡Ya enviaron tus zapatos! |
 | Demo card's name | Shoes | Zapatos |
-| Demo, VoiceOver | Example: a tracking code in a chat, saved, and its package out for delivery. | Ejemplo: un código de rastreo en un chat, guardado, y su paquete en reparto. |
+| Demo, VoiceOver | Example: a tracking code in a chat, saved with a name. | Ejemplo: un código de rastreo en un chat, guardado con un nombre. |
 | Onboarding row title | Packages, Tracked | Paquetes rastreados |
 | Onboarding row line | Codes in chats open the carrier's page. | Los códigos en los chats abren la página de la paquetería. |
 

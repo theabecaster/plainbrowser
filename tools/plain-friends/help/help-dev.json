@@ -15028,6 +15028,18 @@
      "text": "After an update, the Packages intro now shows on your first launch even when you're signed in to Messages."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "whats-new",
+     "text": "An update's what's-new screen now shows on the first launch, even if Plain starts slowly or you leave and come back."
+    }
+   ]
   }
  ]
 }

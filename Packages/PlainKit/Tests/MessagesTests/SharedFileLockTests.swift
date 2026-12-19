@@ -28,7 +28,23 @@ import Testing
             set { mutex.withLock { _startDelay = newValue } }
         }
         private var _startDelay: DispatchTimeInterval?
+        /// When set, the system's answer waits until `answerStarts()`, never on a clock.
+        var manualStart: Bool {
+            get { mutex.withLock { _manualStart } }
+            set { mutex.withLock { _manualStart = newValue } }
+        }
+        private var _manualStart = false
+        private var _unanswered: [@Sendable () -> Void] = []
         private var _asks = 0
+
+        /// Answers every start asked so far (manual starts).
+        func answerStarts() {
+            let answers = mutex.withLock { () -> [@Sendable () -> Void] in
+                defer { _unanswered.removeAll() }
+                return _unanswered
+            }
+            for answer in answers { answer() }
+        }
         var asks: Int { mutex.withLock { _asks } }
 
         init(root: URL) {
@@ -43,7 +59,13 @@ import Testing
             onExpire: @escaping @Sendable () -> Void,
             completion: @escaping @Sendable ((any SharedLockAssertion)?) -> Void
         ) {
-            mutex.withLock { _asks += 1 }
+            let manual = mutex.withLock { () -> Bool in
+                _asks += 1
+                guard _manualStart else { return false }
+                _unanswered.append { completion(self.begin(name: name, onExpire: onExpire)) }
+                return true
+            }
+            if manual { return }
             if let delay = startDelay {
                 DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
                     completion(self.begin(name: name, onExpire: onExpire))
@@ -572,25 +594,84 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A slow start never uses up a short lock deadline: a journal with a 400 ms lock timeout still
-    /// gets its lock when the assertion takes 600 ms to start (the start has its own bound), and the
-    /// effect lock and the records likewise. The deadline also covers the hops onto the journal's
-    /// I/O queue before the start is asked; in full runs on loaded Macs those alone went past a
-    /// 50 ms one (0.24 s in all), so the deadline is 400 ms, and the start still half again as long.
+    /// A slow start never uses up the lock deadline: with a deadline already passed (0 ms), the
+    /// journal and the effect lock still get their lock when the assertion's start answers, however
+    /// late. No clock decides it: each start answers only once its waiter is parked on it.
     @Test func slowStartDoesNotUseUpTheLockDeadline() async throws {
         let dir = try tempDir("short-deadline")
         defer { try? FileManager.default.removeItem(at: dir) }
         let port = RecordingPort(root: dir)
-        port.startDelay = .milliseconds(600)
+        port.manualStart = true
+        port.hub.onWaiterParked = { port.answerStarts() }
         let journal = CountdownIntakeJournal(directory: dir.appending(path: "j", directoryHint: .isDirectory))
-        journal.setLockTimeoutMs(400)
+        journal.setLockTimeoutMs(0)
         let lock = CountdownEffectLock(lockDirectory: dir.appending(path: "e", directoryHint: .isDirectory))
         try await SharedFileLock.withAssertionPort(port) {
             _ = try await journal.snapshot(for: "a")
-            port.hub.lingerMs = 0
-            #expect(try await lock.withLock(key: "a:k", deadlineMs: 400) { 1 } == 1)
+            #expect(try await lock.withLock(key: "a:k", deadlineMs: 0) { 1 } == 1)
         }
-        #expect(port.asks >= 1)
+        port.hub.onWaiterParked = nil
+        #expect(port.asks == 2)
+        expectBalanced(port.events)
+    }
+
+    /// A wait for a start that ended (cancelled) leaves its deadline timer behind; when that timer
+    /// fires during a later wait of the same hold (or of a new hold at the freed one's address), it
+    /// never ends the later wait: only the start's answer does. The start answers once both the
+    /// timer has fired and the later wait is parked, in either order, so nothing hangs; when the
+    /// timer fires during the later wait, the check runs in the timer's own callback, right after
+    /// the hub has handled it.
+    @Test func anEndedWaitsTimerNeverEndsALaterWait() async throws {
+        final class Gate: @unchecked Sendable {
+            let mutex = NSLock()
+            var fired = false, parked = false, answered = false, checked = false, stolen = false
+        }
+        let dir = try tempDir("stale-timer")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fd = open(dir.appending(path: "x.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        defer { close(fd) }
+        let port = RecordingPort(root: dir)
+        port.manualStart = true
+        await SharedFileLock.withAssertionPort(port) {
+            let hold = SharedFileLock.begin(fd: fd, reason: "test")
+            let (parked, parkedSignal) = AsyncStream<Void>.makeStream()
+            port.hub.onWaiterParked = { parkedSignal.yield() }
+            let first = Task { await port.hub.awaitAnswer(for: hold, deadline: ContinuousClock.now + .milliseconds(200)) }
+            for await _ in parked { break }
+            let gate = Gate()
+            port.hub.onWaiterParked = {
+                let answer = gate.mutex.withLock { () -> Bool in
+                    gate.parked = true
+                    guard gate.fired, !gate.answered else { return false }
+                    gate.answered = true
+                    return true
+                }
+                if answer { port.answerStarts() }
+            }
+            port.hub.onWaitDeadline = {
+                let answer = gate.mutex.withLock { () -> Bool in
+                    gate.fired = true
+                    if gate.parked {
+                        gate.checked = true
+                        gate.stolen = !port.hub.isAwaitingAnswer(hold)
+                    }
+                    guard gate.parked, !gate.answered else { return false }
+                    gate.answered = true
+                    return true
+                }
+                if answer { port.answerStarts() }
+            }
+            first.cancel()
+            await first.value
+            await port.hub.awaitAnswer(for: hold, deadline: nil)
+            #expect(gate.mutex.withLock { !gate.stolen })
+            #expect(port.hub.standing(of: hold) == .joined)
+            #expect(hold.tryLock() == .locked)
+            hold.release()
+            port.hub.onWaiterParked = nil
+            port.hub.onWaitDeadline = nil
+        }
+        #expect(port.asks == 1)
         expectBalanced(port.events)
     }
 

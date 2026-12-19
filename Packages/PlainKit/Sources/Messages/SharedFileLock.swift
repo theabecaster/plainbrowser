@@ -352,8 +352,38 @@ final class AssertionHub: @unchecked Sendable {
     private var starting: Session?
     private var pending: [ObjectIdentifier: SharedFileLock.Hold] = [:]
     /// Async callers waiting for the start's answer, resumed the moment it comes (or when their
-    /// hold leaves, their task is cancelled or their deadline passes).
-    private var answerWaiters: [ObjectIdentifier: CheckedContinuation<Void, Never>] = [:]
+    /// hold leaves, their task is cancelled or their deadline passes). Each wait has its own token:
+    /// its deadline timer and its cancellation resume that wait only. A timer outlives its wait,
+    /// and a freed hold's `ObjectIdentifier` is reused by the next hold at the same address, so a
+    /// timer keyed by the hold alone ended a later hold's wait early (a lock timeout with the
+    /// start still on its way).
+    private var answerWaiters: [ObjectIdentifier: AnswerWaiter] = [:]
+    private var lastWaiterToken: UInt64 = 0
+
+    private struct AnswerWaiter {
+        let token: UInt64
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
+    #if DEBUG
+    private var _onWaiterParked: (@Sendable () -> Void)?
+    private var _onWaitDeadline: (@Sendable () -> Void)?
+    /// Test hook: runs (outside the hub's lock) each time an async caller has started waiting for a
+    /// start, its deadline timer set.
+    var onWaiterParked: (@Sendable () -> Void)? {
+        get { mutex.withLock { _onWaiterParked } }
+        set { mutex.withLock { _onWaiterParked = newValue } }
+    }
+    /// Test hook: runs (outside the hub's lock) each time a wait's deadline timer has fired.
+    var onWaitDeadline: (@Sendable () -> Void)? {
+        get { mutex.withLock { _onWaitDeadline } }
+        set { mutex.withLock { _onWaitDeadline = newValue } }
+    }
+    /// Test hook: an async caller is waiting for `hold`'s start.
+    func isAwaitingAnswer(_ hold: SharedFileLock.Hold) -> Bool {
+        mutex.withLock { answerWaiters[ObjectIdentifier(hold)] != nil }
+    }
+    #endif
 
     func request(_ hold: SharedFileLock.Hold, reason: String) {
         let id = ObjectIdentifier(hold)
@@ -396,33 +426,49 @@ final class AssertionHub: @unchecked Sendable {
     /// passed, or the task is cancelled. Returns at once when `hold` is not waiting for a start.
     func awaitAnswer(for hold: SharedFileLock.Hold, deadline: ContinuousClock.Instant?) async {
         let id = ObjectIdentifier(hold)
+        let token = mutex.withLock { () -> UInt64 in
+            lastWaiterToken &+= 1
+            return lastWaiterToken
+        }
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                var displaced: CheckedContinuation<Void, Never>?
+                var displaced: AnswerWaiter?
                 let resumeNow = mutex.withLock { () -> Bool in
                     guard case .pending = hold.hubState, !Task.isCancelled else { return true }
                     // One waiter per hold: a second one (never done by the callers) frees the first.
-                    displaced = answerWaiters.updateValue(continuation, forKey: id)
+                    displaced = answerWaiters.updateValue(AnswerWaiter(token: token, continuation: continuation), forKey: id)
                     return false
                 }
-                displaced?.resume()
+                displaced?.continuation.resume()
                 if resumeNow {
                     continuation.resume()
-                } else if let deadline {
+                    return
+                }
+                if let deadline {
                     let left = ContinuousClock.now.duration(to: deadline)
                     let nanos = max(0, left.components.seconds * 1_000_000_000 + left.components.attoseconds / 1_000_000_000)
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: nanos))) { [weak self] in
-                        self?.resumeWaiter(id)
+                        self?.resumeWaiter(id, token: token)
+                        #if DEBUG
+                        self?.onWaitDeadline?()
+                        #endif
                     }
                 }
+                #if DEBUG
+                onWaiterParked?()
+                #endif
             }
         } onCancel: {
-            resumeWaiter(id)
+            resumeWaiter(id, token: token)
         }
     }
 
-    private func resumeWaiter(_ id: ObjectIdentifier) {
-        mutex.withLock { answerWaiters.removeValue(forKey: id) }?.resume()
+    /// Resumes the wait `token` of the hold `id`, if that wait is still parked.
+    private func resumeWaiter(_ id: ObjectIdentifier, token: UInt64) {
+        mutex.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard answerWaiters[id]?.token == token else { return nil }
+            return answerWaiters.removeValue(forKey: id)?.continuation
+        }?.resume()
     }
 
     private func started(_ session: Session, _ assertion: (any SharedLockAssertion)?) {
@@ -433,7 +479,7 @@ final class AssertionHub: @unchecked Sendable {
             let waiting = pending
             pending.removeAll()
             for id in waiting.keys {
-                if let continuation = answerWaiters.removeValue(forKey: id) { toResume.append(continuation) }
+                if let waiter = answerWaiters.removeValue(forKey: id) { toResume.append(waiter.continuation) }
             }
             guard let assertion else {
                 for hold in waiting.values { hold.hubState = .refused }
@@ -463,7 +509,7 @@ final class AssertionHub: @unchecked Sendable {
             case .pending:
                 pending[id] = nil
                 hold.hubState = .none
-                answerWaiters.removeValue(forKey: id)?.resume()
+                answerWaiters.removeValue(forKey: id)?.continuation.resume()
                 return nil
             case .joined(let session):
                 session.holds[id] = nil

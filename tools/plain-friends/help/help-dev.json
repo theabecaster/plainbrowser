@@ -15040,6 +15040,18 @@
      "text": "An update's what's-new screen now shows on the first launch, even if Plain starts slowly or you leave and come back."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "countdown",
+     "text": "Tap an answer on a countdown and it shows at once that it's being sent, on the Lock Screen and in the chat."
+    }
+   ]
   }
  ]
 }

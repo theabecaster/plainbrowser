@@ -90,7 +90,9 @@ extension ConversationViewController {
                 self?.refreshPackageStrips(animated: true)
             }
         }
-        if traitCollection.horizontalSizeClass == .regular { card.docksAboveKeyboard(in: view) }
+        // The window's width decides, as it does the popover's adaptation: the chat's pane may
+        // be compact inside a regular window (the Duo open).
+        if (view.window?.traitCollection ?? traitCollection).horizontalSizeClass == .regular { card.docksAboveKeyboard(in: view) }
         present(card, animated: true) {
             Signposts.signposter.endInterval(Signposts.packageSaveCard, interval)
         }

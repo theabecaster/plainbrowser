@@ -258,6 +258,59 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
     }
 
+    /// Someone signed in to Messages updates (owner bug, build 2612191241): Messages' check
+    /// answers "not needed" (`-PlainUpdateIntroSignedIn`), and the same first cold launch falls
+    /// through to Packages' intro. The real keys and checks decide (`-PlainRespectUpdateIntroSeen`).
+    /// Done; the next launch shows none.
+    func testASignedInUpdaterSeesPackagesOnTheFirstLaunch() {
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainUpdateIntroSignedIn", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "no update intro on the update's first launch")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].firstMatch.waitFor(timeout: 5), "the intro is not Packages'")
+        XCTAssertFalse(app.descendants(matching: .any)["introMessagesLine"].firstMatch.exists, "Messages' intro showed to someone signed in")
+        pause(1.2)
+        shot("update-signed-in-packages-\(tag)")
+        tapDone(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+    }
+
+    /// A new install (owner, 2026-12-19): onboarding, and never an update intro, in that launch
+    /// or the next. Skip ends onboarding; the update intros' real keys and checks decide.
+    func testANewUserGetsOnboardingAndNoUpdateIntro() {
+        let arguments = ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainRespectUpdateIntroSeen", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 15), "a new install did not get onboarding")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro before onboarding")
+        skip.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro in onboarding's launch")
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.buttons["introSkip"].exists, "onboarding showed twice")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro")
+    }
+
     /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still
     /// comes in as the splash goes, and closes to the untouched search.
     func testATouchDuringTheSplashStillShowsIt() {

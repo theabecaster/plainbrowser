@@ -88,7 +88,7 @@ public nonisolated enum UpdateIntros {
     /// The intro due next on this device; nil when every declared one is seen.
     public static var current: UpdateIntro? { current(defaults: TestIsolation.defaults) }
 
-    static func current(defaults: UserDefaults) -> UpdateIntro? {
+    static func current(defaults: UserDefaults, declared: [UpdateIntro] = declared) -> UpdateIntro? {
         declared.first { !UpdateIntroGate.isSeen($0, defaults: defaults) }
     }
 

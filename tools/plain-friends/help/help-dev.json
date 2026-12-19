@@ -14957,6 +14957,28 @@
      "text": "With Messages filling the Duo's inner screen, Tabs opens over the chat and Done brings it back with its bar."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "reactions",
+     "text": "With more than one kind of emoji, the top of the reactions card shows each one; tap it to see only its people."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A chat's photo no longer flickers when you switch tabs in its details or drop a pinned chat."
+    },
+    {
+     "kind": "Fixed",
+     "article": "default-browser",
+     "text": "A link opened from another app now shows its page even when Messages was open; your chat and draft stay."
+    }
+   ]
   }
  ]
 }

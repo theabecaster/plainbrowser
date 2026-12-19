@@ -43,8 +43,8 @@ final class AppServices {
     }()
     /// The database once open, with the app-wide upkeep started once.
     private var opening: Task<AppDatabase?, Never>?
-    /// Spotlight, the App Group file and widget timelines, following the favorites: one for the
-    /// app, whatever its windows.
+    /// The App Group file and widget timelines, following the favorites: one for the app,
+    /// whatever its windows. It also empties Spotlight of older builds' favorites, once.
     private(set) var systemSync: SystemSync?
     private var systemSyncTask: Task<Void, Never>?
     /// The favorites the sync follows: the profile of the window the user was in last.
@@ -118,17 +118,15 @@ final class AppServices {
         for other in addressBars.allObjects where other !== data { other.apply(settings) }
     }
 
-    /// Spotlight, the widgets' favorites file and their timelines follow the favorites from here
-    /// on, at background priority once launch has settled (`FixedChoices.systemSyncLaunchDelay`).
-    /// Clear History and Data empties Spotlight through it. Once per app.
+    /// The widgets' favorites file and their timelines follow the favorites from here on, at
+    /// background priority once launch has settled (`FixedChoices.systemSyncLaunchDelay`). Plain
+    /// puts nothing in Spotlight (`FixedChoices.spotlightGetsNoPages`); Clear History and Data
+    /// empties whatever iOS kept through it. Once per app.
     private func startSystemSync(_ database: AppDatabase) {
         guard systemSync == nil else { return }
-        // An isolated test run gets its own folder and a Spotlight, widgets and Shortcuts that
-        // keep nothing (`SystemSync.live`, TestIsolation).
-        let sync = SystemSync.live {
-            // "Open <favorite> in Plain" learns the new names.
-            PlainShortcuts.updateAppShortcutParameters()
-        }
+        // An isolated test run gets its own folder and a Spotlight and widgets that do nothing
+        // (`SystemSync.live`, TestIsolation).
+        let sync = SystemSync.live()
         systemSync = sync
         followFavorites(of: profileFavorites ?? database, after: FixedChoices.systemSyncLaunchDelay)
     }
@@ -191,7 +189,7 @@ final class AppServices {
         }
     }
 
-    /// Spotlight, the widgets and Shortcuts offer the favorites of the profile of the window the
+    /// The widgets and Shortcuts offer the favorites of the profile of the window the
     /// user moved to last (docs/decisions.md, "Profiles, no tab groups"): the sync follows that
     /// profile's database from here on.
     func followFavorites(of database: AppDatabase, after delay: Duration = .zero) {
@@ -239,7 +237,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// What the system asked for before the browser could do it: web links from other apps,
-    /// widget links, App Intents, Spotlight results and Handoff (docs/research/system-integration.md).
+    /// widget links, App Intents and Handoff (docs/research/system-integration.md).
     var pendingCommands: [PendingCommand] = []
     /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
     var pendingImportToken: UUID?
@@ -533,7 +531,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// The first frame's screen: search with no last tab or with a link,
-    /// widget, intent or Spotlight command to do; else the last tab,
+    /// widget or intent command to do; else the last tab,
     /// or a fresh search over it after a long time away. Its picture starts decoding now.
     /// A scene without a window id (the system made it new) takes the page any window left last
     /// only when it is the app's one scene, and then restores that window (`showBrowser`), so the
@@ -579,7 +577,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         browser.appDidReturn(awayFrom: leftAt, now: options.now)
     }
 
-    // MARK: Links, intents, Spotlight and Handoff
+    // MARK: Links, intents and Handoff
 
     /// Web links another app opens in Plain (as the default browser), and widget links, while it
     /// runs.
@@ -589,8 +587,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         receive(Self.commands(urls: URLContexts.map(\.url), activities: []), in: scene)
     }
 
-    /// A Spotlight result, or a page continued from another device; or another browser's data
-    /// the system brings for an import.
+    /// A page continued from another device, or another browser's data the system brings for an
+    /// import.
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         if receiveBrowserData(userActivity, in: scene) { return }
         receive(Self.commands(urls: [], activities: [userActivity]), in: scene)

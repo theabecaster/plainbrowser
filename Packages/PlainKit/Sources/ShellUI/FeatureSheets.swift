@@ -62,7 +62,7 @@ public final class FeatureSheets {
     }
 
     /// Runs after Clear History and Data has cleared Plain's own data: the app empties what the
-    /// system holds for it (Spotlight).
+    /// system holds for it (Spotlight, saved activities).
     public var didClearBrowsingData: @Sendable () async -> Void = {}
 
     /// A setting was saved here: the app hands it to its other windows' address bars.

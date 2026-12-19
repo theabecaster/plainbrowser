@@ -25,7 +25,7 @@ let package = Package(
         // The app opens the database at launch (off the main thread) and hands it to the shell.
         .library(name: "Storage", targets: ["Storage"]),
         // System integration (v0.2): links, commands and the shared favorites (app, intents and
-        // the widget extension), the Spotlight and widget sync (app), the widgets' views (extension).
+        // the widget extension), the widget sync (app), the widgets' views (extension).
         .library(name: "PlainShared", targets: ["PlainShared"]),
         .library(name: "SystemSync", targets: ["SystemSync"]),
         .library(name: "CloudSync", targets: ["CloudSync"]),
@@ -124,8 +124,8 @@ let package = Package(
             swiftSettings: mainActorByDefault
         ),
 
-        // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
-        // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
+        // The system's copies of the favorites (the App Group file, widget timelines), the one-time
+        // Spotlight clear, and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
         // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
@@ -220,8 +220,8 @@ let package = Package(
             dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
-        // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
-        // widget's timeline and rendered faces (iOS simulator, xcodebuild).
+        // Links, the shared favorites file, the sync and its Spotlight clear with a fake index
+        // (macOS), and the widget's timeline and rendered faces (iOS simulator, xcodebuild).
         .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI", "PlainTestSupport"]),
         // The paper texture's generator, haptics, colors and menus (macOS); ink contrast (WCAG) and
         // the paper layer (iOS simulator, xcodebuild).

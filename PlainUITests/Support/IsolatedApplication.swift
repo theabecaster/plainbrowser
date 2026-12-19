@@ -174,7 +174,7 @@ final class IsolatedApplication: XCUIApplication {
     /// comes back).
     static var isMatrixWindowWarmUp = false
 
-    /// A launch from a link (a widget or Spotlight result launching Plain cold): the same checks,
+    /// A launch from a link (a widget or a shortcut launching Plain cold): the same checks,
     /// before and after.
     override func open(_ url: URL) {
         guard isolationRequested else { return }

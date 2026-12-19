@@ -236,7 +236,8 @@ and what replaced them (lane flaky-load):
   shows (`waitUntilAsync` in WebEngineTests, not "the translator was asked, sleep 100 ms"), the
   end of an actor's queue (`SystemSync.settled()`).
 - **Wait for the whole operation, not its first sign.** SystemSync writes the shared file, then
-  Spotlight, then Spotlight's record: a test that saw the file and read the record raced the rest.
+  the icons it fetches: a test that saw the file and read the icons raced the rest
+  (`SystemSync.settled()`).
 - **Stop what the test does not test.** Messages' sign-up starts the loops, and their connect syncs
   the account's data on a task of its own; a test that makes the server fail once must close Plain
   first (`closeForTest()`), or that sync takes the failure.

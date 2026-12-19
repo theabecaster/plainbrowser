@@ -79,16 +79,16 @@ App Intents sessions. Verified facts first, then what Plain does with them.
   also show as Spotlight action tiles. Search uses the engine chosen in Settings.
 - **Not adopted:** the `.browser` schema (Shortcuts-only, and it needs tab and window entities
   Plain does not expose); interactive snippets (every Plain action ends in the app, so there is
-  nothing to show inline); `IndexedEntity` (classic `CSSearchableItem` does the same for a short
-  list, is testable through a seam, and keeps Core Spotlight out of the intents).
+  nothing to show inline); `IndexedEntity` and any Core Spotlight indexing (Plain puts no page in
+  Spotlight, 2026-12-18; until then classic `CSSearchableItem`s held the favorites).
 - **Controls** (widget extension): Search in Plain and New Private Tab, both one
   `OpenPlainIntent` (`OpenIntent` over an `AppEnum`), compiled into both targets,
   `allowedExecutionTargets = [.main]`, hidden from Shortcuts.
 - **Widgets** (widget extension, views in PlainKit `WidgetUI`): one Search widget in small,
   medium, and the three Lock Screen families. Small: a dawn window over the search field. Medium:
   the field and the first four favorites. Every tap is a `plainbrowser:` link.
-- **Spotlight:** favorites only (`FixedChoices.spotlightIndexesHistory` is false), indexed off
-  the main thread whenever the favorites table changes. Clear History and Data empties Plain's
-  index (and any saved activities), then puts the favorites back, since the clear keeps them.
+- **Spotlight:** no pages (2026-12-18, `FixedChoices.spotlightGetsNoPages`; docs/decisions.md,
+  "Spotlight: no pages"). Until then favorites were indexed; the first launch after empties
+  Plain's index once, and Clear History and Data empties it (and any saved activities) again.
 - **Handoff:** the page on screen, never a private tab, never eligible for search or prediction.
   Receiving works once Plain is the default browser (web-browser entitlement).

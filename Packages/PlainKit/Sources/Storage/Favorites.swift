@@ -84,7 +84,7 @@ extension AppDatabase {
     }
 
     /// Favorites in display order now and after every change, from any writer (the page menu, the
-    /// favorites editor, a sync). For the system copies (Spotlight, widgets) that follow the list
+    /// favorites editor, a sync). For the system copies (the widgets' file) that follow the list
     /// without each writer having to tell them. The reads run off the main thread; a burst of writes
     /// can arrive as one value. Ends when the consuming task is cancelled.
     public func favoritesChanges() -> AsyncStream<[Favorite]> {

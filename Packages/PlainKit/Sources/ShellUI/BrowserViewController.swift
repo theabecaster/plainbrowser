@@ -36,7 +36,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let data: any AddressBarData
     let sheets: FeatureSheets
     /// The window moved to another profile and its history database is open: the app points
-    /// Spotlight, the widgets and Shortcuts at that profile's favorites.
+    /// the widgets and Shortcuts at that profile's favorites.
     public var onProfileDatabaseChange: ((AppDatabase) -> Void)?
     private let onLaunchReady: () -> Void
 

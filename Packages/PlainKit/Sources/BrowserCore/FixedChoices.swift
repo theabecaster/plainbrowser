@@ -1769,11 +1769,14 @@ public enum FixedChoices {
 
     // MARK: System integration (docs/research/system-integration.md)
 
-    /// Spotlight gets favorites only. Favorites are pages the user chose to keep at hand, so
-    /// finding them from the Home Screen is expected; history is everything they read, which
-    /// nobody expects in system search (Safari keeps it out too), and Clear History would have
-    /// to chase it. Private tabs reach nothing outside the app.
-    public static let spotlightIndexesHistory = false
+    /// Plain puts no page in iPhone search (Spotlight) or Siri suggestions: no favorite, tab,
+    /// history entry or Reading List page, by title, address or text, and no App Shortcut phrase
+    /// that names one (owner, 2026-12-18: "Spotlight exclusion: yes"). What someone browses stays
+    /// in the browser; one look at Spotlight on a shared or borrowed phone should not show it.
+    /// Builds before this indexed favorites; the first launch after empties Spotlight once
+    /// (`SystemSync`). Spotlight still shows Plain's actions (Search, New Tab, Open Favorite...),
+    /// which carry no browsing data. Private tabs reach nothing outside the app.
+    public static let spotlightGetsNoPages = true
     /// The page on screen is offered to the user's other devices (Handoff), except in a private
     /// tab: a private page leaves no trace, on this phone or another.
     public static let handoffInPrivateTabs = false
@@ -1817,7 +1820,7 @@ public enum FixedChoices {
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no
     /// per-shortcut engine: one choice, made once.
     public static let intentsUseSettingsEngine = true
-    /// The Spotlight and widget sync starts this long after launch, at background priority, so it
+    /// The widget sync (and the one-time Spotlight clear) starts this long after launch, at background priority, so it
     /// never competes with the first frame or the first page load. Favorites rarely change; a
     /// few seconds late costs nothing.
     public static let systemSyncLaunchDelay = Duration.seconds(5)

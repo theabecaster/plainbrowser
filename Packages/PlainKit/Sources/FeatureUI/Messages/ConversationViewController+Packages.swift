@@ -90,6 +90,7 @@ extension ConversationViewController {
                 self?.refreshPackageStrips(animated: true)
             }
         }
+        if traitCollection.horizontalSizeClass == .regular { card.docksAboveKeyboard(in: view) }
         present(card, animated: true) {
             Signposts.signposter.endInterval(Signposts.packageSaveCard, interval)
         }

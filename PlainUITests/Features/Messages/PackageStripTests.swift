@@ -26,6 +26,13 @@ final class PackageStripTests: XCTestCase {
         let field = app.textFields["package.nameField"]
         XCTAssertTrue(field.waitFor(timeout: 3))
         XCTAssertEqual(field.value as? String, "From Leo · UPS", "the suggestion is the sender and carrier")
+        // It sits in the chat's pane, its Save above the keyboard: nothing covers it.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitFor(timeout: 3), "the keyboard comes with the card")
+        pause(0.6)
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertGreaterThanOrEqual(card.frame.minY, chat.frame.minY - 1, "the card's top is inside the chat's pane")
+        XCTAssertLessThanOrEqual(app.buttons["package.nameSave"].frame.maxY, keyboard.frame.minY + 1, "Save is above the keyboard")
         // The suggestion is selected: typing replaces it.
         field.typeText("Speakers")
         XCTAssertEqual(field.value as? String, "Speakers")

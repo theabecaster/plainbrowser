@@ -112,6 +112,8 @@ struct PackagesDemo: View {
         Text("\(PackagesIntroWording.message) \(Text(PackagesIntroWording.code).underline())")
             .font(.body)
             .foregroundStyle(IntroStyle.text)
+            // Wraps, never cut: the code is the point (the Duo's outer screen cut it short).
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .background {

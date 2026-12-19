@@ -231,8 +231,9 @@ struct PackageDetailView: View {
             .paperRows()
         }
         .paperSheet()
-        .navigationTitle(package?.carrier.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
+        // The sheet's own pinned header with Back, as every pushed screen in a sheet: the system
+        // bar put Back in the Duo's outer status rail, outside the sheet (design lead, 2026-12-19).
+        .sheetTitle(package?.carrier.name ?? "")
         .confirmationDialog(PackagesWording.deleteQuestion(package?.name ?? ""), isPresented: $asksDelete, titleVisibility: .visible) {
             Button(PackagesWording.delete, role: .destructive) {
                 guard let package else { return }

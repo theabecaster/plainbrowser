@@ -22,6 +22,10 @@ final class PackagesPlaceTests: XCTestCase {
         let name = app.textFields["package.detail.name"]
         XCTAssertTrue(name.waitFor(timeout: 3))
         XCTAssertEqual(name.value as? String, "Speakers")
+        // Back is the sheet's own, inside it (not the Duo's outer status rail).
+        let back = sheet.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.exists, "Back in the sheet's header")
+        XCTAssertTrue(sheet.frame.insetBy(dx: -1, dy: -1).contains(back.frame), "Back sits inside the sheet")
         XCTAssertTrue(app.buttons["package.detail.track"].exists)
         let mention = app.buttons["package.detail.mention"].firstMatch
         XCTAssertTrue(mention.waitFor(timeout: 5), "Mentioned In lists Leo's chat")

@@ -17,6 +17,8 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     let field = UITextField()
     private let saveButton = UIButton(type: .system)
     private var saved = false
+    /// The chat pane's dock (regular width), held here: a transitioning delegate is weak.
+    private var dock: KeyboardDock?
 
     /// - Parameters:
     ///   - source: the control it hangs on; `rect` within it (its bounds when nil).
@@ -47,6 +49,17 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Regular width in a chat (the Duo open, iPad): the card sits across `pane`, just above the
+    /// keyboard, inside the pane's safe area, as the compact sheet does. Hung on the strip's glyph
+    /// instead, the popover was pushed up past the pane's top by the keyboard, under the status
+    /// bar (design lead, 2026-12-19).
+    public func docksAboveKeyboard(in pane: UIView) {
+        let dock = KeyboardDock(pane: pane)
+        self.dock = dock
+        modalPresentationStyle = .custom
+        transitioningDelegate = dock
+    }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -134,6 +147,85 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     public func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
         traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
+    }
+}
+
+/// `PackageNameCard.docksAboveKeyboard(in:)`'s presentation.
+private final class KeyboardDock: NSObject, UIViewControllerTransitioningDelegate {
+    weak var pane: UIView?
+
+    init(pane: UIView) { self.pane = pane }
+
+    func presentationController(forPresented presented: UIViewController, presenting: UIViewController?, source: UIViewController) -> UIPresentationController? {
+        KeyboardDockPresentation(presentedViewController: presented, presenting: presenting, pane: pane)
+    }
+}
+
+/// The card across the pane, its foot just above the keyboard (or the pane's safe bottom with no
+/// keyboard), never above the pane's safe top. A tap outside cancels, as the popover's did.
+private final class KeyboardDockPresentation: UIPresentationController {
+    private weak var pane: UIView?
+    private let outside = UIView()
+    /// Follows the keyboard's top, so the container lays the card out again as it moves.
+    private let probe = UIView()
+
+    init(presentedViewController: UIViewController, presenting: UIViewController?, pane: UIView?) {
+        self.pane = pane
+        super.init(presentedViewController: presentedViewController, presenting: presenting)
+    }
+
+    override func presentationTransitionWillBegin() {
+        guard let container = containerView else { return }
+        presentedViewController.loadViewIfNeeded()
+        outside.frame = container.bounds
+        outside.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        outside.backgroundColor = .clear
+        outside.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(cancel)))
+        container.insertSubview(outside, at: 0)
+        probe.isUserInteractionEnabled = false
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(probe)
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            probe.widthAnchor.constraint(equalToConstant: 1),
+            probe.heightAnchor.constraint(equalToConstant: 1),
+            probe.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor),
+        ])
+        if let card = presentedView {
+            card.layer.cornerRadius = 24
+            card.layer.cornerCurve = .continuous
+            card.layer.borderWidth = 0.5
+            card.layer.borderColor = Palette.paperHairline.cgColor
+            card.clipsToBounds = true
+            card.accessibilityViewIsModal = true
+        }
+    }
+
+    override func dismissalTransitionDidEnd(_ completed: Bool) {
+        guard completed else { return }
+        outside.removeFromSuperview()
+        probe.removeFromSuperview()
+    }
+
+    override var frameOfPresentedViewInContainerView: CGRect {
+        guard let container = containerView else { return .zero }
+        let host = pane ?? container
+        let area = host.convert(host.bounds.inset(by: host.safeAreaInsets), to: container)
+        let margin = Spacing.s
+        let height = presentedViewController.preferredContentSize.height
+        let keyboardTop = container.keyboardLayoutGuide.layoutFrame.minY
+        let foot = min(area.maxY, keyboardTop) - margin
+        let top = max(area.minY + margin, foot - height)
+        return CGRect(x: area.minX + margin, y: top, width: max(area.width - 2 * margin, 0), height: height)
+    }
+
+    override func containerViewWillLayoutSubviews() {
+        super.containerViewWillLayoutSubviews()
+        presentedView?.frame = frameOfPresentedViewInContainerView
+    }
+
+    @objc private func cancel() {
+        presentedViewController.dismiss(animated: true)
     }
 }
 #endif

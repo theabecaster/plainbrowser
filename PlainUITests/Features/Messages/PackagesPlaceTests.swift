@@ -67,9 +67,8 @@ final class PackagesPlaceTests: XCTestCase {
             app.launchArguments += ["-PlainMessagesDesign", "packages", "-PlainPackagesSeed", "\(count)", "-PlainNoLaunchSearch"]
             app.launch()
             XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
-            openMore(app)
-            dismissMenu(app)
-            pause(2)
+            // The seeded packages are read at launch, off the main thread: More lists them then.
+            pause(3)
             openMore(app)
             let packages = app.buttons["menu.packages"]
             XCTAssertTrue(packages.waitFor(timeout: 5))

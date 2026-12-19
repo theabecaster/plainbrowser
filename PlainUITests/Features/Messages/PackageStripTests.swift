@@ -39,6 +39,8 @@ final class PackageStripTests: XCTestCase {
         // Saved: the menu offers Show Package instead of Save Package….
         holdMessage(saying: "The speakers shipped", in: app)
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.showPackage"].firstMatch.waitFor(timeout: 3))
+        // The menu has the screen: no keyboard behind it after the card (it was never typing).
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard with the menu")
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.savePackage"].firstMatch.exists)
     }
 

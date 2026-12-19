@@ -115,6 +115,8 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         saved = true
         Haptic.success.play(in: view)
         let onSave = onSave
+        // Its keys go with it: nothing is left to hand the keyboard back to afterwards.
+        field.resignFirstResponder()
         // The card folds back into the control; the control answers (the glyph fills).
         dismiss(animated: true) { onSave(name) }
     }

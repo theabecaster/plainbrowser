@@ -18972,7 +18972,7 @@ owner's decisions below override it where they differ.
   ask, and the app asks only for saved packages still on their way, only when the answer's
   `refresh_after_s` has passed (`PackageStatusPolicy`), backing off by doubling to an hour when
   the server can't answer. Received, deleted and pruned packages are forgotten on the server;
-  a forget that fails waits in the database for the next pass. Statuses are per device
+  a forget that fails (no answer, or the server's 503 when a stop isn't confirmed) waits in the database, so it survives a relaunch, and goes again after a wait that doubles from a minute to an hour. Statuses are per device
   (`package_status`, migration v17.packageStatus, no triggers): each device asks for itself.
 - **Status is a glance, not text.** Four steps on a line (waiting, in transit, out for
   delivery, delivered) in the accent, the current one pulsing; a problem turns its step orange

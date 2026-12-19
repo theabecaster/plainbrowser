@@ -165,3 +165,22 @@ import Testing
         #expect(source.asked.count == 2, "opening Packages is not held")
     }
 }
+
+/// A forget the server didn't take (no answer, or 503 when a stop isn't confirmed) goes again
+/// later, waiting longer each time up to an hour; one that goes through ends the wait.
+@Suite struct ForgetBackoffTests {
+    @Test func failuresDoubleTheWaitUpToTheCap() async {
+        let backoff = ForgetBackoff()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        #expect(await backoff.mayTry(at: start))
+        await backoff.failed(at: start)
+        #expect(await !backoff.mayTry(at: start.addingTimeInterval(FixedChoices.packageStatusFirstBackoff - 1)))
+        #expect(await backoff.mayTry(at: start.addingTimeInterval(FixedChoices.packageStatusFirstBackoff)))
+        var now = start
+        for _ in 0..<12 { await backoff.failed(at: now); now = now.addingTimeInterval(1) }
+        #expect(await !backoff.mayTry(at: now.addingTimeInterval(FixedChoices.packageStatusMaxBackoff - 2)))
+        #expect(await backoff.mayTry(at: now.addingTimeInterval(FixedChoices.packageStatusMaxBackoff)))
+        await backoff.succeeded()
+        #expect(await backoff.mayTry(at: now))
+    }
+}

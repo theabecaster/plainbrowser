@@ -45,7 +45,9 @@ extension MessagesEntry {
     /// under `-PlainMessagesDesign`, else Messages' session.
     public static var packageStatusSource: any PackageStatusSource {
         #if DEBUG
-        if isDesignMode { return PackageStatusFakeSource() }
+        if isDesignMode {
+            return PackageStatusFakeSource(signedOut: ProcessInfo.processInfo.arguments.contains("-PlainPackagesSignedOut"))
+        }
         #endif
         return MessagesPackageStatusSource()
     }

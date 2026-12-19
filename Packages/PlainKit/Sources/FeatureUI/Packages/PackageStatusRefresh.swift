@@ -101,16 +101,43 @@ public nonisolated enum PackageStatusRefresh {
 
     /// Sends the forgets owed, a batch at a time; one that fails stays owed for the next pass.
     /// True when any was sent.
+    /// The owed forgets live in the database, so they survive a relaunch; a failed send (no
+    /// answer, or the server's 503 when a stop isn't confirmed) waits, doubling from
+    /// `packageStatusFirstBackoff` to `packageStatusMaxBackoff`, before the same codes go again.
     @discardableResult
-    public static func flushForgets(store: any PackagesStoring, source: any PackageStatusSource) async -> Bool {
+    public static func flushForgets(store: any PackagesStoring, source: any PackageStatusSource, now: Date = Date()) async -> Bool {
+        guard await ForgetBackoff.shared.mayTry(at: now) else { return false }
         guard let owed = try? await store.packageForgetsOwed(), !owed.isEmpty else { return false }
         var sent = false
         for batch in PackageStatusPolicy.batches(owed, size: FixedChoices.packageStatusForgetBatch) {
-            guard await source.forget(batch) else { break }
+            guard await source.forget(batch) else {
+                await ForgetBackoff.shared.failed(at: now)
+                return sent
+            }
             try? await store.packageForgetsSent(batch)
             sent = true
         }
+        await ForgetBackoff.shared.succeeded()
         return sent
+    }
+}
+
+/// When the next forget may go after a failed one (memory only: a relaunch tries at once).
+actor ForgetBackoff {
+    static let shared = ForgetBackoff()
+    private var wait: TimeInterval = 0
+    private var notBefore = Date.distantPast
+
+    func mayTry(at now: Date) -> Bool { now >= notBefore }
+
+    func failed(at now: Date) {
+        wait = wait == 0 ? FixedChoices.packageStatusFirstBackoff : min(wait * 2, FixedChoices.packageStatusMaxBackoff)
+        notBefore = now.addingTimeInterval(wait)
+    }
+
+    func succeeded() {
+        wait = 0
+        notBefore = .distantPast
     }
 }
 

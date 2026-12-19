@@ -58,6 +58,54 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Received"].firstMatch.waitFor(timeout: 3), "a Received section")
     }
 
+    /// Frame strips of live status (owner, 2026-12-18 18:35: show the status designs before
+    /// polishing): the list with every state, each state's detail twice (the current step pulses),
+    /// and the quiet sign-in row when signed out.
+    func testCaptureLiveStatus() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        for signedOut in [false, true] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "packages", "-PlainPackagesSeed", "-PlainNoLaunchSearch"]
+                + (signedOut ? ["-PlainPackagesSignedOut"] : [])
+            app.launch()
+            let prefix = signedOut ? "status-signedout" : "status"
+            XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+            openMore(app)
+            dismissMenu(app)
+            pause(2)
+            openMore(app)
+            let packages = app.buttons["menu.packages"]
+            XCTAssertTrue(packages.waitFor(timeout: 5))
+            packages.tap()
+            let row = app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch
+            XCTAssertTrue(row.waitFor(timeout: 5))
+            pause(1)
+            shot("\(prefix)-1-list")
+            pause(0.6)
+            shot("\(prefix)-2-list-later")
+            let rows = app.descendants(matching: .any).matching(identifier: "packages.row")
+            let count = signedOut ? 1 : min(rows.count, 4)
+            for index in 0..<count {
+                rows.element(boundBy: index).tap()
+                XCTAssertTrue(app.textFields["package.detail.name"].waitFor(timeout: 5))
+                pause(0.8)
+                shot("\(prefix)-3-detail-\(index)-a")
+                pause(0.6)
+                shot("\(prefix)-3-detail-\(index)-b")
+                app.navigationBars.buttons.firstMatch.tap()
+                XCTAssertTrue(row.waitFor(timeout: 5))
+            }
+            app.terminate()
+        }
+    }
+
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // MARK: Helpers
 
     private func launch() -> XCUIApplication {

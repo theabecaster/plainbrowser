@@ -1604,9 +1604,9 @@ final class ListLineCell: UICollectionViewListCell {
 /// people one talks to most (`messages.md` §4, "Screens"), in the account's pin order. Hold one
 /// and move: it lifts and the others make room; the drop keeps the new place on every device of
 /// the account (owner, 2026-12-18). A hold without moving opens its menu, as before.
-final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate {
+final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelegate, UIDragInteractionDelegate,
+    UIDropInteractionDelegate {
     private let grid = PinnedGrid()
-    private lazy var carryHold = makeCarryHold()
 
     /// The pinned chats in the order the person put them (a drop, VoiceOver's Move).
     var onOrder: (_ order: [UUID]) -> Void = { _ in }
@@ -1621,7 +1621,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
             grid.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.l),
             grid.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.l),
         ])
-        grid.addGestureRecognizer(carryHold)
+        grid.addInteraction(UIDropInteraction(delegate: self))
         backgroundConfiguration = .clear()
     }
 
@@ -1643,8 +1643,6 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     private var droppedTurn = 0
     /// The carry under way (the hold's, from its start; lifted once the finger moved).
     private var carry: PinCarry?
-    /// The tile the carry hold's finger came down on.
-    private weak var pressed: PinnedTile?
     /// Landings still springing into place.
     private var landings = 0
     /// What the model gave last, to show again when a held drop order lapses.
@@ -1675,9 +1673,8 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
             // finger at rest would read as a move back and write over that order); with other
             // chats pinned or unpinned elsewhere the model's shows, the carried tile still under
             // the finger while pinned.
-            // A hold not lifted yet moves nothing: the model's order shows at once.
             current.home = ids
-            if current.isLifted, Set(grid.order) == Set(ids) { ids = grid.order }
+            if Set(grid.order) == Set(ids) { ids = grid.order }
         }
         let before = grid.order
         let canDrag = ids.count > 1 && !TestIsolation.disablesMenuDrag
@@ -1693,15 +1690,16 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
                 let tile = PinnedTile()
                 // The menu and the carry share the hold, as in Messages' own pinned chats: the face
                 // lifts with the menu, and moving the finger closes it and carries the tile
-                // (`carryHold`).
+                // (UIKit hands a menu's touch to a drag interaction on the same view; "Carry").
                 tile.addInteraction(UIContextMenuInteraction(delegate: self))
+                tile.addInteraction(UIDragInteraction(delegate: self))
                 grid.addSubview(tile)
                 grid.tiles[id] = tile
                 return tile
             }()
             tile.bind(summary, open: open, menu: menu)
+            for case let lift as UIDragInteraction in tile.interactions { lift.isEnabled = canDrag }
         }
-        carryHold.isEnabled = canDrag || carry != nil
         grid.order = ids
         bindMoves()
         // Another device's order (or a pin, an unpin) glides into place; the first draw does not.
@@ -1763,7 +1761,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
         -> UIContextMenuConfiguration? {
-        guard carry?.isLifted != true, let tile = interaction.view as? PinnedTile, let id = tile.chatID, grid.tiles[id] === tile else { return nil }
+        guard carry == nil, let tile = interaction.view as? PinnedTile, let id = tile.chatID, grid.tiles[id] === tile else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak tile] _ in tile?.menuProvider() }
     }
 
@@ -1781,7 +1779,7 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     ) -> UITargetedPreview? {
         // A carry closed the menu: its lifted face fades where it is, over the tile rising under
         // the finger. Otherwise it settles back on the face.
-        carry?.isLifted == true ? nil : facePreview(interaction.view)
+        carry != nil ? nil : facePreview(interaction.view)
     }
 
     /// The face, round, as the menu lifts it: a still copy in the face's place, never the face
@@ -1802,82 +1800,109 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     // MARK: Carry
 
-    /// The hold that carries a tile. It begins with the menu's hold and takes the touch only once
-    /// the finger has moved `FixedChoices.messagesPinCarryStart` from where it began: the menu
-    /// closes and the tile itself follows the finger. Never the system's drag: its picture of the
-    /// face faded as the finger let go, before the drop could land it (owner, TestFlight
-    /// 2026-12-18: the dropped photo blinked).
-    private func makeCarryHold() -> UILongPressGestureRecognizer {
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(carryHoldChanged(_:)))
-        hold.delegate = self
-        return hold
+    // The system's drag session carries the finger: it is the only thing that takes a hold out of
+    // its menu (UIKit hands the menu's touch to a drag interaction on the same view; a gesture of
+    // our own stops at the menu, tried 2026-12-19). What moves on screen is the tile itself: the
+    // session's own picture is clear (`clearPreview`), so its fade at the let-go, about 80 ms at
+    // about 60% before the drop could place it, shows nothing (owner, TestFlight 2026-12-18: the
+    // dropped photo blinked). Moving the finger past the system's drag start closes the menu and
+    // lifts the real tile under the finger; the others make room; the let-go springs the same tile
+    // into its place.
+
+    /// The carry under way, when `session` is it.
+    private func current(_ session: (any UIDragSession)?) -> PinCarry? {
+        guard let carry, (session?.localContext as? PinCarry) === carry else { return nil }
+        return carry
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // The tile's menu shares the hold; the list's scrolling does not.
-        gestureRecognizer === carryHold && other.view is PinnedTile
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+        guard carry == nil, window != nil, let tile = interaction.view as? PinnedTile, let id = tile.chatID,
+              grid.tiles[id] === tile, grid.order.count > 1 else { return [] }
+        let location = session.location(in: grid)
+        session.localContext = PinCarry(id: id, home: grid.order, grab: CGPoint(x: tile.center.x - location.x, y: tile.center.y - location.y))
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        item.localObject = session.localContext
+        return [item]
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // The tile the finger came down on is the one its menu lifts, so it is the one carried,
-        // wherever another device's order has moved it by the time the hold is long enough.
-        guard gestureRecognizer === carryHold else { return true }
-        var view = touch.view
-        while let current = view, !(current is PinnedTile), current !== grid { view = current.superview }
-        pressed = view as? PinnedTile
-        return true
+    func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
+        guard let tile = interaction.view as? PinnedTile, tile.avatarView.window != nil else { return nil }
+        return clearPreview(at: tile.avatarView)
     }
 
-    @objc private func carryHoldChanged(_ hold: UILongPressGestureRecognizer) {
-        let location = hold.location(in: grid)
-        switch hold.state {
-        case .began: beginCarry(on: pressed, at: location)
-        case .changed: moveCarry(to: location)
-        case .ended: endCarry(at: location, inside: grid.bounds.contains(location))
-        default: endCarry(at: nil, inside: false)
+    /// The session's picture: nothing to see, the face's size, on the face. The tile is what shows.
+    private func clearPreview(at face: UIView) -> UITargetedDragPreview {
+        let parameters = UIDragPreviewParameters()
+        parameters.backgroundColor = .clear
+        parameters.shadowPath = UIBezierPath()
+        let blank = UIView(frame: face.bounds)
+        blank.backgroundColor = .clear
+        return UITargetedDragPreview(view: blank, parameters: parameters,
+                                     target: UIDragPreviewTarget(container: face, center: CGPoint(x: face.bounds.midX, y: face.bounds.midY)))
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: any UIDragSession) -> Bool {
+        true
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
+        guard carry == nil, let started = session.localContext as? PinCarry, grid.tiles[started.id] === interaction.view else { return }
+        started.home = grid.order
+        carry = started
+        lift(started)
+        follow(started, to: session.location(in: grid))
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: any UIDragSession) {
+        guard let current = current(session) else { return }
+        follow(current, to: session.location(in: grid))
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, previewForCancelling item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
+        -> UITargetedDragPreview? {
+        // Let go away from the grid: every tile goes back, the carried one springs home.
+        if let current = carry, item.localObject as? PinCarry === current { endCarry(current, inside: false, at: nil) }
+        return nil
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+        // Whatever ended it (a cancel no preview was asked for), the carry ends.
+        guard let current = current(session) else { return }
+        endCarry(current, inside: false, at: nil)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        current(session.localDragSession) != nil
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        guard let current = current(session.localDragSession), grid.tiles[current.id] != nil else {
+            return UIDropProposal(operation: .forbidden)
         }
+        follow(current, to: session.location(in: grid))
+        return UIDropProposal(operation: .move)
     }
 
-    /// The hold is long enough: the carry waits for the finger to move.
-    private func beginCarry(on tile: PinnedTile?, at location: CGPoint) {
-        guard carry == nil, let tile, let id = tile.chatID, grid.tiles[id] === tile, grid.order.count > 1 else { return }
-        carry = PinCarry(id: id, home: grid.order, start: location, grab: CGPoint(x: tile.center.x - location.x, y: tile.center.y - location.y))
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        guard let current = current(session.localDragSession) else { return }
+        endCarry(current, inside: true, at: session.location(in: self))
     }
 
-    private func moveCarry(to location: CGPoint) {
-        guard let carry else { return }
-        if !carry.isLifted {
-            guard hypot(location.x - carry.start.x, location.y - carry.start.y) >= FixedChoices.messagesPinCarryStart else { return }
-            lift(carry)
-        }
-        follow(carry, to: location)
-    }
-
-    private func endCarry(at location: CGPoint?, inside: Bool) {
-        pressed = nil
-        guard let carry else { return }
-        self.carry = nil
-        // A hold that never moved: its menu, nothing else. The model's order, if it changed while
-        // held, shows now.
-        guard carry.isLifted else {
-            restore(carry.home)
-            bindMoves()
-            return
-        }
-        land(carry, inside: inside, at: location.map { convert($0, from: grid) })
+    func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem, withDefault defaultPreview: UITargetedDragPreview)
+        -> UITargetedDragPreview? {
+        // The session's clear picture goes where it is; the tile has already sprung in.
+        nil
     }
 
     /// The finger has moved: the menu closes and the tile rises under it.
     private func lift(_ carry: PinCarry) {
-        guard let tile = grid.tiles[carry.id] else { self.carry = nil; return }
-        carry.isLifted = true
+        guard let tile = grid.tiles[carry.id] else { return }
         carry.interval = Signposts.signposter.beginInterval(Signposts.messagesPinCarry)
         Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "lift")
-        for case let menu as UIContextMenuInteraction in tile.interactions { menu.dismissMenu() }
         grid.carried = carry.id
         grid.bringSubviewToFront(tile)
         Motion.animate(spring: Motion.quickSpring) { tile.isCarried = true }
+        // The lift played the system's haptic; ours are the places and the drop.
         Haptic.selection.prepare(in: self)
         Haptic.drop.prepare(in: self)
     }
@@ -1899,11 +1924,13 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
         Haptic.selection.play(in: self, at: convert(location, from: grid))
     }
 
-    /// The finger let go: in the grid the tile springs into the place it made, the order kept on
-    /// every device when it moved; away from it every tile goes back. The tile is the same view
-    /// all the way, so nothing fades and no place is ever empty. The carry is over at once: an
-    /// order from another device during the landing shows.
-    private func land(_ carry: PinCarry, inside: Bool, at location: CGPoint?) {
+    /// The finger let go: over the grid the tile springs into the place it made, the order kept
+    /// on every device when it moved; away from it every tile goes back. The tile is the same
+    /// view all the way, so nothing fades and no place is ever empty. The carry is over at once:
+    /// an order from another device during the landing shows.
+    private func endCarry(_ carry: PinCarry, inside: Bool, at location: CGPoint?) {
+        guard self.carry === carry else { return }
+        self.carry = nil
         let order = grid.order.filter { grid.tiles[$0] != nil }
         if inside, carry.moved, order != carry.home {
             Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "moved")
@@ -1931,8 +1958,8 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     /// The carry ends with no landing (the cell is reused, the chat was unpinned elsewhere).
     private func dropCarry() {
         carry?.endInterval()
+        if let id = carry?.id { grid.tiles[id]?.isCarried = false }
         carry = nil
-        pressed = nil
         grid.carried = nil
     }
 
@@ -1945,13 +1972,18 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     }
 
     #if DEBUG
-    /// The hold's own steps without a finger: down on the tile at `location` (in the grid), held,
+    /// The carry's own steps without a finger: lifted from the tile at `location` (in the grid),
     /// the moves, the let-go (`inside`: over the grid).
     func carryForTest(from location: CGPoint, through moves: [CGPoint], inside: Bool = true) {
-        beginCarry(on: grid.tiles.values.first { $0.frame.contains(location) }, at: location)
-        for move in moves { moveCarry(to: move) }
-        endCarry(at: moves.last, inside: inside)
+        guard carry == nil, let tile = grid.tiles.values.first(where: { $0.frame.contains(location) }), let id = tile.chatID else { return }
+        let started = PinCarry(id: id, home: grid.order, grab: CGPoint(x: tile.center.x - location.x, y: tile.center.y - location.y))
+        carry = started
+        lift(started)
+        for move in moves { follow(started, to: move) }
+        endCarry(started, inside: inside, at: nil)
     }
+
+    func liftPreviewForTest(_ tile: PinnedTile) -> UITargetedDragPreview { clearPreview(at: tile.avatarView) }
 
     /// A carry under way, or its landing still moving.
     var isCarryingForTest: Bool { carry != nil || landings > 0 }
@@ -1959,21 +1991,17 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 }
 
 /// One carry of a pinned tile: the chat, the model's order (the one a let-go away goes back to),
-/// where the hold began, the finger's offset from the tile's center, and whether it has lifted
-/// and moved from its place yet.
+/// the finger's offset from the tile's center, and whether it has moved from its place yet.
 final class PinCarry {
     let id: UUID
     var home: [UUID]
-    let start: CGPoint
     let grab: CGPoint
-    var isLifted = false
     var moved = false
     /// The carry's signpost interval, from the lift; ended once, however the carry ends.
     var interval: OSSignpostIntervalState?
-    init(id: UUID, home: [UUID], start: CGPoint, grab: CGPoint) {
+    init(id: UUID, home: [UUID], grab: CGPoint) {
         self.id = id
         self.home = home
-        self.start = start
         self.grab = grab
     }
 

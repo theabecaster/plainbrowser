@@ -105,28 +105,26 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
-    /// The hold: each tile carries a context-menu interaction (the round face lifts), and the
-    /// grid's carry hold runs beside it; no system drag (its picture faded at the let-go,
-    /// fix-pinned-drop-fade). Not UIControl's own menu: that one shows without a lifted preview.
+    /// The hold: each tile carries a context-menu interaction (the round face lifts) and a drag
+    /// interaction, which is what takes a hold out of its menu; the drag's own picture is clear,
+    /// so its fade at the let-go shows nothing (fix-pinned-drop-fade). Not UIControl's own menu:
+    /// that one shows without a lifted preview and never gives way to a drag.
     @Test func theHoldOpensTheMenuThatTheCarryClosesOutOf() async throws {
         let (_, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
         let tile = try #require(controller.pinnedTilesForTest.first)
         #expect(!tile.isContextMenuInteractionEnabled, "not the button-style menu")
         let menu = try #require(tile.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        #expect(tile.interactions.allSatisfy { !($0 is UIDragInteraction) }, "no system drag")
-        let grid = try #require(controller.pinnedCellForTest?.gridForTest)
-        let hold = try #require(grid.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first)
-        #expect(hold.isEnabled)
-        let menuHold = UILongPressGestureRecognizer()
-        tile.addGestureRecognizer(menuHold)
-        #expect(hold.delegate?.gestureRecognizer?(hold, shouldRecognizeSimultaneouslyWith: menuHold) == true, "the carry shares the menu's hold")
-        tile.removeGestureRecognizer(menuHold)
+        let drag = try #require(tile.interactions.compactMap { $0 as? UIDragInteraction }.first)
+        #expect(drag.isEnabled)
         let delegate = try #require(menu.delegate)
         let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
         let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
                                                        highlightPreviewForItemWithIdentifier: configuration.identifier)
         #expect(preview?.target.container === tile.avatarView, "the face lifts")
+        let lift = try #require(controller.pinnedCellForTest?.liftPreviewForTest(tile))
+        #expect(lift.view !== tile.avatarView && lift.view.backgroundColor == .clear, "the drag's picture is clear")
+        #expect(lift.target.container === tile.avatarView)
     }
 
     /// A carry: the others make room as the tile passes their places, and the let-go keeps the

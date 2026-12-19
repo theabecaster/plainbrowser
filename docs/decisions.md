@@ -16819,26 +16819,24 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
 - **Owner:** "Pinned chats should be draggable when held for a while, so people can place them in
   the order they want." Before this the grid showed the pinned by activity, though the account's
   record already kept them in an order (pin time) and state-rules said "pin order".
-- **The hold is the menu's; the carry is Plain's (fix-pinned-drop-fade, 2026-12-18).** A hold
-  opens the tile's menu (a `UIContextMenuInteraction` with the round face as its preview, not
-  UIControl's button-style menu). A long-press on the grid runs beside it (`PinnedCell.carryHold`);
-  once the finger has moved `FixedChoices.messagesPinCarryStart` (10 pt, the system's drag start)
-  the menu closes and the real tile follows the finger, its face up `messagesPinCarryScale` on a
-  soft shadow. The others make room on `Motion.cardReflow` with a `selection` tick per new place;
-  on let-go the same tile springs into its place on `cardReflow`, `drop` in a new place, none back
-  home; let go away from the grid and every tile goes back. Until this lane the carry was the
-  system's drag (`UIDragInteraction` beside the menu, as the tab gallery's cards): at the let-go
-  UIKit handed its picture of the face back to the app over about 80 ms with it at about 60%
-  opacity, before the drop's delegate could place it, so every drop blinked pale (owner, TestFlight
-  2026-12-18). No preview fixed it: the faded picture is the system's own, outside the app's
-  views (traced per frame; copies for the menu's and the lift's previews changed nothing, and both
-  together stopped the drag leaving the menu). The tile itself moving from hold to place cannot
-  fade. Cost: the carry's lift is Plain's spring, not UIKit's; there was never a drag out of the
-  grid (the session was app-only and only the grid took drops). Considered: the collection
-  view's own reorder; the pinned grid is one cell, and making each pin an item would move the
-  grid's hand layout into the list's layout for no gain. Apple Messages pins work the same way.
-  A menu-only UI test still passes `-PlainUITestNoMenuDrag` ("UI test idle stalls"), which turns
-  the carry off.
+- **The hold is the menu's; what moves is the tile itself (fix-pinned-drop-fade, 2026-12-18).** A
+  hold opens the tile's menu (a `UIContextMenuInteraction` with a still copy of the round face as
+  its preview, not UIControl's button-style menu). Moving the finger turns it into the system's
+  drag (a `UIDragInteraction` on the same view, as the tab gallery's cards: UIKit's hold time,
+  drag start and lift haptic), but the drag's own picture is clear. The real tile follows the
+  finger (`session.location`), its face up `messagesPinCarryScale` on a soft shadow; the others
+  make room on `Motion.cardReflow` with a `selection` tick per new place; at the drop the same
+  tile springs into its place on `cardReflow`, `drop` in a new place, none back home; let go away
+  from the grid and every tile goes back. Until this lane the drag's picture was the face: at
+  the let-go UIKit handed it back over about 80 ms at about 60% opacity, before the drop's
+  delegate could place it, so every drop blinked pale (owner, TestFlight 2026-12-18). No preview
+  fixed that (traced per frame; it is the system's own, outside the app's views). A long-press
+  of our own beside the menu does not work: once the menu shows, its touch reaches only a drag
+  interaction (tried 2026-12-19, the menu stayed up and nothing moved). The drag is app-only and
+  only the grid takes drops, as before. Considered: the collection view's own reorder; the
+  pinned grid is one cell, and making each pin an item would move the grid's hand layout into
+  the list's layout for no gain. A menu-only UI test passes `-PlainUITestNoMenuDrag` ("UI test
+  idle stalls"), which turns the drag off.
 - **Stored as the order, applied as an operation.** A drop writes `pinOrder([ids])`, the pinned
   chats in the order the person left them (`docs/messages-account-data.md` §3). Writes rebase
   pending operations on the record they lost to, so two phones that reorder at once end with the

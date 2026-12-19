@@ -117,10 +117,6 @@ extension FixedChoices {
     /// A pinned chat's tile under a finger: dimmed as a press. Undimmed again once the hold lifts
     /// its face (the menu, a drag), so the face carried is the face that lands.
     public static let messagesPinnedPressAlpha: CGFloat = 0.55
-    /// How far a held pinned chat's finger moves (points) before the hold turns from its menu
-    /// into carrying the tile: the system's own drag start, so a finger resting on the menu never
-    /// carries by a tremor, and a deliberate move carries at once.
-    public static let messagesPinCarryStart: CGFloat = 10
     /// A carried pinned face's size against its resting size: up enough to read as lifted off the
     /// grid under the finger, as the menu lifted it, not so much that it covers its neighbours.
     public static let messagesPinCarryScale: CGFloat = 1.1

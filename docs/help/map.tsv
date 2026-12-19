@@ -81,7 +81,7 @@ More menu › Row: Leave Private		goes back to your regular tabs; private tabs s
 More menu › Row: Downloads		opens the list of files you downloaded	while the list has a download running, or a finished one whose file is still in Files	4. The page sheet | Downloads#228604db
 More menu › Places: New Tab (phone bar)		opens a new tab	on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design); not when no tab is open at all	The phone bar | New Tab#8173b32d; Every bar control | New Tab#bee8ebf5
 More menu › Places: History		opens the pages you visited	always; dim for a moment right after launch; on wide screens it opens in the side pane	4. The page sheet | History, Favorites, Settings#eecfde57
-More menu › Places: Reading List		opens the pages you saved to read later	always; dim for a moment right after launch	4. The page sheet | Reading List#35068450
+More menu › Places: Reading List		opens the pages you saved to read later	always; dim for a moment right after launch	4. The page sheet | Reading List#1b11e563
 More menu › Places: Favorites		opens your favorites to open, rename, reorder or delete	always; dim for a moment right after launch	4. The page sheet | History, Favorites, Settings#eecfde57
 More menu › Places: Settings		opens Plain's settings	always; dim for a moment right after launch	4. The page sheet | History, Favorites, Settings#eecfde57
 Site Settings › Zoom		makes this site's page bigger or smaller, remembered for the site	in Site Settings on a page that is loading or loaded; Zoom Out and Zoom In dim at the ends; not under Reader, on Start, a failed page or Post View (by design)	4. The page sheet | Zoom#1a36e745

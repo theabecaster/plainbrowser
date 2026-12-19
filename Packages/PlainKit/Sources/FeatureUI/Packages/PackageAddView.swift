@@ -175,14 +175,15 @@ struct PackageAddView: View {
     }
 
     /// Whether the clipboard holds what looks like a code, by Apple's detector's patterns only:
-    /// no text is read, so iOS shows no paste alert. Never the general clipboard in an isolated
-    /// test run.
+    /// no text is read, so iOS shows no paste alert. An isolated test run looks at its private
+    /// board (`UIPasteboard.plain`), never the owner's clipboard.
     private func lookAtClipboard() async {
-        guard !TestIsolation.isActive, UIPasteboard.general.hasStrings else {
+        let board = UIPasteboard.plain
+        guard board.hasStrings else {
             offersPaste = false
             return
         }
-        let found = try? await UIPasteboard.general.detectedPatterns(for: [\.shipmentTrackingNumbers, \.number])
+        let found = try? await board.detectedPatterns(for: [\.shipmentTrackingNumbers, \.number])
         offersPaste = !(found?.isEmpty ?? true)
     }
 

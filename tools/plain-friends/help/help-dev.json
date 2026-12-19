@@ -15016,6 +15016,18 @@
      "text": "Tap a tracking code in a message to open the carrier's page, or save it with a name. Saved ones are in More › Packages."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message that is only a tracking code shows as the package alone. More › Packages is always there; Add Package saves a code by hand."
+    }
+   ]
   }
  ]
 }

@@ -9,7 +9,7 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react. For any other emoji, tap the face at the row's end and pick one from the emoji keyboard.
+In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react. For any other emoji, tap the smiley button at the row's end and pick one from the emoji keyboard.
 
 The row learns: an emoji you react with often takes the place of one you don't use, and stays in that place. Your row follows you to your other devices.
 
@@ -17,7 +17,7 @@ Tap your own emoji again to take it back. You can't react to a message that didn
 
 To see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. With more than one kind of emoji, tap one at the top to see only its people, or All for everyone. On a countdown the same list shows who is in, who is late and who can't.
 <!-- es -->
-En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Para cualquier otro emoji, toca la cara al final de la fila y elige uno en el teclado de emojis. Tócalo otra vez para quitarlo.
+En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Para cualquier otro emoji, toca el botón sonriente al final de la fila y elige uno en el teclado de emojis. Tócalo otra vez para quitarlo.
 
 La fila aprende: un emoji con el que reaccionas a menudo ocupa el lugar de uno que no usas, y se queda en ese lugar. Tu fila te sigue a tus otros dispositivos.
 

@@ -350,5 +350,20 @@ final class EmojiField: UITextField {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // No caret: it is never seen, and its endless blink kept the app from ever being still while
+    // the keyboard was up (the idle probe, 2026-12-19: `_uitcvba` on the field's cursor view).
+    override func caretRect(for position: UITextPosition) -> CGRect { .zero }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { Self.hideSelection(in: self) }
+        return became
+    }
+
+    private static func hideSelection(in view: UIView) {
+        for case let interaction as UITextSelectionDisplayInteraction in view.interactions { interaction.isActivated = false }
+        for subview in view.subviews { hideSelection(in: subview) }
+    }
 }
 #endif

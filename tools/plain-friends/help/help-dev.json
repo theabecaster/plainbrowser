@@ -15009,6 +15009,11 @@
      "kind": "Changed",
      "article": "spotlight",
      "text": "Plain's pages no longer show in iPhone search; favorites already there are removed."
+    },
+    {
+     "kind": "New",
+     "article": "messages",
+     "text": "Tap a tracking code in a message to open the carrier's page, or save it with a name. Saved ones are in More › Packages."
     }
    ]
   }

@@ -93,7 +93,9 @@ extension SceneDelegate: UpdateIntroHost {
             isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { $0.eligibility.mightShow() }
         )
         wirePackagesProbe()
-        UpdateIntroAttempt.shared.resume(current, followers: followers, override: override, host: self)
+        guard UpdateIntroAttempt.shared.resume(current, followers: followers, override: override, host: self) else { return }
+        // What the person does while the check runs decides whether it still shows.
+        (window as? BrowserWindow)?.restartLaunchInputWatch()
     }
 
     /// Packages' check reads the database the launch already opens (packages-update-intro.md
@@ -106,6 +108,7 @@ extension SceneDelegate: UpdateIntroHost {
     /// The scene went to the background: its next return may try a cut-short intro again.
     func updateIntroSceneEnteredBackground() {
         updateIntroReturning = true
+        UpdateIntroAttempt.shared.sceneEnteredBackground()
     }
 
     /// The scene left the foreground: a pending attempt waits for the next return to Plain.
@@ -133,6 +136,11 @@ extension SceneDelegate: UpdateIntroHost {
         // A return to Plain: the launch's input watch is long over. Anything over the browser,
         // or words being typed, waits for the next return.
         if UpdateIntroAttempt.shared.isResuming {
+            if let browserWindow = window as? BrowserWindow {
+                if browserWindow.hasBeenPressed { return "keys" }
+                if browserWindow.fingersDown { return "touching" }
+                if browserWindow.hasBeenTouched { return "busy" }
+            }
             guard let browser, browser.isCalmForUpdateIntro, pendingCommands.isEmpty, pendingImportToken == nil,
                   newWindowRequest == nil else { return "busy" }
             return nil
@@ -141,7 +149,7 @@ extension SceneDelegate: UpdateIntroHost {
         // is at work. A touch that lifted counts only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {
             if browserWindow.hasBeenPressed { return "keys" }
-            if browserWindow.isTouching { return "touching" }
+            if browserWindow.isTouching || browserWindow.fingersDown { return "touching" }
         }
         guard let browser, browser.isOnUntouchedLaunchScreen, pendingCommands.isEmpty, pendingImportToken == nil,
               newWindowRequest == nil else { return "busy" }
@@ -157,7 +165,8 @@ extension SceneDelegate: UpdateIntroHost {
     }
 
     func releaseUpdateIntroHold(reload: Bool) {
-        (window as? BrowserWindow)?.watchesLaunchInput = false
+        // A late check gives the keyboard back while the attempt waits on: the watch goes on.
+        if UpdateIntroAttempt.shared.phase != .pending { (window as? BrowserWindow)?.watchesLaunchInput = false }
         browser?.releaseLaunchKeyboard(.updateIntro, reload: reload)
     }
 

@@ -892,6 +892,21 @@ private nonisolated struct Answers: UpdateIntroEligibility {
         #expect(attempt.phase == .shown, "a tip this process showed does not hold back a return's intro")
     }
 
+    /// A return that brings a link (or an import, a new window) opens it: no intro over its page.
+    /// The next return without one tries again.
+    @Test func aReturnWithACommandShowsNothing() async throws {
+        let defaults = updaterFrom2612190416()
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        attempt.sceneEnteredBackground()
+        attempt.commandArrived()
+        #expect(!attempt.resume(packages(), override: .none, host: host))
+        attempt.sceneEnteredBackground()
+        #expect(attempt.resume(packages(), override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .shown)
+    }
+
     @Test func forcedRunsAndNewUsersNeverResume() {
         let host = FakeHost()
         for override in [UpdateIntroOverride.off, .show, .due(scriptedCheck: true)] {

@@ -159,9 +159,11 @@ extension BrowserViewController {
 
     /// An update intro tried again on a return to Plain (`UpdateIntroAttempt.resume`): nothing is
     /// over the browser (no sheet, gallery or menu) and nothing is being typed. Whatever page or
-    /// search the person left is fine: the intro covers it and gives it back as it was.
+    /// search the person left is fine: the intro covers it and gives it back as it was. Never over
+    /// private tabs: their lock screen lies above every window, so the intro would be spent unseen.
     public var isCalmForUpdateIntro: Bool {
-        presentedViewController == nil && !isShowingGallery && (!isEditingAddress || (pill.textField.text ?? "").isEmpty)
+        presentedViewController == nil && !isShowingGallery && !showsPrivateContent
+            && (!isEditingAddress || (pill.textField.text ?? "").isEmpty)
     }
 
     /// Validation step 6: the launch's one tip slot (`FeatureTips`), so no tip follows the update

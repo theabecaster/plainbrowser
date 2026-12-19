@@ -159,6 +159,9 @@ public final class UpdateIntroAttempt {
     /// `begin`). False on a return to Plain, and once a late check gave the keyboard back: the
     /// scene holds it again as the intro comes in.
     public private(set) var holdsKeyboard = false
+    /// A command, import or new window arrived since a scene last went to the background
+    /// (`sceneEnteredBackground`): that return opens it, never an intro over it.
+    private var commandSinceLeft = false
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = TestIsolation.defaults) {
@@ -200,7 +203,7 @@ public final class UpdateIntroAttempt {
             guard let abandonReason, UpdateIntroRules.retries(after: abandonReason) else { return false }
         case .pending, .shown, .closing, .closed: return false
         }
-        guard !override.forcesDue, override != .off else { return false }
+        guard !override.forcesDue, override != .off, !commandSinceLeft else { return false }
         phase = .pending
         generation += 1
         self.intro = intro
@@ -246,6 +249,8 @@ public final class UpdateIntroAttempt {
     func checkAnswered(_ answer: UpdateIntroCheck, generation: Int, introID: String? = nil) {
         // An answer for an intro already fallen through owns no interval and decides nothing.
         if let introID, introID != intro?.id { return }
+        // A stale answer (an earlier attempt's check, cancelled) leaves this one's interval alone.
+        guard generation == self.generation else { return }
         if let checkInterval {
             Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "\(String(describing: answer), privacy: .public)")
             self.checkInterval = nil
@@ -361,6 +366,10 @@ public final class UpdateIntroAttempt {
         guard phase == .pending else { return }
         phase = .abandoned
         abandonReason = reason
+        if let checkInterval {
+            Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "abandoned")
+            self.checkInterval = nil
+        }
         checkTask?.cancel()
         checkTask = nil
         waitTask?.cancel()
@@ -400,11 +409,17 @@ public final class UpdateIntroAttempt {
     /// Any scene's command, import or new window, before it acts (§4.3): pending abandons, shown
     /// closes at once.
     public func commandArrived() {
+        commandSinceLeft = true
         switch phase {
         case .pending: abandon("command")
         case .shown, .closing: close(.command)
         case .idle, .abandoned, .closed: break
         }
+    }
+
+    /// A scene went to the background: the commands its return may bring count from now.
+    public func sceneEnteredBackground() {
+        commandSinceLeft = false
     }
 
     /// The owner scene left the foreground (resigned active or went to the background): a pending

@@ -368,18 +368,44 @@ private final class FakeHost: UpdateIntroHost {
         #expect(shown.phase == .shown)
     }
 
-    /// A check that does not answer within the wait: abandoned, nothing written; its answer
-    /// arriving later is ignored.
-    @Test func checkPastTheWaitIsLate() async throws {
+    /// A check that does not answer within the wait (the slow first launch after an update;
+    /// owner bug, build 2612191358): the keyboard is given back and the attempt waits on. A late
+    /// "show" still shows it in the same launch while the browser is as the launch left it.
+    @Test func aLateCheckStillShowsAtTheUntouchedStart() async throws {
+        let (attempt, host, defaults) = pending()
+        #expect(attempt.holdsKeyboard)
+        attempt.splashEnded("metal", checkWait: .milliseconds(20))
+        await attempt.waitSettled()
+        #expect(!attempt.holdsKeyboard)
+        #expect(attempt.phase == .pending, "late is not the end")
+        #expect(host.releases == [true], "the keyboard comes back at the wait's end")
+        #expect(host.presented.isEmpty)
+        attempt.checkAnswered(.show, generation: attempt.generation)
+        #expect(attempt.phase == .shown)
+        #expect(host.presented.count == 1)
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: defaults))
+    }
+
+    /// A late "show" after the person moved on (a page, a sheet, typing: `busy`): nothing shows,
+    /// nothing is written, and the next return to Plain tries again.
+    @Test func aLateCheckAfterThePersonMovedOnShowsNothing() async throws {
         let (attempt, host, defaults) = pending()
         attempt.splashEnded("metal", checkWait: .milliseconds(20))
-        #expect(attempt.phase == .pending)
-        for _ in 0 ..< 100 where attempt.phase == .pending { try await Task.sleep(for: .milliseconds(20)) }
+        await attempt.waitSettled()
+        host.blocker = "busy"
+        attempt.checkAnswered(.show, generation: attempt.generation)
         #expect(attempt.phase == .abandoned)
+        #expect(attempt.abandonReason == "busy")
         #expect(host.presented.isEmpty)
-        #expect(host.releases == [true])
-        attempt.checkAnswered(.notNeeded("session"), generation: attempt.generation)
         #expect(!UpdateIntroGate.isSeen(intro(), defaults: defaults))
+        #expect(UpdateIntroRules.retries(after: "busy"))
+        // A late "not needed" still marks it.
+        let (needed, _, neededDefaults) = pending()
+        needed.splashEnded("metal", checkWait: .milliseconds(20))
+        await needed.waitSettled()
+        needed.checkAnswered(.notNeeded("session"), generation: needed.generation)
+        #expect(needed.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(intro(), defaults: neededDefaults))
     }
 
     /// Every ending but the app leaving shows it (owner, 2026-12-07).
@@ -745,5 +771,157 @@ private nonisolated struct Answers: UpdateIntroEligibility {
         #expect(ids(.none) == ["d-2026-12"])
         #expect(UpdateIntroRules.followers(
             of: a, declared: all, override: .none, isSeen: seen, instanceMightShow: { $0.id != "d-2026-12" }).isEmpty)
+    }
+}
+
+/// A cut-short launch tries again on the return to Plain (owner bug, builds 2612191241 and
+/// 2612191358: the first launch after the update was cut short, every later open was a return
+/// to a suspended Plain, and the intro waited for a cold launch that never came). The state is
+/// the real keys build 2612190416 wrote for someone who finished onboarding and met Messages'
+/// intro: `PlainIntroSeen`, `PlainUpdateIntrosSeen` = messages, `PlainUpdateIntroNewest` = 1.
+@MainActor
+@Suite struct UpdateIntroResumeTests {
+    /// The keys build 2612190416 (git b9a56d042) left after Messages' intro showed: its
+    /// `UpdateIntroGate.markSeen(.messages)` and `IntroGate.markSeen()`.
+    private func updaterFrom2612190416() -> UserDefaults {
+        let defaults = freshDefaults()
+        defaults.set(true, forKey: IntroGate.seenKey)
+        defaults.set(["messages-2026-12": 1], forKey: UpdateIntroGate.seenKey)
+        defaults.set(1, forKey: UpdateIntroGate.newestKey)
+        return defaults
+    }
+
+    private func packages(_ answer: UpdateIntroCheck = .show) -> UpdateIntro {
+        UpdateIntro(id: UpdateIntro.packages.id, sequence: UpdateIntro.packages.sequence, slides: [.packages], ships: true,
+                    eligibility: Answers(answer: answer))
+    }
+
+    /// What the scene asks before beginning (a launch) or resuming (a return): nil when nothing
+    /// is due.
+    private func due(_ defaults: UserDefaults, declared: [UpdateIntro], onboarded: Bool = false) -> UpdateIntro? {
+        guard let current = UpdateIntros.current(defaults: defaults, declared: declared) else { return nil }
+        let might = UpdateIntroRules.mightShow(
+            current: current, override: .none, introSeen: defaults.bool(forKey: IntroGate.seenKey),
+            seen: UpdateIntroGate.isSeen(current, defaults: defaults), onboardedThisLaunch: onboarded,
+            instanceMightShow: true, launchedForCommand: false, hasSplash: true)
+        return might ? current : nil
+    }
+
+    @Test func theOldBuildsKeysMakePackagesDue() {
+        let defaults = updaterFrom2612190416()
+        let declared = [UpdateIntro.messages, packages()]
+        #expect(due(defaults, declared: declared)?.id == "packages-2026-12")
+        // Newest raised to 2 by the update's first frame still leaves it due.
+        UpdateIntroGate.raiseNewest(to: packages(), defaults: defaults)
+        #expect(due(defaults, declared: declared)?.id == "packages-2026-12")
+    }
+
+    @Test func aCutShortLaunchShowsOnTheReturnOnce() async throws {
+        let defaults = updaterFrom2612190416()
+        let declared = [UpdateIntro.messages, packages()]
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        let current = try #require(due(defaults, declared: declared))
+        #expect(attempt.begin(current, override: .none, host: host))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        // The person left during the splash.
+        attempt.splashEnded("left")
+        #expect(attempt.phase == .abandoned)
+        #expect(!UpdateIntroGate.isSeen(current, defaults: defaults))
+        // The return: shown, and counted.
+        let again = try #require(due(defaults, declared: declared))
+        #expect(attempt.resume(again, override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .shown)
+        #expect(host.presented.count == 1)
+        #expect(UpdateIntroGate.isSeen(current, defaults: defaults))
+        // Closed: no later return, cold launch or further update has one.
+        attempt.close(.done)
+        attempt.closed(generation: attempt.generation)
+        #expect(!attempt.resume(again, override: .none, host: host))
+        #expect(due(defaults, declared: declared) == nil)
+        #expect(host.presented.count == 1)
+    }
+
+    @Test func everyCutShortReasonRetriesAndFinalOnesDoNot() {
+        for reason in ["splash:left", "left", "late", "busy", "keys", "touching", "inactive", "tipSlot", "command",
+                       "disconnected", "notNow:store", "notNow:offline"] {
+            #expect(UpdateIntroRules.retries(after: reason), "\(reason)")
+        }
+        for reason in ["notNeeded:saved", "notNeeded:session", "seen", "stillDue", "onboarded"] {
+            #expect(!UpdateIntroRules.retries(after: reason), "\(reason)")
+        }
+    }
+
+    @Test func notNeededIsFinalForTheProcess() async throws {
+        let defaults = updaterFrom2612190416()
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        let saved = packages(.notNeeded("saved"))
+        #expect(attempt.begin(saved, override: .none, host: host))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        #expect(attempt.phase == .abandoned)
+        #expect(UpdateIntroGate.isSeen(saved, defaults: defaults))
+        #expect(!attempt.resume(saved, override: .none, host: host))
+    }
+
+    @Test func aLaunchForALinkHasNoneUntilTheReturn() async throws {
+        let defaults = updaterFrom2612190416()
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        // No splash, so no attempt began: the return is the first chance.
+        #expect(attempt.resume(packages(), override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .shown)
+    }
+
+    @Test func aBusyReturnWaitsForTheNextAndATipNeverHoldsItBack() async throws {
+        let defaults = updaterFrom2612190416()
+        let host = FakeHost()
+        host.blocker = "busy"
+        host.slot = false
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        #expect(attempt.resume(packages(), override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .abandoned)
+        host.blocker = nil
+        #expect(attempt.resume(packages(), override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .shown, "a tip this process showed does not hold back a return's intro")
+    }
+
+    /// A return that brings a link (or an import, a new window) opens it: no intro over its page.
+    /// The next return without one tries again.
+    @Test func aReturnWithACommandShowsNothing() async throws {
+        let defaults = updaterFrom2612190416()
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        attempt.sceneEnteredBackground()
+        attempt.commandArrived()
+        #expect(!attempt.resume(packages(), override: .none, host: host))
+        attempt.sceneEnteredBackground()
+        #expect(attempt.resume(packages(), override: .none, host: host, checkWait: .seconds(60)))
+        await attempt.checksSettled()
+        #expect(attempt.phase == .shown)
+    }
+
+    @Test func forcedRunsAndNewUsersNeverResume() {
+        let host = FakeHost()
+        for override in [UpdateIntroOverride.off, .show, .due(scriptedCheck: true)] {
+            #expect(!UpdateIntroAttempt(defaults: freshDefaults()).resume(packages(), override: override, host: host))
+        }
+        // A new user: onboarding marked every declared intro, so nothing is due to resume.
+        let onboarded = freshDefaults()
+        onboarded.set(true, forKey: IntroGate.seenKey)
+        UpdateIntroGate.onboardingFinished(defaults: onboarded)
+        #expect(due(onboarded, declared: UpdateIntros.declared) == nil)
+        // The launch onboarding showed in: not due.
+        #expect(due(updaterFrom2612190416(), declared: UpdateIntros.declared, onboarded: true) == nil)
+        // Someone who already saw Packages' intro: never again.
+        let saw = updaterFrom2612190416()
+        UpdateIntroGate.markSeen(.packages, defaults: saw)
+        #expect(due(saw, declared: UpdateIntros.declared) == nil)
     }
 }

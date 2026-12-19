@@ -190,6 +190,15 @@ public final class BrowserWindow: UIWindow {
     public private(set) var fingersDown = false
     private var fingerLiftWaiters: [() -> Void] = []
 
+    /// An update intro tried again on a return to Plain watches from now: what came before (the
+    /// launch's touches and keys) no longer counts.
+    public func restartLaunchInputWatch() {
+        hasBeenTouched = false
+        hasBeenPressed = false
+        isTouching = fingersDown
+        watchesLaunchInput = true
+    }
+
     /// Calls `body` once no finger is on this window: now, or after the event the last one lifts
     /// in. Kept whatever the launch does (`QuietMoment`).
     public func whenFingersLift(_ body: @escaping () -> Void) {

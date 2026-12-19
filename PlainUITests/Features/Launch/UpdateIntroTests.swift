@@ -299,6 +299,9 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         pause(2)
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro in onboarding's launch")
+        leaveAndReturn(app)
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro on a return after onboarding")
         app.terminate()
 
         app = XCUIApplication.isolated()
@@ -309,6 +312,64 @@ final class UpdateIntroTests: XCTestCase {
         pause(2)
         XCTAssertFalse(app.buttons["introSkip"].exists, "onboarding showed twice")
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro")
+        leaveAndReturn(app)
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro on a return")
+    }
+
+    /// Goes to the Home Screen and comes back: a return to a suspended Plain, not a launch.
+    private func leaveAndReturn(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "Plain did not go to the background")
+        pause(1)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    }
+
+    /// The real update path, from the keys real code writes (owner bug, builds 2612191241 and
+    /// 2612191358): a launch meets Messages' intro (its real check) and Not Now spends it, as an
+    /// earlier build did for the owner. The next cold launch, the update's first, is cut short
+    /// during the splash; the return to Plain shows Packages' intro, once. Later returns and a
+    /// cold launch show nothing. `-PlainRespectUpdateIntroSeen`: the real keys and checks decide.
+    func testACutShortFirstLaunchShowsPackagesOnTheReturnOnce() {
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "no Messages intro for an updater")
+        XCTAssertTrue(app.buttons["introMessagesApple"].exists, "the first intro is not Messages'")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5))
+        app.terminate()
+
+        // The update's first launch, cut short while the splash plays.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplashHold", "20"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the intro came before the splash ended")
+        leaveAndReturn(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 8), "the return did not show the cut-short intro")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].firstMatch.waitFor(timeout: 5), "the intro is not Packages'")
+        pause(1.2)
+        shot("update-return-packages-\(tag)")
+        tapDone(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        leaveAndReturn(app)
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed twice in one process")
+        app.terminate()
+
+        // A later cold launch (or a further update): nothing.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        leaveAndReturn(app)
+        pause(2)
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
     }
 
     /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still

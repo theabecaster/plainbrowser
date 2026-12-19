@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,21 +23,24 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// testSys is a plain-dev with a memory Keychain, a temporary folder, a lane
-// worktree "lane-a", and a guard that passes. No server: the tests below
+// testSys is a plain-dev with a memory Keychain, a temporary folder, run
+// from a repository "plainbrowser", and a guard that passes. No server: the tests below
 // stop before the network, or never reach it.
 func testSys(t *testing.T) (*agentSys, *bytes.Buffer, *bytes.Buffer, map[string]*memStore) {
 	t.Helper()
 	dir := t.TempDir()
-	wt := filepath.Join(dir, "worktrees")
-	if err := os.MkdirAll(filepath.Join(wt, "lane-a"), 0o700); err != nil {
+	repo := filepath.Join(dir, "plainbrowser")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stores := map[string]*memStore{"prod": {}, "dev": {}}
 	var out, errOut bytes.Buffer
 	sys := &agentSys{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut, Getenv: func(string) string { return "" },
 		Store: func(env string) secretStore { return stores[env] }, Dir: filepath.Join(dir, "state"),
-		Guard: func() error { return nil }, Worktrees: wt,
+		Guard: func() error { return nil }, Getwd: func() (string, error) { return repo, nil },
 		Servers: map[string]string{"prod": "http://127.0.0.1:1", "dev": "http://127.0.0.1:1"},
 		Poll:    10 * time.Millisecond, Now: time.Now}
 	return sys, &out, &errOut, stores
@@ -137,29 +142,285 @@ func mustID(s string) proto.ID {
 func TestAgentNames(t *testing.T) {
 	sys, _, _, _ := testSys(t)
 	r := &agentRunner{sys: sys}
-	for _, ok := range []string{"lead", "lane-a"} {
-		if err := r.checkAgent(ok); err != nil {
-			t.Errorf("%s: %v", ok, err)
+	for given, want := range map[string]string{
+		"lead":                      leadAgent,
+		"plainbrowser/lead":         leadAgent,
+		"lane-a":                    "plainbrowser/lane-a",
+		"plainbrowser/fix-crash":    "plainbrowser/fix-crash",
+		"a":                         "plainbrowser/a",
+		"fix-crash-2":               "plainbrowser/fix-crash-2",
+		strings.Repeat("a", 32):     "plainbrowser/" + strings.Repeat("a", 32),
+		"plainbrowser/" + "x-y-z-9": "plainbrowser/x-y-z-9",
+	} {
+		got, err := r.agentName(given)
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", given, got, err, want)
 		}
 	}
 	for name, want := range map[string]int{
-		"":                      exitUsage,
-		"lane-b":                exitScope, // no such worktree
-		"Lead":                  exitScope,
-		"../lane-a":             exitScope,
-		"lane-a/..":             exitScope,
-		"owner":                 exitScope,
-		"a b":                   exitScope,
-		"-lane":                 exitScope,
-		"x\nlead":               exitScope,
-		strings.Repeat("a", 41): exitScope,
+		"":                                exitUsage,
+		"Lead":                            exitScope,
+		"../lane-a":                       exitScope,
+		"lane-a/..":                       exitScope,
+		"owner/":                          exitScope,
+		"/lead":                           exitScope,
+		"a/b/c":                           exitScope,
+		"plainbrowser/Lead":               exitScope,
+		"aloud/fix-crash":                 exitScope, // not this folder's project
+		"fix_crash":                       exitScope,
+		"fix.crash":                       exitScope,
+		"fïx":                             exitScope,
+		"a b":                             exitScope,
+		"-lane":                           exitScope,
+		"x\nlead":                         exitScope,
+		"lead ":                           exitScope,
+		strings.Repeat("a", 33):           exitScope,
+		strings.Repeat("a", 33) + "/lead": exitScope,
 	} {
-		err := r.checkAgent(name)
-		var ae *agentErr
-		if !errors.As(err, &ae) || ae.code != want {
-			t.Errorf("%q: %v", name, err)
+		_, err := r.agentName(name)
+		if errCode(err) != want {
+			t.Errorf("%q: %v, want %d", name, err, want)
 		}
 	}
+	// Outside every repository there is no project: refused, never "~".
+	sys.Getwd = func() (string, error) { return t.TempDir(), nil }
+	if _, err := r.agentName("fix-crash"); errCode(err) != exitScope || !strings.Contains(err.Error(), "no git repository") {
+		t.Errorf("no repository: %v", err)
+	}
+	// "lead" is Plain's lead from any folder.
+	if got, err := r.agentName("lead"); err != nil || got != leadAgent {
+		t.Errorf("lead outside a repository: %q %v", got, err)
+	}
+	sys.Getwd = func() (string, error) { return "", errors.New("gone") }
+	if _, err := r.agentName("fix-crash"); errCode(err) != exitScope {
+		t.Errorf("no folder: %v", err)
+	}
+}
+
+func TestAgentGitProject(t *testing.T) {
+	root := t.TempDir()
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write := func(path, s string) {
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitDir := func(parts ...string) string {
+		p := mk(parts...)
+		write(filepath.Join(p, "HEAD"), "ref: refs/heads/main\n")
+		return p
+	}
+	// A main repository, from a folder deep inside it.
+	gitDir("plainbrowser", ".git")
+	deep := mk("plainbrowser", "tools", "plain-friends")
+	// A worktree inside it (an absolute gitdir), and one beside it (relative).
+	gitDir("plainbrowser", ".git", "worktrees", "lane")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane", "commondir"), "../..\n")
+	lane := mk("plainbrowser", ".claude", "worktrees", "lane")
+	write(filepath.Join(lane, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "lane")+"\n")
+	gitDir("plainbrowser", ".git", "worktrees", "side")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "side", "commondir"), "../..\n")
+	side := mk("side-wt")
+	write(filepath.Join(side, ".git"), "gitdir: ../plainbrowser/.git/worktrees/side\n")
+	// A bare main repository with a worktree.
+	gitDir("Aloud.git")
+	gitDir("Aloud.git", "worktrees", "x")
+	write(filepath.Join(root, "Aloud.git", "worktrees", "x", "commondir"), "../..\n")
+	aloudWT := mk("aloud-fix")
+	write(filepath.Join(aloudWT, ".git"), "gitdir: "+filepath.Join(root, "Aloud.git", "worktrees", "x"))
+	// A submodule: its gitdir has no commondir; it is its own project.
+	gitDir("parent", ".git")
+	gitDir("parent", ".git", "modules", "sub")
+	sub := mk("parent", "sub")
+	write(filepath.Join(sub, ".git"), "gitdir: ../.git/modules/sub\n")
+	// Folder names that need making into a name.
+	gitDir("plainbrowserAndroid", ".git")
+	gitDir("abuelo_uchy_home", ".git")
+	gitDir("My Project!!", ".git")
+	gitDir("___", ".git")
+	long := strings.Repeat("ab", 20)
+	gitDir(long, ".git")
+	// Broken metadata is refused, never guessed: a .git file that is no
+	// gitdir line, or names a missing folder; an empty .git folder; a
+	// worktree whose commondir names a missing folder or cannot be read.
+	broken := mk("broken")
+	write(filepath.Join(broken, ".git"), "nonsense\n")
+	dangling := mk("dangling")
+	write(filepath.Join(dangling, ".git"), "gitdir: "+filepath.Join(root, "nowhere")+"\n")
+	empty := filepath.Dir(mk("empty", ".git"))
+	gitDir("plainbrowser", ".git", "worktrees", "lost")
+	write(filepath.Join(root, "plainbrowser", ".git", "worktrees", "lost", "commondir"), "../../../gone\n")
+	lost := mk("lost-wt")
+	write(filepath.Join(lost, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "lost"))
+	gitDir("plainbrowser", ".git", "worktrees", "locked")
+	mk("plainbrowser", ".git", "worktrees", "locked", "commondir") // a folder: not readable as a file
+	locked := mk("locked-wt")
+	write(filepath.Join(locked, ".git"), "gitdir: "+filepath.Join(root, "plainbrowser", ".git", "worktrees", "locked"))
+	none := mk("none")
+	// A symlink into the repository names the repository, not where it sits.
+	gitDir("elsewhere", ".git") // a repository around the link must not win
+	link := filepath.Join(root, "elsewhere", "pb")
+	if err := os.Symlink(deep, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for dir, want := range map[string]string{
+		filepath.Join(root, "plainbrowser"): "plainbrowser",
+		deep:                                "plainbrowser",
+		lane:                                "plainbrowser",
+		filepath.Join(lane, "sub"):          "plainbrowser",
+		side:                                "plainbrowser",
+		aloudWT:                             "aloud",
+		sub:                                 "sub",
+		filepath.Join(root, "plainbrowserAndroid"): "plainbrowserandroid",
+		filepath.Join(root, "abuelo_uchy_home"):    "abuelo-uchy-home",
+		filepath.Join(root, "My Project!!"):        "my-project",
+		filepath.Join(root, long):                  long[:32],
+		link:                                       "plainbrowser",
+	} {
+		if dir == filepath.Join(lane, "sub") {
+			mk("plainbrowser", ".claude", "worktrees", "lane", "sub")
+		}
+		got, err := gitProject(dir)
+		if err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", strings.TrimPrefix(dir, root), got, err, want)
+		}
+	}
+	for _, dir := range []string{filepath.Join(root, "___"), broken, dangling, empty, lost, locked, none} {
+		if got, err := gitProject(dir); err == nil {
+			t.Errorf("%s: %q, want an error", strings.TrimPrefix(dir, root), got)
+		}
+	}
+	// From the worktree, a task gets the main repository's project.
+	sys, _, _, _ := testSys(t)
+	sys.Getwd = func() (string, error) { return lane, nil }
+	r := &agentRunner{sys: sys}
+	if got, err := r.agentName("lane"); err != nil || got != "plainbrowser/lane" {
+		t.Errorf("worktree: %q %v", got, err)
+	}
+	sys.Getwd = func() (string, error) { return aloudWT, nil }
+	if got, err := r.agentName("fix-crash"); err != nil || got != "aloud/fix-crash" {
+		t.Errorf("aloud: %q %v", got, err)
+	}
+	if _, err := r.agentName("plainbrowser/fix-crash"); errCode(err) != exitScope {
+		t.Errorf("another project's name: %v", err)
+	}
+}
+
+// Names stored before names had a project ("lead", a lane's name) are
+// Plain's: they count toward the same limits, cursor and replies.
+func TestAgentLegacyNames(t *testing.T) {
+	for stored, want := range map[string]string{
+		"":                                   "",
+		"lead":                               leadAgent,
+		"lane-a":                             "plainbrowser/lane-a",
+		leadAgent:                            leadAgent,
+		"aloud/fix-crash":                    "aloud/fix-crash",
+		strings.Repeat("a", 31) + "-bcdefgh": "plainbrowser/" + strings.Repeat("a", 31), // 40: first 32, hyphen cut
+		strings.Repeat("b", 40):              "plainbrowser/" + strings.Repeat("b", 32),
+	} {
+		if got := canonAgent(stored); got != want {
+			t.Errorf("%q: %q, want %q", stored, got, want)
+		}
+	}
+	now := time.Now()
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	// One old "lead" and one new: the lead's burst is full; others are free.
+	sent := []agentSent{{Agent: "lead", At: ago(5 * time.Minute)}, {Agent: leadAgent, At: ago(time.Minute)}}
+	if err := rateCheck(sent, leadAgent, now); errCode(err) != exitRate {
+		t.Fatalf("mixed names: %v", err)
+	}
+	if err := rateCheck(sent, "aloud/lead", now); err != nil {
+		t.Fatalf("another project's lead: %v", err)
+	}
+	sent = []agentSent{{Agent: "lane-a", At: ago(30 * time.Minute)}, {Agent: "lane-a", At: ago(25 * time.Minute)},
+		{Agent: "plainbrowser/lane-a", At: ago(20 * time.Minute)}, {Agent: "plainbrowser/lane-a", At: ago(15 * time.Minute)}}
+	if err := rateCheck(sent, "plainbrowser/lane-a", now); errCode(err) != exitRate || !strings.Contains(err.Error(), "in an hour") {
+		t.Fatalf("lane hour: %v", err)
+	}
+	if err := rateCheck(sent, "aloud/lane-a", now); err != nil {
+		t.Fatalf("the same task in another project: %v", err)
+	}
+	if h, d := countSent(sent, "plainbrowser/lane-a", now); h != 4 || d != 4 {
+		t.Fatalf("count %d %d", h, d)
+	}
+	// Replies: old records route to the new names.
+	recs := []agentRecord{{ID: 1, Dir: "out", Agent: "lane-a"}, {ID: 2, Dir: "in", Agent: "lane-a"},
+		{ID: 3, Dir: "in", Agent: "lead"}, {ID: 4, Dir: "in", Agent: "aloud/fix-crash"}, {ID: 5, Dir: "in"}}
+	ids := func(rs []agentRecord) (out []int64) {
+		for _, x := range rs {
+			out = append(out, x.ID)
+		}
+		return
+	}
+	for agent, want := range map[string]string{
+		"plainbrowser/lane-a": "[2 5]",
+		leadAgent:             "[3 5]",
+		"aloud/fix-crash":     "[4 5]",
+		"aloud/lane-a":        "[5]",
+	} {
+		if got := fmt.Sprint(ids(inboxMatches(recs, agent, 0))); got != want {
+			t.Errorf("%s: %s, want %s", agent, got, want)
+		}
+	}
+	if s := defaultSince(recs, "plainbrowser/lane-a", 0); s != 1 {
+		t.Fatalf("since %d", s)
+	}
+	// Cursors: an old key counts, and the next write replaces it.
+	sys, _, _, _ := testSys(t)
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.openDir(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.cursorPath(), []byte(`{"lead":5,"lane-a":3}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.cursor(leadAgent) != 5 || r.cursor("plainbrowser/lane-a") != 3 || r.cursor("aloud/lead") != 0 {
+		t.Fatal("old cursors")
+	}
+	if err := r.setCursor(leadAgent, 4); err != nil || r.cursor(leadAgent) != 5 {
+		t.Fatal("the cursor went back")
+	}
+	if err := r.setCursor(leadAgent, 7); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(r.cursorPath())
+	var m map[string]int64
+	json.Unmarshal(b, &m)
+	if len(m) != 2 || m[leadAgent] != 7 || m["lane-a"] != 3 {
+		t.Fatalf("cursors %v", m)
+	}
+}
+
+func TestAgentPrefix(t *testing.T) {
+	body, err := agentBody("aloud/fix-crash", "Need a call on the crash fix.")
+	if err != nil || body != "[aloud/fix-crash] Need a call on the crash fix." {
+		t.Fatalf("%q %v", body, err)
+	}
+	p := len("[" + leadAgent + "] ")
+	if _, err := agentBody(leadAgent, strings.Repeat("x", agentMaxText-p)); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if _, err := agentBody(leadAgent, strings.Repeat("x", agentMaxText-p+1)); errCode(err) != exitScope {
+		t.Fatalf("over the cap: %v", err)
+	}
+}
+
+func errCode(err error) int {
+	var ae *agentErr
+	if errors.As(err, &ae) {
+		return ae.code
+	}
+	if err == nil {
+		return exitOK
+	}
+	return -1
 }
 
 func TestAgentText(t *testing.T) {
@@ -216,24 +477,24 @@ func TestAgentRateLimits(t *testing.T) {
 		}
 		return 0
 	}
-	if err := rateCheck(nil, "lead", now); err != nil {
+	if err := rateCheck(nil, leadAgent, now); err != nil {
 		t.Fatal(err)
 	}
 	// Burst: 2 in 10 minutes.
 	sent := []agentSent{{Agent: "lead", At: ago(9 * time.Minute)}, {Agent: "lead", At: ago(time.Minute)}}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "retry_after_s=60") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "retry_after_s=60") {
 		t.Fatalf("burst: %v", err)
 	}
-	if err := rateCheck(sent, "lane-a", now); err != nil {
+	if err := rateCheck(sent, "aloud/fix-crash", now); err != nil {
 		t.Fatalf("another agent: %v", err)
 	}
 	// 4 an hour.
 	sent = []agentSent{{Agent: "lead", At: ago(50 * time.Minute)}, {Agent: "lead", At: ago(40 * time.Minute)},
 		{Agent: "lead", At: ago(30 * time.Minute)}, {Agent: "lead", At: ago(20 * time.Minute)}}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate {
 		t.Fatalf("hour: %v", err)
 	}
-	if err := rateCheck(sent, "lead", now.Add(11*time.Minute)); err != nil {
+	if err := rateCheck(sent, leadAgent, now.Add(11*time.Minute)); err != nil {
 		t.Fatalf("an hour later: %v", err)
 	}
 	// 12 an hour in all, 40 a day in all.
@@ -241,14 +502,14 @@ func TestAgentRateLimits(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		sent = append(sent, agentSent{Agent: "lane-" + string(rune('a'+i)), At: ago(time.Duration(i+1) * 4 * time.Minute)})
 	}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "all agents in an hour") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "all agents in an hour") {
 		t.Fatalf("all hour: %v", err)
 	}
 	sent = nil
 	for i := 0; i < 40; i++ {
 		sent = append(sent, agentSent{Agent: "lane-" + string(rune('a'+i%26)), At: ago(time.Duration(i+2) * 30 * time.Minute)})
 	}
-	if err := rateCheck(sent, "lead", now); code(err) != exitRate || !strings.Contains(err.Error(), "in a day") {
+	if err := rateCheck(sent, leadAgent, now); code(err) != exitRate || !strings.Contains(err.Error(), "in a day") {
 		t.Fatalf("all day: %v", err)
 	}
 }
@@ -272,7 +533,8 @@ func TestAgentSendRefusedBeforeTheNetwork(t *testing.T) {
 		want int
 	}{
 		{[]string{"send", "--env", "dev", "--from", "lead", "hello"}, "", exitRate},
-		{[]string{"send", "--env", "dev", "--from", "nobody", "hello"}, "", exitScope},
+		{[]string{"send", "--env", "dev", "--from", "aloud/nobody", "hello"}, "", exitScope}, // another project
+		{[]string{"send", "--env", "dev", "--from", "No-Body", "hello"}, "", exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a", "the key is sk-live-0123456789abcdefghij"}, "", exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a"}, strings.Repeat("x", 1001), exitScope},
 		{[]string{"send", "--env", "dev", "--from", "lane-a", "a", "b"}, "", exitUsage},
@@ -405,7 +667,7 @@ func TestAgentObserveAndInbox(t *testing.T) {
 	for _, x := range recs {
 		texts = append(texts, x.Agent+":"+x.Text)
 	}
-	want := []string{"lane-a:yes, go ahead", ":good morning, everyone", ":twice", ":look " + url, ":"}
+	want := []string{"plainbrowser/lane-a:yes, go ahead", ":good morning, everyone", ":twice", ":look " + url, ":"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("log %q", texts)
 	}
@@ -425,28 +687,28 @@ func TestAgentObserveAndInbox(t *testing.T) {
 		}
 		return
 	}
-	if got := ids(inboxMatches(recs, "lane-a", 0)); len(got) != 5 {
+	if got := ids(inboxMatches(recs, "plainbrowser/lane-a", 0)); len(got) != 5 {
 		t.Fatalf("lane-a %v", got)
 	}
-	if got := ids(inboxMatches(recs, "lead", 0)); len(got) != 4 || got[0] != 2 {
+	if got := ids(inboxMatches(recs, leadAgent, 0)); len(got) != 4 || got[0] != 2 {
 		t.Fatalf("lead %v", got)
 	}
-	if got := ids(inboxMatches(recs, "lead", 3)); len(got) != 2 {
+	if got := ids(inboxMatches(recs, leadAgent, 3)); len(got) != 2 {
 		t.Fatalf("lead after 3 %v", got)
 	}
 	// The default start: the cursor, else the agent's first sent message.
 	withOut := append([]agentRecord{{ID: 2, Dir: "out", Agent: "lead"}}, recs...)
 	withOut = append(withOut, agentRecord{ID: 9, Dir: "out", Agent: "lead"})
-	if s := defaultSince(withOut, "lead", 0); s != 2 {
+	if s := defaultSince(withOut, leadAgent, 0); s != 2 {
 		t.Fatalf("since %d: the first sent message, not the newest", s)
 	}
-	if s := defaultSince(withOut, "lead", 4); s != 4 {
+	if s := defaultSince(withOut, leadAgent, 4); s != 4 {
 		t.Fatalf("cursor %d", s)
 	}
-	if err := r.setCursor("lead", 4); err != nil || r.cursor("lead") != 4 || r.cursor("lane-a") != 0 {
+	if err := r.setCursor(leadAgent, 4); err != nil || r.cursor(leadAgent) != 4 || r.cursor("plainbrowser/lane-a") != 0 {
 		t.Fatalf("cursor: %v", err)
 	}
-	if err := r.setCursor("lead", 2); err != nil || r.cursor("lead") != 4 {
+	if err := r.setCursor(leadAgent, 2); err != nil || r.cursor(leadAgent) != 4 {
 		t.Fatal("the cursor went back")
 	}
 }
@@ -580,7 +842,7 @@ func TestAgentReviewFixes(t *testing.T) {
 		Body: &proto.Body{T: "text", Text: &txt}})
 	recs, _ = r.readLog()
 	last := recs[len(recs)-1]
-	if last.Text != txt || last.Agent != "lead" || !strings.Contains(last.Note, "older message") {
+	if last.Text != txt || last.Agent != leadAgent || !strings.Contains(last.Note, "older message") {
 		t.Fatalf("an unrouted reply goes to the lead: %+v", last)
 	}
 
@@ -681,5 +943,126 @@ func TestAgentPendingSecret(t *testing.T) {
 	}
 	if !bytes.Equal(r.item.Secret, next) || r.item.NextSecret != nil {
 		t.Fatal("the next secret did not become the secret")
+	}
+}
+
+// A countdown: the app's choices only, inside the cap with its time line,
+// built as the phone smoke builds one, and send only.
+func TestAgentCountdown(t *testing.T) {
+	for _, m := range []int{0, 5, 10, 20, 30, 60} {
+		if err := checkCountdown(m); err != nil {
+			t.Errorf("%d: %v", m, err)
+		}
+	}
+	for _, m := range []int{-5, 1, 4, 7, 15, 45, 61, 240} {
+		if errCode(checkCountdown(m)) != exitUsage {
+			t.Errorf("%d is not a choice", m)
+		}
+	}
+	sys, _, _, _ := testSys(t)
+	p := len("[" + leadAgent + "] ")
+	_, line := countdownText("", 60)
+	for name, tc := range map[string]struct {
+		args []string
+		want int
+	}{
+		"not a choice":     {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "7", "hi"}, exitUsage},
+		"zero":             {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "0", "hi"}, exitUsage},
+		"leading zero":     {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "05", "hi"}, exitUsage},
+		"hex":              {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "0x14", "hi"}, exitUsage},
+		"empty":            {[]string{"send", "--env", "dev", "--from", "lead", "--countdown=", "hi"}, exitUsage},
+		"secret name":      {[]string{"send", "--env", "dev", "--from", "sk-live-0123456789abcdefghij", "hi"}, exitScope},
+		"not on inbox":     {[]string{"inbox", "--env", "dev", "--for", "lead", "--countdown", "5"}, exitUsage},
+		"not on status":    {[]string{"status", "--env", "dev", "--countdown", "5"}, exitUsage},
+		"line over cap":    {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "60", strings.Repeat("x", agentMaxText-p-line+1)}, exitScope},
+		"credential":       {[]string{"send", "--env", "dev", "--from", "lead", "--countdown", "5", "the key is sk-live-0123456789abcdefghij"}, exitScope},
+		"name still holds": {[]string{"send", "--env", "dev", "--from", "Lead", "--countdown", "5", "hi"}, exitScope},
+	} {
+		if code := run(sys, "", tc.args...); code != tc.want {
+			t.Errorf("%s: %d, want %d", name, code, tc.want)
+		}
+	}
+	// At the cap exactly, the countdown passes the scope lock (and stops at
+	// the missing Keychain item, before the network).
+	if code := run(sys, "", "send", "--env", "dev", "--from", "lead", "--countdown", "60", strings.Repeat("x", agentMaxText-p-line)); code != exitKeychain {
+		t.Errorf("at the cap: %d", code)
+	}
+
+	conv, self, client := proto.NewV4(), mustID(testAccount), proto.NewV7(time.Now())
+	text, ln := countdownText("[plainbrowser/lead] Game in 10?", 10)
+	body, member := agentCountdown(text, ln, 10, conv, self, client)
+	if text != "[plainbrowser/lead] Game in 10?\n⏱ 10 min" || ln != 9 {
+		t.Fatalf("text %q line %d", text, ln)
+	}
+	pb, err := proto.ParseBody(body)
+	if err != nil || pb.T != "text" || *pb.Text != text || countdownOf(body) != 600 {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	var raw struct {
+		Countdown map[string]any `json:"countdown"`
+	}
+	json.Unmarshal(body, &raw)
+	if raw.Countdown["line"] != float64(9) || len(raw.Countdown) != 2 {
+		t.Fatalf("countdown member %v", raw.Countdown)
+	}
+	if member["key"] != countdownKey(conv, self, client) || member["duration_s"] != 600 || len(member) != 2 {
+		t.Fatalf("bundle member %v", member)
+	}
+}
+
+// The owner's countdown answers reach the sender of the countdown; plain
+// reactions and reactions to his own messages are dropped.
+func TestAgentCountdownAnswers(t *testing.T) {
+	sys, _, _, _ := testSys(t)
+	r := &agentRunner{sys: sys, env: "dev"}
+	if err := r.openDir(); err != nil {
+		t.Fatal(err)
+	}
+	self, owner := mustID(testAccount), mustID(testOwner)
+	asked := proto.NewV7(time.Now())
+	plain := proto.NewV7(time.Now())
+	r.item = &agentItem{Account: self, Owner: owner, Sent: []agentSent{{Agent: "aloud/fix-crash", Client: asked, Countdown: true},
+		{Agent: "aloud/fix-crash", Client: plain}}}
+	dm := proto.DMConversationID(self, owner)
+	react := func(target, author proto.ID, answer string, remove bool) *Incoming {
+		c := proto.NewV7(time.Now())
+		emoji := cmp.Or(answerEmoji[answer], "👍")
+		m := map[string]any{"t": "reaction", "target": target.String(), "target_author": author.String(), "emoji": emoji, "remove": remove}
+		if answer != "" {
+			m["answer"] = answer
+		}
+		rm := remove
+		return &Incoming{Header: &proto.Header{SenderAccount: owner, ConversationID: dm, Class: proto.ClassMessage, ClientID: c,
+			SenderTS: proto.V7Millis(c)}, Body: &proto.Body{T: "reaction", Target: &target, TAuthor: &author, Emoji: "👍", Remove: &rm},
+			Raw: mustJSON(m)}
+	}
+	r.observe(react(asked, self, "in", false))
+	r.observe(react(asked, self, "late", false))
+	r.observe(react(asked, self, "", false))      // a plain reaction
+	r.observe(react(asked, self, "out", true))    // a removal
+	r.observe(react(asked, owner, "in", false))   // his own message
+	r.observe(react(asked, self, "maybe", false)) // not an answer
+	r.observe(react(plain, self, "in", false))    // a message that was no countdown
+	wrong := react(asked, self, "late", false)    // an answer with another emoji
+	wrong.Raw = []byte(strings.Replace(string(wrong.Raw), "⏳", "👍", 1))
+	r.observe(wrong)
+	r.observe(react(proto.NewV7(time.Now()), self, "out", false)) // a countdown this Mac forgot
+	recs, err := r.readLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range recs {
+		got = append(got, x.Agent+":"+x.Text)
+	}
+	want := []string{"aloud/fix-crash:countdown answer: In 👍", "aloud/fix-crash:countdown answer: Late ⏳", leadAgent + ":countdown answer: Can't 👎"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("log %q", got)
+	}
+	if !strings.Contains(recs[2].Note, "older message") {
+		t.Fatalf("note %q", recs[2].Note)
+	}
+	if m := inboxMatches(recs, "aloud/fix-crash", 0); len(m) != 2 {
+		t.Fatalf("inbox %v", m)
 	}
 }

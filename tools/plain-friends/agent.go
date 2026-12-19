@@ -7,17 +7,18 @@ package main
 // macOS only: its keys, session and state live in one login-Keychain item
 // that only this exact binary may read (agent_keychain_darwin.go).
 //
-//	plain-dev send --from <agent> "<text>"       (or the text on stdin)
-//	plain-dev inbox --for <agent> [--since <id>] [--wait <s>] [--json]
-//	plain-dev status [--for <agent>] [--json]
+//	plain-dev send --from <task> [--countdown <min>] "<text>"   (or the text on stdin)
+//	plain-dev inbox --for <task> [--since <id>] [--wait <s>] [--json]
+//	plain-dev status [--for <task>] [--json]
 //	plain-dev provision | enroll | rotate-secret [confirm] | rotate-device | adopt | repin | forget [--keep-account]
 //
 // Every command takes --env prod|dev (default prod). The scope lock is
 // enforced here, not by flags: one recipient (the owner's account, fixed
 // in the Keychain item at provisioning), text only, 1,000 characters,
 // a credential filter, rate limits, and every message starts with the
-// agent's name, which must be "lead" or a lane's worktree name. The name
-// is a label, not an identity: any agent on the Mac can use any name.
+// sender's name, "[<project>/<task>] " (agent_names.go): the project is the
+// git repository the command runs in, the task the session's label. The
+// name is a label, not an identity: any agent on the Mac can use any task.
 //
 // Exit codes: 0 ok, 1 usage, 2 refused by the scope lock, 3 rate limited,
 // 4 remote session or root, 5 not provisioned, Keychain or sign-in
@@ -26,6 +27,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -101,12 +103,12 @@ type agentSys struct {
 	Dir string
 	// Guard refuses a remote session or root (agent_guard.go).
 	Guard func() error
-	// Worktrees is the folder whose subfolders are the lanes' names.
-	Worktrees string
-	Servers   map[string]string
-	HTTP      *http.Client
-	Poll      time.Duration
-	Now       func() time.Time
+	// Getwd is the current folder, whose git repository is the project.
+	Getwd   func() (string, error)
+	Servers map[string]string
+	HTTP    *http.Client
+	Poll    time.Duration
+	Now     func() time.Time
 }
 
 // agentItem is the whole Keychain item: config, secret, protocol state,
@@ -124,10 +126,11 @@ type agentItem struct {
 }
 
 type agentSent struct {
-	Agent  string   `json:"agent"`
-	Client proto.ID `json:"client"`
-	At     int64    `json:"at"`
-	Log    int64    `json:"log"`
+	Agent     string   `json:"agent"`
+	Client    proto.ID `json:"client"`
+	At        int64    `json:"at"`
+	Log       int64    `json:"log"`
+	Countdown bool     `json:"countdown,omitempty"` // a countdown: only these take answers
 }
 
 // agentRecord is one line of log.jsonl.
@@ -175,7 +178,7 @@ func agentRun(args []string, sys *agentSys) error {
 		return fail(exitUsage, "usage: plain-dev send|inbox|status|provision|enroll|rotate-secret|rotate-device|adopt|repin|forget [flags]")
 	}
 	cmd := args[0]
-	if !laneName.MatchString(cmd) {
+	if !cmdName.MatchString(cmd) {
 		return fail(exitUsage, "unknown command")
 	}
 	fs := flag.NewFlagSet("plain-dev "+cmd, flag.ContinueOnError)
@@ -188,9 +191,22 @@ func agentRun(args []string, sys *agentSys) error {
 	asJSON := fs.Bool("json", false, "JSON lines")
 	verbose := fs.Bool("verbose", false, "protocol log on stderr (never message text)")
 	keepAccount := fs.Bool("keep-account", false, "forget: delete only the Keychain item")
+	countdown := fs.String("countdown", "", "send: a countdown of this many minutes (5, 10, 20, 30 or 60)")
 	if err := fs.Parse(args[1:]); err != nil {
 		// The parser's message may quote an argument, which may be text.
-		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account", cmd)
+		return fail(exitUsage, "bad flags for %s: --env, --from, --for, --since, --wait, --json, --verbose, --keep-account, --countdown", cmd)
+	}
+	minutes := 0
+	countdownSet := false
+	fs.Visit(func(f *flag.Flag) { countdownSet = countdownSet || f.Name == "countdown" })
+	if countdownSet {
+		if cmd != "send" {
+			return fail(exitUsage, "--countdown is for send only")
+		}
+		var err error
+		if minutes, err = countdownMinutes(*countdown); err != nil {
+			return err
+		}
 	}
 	if _, ok := sys.Servers[*env]; !ok {
 		return fail(exitUsage, "--env is prod or dev")
@@ -198,7 +214,7 @@ func agentRun(args []string, sys *agentSys) error {
 	r := &agentRunner{sys: sys, env: *env, verbose: *verbose}
 	switch cmd {
 	case "send":
-		return r.send(*from, fs.Args())
+		return r.send(*from, fs.Args(), minutes)
 	case "inbox":
 		return r.inbox(*forName, *since, *wait, *asJSON)
 	case "status":
@@ -233,24 +249,8 @@ type agentRunner struct {
 
 // --- names and text --------------------------------------------------------
 
-var laneName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-
-// checkAgent allows "lead" and the name of an existing lane worktree.
-func (r *agentRunner) checkAgent(name string) error {
-	if name == "" {
-		return fail(exitUsage, "--from/--for: the agent's name (lead, or your lane's worktree name)")
-	}
-	if name == "lead" {
-		return nil
-	}
-	if !laneName.MatchString(name) {
-		return fail(exitScope, "%q is not an agent name: lead, or a lane's worktree name", name)
-	}
-	if st, err := os.Stat(filepath.Join(r.sys.Worktrees, name)); err != nil || !st.IsDir() {
-		return fail(exitScope, "%q is not an agent name: no lane worktree has it", name)
-	}
-	return nil
-}
+// cmdName is a command's shape; sender names are agent_names.go's.
+var cmdName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 // cleanText applies the protocol's text rules (§9: NFC, no control
 // characters but newlines, no bidi controls) and trims.
@@ -311,6 +311,49 @@ func checkText(text string) (string, error) {
 	return t, nil
 }
 
+// agentBody is the message as the owner reads it: "[<project>/<task>] "
+// and the text. The cap holds for the whole message, prefix included.
+func agentBody(agent, text string) (string, error) {
+	body := "[" + agent + "] " + text
+	if n := len([]rune(body)); n > agentMaxText {
+		return "", fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
+	}
+	return body, nil
+}
+
+// agentCountdownMinutes are the app's choices (FixedChoices
+// messagesCountdownPresets: 300, 600, 1200, 1800, 3600 seconds), as typed.
+var agentCountdownMinutes = map[string]int{"5": 5, "10": 10, "20": 20, "30": 30, "60": 60}
+
+// countdownMinutes reads --countdown: exactly one of the app's choices, in
+// decimal ("0", "05" or "0x14" are refused).
+func countdownMinutes(v string) (int, error) {
+	if m, ok := agentCountdownMinutes[v]; ok {
+		return m, nil
+	}
+	return 0, fail(exitUsage, "--countdown is 5, 10, 20, 30 or 60 minutes, the app's choices")
+}
+
+// agentCountdown is a countdown's body (text with its time line) and the
+// bundle's countdown member, as smoke.go's countdown builds them.
+func agentCountdown(text string, line, minutes int, conv, sender, client proto.ID) ([]byte, map[string]any) {
+	body := mustJSON(map[string]any{"t": "text", "text": text, "countdown": map[string]any{"duration_s": minutes * 60, "line": line}})
+	return body, map[string]any{"key": countdownKey(conv, sender, client), "duration_s": minutes * 60}
+}
+
+// checkCountdown holds send's minutes to the choices (0: no countdown).
+func checkCountdown(minutes int) error {
+	for _, m := range agentCountdownMinutes {
+		if m == minutes {
+			return nil
+		}
+	}
+	if minutes == 0 {
+		return nil
+	}
+	return fail(exitUsage, "--countdown is 5, 10, 20, 30 or 60 minutes, the app's choices")
+}
+
 // --- limits -----------------------------------------------------------------
 
 // rateCheck refuses a send past the limits; the answer names the wait.
@@ -327,12 +370,12 @@ func rateCheck(sent []agentSent, agent string, now time.Time) error {
 		if age < time.Hour {
 			allHour++
 			oldestAll = min(oldestAll, s.At)
-			if s.Agent == agent {
+			if canonAgent(s.Agent) == agent {
 				mineHour++
 				oldestMine = min(oldestMine, s.At)
 			}
 		}
-		if age < agentBurstWindow && s.Agent == agent {
+		if age < agentBurstWindow && canonAgent(s.Agent) == agent {
 			mineBurst++
 			oldestBurst = min(oldestBurst, s.At)
 		}
@@ -676,26 +719,44 @@ func (r *agentRunner) observe(in *Incoming) {
 	if b.Text != nil {
 		rec.Text = cleanText(*b.Text)
 	}
+	reply := h.Reply // a countdown answer routes as a reply to its countdown
 	switch b.T {
 	case "text":
 	case "card":
 		rec.Text = strings.TrimSpace(rec.Text + " " + b.URL)
 	case "media", "file":
 		rec.Note = "an attachment the CLI does not show"
+	case "reaction":
+		// Only a countdown answer to one of @plain.dev's messages is kept;
+		// a plain reaction is dropped, as before.
+		if b.Target == nil || b.TAuthor == nil || *b.TAuthor != r.item.Account {
+			return
+		}
+		a := countdownAnswer(in.Raw)
+		if a == "" {
+			return
+		}
+		for _, s := range r.item.Sent {
+			if s.Client == *b.Target && !s.Countdown {
+				return // an answer to a message that was no countdown
+			}
+		}
+		rec.Text = "countdown answer: " + agentAnswerWords[a]
+		reply = &proto.Reply{ClientID: *b.Target, SenderAccount: r.item.Account}
 	default:
 		return
 	}
-	if h.Reply != nil && h.Reply.SenderAccount == r.item.Account {
+	if reply != nil && reply.SenderAccount == r.item.Account {
 		found := false
 		for _, s := range r.item.Sent {
-			if s.Client == h.Reply.ClientID {
-				rec.Agent, found = s.Agent, true
+			if s.Client == reply.ClientID {
+				rec.Agent, found = canonAgent(s.Agent), true
 			}
 		}
 		if !found {
 			// A reply to a message this Mac no longer remembers: the lead
 			// sorts it out, no lane sees it as its own.
-			rec.Agent = "lead"
+			rec.Agent = leadAgent
 			rec.Note = strings.TrimSpace(rec.Note + " a reply to an older message this Mac no longer remembers")
 		}
 	}
@@ -704,6 +765,10 @@ func (r *agentRunner) observe(in *Incoming) {
 		saveFailed(r.f, fmt.Errorf("log: %w", err))
 	}
 }
+
+// agentAnswerWords are the app's answer chips (docs/messages-protocol.md,
+// "Countdowns").
+var agentAnswerWords = map[string]string{"in": "In 👍", "late": "Late ⏳", "out": "Can't 👎"}
 
 // --- commands ---------------------------------------------------------------
 
@@ -767,8 +832,12 @@ func (r *agentRunner) ownerState(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-func (r *agentRunner) send(agent string, args []string) error {
-	if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) send(given string, args []string, minutes int) error {
+	agent, err := r.agentName(given)
+	if err != nil {
+		return err
+	}
+	if err := checkCountdown(minutes); err != nil {
 		return err
 	}
 	var text string
@@ -791,10 +860,23 @@ func (r *agentRunner) send(agent string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The cap holds for the whole message, its name prefix included.
-	body := "[" + agent + "] " + t
-	if n := len([]rune(body)); n > agentMaxText {
-		return fail(exitScope, "the message with its [%s] prefix is %d characters; the limit is %d (never cut: shorten it)", agent, n, agentMaxText)
+	body, err := agentBody(agent, t)
+	if err != nil {
+		return err
+	}
+	// The whole message passes the credential filter: a name may not carry
+	// what the text may not.
+	if looksSecret(body) {
+		return fail(exitScope, "the message with its name looks like it holds a credential or key: refused")
+	}
+	// A countdown is the app's: the words, then "\n⏱ N min" for builds
+	// before countdowns (smoke.go's countdownText), all inside the cap.
+	line := 0
+	if minutes > 0 {
+		body, line = countdownText(body, minutes)
+		if n := len([]rune(body)); n > agentMaxText {
+			return fail(exitScope, "the countdown with its prefix and its time line is %d characters; the limit is %d (never cut: shorten it)", n, agentMaxText)
+		}
 	}
 	if err := r.lockState(); err != nil {
 		return err
@@ -823,6 +905,9 @@ func (r *agentRunner) send(agent string, args []string) error {
 		return err
 	}
 	first := false
+	if state != "accepted" && minutes > 0 {
+		return fail(exitPending, "a countdown goes only once the owner has accepted @plain.dev (state %q): nothing sent", state)
+	}
 	if state != "accepted" {
 		if r.item.Requested {
 			return fail(exitPending, "the owner has not accepted @plain.dev's request yet (state %q): nothing sent", state)
@@ -837,7 +922,7 @@ func (r *agentRunner) send(agent string, args []string) error {
 	if len(r.item.Sent) >= agentKeepSent {
 		r.item.Sent = r.item.Sent[len(r.item.Sent)-agentKeepSent+1:]
 	}
-	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli()})
+	r.item.Sent = append(r.item.Sent, agentSent{Agent: agent, Client: client, At: now.UnixMilli(), Countdown: minutes > 0})
 	r.item.Requested = true
 	if err := r.f.st.save(); err != nil {
 		return err
@@ -862,8 +947,16 @@ func (r *agentRunner) send(agent string, args []string) error {
 	})
 	plain := r.f.c.HTTP
 	r.f.c.HTTP = &hc
-	_, _, err = r.f.sendAs(ctx, Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
-		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}, client)
+	msg := Send{Conv: r.dm(), Body: mustJSON(map[string]any{"t": "text", "text": body}),
+		Class: proto.ClassMessage, Notify: func(proto.ID) uint8 { return proto.NotifyNormal }}
+	var res api.SendResult
+	if minutes > 0 {
+		// Built as the phone smoke builds one (smoke.go, countdown): the
+		// body's countdown member, and the bundle's, keyed on this client id.
+		msg.Body, msg.Countdown = agentCountdown(body, line, minutes, r.dm(), r.item.Account, client)
+		msg.Result = &res
+	}
+	_, _, err = r.f.sendAs(ctx, msg, client)
 	r.f.c.HTTP = plain
 	if err != nil {
 		if !posted || notSent(err) {
@@ -888,6 +981,10 @@ func (r *agentRunner) send(agent string, args []string) error {
 	}
 	if first {
 		fmt.Fprintf(r.sys.Stdout, "sent %d (a request: the owner accepts it once in Plain)\n", id)
+	} else if minutes > 0 {
+		// "skipped": the server made no Live Activity for it (another
+		// countdown runs in the chat); the message itself went.
+		fmt.Fprintf(r.sys.Stdout, "sent %d (countdown %d min: %s)\n", id, minutes, cmp.Or(res.Countdown, "no answer"))
 	} else {
 		fmt.Fprintf(r.sys.Stdout, "sent %d\n", id)
 	}
@@ -911,8 +1008,9 @@ func (f agentRoundTrip) RoundTrip(q *http.Request) (*http.Response, error) { ret
 // since: replies to its own messages and messages that reply to nobody.
 // Without --since it starts after what the agent was last shown, else
 // after its first sent message (defaultSince).
-func (r *agentRunner) inbox(agent string, since int64, wait int, asJSON bool) error {
-	if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) inbox(given string, since int64, wait int, asJSON bool) error {
+	agent, err := r.agentName(given)
+	if err != nil {
 		return err
 	}
 	if wait < 0 || wait > agentMaxWait {
@@ -931,7 +1029,7 @@ func (r *agentRunner) inbox(agent string, since int64, wait int, asJSON bool) er
 		if len(got) > 0 {
 			for _, x := range got {
 				if asJSON {
-					b, _ := json.Marshal(map[string]any{"id": x.ID, "at": x.At, "for": x.Agent, "text": x.Text, "note": x.Note})
+					b, _ := json.Marshal(map[string]any{"id": x.ID, "at": x.At, "for": canonAgent(x.Agent), "text": x.Text, "note": x.Note})
 					fmt.Fprintln(r.sys.Stdout, string(b))
 					continue
 				}
@@ -959,7 +1057,7 @@ func defaultSince(recs []agentRecord, agent string, cursor int64) int64 {
 		return cursor
 	}
 	for _, x := range recs {
-		if x.Dir == "out" && x.Agent == agent {
+		if x.Dir == "out" && canonAgent(x.Agent) == agent {
 			return x.ID
 		}
 	}
@@ -976,7 +1074,19 @@ func (r *agentRunner) cursor(agent string) int64 {
 	}
 	var m map[string]int64
 	json.Unmarshal(b, &m)
-	return m[agent]
+	return cursorOf(m, agent)
+}
+
+// cursorOf is the agent's cursor; one stored before names had a project
+// ("lead", a lane's name) counts as its "plainbrowser/" name.
+func cursorOf(m map[string]int64, agent string) int64 {
+	var c int64
+	for k, v := range m {
+		if canonAgent(k) == agent {
+			c = max(c, v)
+		}
+	}
+	return c
 }
 
 func (r *agentRunner) setCursor(agent string, id int64) error {
@@ -988,8 +1098,13 @@ func (r *agentRunner) setCursor(agent string, id int64) error {
 	if b, err := os.ReadFile(r.cursorPath()); err == nil {
 		json.Unmarshal(b, &m)
 	}
-	if id <= m[agent] {
+	if id <= cursorOf(m, agent) {
 		return nil
+	}
+	for k := range m {
+		if canonAgent(k) == agent {
+			delete(m, k)
+		}
 	}
 	m[agent] = id
 	b, _ := json.Marshal(m)
@@ -1005,7 +1120,7 @@ func (r *agentRunner) setCursor(agent string, id int64) error {
 func inboxMatches(recs []agentRecord, agent string, since int64) []agentRecord {
 	var got []agentRecord
 	for _, x := range recs {
-		if x.Dir == "in" && x.ID > since && (x.Agent == "" || x.Agent == agent) {
+		if x.Dir == "in" && x.ID > since && (x.Agent == "" || canonAgent(x.Agent) == agent) {
 			got = append(got, x)
 		}
 	}
@@ -1036,9 +1151,11 @@ func (r *agentRunner) fetch() ([]agentRecord, error) {
 	return recs, nil
 }
 
-func (r *agentRunner) status(agent string, asJSON bool) error {
-	if agent != "" {
-		if err := r.checkAgent(agent); err != nil {
+func (r *agentRunner) status(given string, asJSON bool) error {
+	agent := ""
+	if given != "" {
+		var err error
+		if agent, err = r.agentName(given); err != nil {
 			return err
 		}
 	}
@@ -1102,7 +1219,7 @@ func (r *agentRunner) status(agent string, asJSON bool) error {
 
 func countSent(sent []agentSent, agent string, now time.Time) (hour, day int) {
 	for _, s := range sent {
-		if agent != "" && s.Agent != agent {
+		if agent != "" && canonAgent(s.Agent) != agent {
 			continue
 		}
 		age := now.UnixMilli() - s.At

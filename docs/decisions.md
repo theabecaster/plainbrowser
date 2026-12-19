@@ -18735,11 +18735,11 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   macOS 27: `build/plain-dev-cli-proof/keychain-acl.md`. Keychain prompts stay off except in
   `adopt`, the owner's step after a new build. The SecKeychain calls are deprecated but hold.
 - **Scope lock, in the binary:** one recipient; text bodies only; 1,000 characters, never cut;
-  a credential-shaped text is refused; 4 messages an hour per agent (2 in 10 minutes), 12 an hour
-  and 40 a day in all; every message starts with `[<agent>]`, where the agent is `lead` or an
-  existing lane worktree's name (a label, not an identity: any agent on the Mac may use any of
-  these names). Only the owner's messages in his DM with `@plain.dev` are kept; others are dropped
-  unseen, and only his DM's request is ever accepted.
+  a credential-shaped text is refused; 4 messages an hour per sender name (2 in 10 minutes), 12 an
+  hour and 40 a day in all; every message starts with `[<project>/<task>] ` (names, below; a label,
+  not an identity: any agent on the Mac may use any task). Only the owner's messages in his DM
+  with `@plain.dev` are kept; others are dropped unseen, and only his DM's request is ever
+  accepted.
 - **Where it runs:** this user on the owner's Mac, at its console; never as root, never under
   SSH or mosh (the variables and the process tree are checked). No daemon, no listener, no
   remote host setting; macOS-only Keychain code, so a copy elsewhere has nothing to read. Remote
@@ -18765,6 +18765,51 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
 - **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
   is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.
+- **Every session on the Mac, with names (owner, 2026-12-19; plain-dev-names):** any Claude session
+  on this Mac, in any project, may text the owner. Its name is `<project>/<task>`, and the owner
+  sees `[<project>/<task>] ` in front of each text (`[plainbrowser/lead]`, `[aloud/fix-crash]`).
+  - **The project is derived, never typed:** the folder name of the git repository the command
+    runs in, a worktree counting as its main repository (read from `.git` and `commondir`, no git
+    run; paths resolved through symlinks, so every way into a repository names one project;
+    metadata it cannot read, or a git folder without `HEAD`, is refused, never guessed), made
+    lowercase with every other run of characters one hyphen, at most 32. `--from`
+    gives the task (`--from fix-crash`); a full `<project>/<task>` is taken only when its project
+    is that one, so a session cannot speak for another project.
+  - **The task** is the session's short label: its Rex session name or its lane. Each part is 1
+    to 32 of a-z, 0-9 and hyphens, starting with a letter or digit; anything else exits 2. The
+    credential filter reads the whole message, name included.
+  - **Outside every git repository the CLI refuses (exit 2), never `~`** (the one exception is
+    `lead`, below). A `~` project would put
+    every home-folder session under one rate budget and one inbox, so one could read replies
+    meant for another, and the owner could not tell where a text came from. A session there
+    `cd`s into its project first.
+  - **`lead` is Plain's lead, `plainbrowser/lead`, from any folder** (the alias the §9 steps
+    and the old item use). The rate limits, reply routing and inbox cursors key on the full name.
+  - **The prefix is the full name, not a shorter form:** it is exactly what `--for` takes, it
+    tells two projects' same task apart, and at most 68 characters of the 1,000 go to it.
+  - **Old state keeps working:** a name stored before this (`lead`, a lane's worktree name, in the
+    sent records, the log and the cursors) was Plain's and reads as `plainbrowser/<name>`, so its
+    limits, replies and cursor carry over. Old names allowed 40 characters: a longer one reads as
+    its first 32 (a trailing hyphen cut), the name its lane types now; two old lanes alike in
+    their first 32 would share it, a cost accepted for old records only. A reply to a message the Mac no longer remembers still
+    goes to `plainbrowser/lead`. No server or wire change; the new build needs the owner's
+    `plain-dev adopt` once.
+- **Countdowns (owner, 2026-12-19, so he can try the Live Activity's In/Late/Can't buttons):**
+  `plain-dev send --from <task> --countdown <5|10|20|30|60> "<text>"`. The minutes are the app's
+  choices (`FixedChoices.messagesCountdownPresets`). The message is built by the same code as the
+  phone smoke's countdown (`agentCountdown`: the `countdown` body member with its "\n⏱ N min"
+  line, and the bundle's keyed member), so it is the app's countdown on the wire; no new kind.
+  `--countdown` takes exactly `5`, `10`, `20`, `30` or `60` as typed (`0`, `05`, `0x14` exit 1).
+  The text keeps the scope lock and the 1,000 cap, which counts the prefix and the time line; it
+  counts as one message toward every limit. Only once the owner has accepted (exit 8 before): a
+  countdown never rides on the request. Every session sends from the one `@plain.dev`, so a new
+  countdown replaces a running one from another session (the server's rule for one sender); the
+  CLI prints the server's `accepted` or `skipped` for the countdown's record, which says nothing
+  about any one phone's Live Activity. His answer, a `reaction` with `answer` and its own emoji to
+  a message sent as a countdown (the sent record marks it), is kept as `countdown answer: In 👍`
+  (`Late ⏳`, `Can't 👎`) and routed like a reply to that countdown; a plain reaction, a removal, a
+  mismatched emoji or an answer to a plain message is still dropped, so a cleared answer does not
+  show. Proof: the dev dry run (`agent_e2e_test.go`, the lane's countdown and the stand-in's In).
 
 ## Plain Team troubleshooting flows and known problems (2026-12-18, team-fix-flows)
 

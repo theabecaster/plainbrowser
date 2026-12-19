@@ -24,6 +24,7 @@ control Every bar control | Page appearance control = page-appearance
 control Every bar control | Pill long press = more-menu
 control Every bar control | Messages glyph in the pill - gone from the app (history only)
 control Every bar control | Site Comments glyph in the pill = site-comments
+control Every bar control | Package glyph in the pill - no article yet, as Packages (4. The page sheet): the glyph opens Add Package, which explains itself
 control Every bar control | Listen glyph in the pill = listen
 control Every bar control | Reload in the pill - Reload needs no help article
 control Every bar control | Progress bar - how it looks or moves, not something a person asks about

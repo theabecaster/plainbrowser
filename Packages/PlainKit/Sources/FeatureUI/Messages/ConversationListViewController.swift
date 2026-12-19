@@ -1843,13 +1843,13 @@ final class PinnedCell: UICollectionViewListCell, UIDragInteractionDelegate, UID
         showTile(after: animator, of: item)
     }
 
-    /// The lifted tile shows again when `item`'s landing ends, unless a newer drag hides it.
+    /// The lifted tile shows again as `item`'s landing starts, unless a newer drag hides it.
+    /// The landing draws the tile itself (live, in the flying face's place) and holds it there
+    /// a moment after the flight: a tile still hidden then is an empty place until the landing's
+    /// completion, and the face pops in late.
     private func showTile(after animator: any UIDragAnimating, of item: UIDragItem) {
-        guard let ended = item.localObject as? PinDrag else { return }
-        animator.addCompletion { [weak self] _ in
-            guard let self, self.drag == nil || self.drag === ended else { return }
-            self.grid.tiles[ended.id]?.isLiftedAway = false
-        }
+        guard let ended = item.localObject as? PinDrag, drag == nil || drag === ended else { return }
+        grid.tiles[ended.id]?.isLiftedAway = false
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {

@@ -1,6 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
-import FeatureUI
+@testable import FeatureUI
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -507,6 +507,26 @@ struct MessagesAdapterTests {
         cleared(nil)
         #expect(model.teamChats.isEmpty)
         #expect(chat.isClosed)
+    }
+
+    /// Who reacted, through the model the app uses (owner, 2026-12-19: a tap on the reactions did
+    /// nothing). The chat screen asks with its `ChatMessage`'s own ids: everyone comes back,
+    /// named, the user first in the card; the preview's group "Saturday hike", "Count me in":
+    /// 👍 from the user and Ana, ❤️ from Dario.
+    @Test func whoReactedNamesEveryoneOnTheServicesPath() async throws {
+        let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        let chat = try #require(UUID(uuidString: "00000000-0000-7000-8000-000000000023"))
+        await until { model.conversations.contains { $0.id == chat } }
+        model.setVisible(true, conversation: chat)
+        defer { model.setVisible(false, conversation: chat) }
+        await until { model.messages(in: chat).contains { $0.text == "Count me in" } }
+        let message = try #require(model.messages(in: chat).first { $0.text == "Count me in" })
+        let found = await model.reactors(of: message, in: chat)
+        #expect(found.map(\.emoji) == ["👍", "❤️"])
+        #expect(found.map { $0.people.map(\.name) } == [["Ana"], ["Dario"]])
+        let card = ChatReactors(found, me: model.me, countdown: false)
+        #expect(card.rows.map(\.isMine) == [true, false, false])
+        #expect(card.filters)
     }
 }
 

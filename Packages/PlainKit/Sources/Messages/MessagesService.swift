@@ -775,10 +775,13 @@ public final class MessagesService {
     }
 
     /// Who reacted to a message with what, for the reactions' card: read off the main thread when
-    /// it opens, never for a conversation's rows. Only people this account may see. A backend
-    /// with no store (the preview) has nobody to name. Ids in any case: the store keeps them in
-    /// lowercase and `ID16` reads only that form, and a Foundation `UUID`'s text is uppercase.
+    /// it opens, never for a conversation's rows. Only people this account may see. The engine reads its store;
+    /// the preview names its made-up people. Ids in any case: the store keeps them in lowercase
+    /// and `ID16` reads only that form, and a Foundation `UUID`'s text is uppercase.
     public func reactors(messageID: String, author: String, conversationID: String) async -> [MessageItem.Reaction] {
+        if let preview = backend as? PreviewBackend {
+            return await preview.reactors(conversationID: conversationID.lowercased(), messageID: messageID.lowercased())
+        }
         guard let engine = backend as? MessagesEngine else { return [] }
         return await engine.reactors(
             conversationID: conversationID.lowercased(), messageID: messageID.lowercased(), author: author.lowercased()

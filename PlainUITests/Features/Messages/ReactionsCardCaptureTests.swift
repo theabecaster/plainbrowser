@@ -106,6 +106,35 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
     }
 
+    /// The same card through the app's own Messages model and service (`-PlainMessagesFixtures`,
+    /// the engine's preview), the path real chats take (owner, 2026-12-19: on TestFlight a tap on
+    /// the reactions did nothing). The group "Saturday hike", Eli's "Count me in": 👍 from the
+    /// user and Ana, ❤️ from Dario. The card names them, the user first, with the filter.
+    func testTheCardNamesWhoOnTheServicePath() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
+        app.launch()
+        XCTAssertTrue(open("Saturday hike", in: app), "Saturday hike opens")
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Count me in")
+        ).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "Eli's message")
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+        let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
+        XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
+        report(card, "service")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app).count == 3 }, "three people: \(people(in: app))")
+        XCTAssertEqual(people(in: app), ["You, 👍", "Ana, 👍", "Dario, ❤️"])
+        let tabs = app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(tabs, ["👍, 2", "❤️, 1"])
+        shot("reactions-service")
+        app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '❤️'")).firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app) == ["Dario, ❤️"] }, "❤️ shows Dario alone: \(people(in: app))")
+        shot("reactions-service-filter")
+        dismissCard(card, in: app)
+        XCTAssertTrue(card.waitForAbsence(timeout: 3))
+    }
+
     /// The moments of the frame strips, at a quarter speed, for a screen recording made alongside
     /// (`scripts/matrix.sh --record`): the card growing from the pill, a filter's pick (the
     /// selection sliding, the rows crossfading, the card following their height), and All again.

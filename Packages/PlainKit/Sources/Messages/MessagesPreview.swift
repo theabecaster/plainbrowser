@@ -166,7 +166,10 @@ actor PreviewBackend: MessagesBackend {
             message(c3, sender(ana), minutesAgo: 1490, .text("Me. And a spare.")),
             message(c3, me, minutesAgo: 1480, .text("I have the car until Sunday.")),
             message(c3, sender(eli), minutesAgo: 1300, .text("Count me in"),
-                    reactions: [.init(emoji: "👍", count: 2, includesMe: true, senders: [Self.me.id, ana.id])]),
+                    reactions: [
+                        .init(emoji: "👍", count: 2, includesMe: true, senders: [Self.me.id, ana.id]),
+                        .init(emoji: "❤️", count: 1, includesMe: false, senders: [dario.id]),
+                    ]),
         ])
 
         let c4 = id(24)
@@ -861,6 +864,21 @@ actor PreviewBackend: MessagesBackend {
             item.canUnsend = false
         }
         return true
+    }
+
+    /// Who reacted with what (reaction-who), as the engine's read gives it: each reaction's people,
+    /// in the order they reacted. Ids in lowercase, as the service passes them.
+    func reactors(conversationID: String, messageID: String) -> [MessageItem.Reaction] {
+        let conversation = byID[conversationID] ?? byID.first { $0.key.lowercased() == conversationID }?.value
+        guard let item = conversation?.messages.first(where: { $0.id.lowercased() == messageID }) else { return [] }
+        return item.reactions.filter { $0.count > 0 }.map { reaction in
+            var reaction = reaction
+            reaction.people = reaction.senders.compactMap { id in
+                if id == Self.me.id { return MessageItem.Sender(accountID: id, handle: Self.me.handle, isMe: true) }
+                return directory.values.first { $0.id == id }.map { MessageItem.Sender(accountID: $0.id, handle: $0.handle, name: $0.name, isMe: false) }
+            }
+            return reaction
+        }
     }
 
     func react(emoji: String?, messageID: String, conversationID: String) throws {

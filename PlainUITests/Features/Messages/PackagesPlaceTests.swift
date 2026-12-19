@@ -145,7 +145,9 @@ final class PackagesPlaceTests: XCTestCase {
 
     private func dismissMenu(_ app: XCUIApplication) {
         if app.buttons["menu.settings"].exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            // Empty start screen, clear of the bar (a tap there would edit the address on a wide
+            // screen) and of a phone's More sheet.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.68)).tap()
         }
         pause(0.5)
     }

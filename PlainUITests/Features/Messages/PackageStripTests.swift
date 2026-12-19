@@ -120,6 +120,12 @@ final class PackageStripTests: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
         XCTAssertTrue(row.waitFor(timeout: 5))
+        // A narrow pane (the Duo open) may have scrolled it out of sight: bring it back.
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            chat.swipeDown()
+            pause(0.5)
+        }
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.9)
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.'")).firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 5), "the message's menu opens")

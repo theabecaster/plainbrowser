@@ -334,8 +334,9 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Closer Page")
     }
 
-    /// ⌘Z undoes Back's close and `window.close()`'s, as every other close (needs a hardware
-    /// keyboard that reaches the simulator: a test Mac whose simulator takes key events).
+    /// ⌘Z undoes Back's close and `window.close()`'s, as every other close. Skips when the
+    /// simulator delivers no key to this launch (the test Macs drop typed keys for every launch
+    /// after a run's first key test: docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     func testCommandZUndoesBackAndWindowClose() throws {
         let app = try launch()
         app.submit(server.address("/opener"))
@@ -346,7 +347,7 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Opener Page")
         // The undo for the closed tab registers after the page shows; nothing shows when.
         pause(0.6)
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         app.waitForPage("Page B")
 
         app.submit(server.address("/closer-opener"))
@@ -357,7 +358,7 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Closer Opener")
         // The undo for the closed tab registers after the page shows; nothing shows when.
         pause(0.6)
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         app.waitForPage("Closer Page")
     }
 

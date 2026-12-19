@@ -353,7 +353,7 @@ if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
 fi
 
 print
-[[ -f $out/summary.txt ]] && grep -E '^(CRASH|FAIL|FLAKY|SKIPPED)|^  ' $out/summary.txt || true
+[[ -f $out/summary.txt ]] && grep -E '^(CRASH|FAIL|FLAKY|SKIPPED|KEY-SKIPPED)|^  ' $out/summary.txt || true
 print "check: ${(U)result} (tier $tier) in $(( took / 60 ))m $(( took % 60 ))s on $host"
 print "  results: $out (summary.txt, logs$( (( rc )) && print ", result bundles"))"
 if (( ! rc )); then

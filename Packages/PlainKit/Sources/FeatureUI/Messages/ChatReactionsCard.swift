@@ -263,7 +263,8 @@ final class ChatReactionsCard: UIView {
         guard !closed, emoji != filter, reactors.filters else { return }
         guard emoji == nil || reactors.groups.contains(where: { $0.emoji == emoji }) else { return }
         filter = emoji
-        Signposts.signposter.emitEvent(Signposts.messagesReactionsFilter, "\(reactors.shown(emoji).reduce(0) { $0 + $1.rows.count })")
+        let shown = reactors.shown(emoji).reduce(0) { $0 + $1.rows.count }
+        Signposts.signposter.emitEvent(Signposts.messagesReactionsFilter, "\(shown)")
         styleTabs(animated: superview != nil)
         guard superview != nil else { return fillRows() }
         UIView.transition(with: stack, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {

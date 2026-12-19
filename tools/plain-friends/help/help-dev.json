@@ -4069,7 +4069,8 @@
      "open a link quietly",
      "background tab",
      "keep the page open",
-     "open later in background"
+     "open later in background",
+     "keep reading this page"
     ],
     "es": [
      "menú de enlace",
@@ -8604,6 +8605,7 @@
      "spotlight",
      "buscar en el iphone",
      "búsqueda del iphone",
+     "búsqueda en la pantalla de inicio",
      "favoritos en spotlight"
     ]
    },

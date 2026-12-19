@@ -782,6 +782,12 @@ enum PageAsk: Equatable {
     /// notification, New Tab or a search from outside, a new window's page, a link's menu, a
     /// toast's Show, a comment's link.
     case outside
+    /// A page link that brought Plain forward from outside the app: another app's link (Plain
+    /// the default browser), a universal link, the share extension's Open in Plain, a widget's
+    /// or Shortcuts' page. As `.outside`, and Messages in every form goes: a side pane on Messages
+    /// closes too, so no message shows over or beside the link's page (owner, 2026-12-18: "when I
+    /// click a link my messages aren't exposed"). Links tapped inside Plain never ask this.
+    case linkFromOutside
     /// A link or a card in a chat.
     case chat
     /// A post's viewer takes the page area beside the chat, or becomes a tab: the viewer is the
@@ -823,7 +829,8 @@ extension BrowserViewController {
     ///   the layout draws it (mid-resize the resize's own layout, no spring of its own);
     /// - a link or a post from a chat also steps the pane down to Narrow, and the page comes out
     ///   from under it (owner, 2026-12-07);
-    /// - a page asked for in a split's other pane closes the side pane, which covers it.
+    /// - a page asked for in a split's other pane closes the side pane, which covers it;
+    /// - a link from outside Plain (`.linkFromOutside`) closes a side pane on Messages too.
     ///
     /// Inside the window, Messages' own coverings need no other door: the surface covers every
     /// control that could ask and owns the keys (`allowsShortcut`; one that asks for a page comes
@@ -861,6 +868,11 @@ extension BrowserViewController {
             }
         }
         guard sidePaneUI.isRequested else { return true }
+        // A link from outside never opens beside a chat: the pane on Messages closes with the
+        // page's arrival, and keeps its place (which chat, its scroll, the draft) for next time.
+        if ask == .linkFromOutside, sidePaneUI.section == .messages {
+            return closeSidePane(animated: animated, cause: cause)
+        }
         if ask == .otherPane {
             // In a split the pane covers the second page (`DuoLayout.sidePaneCoversSecondPane`),
             // and with the whole width both: the page would open out of sight (second round 7).

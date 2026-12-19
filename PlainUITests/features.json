@@ -250,6 +250,7 @@
         "SidePaneTests",
         "SidePaneDividerTests",
         "SidePaneMessagesLaunchTests",
+        "LinkFromOutsideTests",
         "SidePaneSheetTapTests",
         "ChatFullScreenTests",
         "ChatFullScreenOuterTests"
@@ -361,6 +362,7 @@
       ],
       "classes": [
         "AppLinkTests",
+        "LinkFromOutsideTests",
         "TabCloseTests/testALinkFromAnotherAppFillsOnlyTheFallback"
       ]
     },

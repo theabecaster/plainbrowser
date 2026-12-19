@@ -11144,7 +11144,7 @@
    "row": "Bar › Messages button",
    "name": "Messages",
    "where": "Bar, Messages",
-   "does": "opens Messages; tap again to go back to the page",
+   "does": "opens Messages; tap again to go back to the page; a link from another app closes it",
    "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing over a page, Find on Page); beside the field when typing on a new tab",
    "article": "messages"
   },

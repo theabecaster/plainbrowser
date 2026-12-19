@@ -1,8 +1,10 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import os
 import PerfSignposts
+import PlainShared
 import UIKit
 import WebEngine
 
@@ -287,6 +289,9 @@ final class SidePaneUIState {
     var closeInterval: OSSignpostIntervalState?
     /// The state was read from the scene once.
     var didRestore = false
+    /// This launch opens a page link from outside (`launchWillOpen`): a pane left on Messages
+    /// comes back closed, so the chat never shows before the link's page, not even for a frame.
+    var restoresMessagesClosed = false
     /// The width the divider rests at in this window, and whether the pane has the whole width.
     /// What the layout is decided from: mutated only through `SidePaneUIState` methods (F6), and
     /// they come back with the scene.
@@ -1062,13 +1067,34 @@ extension BrowserViewController {
         let restWidth = parts.count > 2 ? SidePaneWidth(rawValue: parts[2]) : nil
         // A launch never opens Messages over the whole window by itself: where no pane can show
         // (a phone, the Duo closed), a pane left open on Messages comes back closed.
-        let opensMessagesOverWindow = (section ?? sidePaneUI.section) == .messages && !DuoLayout(layoutInput()).sidePaneAvailable
-        guard parts.first == "open", !opensMessagesOverWindow else {
-            return sidePaneUI.restore(section: section, restWidth: restWidth)
+        let onMessages = (section ?? sidePaneUI.section) == .messages
+        let opensMessagesOverWindow = onMessages && !DuoLayout(layoutInput()).sidePaneAvailable
+        // Nor beside a link from outside that launched Plain (`PageAsk.linkFromOutside`): the
+        // section and width stay, so Messages opens again where it was.
+        let hidesForLink = onMessages && sidePaneUI.restoresMessagesClosed
+        guard parts.first == "open", !opensMessagesOverWindow, !hidesForLink else {
+            sidePaneUI.restore(section: section, restWidth: restWidth)
+            // Kept closed, as the link's warm arrival would have left it: a later launch without
+            // a link does not bring the chat back unasked.
+            if hidesForLink { saveSidePaneState() }
+            return
         }
         let takesOver = parts.count > 3 && parts[3] == "full"
         sidePaneUI.restore(requested: true, section: section, restWidth: restWidth, takesOver: takesOver)
         makeSidePaneIfNeeded().show(sidePaneUI.section)
+    }
+
+    /// The commands this launch opens, before the first layout: a page link from outside keeps a
+    /// pane left on Messages closed (`restoreSidePaneIfNeeded`).
+    public func launchWillOpen(_ commands: [PlainCommand]) {
+        // Commands that arrive later in the launch (an intent from the inbox) add to it; the
+        // state is read once, at the first layout.
+        sidePaneUI.restoresMessagesClosed = sidePaneUI.restoresMessagesClosed || commands.contains { command in
+            guard case .open(let url, _) = command, let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return false }
+            // A Passport's or a comment's link opens Plain's own screens, not a page.
+            return !PassportLink.isPassportLink(url) && SiteCommentLink.target(of: url) == nil
+        }
     }
 
     func saveSidePaneState() {

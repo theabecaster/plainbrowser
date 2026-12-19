@@ -14,7 +14,9 @@ extension BrowserViewController {
     /// (docs/research/system-integration.md). Whatever was on screen (a sheet, the gallery) gives
     /// way first, as for a link from another app. Each command ends on the screen a tap in Plain
     /// would reach: a new tab with the search field, a page, or the tab switcher.
-    public func perform(_ command: PlainCommand, cause: PaneCause) {
+    /// `fromOutside`: the command brought Plain forward (the scene's links, intents and
+    /// activities): a page it opens hides Messages in every form (`PageAsk.linkFromOutside`).
+    public func perform(_ command: PlainCommand, fromOutside: Bool = false, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.systemCommand, "\(command.signpostName, privacy: .public)")
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
@@ -31,7 +33,7 @@ extension BrowserViewController {
             return openSiteComments(host: target.host, comment: target.comment)
         }
         if case .open(let url, let origin) = command {
-            return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system, cause: cause)
+            return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system, fromOutside: fromOutside, cause: cause)
         }
         // Messages links use Messages' own open path rather than the browser's page/tab dismissal.
         // In the app `SceneDelegate` routes them through `AppServices` so cold launch waits for

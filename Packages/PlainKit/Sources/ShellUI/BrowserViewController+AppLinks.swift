@@ -21,21 +21,26 @@ extension BrowserViewController {
     /// Handoff: the user asked for Plain) never is. A link no app took opens in a new tab of the
     /// window's mode, on screen, in place of a sheet or the gallery. Anything but http and https
     /// is ignored.
-    public func open(externalURL url: URL, source: LinkSource = .system, cause: PaneCause) {
+    ///
+    /// `fromOutside`: the link brought Plain forward from another app or the system (the scene's
+    /// links, `SceneDelegate`), so Messages in every form gives the page way (`.linkFromOutside`).
+    /// A link Plain itself opens (a Passport's, a chat's own-scheme link) keeps `.outside`.
+    public func open(externalURL url: URL, source: LinkSource = .system, fromOutside: Bool = false, cause: PaneCause) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         Signposts.signposter.emitEvent(Signposts.linkFromOtherApp)
         let center = AppLinkCenter.shared
+        let ask: PageAsk = fromOutside ? .linkFromOutside : .outside
         guard source == .otherApp, AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine) else {
-            showArrival(url, offersRedirects: false, cause: cause)
+            showArrival(url, offersRedirects: false, ask: ask, cause: cause)
             return
         }
         // Sent back by the app Plain handed it to ("open in browser"): it stays, redirects too.
         if center.isReturning(url) {
             Signposts.signposter.emitEvent(Signposts.appLinkReturn)
-            showArrival(url, offersRedirects: false, cause: cause)
+            showArrival(url, offersRedirects: false, ask: ask, cause: cause)
             return
         }
-        center.arrive(url, in: self, cause: cause)
+        center.arrive(url, in: self, ask: ask, cause: cause)
     }
 
     /// Runs `open(externalURL:)`'s content flow while dropping only the side-pane change (when
@@ -47,21 +52,29 @@ extension BrowserViewController {
         _ = showArrivalContent(url, offersRedirects: false)
     }
 
+    /// A link from outside that landed in this window because the one it arrived in closed: its
+    /// pane choice is dropped as for any late work, but no message may show beside or over the
+    /// link's page, so Messages still steps away here (owner, 2026-12-18).
+    func linkFromOutsideLandedHere(_ ask: PageAsk) {
+        guard ask == .linkFromOutside else { return }
+        givePageItsRoom(for: .linkFromOutside, cause: .user)
+    }
+
     /// The tab for a link from outside that no app took, loading it. With `offersRedirects`, the
     /// load's redirect hops are offered to apps until the page commits (a tracker link that ends
     /// in an app), and the tab closes when one takes it.
     @discardableResult
-    func showArrival(_ link: URL, offersRedirects: Bool, cause: PaneCause) -> Tab {
+    func showArrival(_ link: URL, offersRedirects: Bool, ask: PageAsk = .outside, cause: PaneCause) -> Tab {
         var opened: Tab!
         switch cause {
         case .user:
-            givePageItsRoom(for: .outside, cause: .user)
+            givePageItsRoom(for: ask, cause: .user)
             opened = showArrivalContent(link, offersRedirects: offersRedirects)
         case .late(let ticket, let door):
             sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
                 opened = self.showArrivalContent(link, offersRedirects: offersRedirects)
             }, pane: {
-                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+                self.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
             })
         }
         return opened

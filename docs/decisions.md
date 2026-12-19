@@ -18927,3 +18927,27 @@ Late and Can't (the vote reached the chat), but the card never changed: no chose
 - **Considered:** the answer itself in the content state (the record already has it, and every
   other record change would still not redraw); a timestamp above the server's stamp (a server
   update could then be older than Plain's and be dropped).
+
+## A link from outside never exposes Messages (owner, 2026-12-18; design lead; link-open-hides-messages)
+
+Owner: "if I open the app by clicking a link, even if what I had before had messages showing, it
+should collapse messages and show the page of the link in its tab properly, so when I click a link
+my messages aren't exposed."
+
+- **Who counts as outside.** A page link that brings Plain forward: the scene's links and
+  activities (`SceneDelegate`: another app's link to the default browser, a universal link, the
+  share extension's Open in Plain, a widget's or Shortcuts' page, Spotlight, Handoff). They ask
+  `PageAsk.linkFromOutside`; links tapped inside Plain (a chat, a post card, Plain Team, a
+  Passport) keep `.outside` and today's rule (beside the page the pane stays).
+- **What it does.** What `.outside` does (the full-screen chat goes down as the page comes in, a
+  post viewer goes), and a side pane on Messages closes too, at any width, in the same
+  `givePageItsRoom` pass (one door, as the page controls' "bring the page forward" uses). The
+  chat's keyboard goes with it (`paneWillHide`, the surface's `endEditing`). Messages keeps its
+  place: opened again it is on the same chat, its scroll and draft as they were.
+- **Only once no app took the link.** The step rides the arrival's pane effect (`LateWork`): a
+  link an app opens (a universal link to its app) changes nothing in Plain.
+- **Cold launch.** `launchWillOpen` sees the launch's page link before the first layout, so a pane
+  left on Messages comes back closed (section and width kept): no frame of the chat before the
+  page. Phones and the Duo closed never bring Messages back at launch already.
+- **Not covered.** The system's app-switcher picture taken when Plain left the screen may still
+  show the chat during iOS's own zoom into Plain on a warm open; Plain draws nothing in it.

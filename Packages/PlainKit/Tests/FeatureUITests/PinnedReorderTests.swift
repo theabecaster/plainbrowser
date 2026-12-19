@@ -105,11 +105,11 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
-    /// The hold: each tile carries a context-menu interaction and an enabled drag on the same view,
-    /// so UIKit lifts the face with the menu and hands it to the drag when the finger moves. Not
-    /// UIControl's own menu: that one shows without a lifted preview and never gives way to a drag
-    /// (the lift never came on iPhone 17).
-    @Test func theHoldOpensTheMenuThatADragLiftsOutOf() async throws {
+    /// The hold: each tile carries a context-menu interaction (the round face lifts) and a drag
+    /// interaction, which is what takes a hold out of its menu; the drag's own picture is clear,
+    /// so its fade at the let-go shows nothing (fix-pinned-drop-fade). Not UIControl's own menu:
+    /// that one shows without a lifted preview and never gives way to a drag.
+    @Test func theHoldOpensTheMenuThatTheCarryClosesOutOf() async throws {
         let (_, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
         let tile = try #require(controller.pinnedTilesForTest.first)
@@ -121,7 +121,51 @@ import UIKit
         let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
         let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
                                                        highlightPreviewForItemWithIdentifier: configuration.identifier)
-        #expect(preview?.view === tile.avatarView, "the face lifts, as the drag's preview")
+        #expect(preview?.target.container === tile.avatarView, "the face lifts")
+        let lift = try #require(controller.pinnedCellForTest?.liftPreviewForTest(tile))
+        #expect(lift.view !== tile.avatarView && lift.view.backgroundColor == .clear, "the drag's picture is clear")
+        #expect(lift.target.container === tile.avatarView)
+    }
+
+    /// A carry: the others make room as the tile passes their places, and the let-go keeps the
+    /// order; one let go away from the grid goes back home and writes nothing.
+    @Test func aCarryMovesAndALetGoAwayGoesHome() async throws {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let cell = try #require(controller.pinnedCellForTest)
+        var tiles = controller.pinnedTilesForTest
+        let ids = tiles.compactMap(\.chatID)
+        cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[2].center],
+                          inside: false)
+        try await Self.landed(cell, controller)
+        #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == ids, "let go away: home")
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [10, 11, 12])
+
+        tiles = controller.pinnedTilesForTest
+        cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[1].center])
+        try await Self.landed(cell, controller)
+        #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == [ids[1], ids[0], ids[2]])
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 12])
+    }
+
+    /// A chat pinned on another device mid-carry shows the model's order under the finger, and
+    /// the drop still goes where the finger is (Codex on fix-pinned-drop-fade).
+    @Test func aPinFromElsewhereMidCarryKeepsTheDrop() async throws {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let cell = try #require(controller.pinnedCellForTest)
+        let tiles = controller.pinnedTilesForTest
+        let start = tiles[0].center, end = tiles[2].center
+        cell.carryForTest(from: start, through: [CGPoint(x: start.x + 20, y: start.y), end]) {
+            model.setPinned(true, for: Self.row(1, at: 0).id)
+            // The model's new pins reach the cell now, between the last move and the drop.
+            cell.show(ConversationListViewController.pinnedInOrder(model.conversations), open: { _ in }, menu: { _ in nil })
+            #expect(cell.tilesForTest.compactMap(\.chatID).count == 4, "the new pin shows mid-carry")
+        }
+        try await Self.landed(cell, controller)
+        let order = Self.ids(ConversationListViewController.pinnedInOrder(model.conversations))
+        #expect(order.firstIndex(of: 10) == 2, "the carried chat lands in the third place: \(order)")
+        #expect(Set(order) == [10, 11, 12, 1])
     }
 
     /// A pin made after a reorder lands last; an unpin closes its gap.
@@ -159,6 +203,14 @@ import UIKit
         return (model, controller, window)
     }
     #endif
+
+    /// Until the carried tile has sprung into its place.
+    private static func landed(_ cell: PinnedCell, _ controller: ConversationListViewController) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while cell.isCarryingForTest, Date() < deadline { await flushMain() }
+        #expect(!cell.isCarryingForTest, "the landing ends")
+        controller.view.layoutIfNeeded()
+    }
 
     private static func flushMain() async {
         await Task.yield()

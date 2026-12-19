@@ -117,6 +117,14 @@ extension FixedChoices {
     /// A pinned chat's tile under a finger: dimmed as a press. Undimmed again once the hold lifts
     /// its face (the menu, a drag), so the face carried is the face that lands.
     public static let messagesPinnedPressAlpha: CGFloat = 0.55
+    /// A carried pinned face's size against its resting size: up enough to read as lifted off the
+    /// grid under the finger, as the menu lifted it, not so much that it covers its neighbours.
+    public static let messagesPinCarryScale: CGFloat = 1.1
+    /// The carried face's shadow (opacity, blur radius and drop, points): a soft lift off the
+    /// paper, as a dragged item's, gone when it lands.
+    public static let messagesPinCarryShadowOpacity: Float = 0.22
+    public static let messagesPinCarryShadowRadius: CGFloat = 10
+    public static let messagesPinCarryShadowOffset: CGFloat = 6
     /// An avatar up to this wide (points) is a row's: its photo is decoded at
     /// `messagesRowAvatarPixels`; a wider one (a pinned face, Info's header) at the photo's own
     /// size (`profilePhotoSide`). Two sizes cover every place.

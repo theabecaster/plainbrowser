@@ -88,9 +88,11 @@ final class PackagesPlaceTests: XCTestCase {
             row.press(forDuration: 1.0)
             pause(0.8)
             shot("place-\(count)-3-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-            pause(0.8)
+            // A tap on the lifted row closes its menu (a point on the screen maps differently on
+            // the open Duo); a second one opens the detail if the first did not.
             row.tap()
+            pause(0.8)
+            if !app.textFields["package.detail.name"].waitFor(timeout: 2) { row.tap() }
             XCTAssertTrue(app.textFields["package.detail.name"].waitFor(timeout: 5))
             pause(1.5)
             shot("place-\(count)-4-detail")

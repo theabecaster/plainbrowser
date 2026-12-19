@@ -2128,7 +2128,12 @@ extension MessagesFixtureModel {
             messages: [
                 ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
                 ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: "Sam Okafor added Noor Haddad.", date: at(2, 19, 4)),
-                theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
+                // Three kinds of reaction: the reactions' card's filter (reaction-details).
+                theirs(ivy, "Who's in for Sunday?", at(1, 7, 41), reactions: [
+                    ChatReaction(emoji: "👍", count: 2, isMine: true, people: [sam]),
+                    ChatReaction(emoji: "🔥", count: 1, isMine: false, people: [leo]),
+                    ChatReaction(emoji: "❤️", count: 1, isMine: false, people: [noor]),
+                ]),
                 theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
                 theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
                 // Leo's identity change waits for Accept: it has not reached him yet.

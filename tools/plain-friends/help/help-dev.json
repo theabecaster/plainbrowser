@@ -6984,8 +6984,8 @@
     "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo."
    },
    "body": {
-    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. On a countdown the same list shows who is in, who is late and who can't.",
-    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. With more than one kind of emoji, tap one at the top to see only its people, or All for everyone. On a countdown the same list shows who is in, who is late and who can't.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. Con más de un tipo de emoji, toca uno arriba para ver solo a quienes lo usaron, o Todas para ver a todos. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
    },
    "changed": []
   },

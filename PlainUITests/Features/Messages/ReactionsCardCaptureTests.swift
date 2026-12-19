@@ -71,6 +71,112 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3))
     }
 
+    /// The filter by emoji (reaction-details): Ivy's "Who's in for Sunday?" holds 👍 (the user's
+    /// and Sam's), 🔥 (Leo) and ❤️ (Noor). The strip says All 4, 👍 2, 🔥 1, ❤️ 1; a tab shows only
+    /// its people; All shows everyone again, the user first.
+    func testTheFilterShowsEachEmojiAndItsPeople() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = ivysQuestion(in: app)
+        XCTAssertTrue(row.waitForStableFrame(timeout: 5))
+        let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
+        XCTAssertTrue(tapPill(of: row, until: card), "a tap on the reactions opens the card")
+        let all = app.descendants(matching: .any)["chat.reactions.filter.all"].firstMatch
+        XCTAssertTrue(all.waitFor(timeout: 3), "the filter shows with three kinds")
+        XCTAssertTrue(all.label.hasSuffix(", 4"), "All and its count: \(all.label)")
+        XCTAssertTrue(all.isSelected)
+        let tabs = app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(tabs, ["👍, 2", "🔥, 1", "❤️, 1"])
+        XCTAssertEqual(people(in: app).count, 4)
+        shot("reactions-filter-all")
+
+        app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '🔥'")).firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app) == ["Leo Park, 🔥"] }, "🔥 shows Leo alone: \(people(in: app))")
+        shot("reactions-filter-fire")
+
+        all.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app).count == 4 }, "All again: \(people(in: app))")
+        XCTAssertTrue(people(in: app).first?.hasPrefix("You, 👍") == true)
+        // Your own row still takes yours back, from a picked filter too.
+        app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '👍'")).firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app).count == 2 }, "👍 shows you and Sam: \(people(in: app))")
+        app.descendants(matching: .any)["chat.reactions.mine"].firstMatch.tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
+    }
+
+    /// The moments of the frame strips, at a quarter speed, for a screen recording made alongside
+    /// (`scripts/matrix.sh --record`): the card growing from the pill, a filter's pick (the
+    /// selection sliding, the rows crossfading, the card following their height), and All again.
+    /// XCUITest waits for the app to settle after each tap, so screenshots alone see only the end.
+    func testCaptureTheCardsMotion() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list", "-PlainAnimationSpeed", "0.25"]
+        app.launch()
+        XCTAssertTrue(open("Run club", in: app), "Run club opens")
+        let row = ivysQuestion(in: app)
+        XCTAssertTrue(row.waitForStableFrame(timeout: 8))
+        let card = app.descendants(matching: .any)["chat.reactions"].firstMatch
+        // Find the pill, close the card, then open it again from there with the frames running.
+        XCTAssertTrue(tapPill(of: row, until: card))
+        dismissCard(card, in: app)
+        XCTAssertTrue(card.waitForAbsence(timeout: 5))
+        pause(1)
+        let frame = row.frame
+        moment("open")
+        row.coordinate(withNormalizedOffset: .zero).withOffset(pillOffset ?? CGVector(dx: frame.width / 2, dy: frame.height - 8)).tap()
+        shot("reactions-open")
+        XCTAssertTrue(card.waitFor(timeout: 3))
+        let fire = app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '🔥'")).firstMatch
+        XCTAssertTrue(fire.waitFor(timeout: 3))
+        pause(1)
+        moment("pick")
+        fire.tap()
+        shot("reactions-pick")
+        pause(1)
+        moment("all")
+        app.descendants(matching: .any)["chat.reactions.filter.all"].firstMatch.tap()
+        shot("reactions-all")
+        pause(1)
+    }
+
+    private func ivysQuestion(in app: XCUIApplication) -> XCUIElement {
+        let row = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Who's in for Sunday")
+        ).firstMatch
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        for _ in 0..<6 where !row.waitFor(timeout: 3) {
+            history.swipeDown(velocity: .slow)
+            pause(0.8)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Ivy's question")
+        return row
+    }
+
+    /// The people rows the card shows now, top to bottom.
+    private func people(in app: XCUIApplication) -> [String] {
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["chat.reactions.mine", "chat.reactions.row"]))
+            .allElementsBoundByIndex
+        return rows.sorted { $0.frame.minY < $1.frame.minY }.map(\.label)
+    }
+
+    /// A tap clear of the card closes it (the card is all the tests reach while it shows).
+    private func dismissCard(_ card: XCUIElement, in app: XCUIApplication) {
+        let screen = app.windows.firstMatch.frame
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["chat.reactions.mine", "chat.reactions.row"]))
+            .allElementsBoundByIndex.map(\.frame)
+        let top = rows.map(\.minY).min() ?? screen.midY, bottom = rows.map(\.maxY).max() ?? screen.midY
+        let y = top - 90 > screen.minY + 140 ? top - 90 : min(bottom + 40, screen.maxY - 40)
+        let x = rows.isEmpty ? screen.midX : (rows.map(\.minX).min()! + rows.map(\.maxX).max()!) / 2
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
+    }
+
+    /// A moment the strips are cut from, in epoch seconds (`run-t0.txt` is the recording's start).
+    private func moment(_ name: String) {
+        print(String(format: "REACTIONS moment %@ %.3f", name, Date().timeIntervalSince1970))
+    }
+
     /// Where the last tap found the pill, from the row's top left: tried first next time.
     private var pillOffset: CGVector?
 

@@ -59,4 +59,27 @@ import Testing
         #expect(ChatReactors.spoken(row, title: CountdownWording.capsule(.going)) == "Ana Reyes, \(CountdownWording.capsule(.going))")
         #expect(ChatReactors.spoken(row, title: nil) == "Ana Reyes, 👍")
     }
+
+    /// The filter (reaction-details): only with two kinds or more; All shows every group, an
+    /// emoji its own, a gone emoji falls back to All; each tab says its count.
+    @Test func filterByEmojiWithCounts() {
+        let one = ChatReactors([ChatReaction(emoji: "👍", count: 2, isMine: false, people: [Self.ana, Self.leo])], me: Self.me, countdown: false)
+        #expect(!one.filters)
+        let list = ChatReactors([
+            ChatReaction(emoji: "👍", count: 3, isMine: true, people: [Self.leo, Self.ana]),
+            ChatReaction(emoji: "❤️", count: 1, isMine: false, people: [Self.mia]),
+        ], me: Self.me, countdown: false)
+        #expect(list.filters)
+        #expect(list.shown(nil).map(\.emoji) == ["👍", "❤️"])
+        #expect(list.shown("❤️").map(\.emoji) == ["❤️"])
+        #expect(list.shown("🔥").map(\.emoji) == ["👍", "❤️"])
+        #expect(ChatReactors.spokenTab(nil, total: list.rows.count) == "\(MessagesWording.reactionsAll), 4")
+        #expect(ChatReactors.spokenTab(list.groups[0], total: 4) == "👍, 3")
+        // A countdown's tab names the answer.
+        let countdown = ChatReactors([
+            ChatReaction(emoji: "👍", count: 1, isMine: false, people: [Self.ana]),
+            ChatReaction(emoji: "⏳", count: 1, isMine: false, people: [Self.leo]),
+        ], me: Self.me, countdown: true)
+        #expect(ChatReactors.spokenTab(countdown.groups[1], total: 2) == "\(CountdownWording.capsule(.late)), 1")
+    }
 }

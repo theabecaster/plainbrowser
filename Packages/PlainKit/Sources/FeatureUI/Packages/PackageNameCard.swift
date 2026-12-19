@@ -191,6 +191,7 @@ private final class KeyboardDockPresentation: UIPresentationController {
             probe.heightAnchor.constraint(equalToConstant: 1),
             probe.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor),
         ])
+        container.layoutIfNeeded()
         if let card = presentedView {
             card.layer.cornerRadius = 24
             card.layer.cornerCurve = .continuous
@@ -210,18 +211,23 @@ private final class KeyboardDockPresentation: UIPresentationController {
     override var frameOfPresentedViewInContainerView: CGRect {
         guard let container = containerView else { return .zero }
         let host = pane ?? container
-        let area = host.convert(host.bounds.inset(by: host.safeAreaInsets), to: container)
+        var area = host.convert(host.bounds.inset(by: host.safeAreaInsets), to: container)
+        // Never under the window's own top (the status bar): the pane's view may start above it.
+        let safeTop = container.safeAreaInsets.top
+        if area.minY < safeTop { area = CGRect(x: area.minX, y: safeTop, width: area.width, height: max(area.maxY - safeTop, 0)) }
         let margin = Spacing.s
         let height = presentedViewController.preferredContentSize.height
-        let keyboardTop = container.keyboardLayoutGuide.layoutFrame.minY
+        // The keyboard's top as the probe was last laid out (the guide's own frame lags a layout).
+        let keyboardTop = probe.superview == nil ? container.bounds.maxY : probe.frame.maxY
         let foot = min(area.maxY, keyboardTop) - margin
         let top = max(area.minY + margin, foot - height)
         return CGRect(x: area.minX + margin, y: top, width: max(area.width - 2 * margin, 0), height: height)
     }
 
-    override func containerViewWillLayoutSubviews() {
-        super.containerViewWillLayoutSubviews()
-        presentedView?.frame = frameOfPresentedViewInContainerView
+    override func containerViewDidLayoutSubviews() {
+        super.containerViewDidLayoutSubviews()
+        let frame = frameOfPresentedViewInContainerView
+        if presentedView?.frame != frame { presentedView?.frame = frame }
     }
 
     @objc private func cancel() {

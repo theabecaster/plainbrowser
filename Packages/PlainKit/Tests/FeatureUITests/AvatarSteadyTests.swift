@@ -128,10 +128,54 @@ import UIKit
             let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
             let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
                                                            highlightPreviewForItemWithIdentifier: configuration.identifier)
-            #expect(preview?.view === tile.avatarView)
+            // A still copy of the face, on the face: UIKit hides the view a menu lifts, and a carry
+            // takes the face out from under the menu as it closes.
+            #expect(preview?.view !== tile.avatarView)
+            #expect(preview?.target.container === tile.avatarView)
             #expect(tile.alpha == 1, "the lifted face is not the pressed, dimmed one: \(tile.alpha)")
             tile.isHighlighted = false
             #expect(tile.alpha == 1)
+        }
+    }
+
+    /// A carried pinned chat is the tile itself from hold to place (fix-pinned-drop-fade): it never
+    /// fades, its face stays its photo, and after the let-go it rests in its new place at full
+    /// size, with its name back (owner, TestFlight 2026-12-18: the dropped photo blinked pale).
+    @Test func aCarriedTileLandsWithoutAFade() async throws {
+        let model = MessagesFixtureModel(.standard)
+        let person = ChatPerson(id: MessagesFixtureModel.id(990), name: "Ivo Sand", handle: "ivo")
+        let photo = try Self.photo(for: person.id)
+        defer { ProfilePhotos.shared.put(nil, for: person.id.uuidString); try? FileManager.default.removeItem(at: photo.url) }
+        model.conversations = (0..<3).map { index in
+            ChatSummary(id: MessagesFixtureModel.id(993 + index), title: "Ivo Sand", isGroup: false, people: [person], preview: "",
+                        date: Date(timeIntervalSince1970: 1_796_472_000 - Double(index) * 60), isPinned: true)
+        }
+        let controller = ConversationListViewController(model: model, host: StubListHost())
+        try await withWindow(root: controller) { _ in
+            if !controller.hasDrawnForTest { controller.viewDidAppear(false) }
+            try await untilEachTurn("the pinned photos") {
+                controller.view.layoutIfNeeded()
+                return controller.pinnedTilesForTest.count == 3 && controller.pinnedTilesForTest.allSatisfy { $0.avatarForTest.imageForTest != nil }
+            }
+            let cell = try #require(controller.pinnedCellForTest)
+            let tiles = controller.pinnedTilesForTest
+            let first = tiles[0], last = tiles[2]
+            let face = first.avatarForTest.imageForTest
+            let start = first.center, end = last.center
+            cell.carryForTest(from: start, through: [
+                CGPoint(x: start.x + 20, y: start.y), CGPoint(x: (start.x + end.x) / 2, y: start.y), end,
+            ])
+            #expect(first.alpha == 1, "the carried tile never fades: \(first.alpha)")
+            #expect(first.superview != nil && first.window != nil, "the tile itself lands")
+            #expect(first.avatarForTest.imageForTest === face, "the same photo, never redrawn")
+            try await untilEachTurn("the landing") {
+                controller.view.layoutIfNeeded()
+                return !cell.isCarryingForTest
+            }
+            #expect(controller.pinnedTilesForTest.last === first, "it rests last")
+            #expect(first.avatarForTest.transform == .identity, "at its resting size")
+            #expect(first.alpha == 1)
+            #expect(model.conversations.first { $0.id == first.chatID }?.pinOrder == 2, "the new order is the account's")
         }
     }
 

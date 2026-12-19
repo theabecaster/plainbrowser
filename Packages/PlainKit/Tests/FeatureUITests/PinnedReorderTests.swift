@@ -105,23 +105,51 @@ import UIKit
             == [MessagesWording.movePinBefore("c10"), MessagesWording.movePinAfter("c11")], "names follow the new neighbours")
     }
 
-    /// The hold: each tile carries a context-menu interaction and an enabled drag on the same view,
-    /// so UIKit lifts the face with the menu and hands it to the drag when the finger moves. Not
-    /// UIControl's own menu: that one shows without a lifted preview and never gives way to a drag
-    /// (the lift never came on iPhone 17).
-    @Test func theHoldOpensTheMenuThatADragLiftsOutOf() async throws {
+    /// The hold: each tile carries a context-menu interaction (the round face lifts), and the
+    /// grid's carry hold runs beside it; no system drag (its picture faded at the let-go,
+    /// fix-pinned-drop-fade). Not UIControl's own menu: that one shows without a lifted preview.
+    @Test func theHoldOpensTheMenuThatTheCarryClosesOutOf() async throws {
         let (_, controller, window) = await Self.showPinnedList()
         defer { Self.tearDownWindow(window) }
         let tile = try #require(controller.pinnedTilesForTest.first)
         #expect(!tile.isContextMenuInteractionEnabled, "not the button-style menu")
         let menu = try #require(tile.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        let drag = try #require(tile.interactions.compactMap { $0 as? UIDragInteraction }.first)
-        #expect(drag.isEnabled)
+        #expect(tile.interactions.allSatisfy { !($0 is UIDragInteraction) }, "no system drag")
+        let grid = try #require(controller.pinnedCellForTest?.gridForTest)
+        let hold = try #require(grid.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first)
+        #expect(hold.isEnabled)
+        let menuHold = UILongPressGestureRecognizer()
+        tile.addGestureRecognizer(menuHold)
+        #expect(hold.delegate?.gestureRecognizer?(hold, shouldRecognizeSimultaneouslyWith: menuHold) == true, "the carry shares the menu's hold")
+        tile.removeGestureRecognizer(menuHold)
         let delegate = try #require(menu.delegate)
         let configuration = try #require(delegate.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
         let preview = delegate.contextMenuInteraction?(menu, configuration: configuration,
                                                        highlightPreviewForItemWithIdentifier: configuration.identifier)
-        #expect(preview?.view === tile.avatarView, "the face lifts, as the drag's preview")
+        #expect(preview?.target.container === tile.avatarView, "the face lifts")
+    }
+
+    /// A carry: the others make room as the tile passes their places, and the let-go keeps the
+    /// order; one let go away from the grid goes back home and writes nothing.
+    @Test func aCarryMovesAndALetGoAwayGoesHome() async throws {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let cell = try #require(controller.pinnedCellForTest)
+        var tiles = controller.pinnedTilesForTest
+        let ids = tiles.compactMap(\.chatID)
+        cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[2].center],
+                          inside: false)
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+        #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == ids, "let go away: home")
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [10, 11, 12])
+
+        tiles = controller.pinnedTilesForTest
+        cell.carryForTest(from: tiles[0].center, through: [CGPoint(x: tiles[0].center.x + 20, y: tiles[0].center.y), tiles[1].center])
+        await Self.flushMain()
+        controller.view.layoutIfNeeded()
+        #expect(controller.pinnedTilesForTest.compactMap(\.chatID) == [ids[1], ids[0], ids[2]])
+        #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 12])
     }
 
     /// A pin made after a reorder lands last; an unpin closes its gap.

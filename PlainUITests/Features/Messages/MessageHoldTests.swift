@@ -38,14 +38,14 @@ final class MessageHoldTests: XCTestCase {
         let paper = try XCTUnwrap(own, "an own message above").frame
         let control = CGRect(x: frame.minX + 16, y: paper.minY, width: 28, height: min(paper.height, 28))
 
-        let before = app.screenshot().image
+        let before = shot(of: app)
         let face = tint(of: column, against: control, in: before)
         XCTAssertGreaterThan(face.strength, 0.02, "the face shows beside the message at rest")
 
         // The message's text: past the face, on the bubble's first line.
         hold(row, at: CGVector(dx: 16 + 28 + 6 + 24, dy: bubbleLine(of: row)), in: app, showing: "chat.menu.reply")
         pause(0.8)
-        let during = app.screenshot().image
+        let during = shot(of: app)
         attach(during, "hold-group-menu")
         try app.skipForTheSimulatorsKeyboard()
         let held = tint(of: column, against: control, in: during)
@@ -59,7 +59,7 @@ final class MessageHoldTests: XCTestCase {
 
         closeMenu(in: app)
         pause(1)
-        let after = app.screenshot().image
+        let after = shot(of: app)
         attach(after, "hold-group-after")
         XCTAssertEqual(row.frame, frame, "the row is where it was")
         XCTAssertLessThan(difference(before, after, in: frame), 1.5, "the row looks as it did before the hold")
@@ -79,14 +79,14 @@ final class MessageHoldTests: XCTestCase {
         pause(1)
         for (row, name, offset) in [(theirs, "theirs", CGVector(dx: 40, dy: 18)), (own, "own", CGVector(dx: own.frame.width - 44, dy: 18))] {
             let frame = row.frame
-            let before = app.screenshot().image
+            let before = shot(of: app)
             hold(row, at: offset, in: app, showing: "chat.menu.reply")
             pause(0.8)
-            let during = app.screenshot().image
+            let during = shot(of: app)
             attach(during, "hold-direct-\(name)-menu")
             closeMenu(in: app)
             pause(1)
-            let after = app.screenshot().image
+            let after = shot(of: app)
             XCTAssertEqual(row.frame, frame, "\(name): the row is where it was")
             XCTAssertLessThan(difference(before, after, in: frame), 1.5, "\(name): the row looks as it did before the hold")
         }
@@ -329,9 +329,26 @@ final class MessageHoldTests: XCTestCase {
     // MARK: Reading the screen
 
     /// The screen's pixels under `rect` (points), one per point, as RGB 0 to 1.
-    // Shots are the app's own (`app.screenshot()`), read in its frame's points: on the Duo
-    // unfolded `XCUIScreen.main` is the outer screen, dark while the app is on the inner one, so
-    // the face read 0 there (fix-duo-menu-keyboard, 2026-12-19, failing on dev too).
+    /// The screen the app is on, whole, in the points its elements' frames use. On the Duo
+    /// unfolded `XCUIScreen.main` (and the app's own shot) is the outer screen, dark while the app
+    /// is on the inner one, so the face read 0 there (fix-duo-menu-keyboard, 2026-12-19, on dev
+    /// too): the screen whose size is the app's frame, else the brightest.
+    private func shot(of app: XCUIApplication) -> UIImage {
+        let size = app.frame.size
+        let shots = XCUIScreen.screens.map { $0.screenshot().image }
+        print("hold-shot app=\(size) screens=\(shots.map(\.size))")
+        if let match = shots.first(where: { abs($0.size.width - size.width) < 2 && abs($0.size.height - size.height) < 2 }) {
+            return match
+        }
+        return shots.max { brightness($0) < brightness($1) } ?? XCUIScreen.main.screenshot().image
+    }
+
+    private func brightness(_ image: UIImage) -> Double {
+        let middle = CGRect(x: image.size.width / 4, y: image.size.height / 4, width: image.size.width / 2, height: image.size.height / 2)
+        let all = pixels(of: middle.insetBy(dx: middle.width / 2 - 20, dy: middle.height / 2 - 20), in: image)
+        return all.reduce(0) { $0 + $1[0] + $1[1] + $1[2] }
+    }
+
     private func pixels(of rect: CGRect, in image: UIImage) -> [[Double]] {
         let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
         let scale = image.scale

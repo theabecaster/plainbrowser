@@ -291,8 +291,10 @@ extension BrowserViewController {
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
-            showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, cause: cause)
+            showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, keysGoToField: true, cause: cause)
             beginAddressEditing()
+            // The field has the keys now, from the page that left: it goes (`passKeysOn`).
+            session.pool.releaseKeyHolders()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
             // Another tab the person made (its field open: the moment will see the keyboard).
             switcherHint.personOpenedTab(.inFront)

@@ -14,4 +14,6 @@ let launchFirstFrameInterval = Signposts.signposter.beginInterval(Signposts.laun
 TestAnimationIdle.balanceFreedStatesIfTesting(beforeLaunch: true)
 #endif
 
-_ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))
+_ = UIApplicationMain(
+    CommandLine.argc, CommandLine.unsafeArgv, NSStringFromClass(PlainApplication.self), NSStringFromClass(AppDelegate.self)
+)

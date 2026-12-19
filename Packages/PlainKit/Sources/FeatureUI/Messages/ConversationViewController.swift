@@ -4394,7 +4394,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
             if let id = action.accessibilityIdentifier, answerReacts.contains(id) { continue }
             var name = action.title
-            if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
+            if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react."), id != "chat.react.more" {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
             }
             // The menu's second line goes with it (Show All, until you leave; Unhide, on all your
@@ -4453,12 +4453,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
             let mine = message.reactions.first { $0.isMine }?.emoji
-            let quick = FixedChoices.messagesQuickReactions.map { emoji in
+            // The account's row (it learns the emoji the person uses), with the user's own reaction
+            // in it however it was made, then the emoji button (any-emoji-reactions).
+            var quick = ReactionUses.row(model.quickReactions, showing: mine).map { emoji in
                 let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message) }
                 action.state = emoji == mine ? .on : .off
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
             }
+            let more = UIAction(title: MessagesWording.moreEmoji, image: UIImage(systemName: ChatTapbackView.anyEmojiSymbol)) { [weak self] _ in
+                self?.pickAnyEmoji(for: message)
+            }
+            more.accessibilityIdentifier = "chat.react.more"
+            quick.append(more)
             for row in Self.reactionRows(quick, width: collectionView.bounds.width) {
                 let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: row)
                 palette.preferredElementSize = .small
@@ -4656,7 +4663,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // Two rows of reactions read top to bottom wherever the menu opens: the system's own
         // order would flip them when the menu sits above the message (Codex, ui-reaction-rows).
-        if Self.reactionRows(FixedChoices.messagesQuickReactions, width: collectionView.bounds.width).count > 1 {
+        if Self.reactionRows(Array(repeating: 0, count: FixedChoices.messagesQuickReactions.count + 1), width: collectionView.bounds.width).count > 1 {
             configuration.preferredMenuElementOrder = .fixed
         }
         return configuration
@@ -5097,11 +5104,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         showTapback(for: message, over: focus)
     }
 
-    private func showTapback(for message: ChatMessage, over focus: UIView) {
+    private func showTapback(for message: ChatMessage, over focus: UIView, picking: Bool = false) {
         tapback?.dismiss(animated: false)
         // A running countdown of someone else's: the double tap offers the answers instead of the
         // reactions, so a stray emoji never wipes one (chat-timer-plan §4.1).
-        if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+        // The menu's emoji button asked for any emoji: the keyboard, not the answers.
+        if !picking, let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
             let answers = CountdownAnswer.allCases
             let picker = ChatTapbackView(emojis: answers.map(\.emoji), selected: c.myAnswer?.emoji)
             picker.onPick = { [weak self] emoji in
@@ -5114,14 +5122,35 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         let mine = message.reactions.first { $0.isMine }?.emoji
-        let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
-        picker.onPick = { [weak self] emoji in
-            guard let self else { return }
+        let picker = ChatTapbackView(emojis: ReactionUses.row(model.quickReactions, showing: mine), selected: mine, anyEmoji: true)
+        picker.onPick = { [weak self, weak picker] emoji in
+            guard let self, let picker else { return }
+            // From the keyboard the emoji already on the message stays: only the row's own button
+            // takes a reaction back.
+            if picker.isPicking, emoji == mine { return }
             self.react(emoji, to: message)
         }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
         tapback = picker
         picker.show(over: focus, in: view, own: message.isOwn)
+        if picking { picker.pickAny() }
+    }
+
+    /// The menu's emoji button: once the message has landed, the quick reactions' card stands
+    /// over it with the emoji keyboard up (any-emoji-reactions). The composer's keyboard does not
+    /// come back meanwhile: the keyboard is the picker's.
+    private func pickAnyEmoji(for message: ChatMessage) {
+        let id = message.id
+        let open = { [weak self] in
+            guard let self, let index = self.indexByMessage[id],
+                  let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
+                  let shown = cell.message, let focus = cell.focusView else { return }
+            self.showTapback(for: shown, over: focus, picking: true)
+        }
+        // VoiceOver's action: no menu is closing, the card opens now.
+        guard menuPhase != .none else { return open() }
+        menuLeftConversation = true
+        afterMenuLanded = open
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

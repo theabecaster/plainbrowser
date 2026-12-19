@@ -31,6 +31,10 @@ public final class MessagesService {
     /// Unread messages across accepted conversations: the chip's "2 new" and the app badge.
     public private(set) var unreadCount = 0
 
+    /// The quick reactions' row: the defaults, adapted to the emoji this account reacts with
+    /// (`ReactionUses.quickRow`; any-emoji-reactions). Ready before any hold: the menu reads it.
+    public private(set) var quickReactions = FixedChoices.messagesQuickReactions
+
     /// Every account this one blocked, not only friends.
     public private(set) var blockedAccountIDs: Set<String> = []
     /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
@@ -222,6 +226,8 @@ public final class MessagesService {
                     lastTeamAssist = nil
                     // A read for the account that left is never kept.
                     plainTeamTrustKept = plainTeamTrustTickets
+                    // Another account's emoji are not this one's: the defaults until its own come.
+                    if quickReactions != FixedChoices.messagesQuickReactions { quickReactions = FixedChoices.messagesQuickReactions }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
@@ -328,6 +334,8 @@ public final class MessagesService {
             if setupProblem != value { setupProblem = value }
         case .joinedKey(let value):
             if holdsJoinedKey != value { holdsJoinedKey = value }
+        case .quickReactions(let row):
+            if quickReactions != row { quickReactions = row }
         }
     }
 

@@ -72,6 +72,9 @@ enum MessagesBackendEvent: Sendable {
     case setupProblem(SetupProblem?)
     /// This device holds the account key a scan brought (Sign Out asks before it forgets it).
     case joinedKey(Bool)
+    /// The quick reactions' row for the account now (`ReactionUses.quickRow`), worked out off
+    /// the main thread so a hold on a message reads it at once.
+    case quickReactions([String])
 }
 
 /// Outcome of storing an outgoing message in the backend.

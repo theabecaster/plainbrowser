@@ -1,13 +1,24 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import MessagesCore
+import PerfSignposts
 import UIKit
+import os
 
 /// The quick reactions a double tap on a message opens (Messages' tapback): one row of emoji on
 /// a card just above the message (below it when there is no room), the user's own marked. A pick
 /// reacts (again: takes it back) and closes; a tap anywhere else closes. No haptic: the reaction
 /// shows on the message.
-final class ChatTapbackView: UIView {
+///
+/// With `anyEmoji`, the row ends in the emoji button (any-emoji-reactions, as Messages' grey face
+/// at the end of its Tapback row): it opens the system's emoji keyboard, the card stays over the
+/// message (lifted above the keyboard where the keyboard would cover it), and the emoji typed is
+/// the reaction. The message menu's own emoji button opens the card straight in that state.
+final class ChatTapbackView: UIView, UITextFieldDelegate {
+    /// The emoji button's face (Messages' grey face at the end of its Tapback row). One screen
+    /// uses it, the conversation (its menu and this card), so it stays a literal (ui-motion §2.1).
+    static let anyEmojiSymbol = "face.smiling"
     var onPick: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
     let card = UIView()
@@ -16,8 +27,17 @@ final class ChatTapbackView: UIView {
     /// Each reaction's width: a full tap target, narrowed only where the row would not fit
     /// (the Duo's side pane: the heart was cut at the pane's edge, design review 2026-12-07).
     private var widths: [NSLayoutConstraint] = []
+    /// The emoji button, when the row has one.
+    private var moreButton: UIButton?
+    /// The field the emoji keyboard types into: never seen, it only holds the keyboard.
+    private let field = EmojiField()
+    /// Where the card sits over the message (before any lift above the keyboard).
+    private var restingFrame: CGRect = .zero
+    private var pickerInterval: OSSignpostIntervalState?
+    private var keyboardObserver: NSObjectProtocol?
+    private(set) var isPicking = false
 
-    init(emojis: [String], selected: String?) {
+    init(emojis: [String], selected: String?, anyEmoji: Bool = false) {
         super.init(frame: .zero)
         catcher.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchDown)
         catcher.isAccessibilityElement = false
@@ -53,11 +73,29 @@ final class ChatTapbackView: UIView {
                 self?.onPick(emoji)
                 self?.dismiss(animated: true)
             }, for: .primaryActionTriggered)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            let width = button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget)
-            widths.append(width)
-            NSLayoutConstraint.activate([width, button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)])
-            row.addArrangedSubview(button)
+            add(button)
+        }
+        if anyEmoji {
+            let button = UIButton(type: .system)
+            var configuration = UIButton.Configuration.plain()
+            configuration.image = UIImage(systemName: Self.anyEmojiSymbol)
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+            configuration.baseForegroundColor = .secondaryLabel
+            configuration.contentInsets = .zero
+            configuration.cornerStyle = .capsule
+            button.configuration = configuration
+            button.accessibilityLabel = MessagesWording.moreEmoji
+            button.accessibilityIdentifier = "chat.tapback.more"
+            button.addAction(UIAction { [weak self] _ in self?.pickAny() }, for: .primaryActionTriggered)
+            add(button)
+            moreButton = button
+            field.delegate = self
+            field.accessibilityIdentifier = "chat.tapback.field"
+            // Off the card's face: it holds the keyboard and shows nothing.
+            field.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+            field.alpha = 0.011
+            field.isAccessibilityElement = false
+            card.addSubview(field)
         }
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: card.topAnchor, constant: 4),
@@ -72,6 +110,18 @@ final class ChatTapbackView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
+    }
+
+    private func add(_ button: UIButton) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let width = button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget)
+        widths.append(width)
+        NSLayoutConstraint.activate([width, button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)])
+        row.addArrangedSubview(button)
+    }
+
     override func accessibilityPerformEscape() -> Bool {
         dismiss(animated: true)
         return true
@@ -82,6 +132,7 @@ final class ChatTapbackView: UIView {
         frame = container.bounds
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
         catcher.frame = bounds
+        catcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(self)
         let safe = container.safeAreaLayoutGuide.layoutFrame
         var size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -113,6 +164,7 @@ final class ChatTapbackView: UIView {
         let origin = CGPoint(x: own ? card.bounds.maxX : 0, y: below ? 0 : card.bounds.maxY)
         card.layer.anchorPoint = CGPoint(x: origin.x / card.bounds.width, y: origin.y / card.bounds.height)
         card.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        restingFrame = card.frame
         if Motion.prefersCrossfade {
             card.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.card.alpha = 1 }
@@ -127,8 +179,74 @@ final class ChatTapbackView: UIView {
         UIAccessibility.post(notification: .screenChanged, argument: row.arrangedSubviews.first)
     }
 
+    // MARK: Any emoji
+
+    /// The emoji keyboard comes up; the button shows picked while it is up. Typing an emoji
+    /// reacts with it and closes; a tap outside closes.
+    func pickAny() {
+        guard let moreButton, !isPicking, superview != nil else { return }
+        isPicking = true
+        pickerInterval = Signposts.signposter.beginInterval(Signposts.messagesReactPicker)
+        var configuration = moreButton.configuration
+        configuration?.background.backgroundColor = Palette.accentOnPaper.withAlphaComponent(0.2)
+        configuration?.baseForegroundColor = Palette.accentOnPaper
+        moreButton.configuration = configuration
+        moreButton.isSelected = true
+        keyboardObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated { self?.keyboardMoves(note) }
+        }
+        if !field.becomeFirstResponder() {
+            // No keyboard can come (a hardware keyboard's own emoji panel, a refusal): the row
+            // stays as it is.
+            endPickerInterval()
+        }
+    }
+
+    /// The card stays over its message unless the keyboard would cover it: then it rides just
+    /// above the keyboard, with it.
+    private func keyboardMoves(_ note: Notification) {
+        guard isPicking, let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let keyboard = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
+        var target = restingFrame
+        if keyboard.height > 0, keyboard.minY < bounds.maxY, target.maxY > keyboard.minY - Spacing.s {
+            target.origin.y = max(safeAreaInsets.top + Spacing.s, keyboard.minY - Spacing.s - target.height)
+        }
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        if keyboard.height > 0, keyboard.minY < bounds.maxY { endPickerInterval() }
+        guard target != card.frame else { return }
+        if Motion.prefersCrossfade || duration == 0 {
+            card.frame = target
+        } else {
+            UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState]) { self.card.frame = target }
+        }
+    }
+
+    private func endPickerInterval() {
+        guard let pickerInterval else { return }
+        self.pickerInterval = nil
+        Signposts.signposter.endInterval(Signposts.messagesReactPicker, pickerInterval)
+    }
+
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        // Only one emoji reacts; anything else (a letter from another keyboard) is not taken.
+        guard let emoji = ReactionEmoji.single(string) else { return false }
+        Signposts.signposter.emitEvent(Signposts.messagesReactAny)
+        onPick(emoji)
+        dismiss(animated: true)
+        return false
+    }
+
     func dismiss(animated: Bool) {
         guard superview != nil else { return }
+        if let keyboardObserver {
+            NotificationCenter.default.removeObserver(keyboardObserver)
+            self.keyboardObserver = nil
+        }
+        endPickerInterval()
+        if field.isFirstResponder { field.resignFirstResponder() }
+        isPicking = false
         onDismiss()
         guard animated else { return removeFromSuperview() }
         UIView.animate(withDuration: Motion.popoverLeaveFade, animations: {
@@ -136,5 +254,32 @@ final class ChatTapbackView: UIView {
             if !Motion.prefersCrossfade { self.card.transform = CGAffineTransform(scaleX: Motion.popoverEndScale, y: Motion.popoverEndScale) }
         }, completion: { _ in self.removeFromSuperview() })
     }
+}
+
+/// The field the emoji keyboard types into: it asks the system for the emoji keyboard
+/// (`textInputMode`, the public way to name a keyboard; UIKit has no emoji keyboard type). When the
+/// person turned the emoji keyboard off, the keyboard they use comes, and its globe key reaches
+/// emoji as anywhere.
+final class EmojiField: UITextField {
+    override var textInputMode: UITextInputMode? {
+        UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        autocorrectionType = .no
+        autocapitalizationType = .none
+        spellCheckingType = .no
+        smartInsertDeleteType = .no
+        inlinePredictionType = .no
+        tintColor = .clear
+        textColor = .clear
+        // No bar of suggestions above the keys: the keyboard is the picker, nothing more.
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 #endif

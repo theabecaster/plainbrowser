@@ -205,6 +205,47 @@ import Testing
         await stop(ana1, ana2, ana3, ana4)
     }
 
+    /// The quick reactions learn the emoji the person reacts with, on every phone of the account
+    /// and on a new one (any-emoji-reactions): the uses ride the settings record, sealed.
+    @Test func reactionUsesFollowTheAccount() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let id = await ben.send("hi Ana", in: chat)
+        try await eventually("ana has it") { await ana1.texts(in: chat).count == 1 }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        #expect(await ana2.engine.quickReactions() == FixedChoices.messagesQuickReactions)
+        try await ana1.engine.react(emoji: "🦖", messageID: id, conversationID: chat)
+        #expect(await ana1.engine.quickReactions().last == "🦖", "at once on the phone that reacted")
+        try await eventually("ana2 learns it") { await ana2.engine.quickReactions().contains("🦖") }
+        // A removal teaches nothing; a skin-toned ZWJ emoji is one emoji.
+        try await eventually("ana2 has the message") { await ana2.texts(in: chat).count == 1 }
+        try await ana2.engine.react(emoji: nil, messageID: id, conversationID: chat)
+        try await ana2.engine.react(emoji: "👩🏽‍🚀", messageID: id, conversationID: chat)
+        try await eventually("ana1 learns the second") { await ana1.engine.quickReactions().contains("👩🏽‍🚀") }
+        #expect(await ana1.engine.quickReactions().contains("🦖"), "both phones' uses kept")
+        // Text is refused, here as on every recipient.
+        await #expect(throws: (any Error).self) { try await ana1.engine.react(emoji: "ok", messageID: id, conversationID: chat) }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        try await eventually("a new phone has them") {
+            let row = await ana3.engine.quickReactions()
+            return row.contains("🦖") && row.contains("👩🏽‍🚀")
+        }
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// The uses' merge in the record: a union, so applying the pending list twice changes nothing,
+    /// and other members stay.
+    @Test func reactionUsesMergeIntoTheRecord() {
+        var record: [String: Any] = ["reaction_uses": ["🔥": [NSNumber(value: 10)]], "future_member": 7]
+        MessagesEngine.apply(.reactionUse("🔥", at: 20), to: &record)
+        MessagesEngine.apply(.reactionUse("🔥", at: 20), to: &record)
+        MessagesEngine.apply(.reactionUse("🙏", at: 5), to: &record)
+        let uses = ReactionUses(json: record["reaction_uses"])
+        #expect(uses.times == ["🔥": [20, 10], "🙏": [5]])
+        #expect(record["future_member"] as? Int == 7)
+    }
+
     /// The record's merge: a topic is added once, never removed, and other members stay.
     @Test func taughtMergesIntoTheRecord() {
         var record: [String: Any] = ["taught": ["older"], "future_member": 7]

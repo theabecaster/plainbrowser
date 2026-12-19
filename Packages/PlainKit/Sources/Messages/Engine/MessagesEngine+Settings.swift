@@ -41,6 +41,10 @@ extension MessagesEngine {
         /// A one-time moment the account has had (`taught`, owner 2026-12-16): the record keeps
         /// every topic any device of the account had; one is never taken back.
         case taught(String)
+        /// A reaction the person added, and when (seconds since 1970): the quick row adapts to the
+        /// account's uses (`reaction_uses`, `ReactionUses`; any-emoji-reactions). A union of
+        /// times, so applying it twice changes nothing.
+        case reactionUse(String, at: UInt64)
     }
 
     enum SettingsWire {
@@ -160,6 +164,10 @@ extension MessagesEngine {
             var topics = (record["taught"] as? [String]) ?? []
             if !topics.contains(topic) { topics.append(topic) }
             record["taught"] = topics
+        case .reactionUse(let emoji, let at):
+            var uses = ReactionUses(json: record["reaction_uses"])
+            uses.note(emoji, at: at)
+            record["reaction_uses"] = uses.json
         case .galleryPin(let conversation, let item, let on, let at):
             if on {
                 // A pin again moves it to the newest; past the count or record size limit a new
@@ -403,6 +411,10 @@ extension MessagesEngine {
                 try mirrorGalleryPin(conversation, item: item, on, at: at, in: db)
             case .taught(let topic):
                 try noteTaught([topic], in: db)
+            case .reactionUse(let emoji, let at):
+                var uses = ReactionUses()
+                uses.note(emoji, at: at)
+                try noteReactionUses(uses, in: db)
             case .clear, .clearedBy, .trust, .trustAuto:
                 break
             }
@@ -450,6 +462,63 @@ extension MessagesEngine {
     func noteTaughtCards() async {
         guard let tag = await countdownAccountTag(), !tag.isEmpty else { return }
         if CountdownIntroFile.add(tag) { await countdownEffectsRunner?.redrawLiveCards() }
+    }
+
+    // MARK: The quick reactions (any-emoji-reactions, owner 2026-12-19)
+
+    /// The account's reaction uses this device knows (`settings.reaction_uses`): the record's,
+    /// with this device's own not yet written.
+    nonisolated static func reactionUses(in db: Database) throws -> ReactionUses {
+        guard let data = try db.engineValue("settings.reaction_uses"),
+              let raw = try? JSONDecoder().decode([String: [UInt64]].self, from: data) else { return ReactionUses() }
+        return ReactionUses(raw)
+    }
+
+    /// Adds `uses` to the store's own (a union: never loses one). True when it changed.
+    @discardableResult
+    nonisolated static func noteReactionUses(_ uses: ReactionUses, in db: Database) throws -> Bool {
+        let known = try reactionUses(in: db)
+        let all = known.merged(uses)
+        guard all != known else { return false }
+        try db.setEngineValue("settings.reaction_uses", try JSONEncoder().encode(all.json))
+        return true
+    }
+
+    /// The quick row for this account now, from the store.
+    nonisolated static func quickReactions(in db: Database, nowMs: UInt64) throws -> [String] {
+        try reactionUses(in: db).quickRow(now: nowMs / 1000)
+    }
+
+    /// A reaction the person added: kept for the account, and the row shown again. Not
+    /// `noteSettings`: a reaction lists no chats, so only the row is published, not every list.
+    func noteReactionUse(_ emoji: String) async {
+        guard let s = scope, let store = s.store, s.live, ReactionEmoji.single(emoji) != nil else { return }
+        let key = s.key
+        let now = nowMs
+        let row = await store.attempt("messages.noteReactionUse") { db -> [String] in
+            try Self.keepSettings([.reactionUse(emoji, at: now / 1000)], in: db)
+            return try Self.quickReactions(in: db, nowMs: now)
+        }
+        guard let row, s.live, scope === s else { return }
+        emit(.quickReactions(row))
+        _ = Self.$bound.withValue(key) { Task { await self.syncSettings() } }
+    }
+
+    /// The quick row as the store holds it now; the defaults signed out.
+    func quickReactions() async -> [String] {
+        await withSession(orElse: FixedChoices.messagesQuickReactions) {
+            guard let store else { return FixedChoices.messagesQuickReactions }
+            let now = nowMs
+            return (try? await store.read { db in try Self.quickReactions(in: db, nowMs: now) }) ?? FixedChoices.messagesQuickReactions
+        }
+    }
+
+    /// Publishes the quick row as the store holds it (after a record was applied).
+    func publishQuickReactions() async {
+        guard let s = scope, let store = s.store, s.live else { return }
+        let now = nowMs
+        guard let row = try? await store.read({ db in try Self.quickReactions(in: db, nowMs: now) }), s.live, scope === s else { return }
+        emit(.quickReactions(row))
     }
 
     // MARK: Hidden messages
@@ -950,6 +1019,8 @@ extension MessagesEngine {
             let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
             // Topics only ever add up: another device's, and this one's not yet written.
             try Self.noteTaught((record["taught"] as? [String]) ?? [], in: db)
+            // So do reaction uses (a union of times, `ReactionUses`).
+            try Self.noteReactionUses(ReactionUses(json: record["reaction_uses"]), in: db)
             let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
@@ -1019,6 +1090,8 @@ extension MessagesEngine {
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
         if applied?.forgot == true { Task { await self.flushHistory() } }
+        // Reacted on another device: this one's quick row learns it too.
+        if record["reaction_uses"] != nil { await publishQuickReactions() }
         // Had on another device: this one's card stops saying it too.
         if ((record["taught"] as? [String]) ?? []).contains(FixedChoices.messagesCountdownIntroTopic) { await noteTaughtCards() }
         // Deleted on another phone: this phone's help log goes too.

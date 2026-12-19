@@ -825,6 +825,10 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
+    /// The quick reactions' row, adapted to the emoji the account reacts with
+    /// (`ReactionUses.quickRow`): read when a message's menu or the double tap opens, so it is
+    /// a stored value, never worked out there.
+    var quickReactions: [String] { get }
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
@@ -922,6 +926,8 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    /// A model that learns nothing: the defaults.
+    public var quickReactions: [String] { FixedChoices.messagesQuickReactions }
     /// A model with no pin order (tests' counting models) moves nothing.
     public func setPinOrder(_ conversations: [UUID]) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {

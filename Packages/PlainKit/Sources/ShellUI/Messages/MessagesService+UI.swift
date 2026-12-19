@@ -1075,6 +1075,8 @@ final class MessagesServiceModel: MessagesUIModel {
         )
     }
 
+    var quickReactions: [String] { service.quickReactions }
+
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         let mine = item.reactions.first { $0.includesMe }?.emoji

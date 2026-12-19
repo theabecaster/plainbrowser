@@ -1046,8 +1046,10 @@ extension MessagesEngine {
         let sampledNow = sampledServerNowMs
         let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
+        // One emoji, whichever the person picked (any-emoji-reactions): anything else is refused
+        // here as every recipient refuses it (protocol §9 `reaction`).
         let one = emoji.flatMap { $0.first.map(String.init) }
-        if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
+        if let one, ReactionEmoji.single(one) == nil { throw MessagesError.notAllowed }
         // On someone else's countdown that runs (server time), 👍, ⏳ and 👎 are the vote, and taking
         // the user's answer emoji back takes the vote back: they go as the answer, so the user's
         // own answer, its chip and its reminders agree at once (answers-as-reactions).
@@ -1103,6 +1105,7 @@ extension MessagesEngine {
                 )
                 if accepted {
                     emit(.messagesChanged(conversationID: conversationID))
+                    if let one { await noteReactionUse(one) }
                 }
                 return
             }
@@ -1117,15 +1120,15 @@ extension MessagesEngine {
         } else {
             actionLc = nil
         }
-        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?) in
-            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil) }
-            guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil) }
+        let outcome = try await store.write { db -> (error: MessagesError?, countdownKey: String?, changed: Bool) in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil, false) }
+            guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil, false) }
             let me = try db.contactID(own.account, nowMs: now)
             let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
             let current: String? = existing?["emoji"]
-            guard current != one else { return (nil, nil) }
+            guard current != one else { return (nil, nil, false) }
             // A removal names the emoji it removes (the body needs one grapheme).
-            guard let wire = one ?? current else { return (nil, nil) }
+            guard let wire = one ?? current else { return (nil, nil, false) }
             try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: me, in: db)
             try db.execute(
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1185,12 +1188,14 @@ extension MessagesEngine {
             } else {
                 try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
             }
-            return (nil, reactedCountdownKey)
+            return (nil, reactedCountdownKey, true)
         }
         if let error = outcome.error { throw error }
         emit(.messagesChanged(conversationID: conversationID))
         if let key = outcome.countdownKey { notifyCountdownPlainReaction(key: key) }
         wakeOutbox()
+        // A reaction added (not a vote, not a removal): the quick row learns it, after the send.
+        if let one, outcome.changed { await noteReactionUse(one) }
     }
 
     /// Delete for me (MS-212): gone from this phone now, from the account's other phones and from

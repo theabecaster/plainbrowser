@@ -640,3 +640,5 @@ interval +1.0 to +18.4, same). The swipe's key hand-off is 19 ms (20 at baseline
 Memory after the 10-tab test stays worse (+4.2 MB) and is not this change: a build without the claim
 showed it too. Probes point at about 22 more views with layers plus heap; the hunt continues in
 perf-pass-1217.
+
+Owner decision, 2026-12-19: the +3 to +4.2 MB on the 10-tab memory metric against perf-baseline is accepted as the cost of the UI added since then. The end-of-work A/B treats memory up to +4.2 MB over perf-baseline as at baseline; every other metric is still held at or below it.

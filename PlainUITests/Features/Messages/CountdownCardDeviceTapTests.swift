@@ -104,6 +104,14 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             // nowhere ({-1, -1}) and must fail, not pass.
             XCTAssertTrue(target.isHittable, "\(title) on the \(place) card is not hittable")
             target.tap()
+            // PLAIN_CARD_STRIP=1: a frame every half second for the first 3 s after the tap, so a
+            // strip shows how soon the card draws the answer (fix-liveactivity-chosen).
+            if ProcessInfo.processInfo.environment["PLAIN_CARD_STRIP"] == "1" {
+                for k in 1...6 {
+                    settle(0.5)
+                    shot("\(place)-\(n + 1)-t\(k * 5)")
+                }
+            }
             settle(lockedSeconds > 0 ? 5 : 3)
             shot(titles.count > 1 ? "\(place)-after-\(n + 1)" : "\(place)-after")
         }

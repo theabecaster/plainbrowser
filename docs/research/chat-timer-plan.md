@@ -1094,8 +1094,8 @@ content it writes, so the stamp and the content always travel together:
 
 **Writers (one per field).**
 - **Pushed card**: `e`, `z` and `w` only by the server (start, +5, zero, end; §13.5). **Plain
-  redraws it without writing a field:** it reads the card's content and calls `update` with that
-  content, unchanged, at timestamp `w` from that same content. If a server write with a higher stamp
+  redraws it without writing a field of the server's:** it reads the card's content and calls `update` with that
+  content, unchanged but for `d` (the revision of the record it draws, Plain's own; docs/decisions.md, "A countdown card shows the answer tapped on it"), at timestamp `w` from that same content. If a server write with a higher stamp
   is already on the card, Plain's redraw is older and ignored; if one lands after it, the server's
   wins. Either way the screen shows the server's newest content, and Plain needs no counter, no
   budget of redraws and no clock to redraw, as often as the record changes.

@@ -338,7 +338,6 @@ final class MessageHoldTests: XCTestCase {
         let window = app.windows.firstMatch
         let frame = window.frame
         let image = window.screenshot().image
-        print("hold-shot window=\(frame) image=\(image.size)")
         let format = UIGraphicsImageRendererFormat()
         format.scale = max(1, image.scale)
         return UIGraphicsImageRenderer(size: CGSize(width: frame.maxX, height: frame.maxY), format: format).image { _ in

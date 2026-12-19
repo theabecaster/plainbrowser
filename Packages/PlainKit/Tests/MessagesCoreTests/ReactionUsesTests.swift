@@ -129,6 +129,18 @@ import Testing
         // Round trip through the record's JSON.
         let data = try! JSONSerialization.data(withJSONObject: uses.json)
         #expect(ReactionUses(json: try! JSONSerialization.jsonObject(with: data)) == uses)
+        // Not a time: a boolean, a negative, a fraction, the far future (Codex review 1).
+        let odd = try! JSONSerialization.jsonObject(with: Data(#"{"🔥":[true,-5,1.5,99999999999,7]}"#.utf8))
+        #expect(ReactionUses(json: odd, now: 1_000).times == ["🔥": [7]])
+    }
+
+    /// A write takes its uses out of the unsent; one noted meanwhile stays.
+    @Test func writtenUsesLeaveTheUnsent() {
+        var unsent = ReactionUses(["🔥": [20, 10], "🙏": [5]])
+        let written = unsent
+        unsent.note("🔥", at: 30)
+        #expect(unsent.removing(written).times == ["🔥": [30]])
+        #expect(written.removing(written).isEmpty)
     }
 
     /// A note of something that is not an emoji changes nothing.

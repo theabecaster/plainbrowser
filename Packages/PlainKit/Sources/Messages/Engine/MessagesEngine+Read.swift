@@ -125,7 +125,7 @@ extension MessagesEngine {
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
             /// The quick reactions' row (`ReactionUses.quickRow`).
-            var quickReactions = QuickReactions.defaults
+            var quickReactions: (revision: UInt64, rows: QuickReactions) = (0, .defaults)
         }
         let waits = waitsSQL()
         // Countdowns are read against server time, shown on this phone's clock (§14 G2).
@@ -412,7 +412,7 @@ extension MessagesEngine {
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
-        emit(.quickReactions(lists.quickReactions))
+        emitQuickReactions(lists.quickReactions, in: s)
         publishPhotos(friends: lists.photos)
         if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }

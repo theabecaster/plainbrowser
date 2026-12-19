@@ -19170,10 +19170,14 @@ docs/research/notes.md, "Tapbacks with any emoji in Messages".
   taken back where it was made.
 - **Account data, not device:** the uses ride the account's settings record (`reaction_uses`,
   protocol §9B; docs/messages-account-data.md §3): emoji → up to 8 newest use times (seconds),
-  the 24 emoji used last. Sealed under `settings_key`; the server never reads them. The merge
-  is a union of times then the same cut, so two phones noting uses at once and a pass that
-  applies its pending list twice converge. Not CloudKit: Messages' other account data lives in
-  this record, and it follows the Plain account, not the Apple ID.
+  the 24 emoji used last. Sealed under `settings_key`; the server never reads them. A phone's own
+  uses not yet on the record wait apart (`settings.reaction_unsent`, never in the pending
+  operations list); a sync puts them on the record as a union of times, then the same cut. The
+  row reads the record's uses with the unsent on top, set again from each record applied, so
+  every phone ends on the record's value (a bounded union kept per phone could differ: Codex
+  review 1). At the record's size limit the uses give way before any gallery pin. Not CloudKit:
+  Messages' other account data lives in this record, and it follows the Plain account, not the
+  Apple ID.
 - **What is a reaction:** one emoji (`ReactionEmoji`): a single one, a skin tone, a ZWJ
   sequence, a flag, a keycap; never letters, digits or a run of emoji. Senders refuse anything
   else; recipients treat a reaction whose first grapheme is not an emoji as `malformed` (a
@@ -19192,7 +19196,12 @@ docs/research/notes.md, "Tapbacks with any emoji in Messages".
   with the lists and after each reaction; the menu reads it, nothing else. A reaction adds one
   settings write (the record is small). Signposts `messages.react.picker` (tap to keyboard) and
   `messages.react.any`.
-- **Rollback:** a build before this one that reads a pending settings list holding a
-  `reactionUse` operation drops that list (its decoder does not know the case); the record's
-  members stay (unknown members are kept). Downgrades are rare (TestFlight only); left as is,
-  like the pre-sync rollback.
+- **Rollback:** a build before this one keeps the record's `reaction_uses` (unknown members are
+  kept) and never meets a kind of pending operation it does not know: the uses stay out of that
+  list for this reason.
+- **Limits:** the protocol's 32-byte cap stays (older recipients refuse more), so the few
+  keyboard emoji past it (a kiss or couple with two skin tones, 35 bytes) do not react: the emoji
+  button shakes. Raising the cap would need every recipient first.
+- **Sequence shape:** an emoji's scalars must form an emoji sequence (UTS #51): a tone only after
+  a base that takes one, joiners only between emoji, tags only in a black-flag tag sequence, a
+  keycap exactly. Recipients refuse the rest as `malformed`.

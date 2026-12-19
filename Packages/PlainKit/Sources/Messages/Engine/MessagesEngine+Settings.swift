@@ -41,10 +41,6 @@ extension MessagesEngine {
         /// A one-time moment the account has had (`taught`, owner 2026-12-16): the record keeps
         /// every topic any device of the account had; one is never taken back.
         case taught(String)
-        /// A reaction the person added, and when (seconds since 1970): the quick row adapts to the
-        /// account's uses (`reaction_uses`, `ReactionUses`; any-emoji-reactions). A union of
-        /// times, so applying it twice changes nothing.
-        case reactionUse(String, at: UInt64)
     }
 
     enum SettingsWire {
@@ -164,10 +160,6 @@ extension MessagesEngine {
             var topics = (record["taught"] as? [String]) ?? []
             if !topics.contains(topic) { topics.append(topic) }
             record["taught"] = topics
-        case .reactionUse(let emoji, let at):
-            var uses = ReactionUses(json: record["reaction_uses"])
-            uses.note(emoji, at: at)
-            record["reaction_uses"] = uses.json
         case .galleryPin(let conversation, let item, let on, let at):
             if on {
                 // A pin again moves it to the newest; past the count or record size limit a new
@@ -411,10 +403,6 @@ extension MessagesEngine {
                 try mirrorGalleryPin(conversation, item: item, on, at: at, in: db)
             case .taught(let topic):
                 try noteTaught([topic], in: db)
-            case .reactionUse(let emoji, let at):
-                var uses = ReactionUses()
-                uses.note(emoji, at: at)
-                try noteReactionUses(uses, in: db)
             case .clear, .clearedBy, .trust, .trustAuto:
                 break
             }
@@ -466,27 +454,47 @@ extension MessagesEngine {
 
     // MARK: The quick reactions (any-emoji-reactions, owner 2026-12-19)
 
-    /// The account's reaction uses this device knows (`settings.reaction_uses`): the record's,
-    /// with this device's own not yet written.
-    nonisolated static func reactionUses(in db: Database) throws -> ReactionUses {
-        guard let data = try db.engineValue("settings.reaction_uses"),
+    // Reaction uses never go in `settings.pending`: an older Plain reading that list fails on a
+    // kind it does not know and could drop the rest with it (Codex review 1). This device's own
+    // uses not yet in the record wait in `settings.reaction_unsent`; the sync puts them on the
+    // record (`settingsRound`). What the row reads, `settings.reaction_uses`, is the record's
+    // uses with the unsent on top, set again from each record applied, so every device of the
+    // account ends on the record's value (a bounded union alone could differ by device).
+
+    /// Uses kept under `key` (`settings.reaction_uses` or `settings.reaction_unsent`).
+    nonisolated static func reactionUses(_ key: String = "settings.reaction_uses", in db: Database) throws -> ReactionUses {
+        guard let data = try db.engineValue(key),
               let raw = try? JSONDecoder().decode([String: [UInt64]].self, from: data) else { return ReactionUses() }
         return ReactionUses(raw)
     }
 
-    /// Adds `uses` to the store's own (a union: never loses one). True when it changed.
-    @discardableResult
-    nonisolated static func noteReactionUses(_ uses: ReactionUses, in db: Database) throws -> Bool {
-        let known = try reactionUses(in: db)
-        let all = known.merged(uses)
-        guard all != known else { return false }
-        try db.setEngineValue("settings.reaction_uses", try JSONEncoder().encode(all.json))
-        return true
+    /// Stores what the row reads and moves the row's revision on (`publishQuickReactions`).
+    nonisolated static func setReactionUses(_ uses: ReactionUses, in db: Database) throws {
+        guard try uses != reactionUses(in: db) else { return }
+        try db.setEngineValue("settings.reaction_uses", uses.isEmpty ? nil : try JSONEncoder().encode(uses.json))
+        let revision = (try db.engineValue("settings.reaction_rev")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
+        try db.setEngineValue("settings.reaction_rev", Data(String(revision + 1).utf8))
     }
 
-    /// The quick row for this account now, from the store.
-    nonisolated static func quickReactions(in db: Database, nowMs: UInt64) throws -> QuickReactions {
-        try reactionUses(in: db).quickReactions(now: nowMs / 1000)
+    nonisolated static func reactionRevision(in db: Database) throws -> UInt64 {
+        (try db.engineValue("settings.reaction_rev")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
+    }
+
+    /// A record applied: the row reads its uses, with this device's unsent on top.
+    nonisolated static func adoptReactionUses(from record: [String: Any], in db: Database) throws {
+        try setReactionUses(ReactionUses(json: record["reaction_uses"]).merged(reactionUses("settings.reaction_unsent", in: db)), in: db)
+    }
+
+    /// A write put `written` on the record: those uses leave the unsent (one noted meanwhile stays).
+    nonisolated static func dropWrittenReactionUses(_ written: ReactionUses, in db: Database) throws {
+        guard !written.isEmpty else { return }
+        let left = try reactionUses("settings.reaction_unsent", in: db).removing(written)
+        try db.setEngineValue("settings.reaction_unsent", left.isEmpty ? nil : try JSONEncoder().encode(left.json))
+    }
+
+    /// The quick rows for this account now, from the store, with the revision they were read at.
+    nonisolated static func quickReactions(in db: Database, nowMs: UInt64) throws -> (revision: UInt64, rows: QuickReactions) {
+        (try reactionRevision(in: db), try reactionUses(in: db).quickReactions(now: nowMs / 1000))
     }
 
     /// A reaction the person added: kept for the account, and the row shown again. Not
@@ -495,30 +503,43 @@ extension MessagesEngine {
         guard let s = scope, let store = s.store, s.live, ReactionEmoji.single(emoji) != nil else { return }
         let key = s.key
         let now = nowMs
-        let row = await store.attempt("messages.noteReactionUse") { db -> QuickReactions in
-            try Self.keepSettings([.reactionUse(emoji, at: now / 1000)], in: db)
+        let row = await store.attempt("messages.noteReactionUse") { db -> (revision: UInt64, rows: QuickReactions) in
+            var unsent = try Self.reactionUses("settings.reaction_unsent", in: db)
+            unsent.note(emoji, at: now / 1000)
+            try db.setEngineValue("settings.reaction_unsent", try JSONEncoder().encode(unsent.json))
+            var uses = try Self.reactionUses(in: db)
+            uses.note(emoji, at: now / 1000)
+            try Self.setReactionUses(uses, in: db)
             return try Self.quickReactions(in: db, nowMs: now)
         }
         guard let row, s.live, scope === s else { return }
-        emit(.quickReactions(row))
+        emitQuickReactions(row, in: s)
         _ = Self.$bound.withValue(key) { Task { await self.syncSettings() } }
     }
 
-    /// The quick row as the store holds it now; the defaults signed out.
+    /// The quick rows as the store holds them now; the defaults signed out.
     func quickReactions() async -> QuickReactions {
         await withSession(orElse: QuickReactions.defaults) {
             guard let store else { return QuickReactions.defaults }
             let now = nowMs
-            return (try? await store.read { db in try Self.quickReactions(in: db, nowMs: now) }) ?? QuickReactions.defaults
+            return (try? await store.read { db in try Self.quickReactions(in: db, nowMs: now).rows }) ?? QuickReactions.defaults
         }
     }
 
-    /// Publishes the quick row as the store holds it (after a record was applied).
+    /// Publishes the quick rows as the store holds them (after a record was applied).
     func publishQuickReactions() async {
         guard let s = scope, let store = s.store, s.live else { return }
         let now = nowMs
         guard let row = try? await store.read({ db in try Self.quickReactions(in: db, nowMs: now) }), s.live, scope === s else { return }
-        emit(.quickReactions(row))
+        emitQuickReactions(row, in: s)
+    }
+
+    /// Rows read before a newer write never replace it: reads and emits interleave across awaits
+    /// (Codex review 1), so each carries the revision it was read at.
+    func emitQuickReactions(_ row: (revision: UInt64, rows: QuickReactions), in s: AccountSession) {
+        guard row.revision >= s.quickReactionsRevision else { return }
+        s.quickReactionsRevision = row.revision
+        emit(.quickReactions(row.rows))
     }
 
     // MARK: Hidden messages
@@ -709,11 +730,13 @@ extension MessagesEngine {
             guard s.live, let startStore = s.store, let token = s.token, let keys = accountDataKeys() else { return false }
             let persisted = await pendingSettings()
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return false }
+            let unsentUses = (try? await readStore.read { db in try Self.reactionUses("settings.reaction_unsent", in: db) }) ?? ReactionUses()
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
             let receiptsOff = (try? await readStore.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
             let outcome = await settingsRound(
-                pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff, mayEvictPins: true
+                pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff, mayEvictPins: true,
+                uses: unsentUses
             )
             guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
             switch outcome {
@@ -745,6 +768,8 @@ extension MessagesEngine {
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
+                    // The uses read for this write are on the record now (or gave way to its size).
+                    try Self.dropWrittenReactionUses(unsentUses, in: db)
                     try db.setEngineValue("settings.record", written)
                     return true
                 }
@@ -794,7 +819,7 @@ extension MessagesEngine {
     /// evicted—only leftover ops that add gallery pins are dropped to retry sealing.
     func settingsRound(
         pending persisted: [SettingsOp], known last: [String: Any]?, keys: AccountData.Keys, token: String, receiptsOff: Bool,
-        mayEvictPins: Bool = true
+        mayEvictPins: Bool = true, uses: ReactionUses = ReactionUses()
     ) async -> SettingsRound {
         let read: SettingsWire.Read
         do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
@@ -813,7 +838,7 @@ extension MessagesEngine {
                 // Never taken as "nothing chosen": this device keeps what it has until a
                 // change of its own writes a readable record.
                 Self.log.error("settings record unreadable")
-                guard !pending.isEmpty, let last else { return .skipped }
+                guard !pending.isEmpty || !uses.isEmpty, let last else { return .skipped }
                 record = last
             }
         }
@@ -822,19 +847,27 @@ extension MessagesEngine {
         let known = last.map(Self.generation) ?? 0
         if Self.generation(record) < known {
             Self.log.error("settings record older than the one applied here")
-            guard !pending.isEmpty, let last else { return .skipped }
+            guard !pending.isEmpty || !uses.isEmpty, let last else { return .skipped }
             record = last
         }
         if record["read_receipts"] == nil, receiptsOff, !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
             pending.append(.readReceipts(false))
         }
-        guard !pending.isEmpty else { return .read(record, revision: read.revision) }
+        // This device's reaction uses not yet on the record (`settings.reaction_unsent`) are a write too.
+        let unsentUses = uses.removing(ReactionUses(json: record["reaction_uses"]))
+        guard !pending.isEmpty || !unsentUses.isEmpty else { return .read(record, revision: read.revision) }
         // The record's own count of writes, sealed with it: a device never goes back to a
         // lower one. Set before applying ops so size-budgeted ops (gallery pins) measure the
         // exact serialized record that will be sealed.
         record["gen"] = max(Self.generation(record), known) + 1
         let baseRecord = record
         for op in pending { Self.apply(op, to: &record) }
+        if !unsentUses.isEmpty { record["reaction_uses"] = ReactionUses(json: record["reaction_uses"]).merged(unsentUses).json }
+        // The quick row's learning gives way first: a record at its size limit drops its reaction
+        // uses (a nicety, learnt again from use) before any gallery pin leaves it (Codex review 1).
+        if record["reaction_uses"] != nil, !AccountData.settingsCanSeal(jsonBytes: Self.settingsData(record).count) {
+            record["reaction_uses"] = nil
+        }
         var evicted = [EvictedGalleryPin]()
         let blob: Data
         do {
@@ -1019,8 +1052,8 @@ extension MessagesEngine {
             let hidesMedia = Set((record["hide_media"] as? [String]) ?? [])
             // Topics only ever add up: another device's, and this one's not yet written.
             try Self.noteTaught((record["taught"] as? [String]) ?? [], in: db)
-            // So do reaction uses (a union of times, `ReactionUses`).
-            try Self.noteReactionUses(ReactionUses(json: record["reaction_uses"]), in: db)
+            // Reaction uses: the record's, with this device's unsent on top.
+            try Self.adoptReactionUses(from: record, in: db)
             let hiddenMarks = ((record["hidden"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])

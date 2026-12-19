@@ -1047,9 +1047,15 @@ extension MessagesEngine {
         let tappedAtMs = sampledNow ?? now
         let client = Identifiers.makeClientID(nowMs: now)
         // One emoji, whichever the person picked (any-emoji-reactions): anything else is refused
-        // here as every recipient refuses it (protocol §9 `reaction`).
-        let one = emoji.flatMap { $0.first.map(String.init) }
-        if let one, ReactionEmoji.single(one) == nil { throw MessagesError.notAllowed }
+        // here as every recipient refuses it (protocol §9 `reaction`), the whole of it, never a
+        // first character cut from text; nil alone takes the reaction back.
+        let one: String?
+        if let emoji {
+            guard let single = ReactionEmoji.single(emoji) else { throw MessagesError.notAllowed }
+            one = single
+        } else {
+            one = nil
+        }
         // On someone else's countdown that runs (server time), 👍, ⏳ and 👎 are the vote, and taking
         // the user's answer emoji back takes the vote back: they go as the answer, so the user's
         // own answer, its chip and its reminders agree at once (answers-as-reactions).

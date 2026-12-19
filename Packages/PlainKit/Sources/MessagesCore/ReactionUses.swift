@@ -7,8 +7,9 @@ import Foundation
 /// follows the person to a new phone and the server never reads it.
 ///
 /// Merging is a union of times, then the same cut (the newest uses per emoji, the emoji used
-/// last), so it is idempotent, commutative and associative: two phones that note uses at once,
-/// and a pass that applies its pending list twice, end on the same value.
+/// last): idempotent and commutative, so a write put on the record twice changes nothing. The cut
+/// makes it not quite associative, so each phone reads the record's value with only its own
+/// unsent uses on top (`MessagesEngine.adoptReactionUses`), never a union it kept itself.
 public struct ReactionUses: Sendable, Equatable {
     /// Each emoji's uses, seconds since 1970, newest first, each once.
     public private(set) var times: [String: [UInt64]]
@@ -21,15 +22,22 @@ public struct ReactionUses: Sendable, Equatable {
     }
 
     /// From the record's JSON (`reaction_uses`): anything that is not an emoji and its seconds is
-    /// skipped, never the whole value.
-    public init(json: Any?) {
+    /// skipped, never the whole value. A time must be whole seconds, not a boolean, not negative,
+    /// and not more than a day ahead of `now` (one from the far future would never fade).
+    public init(json: Any?, now: UInt64 = UInt64(Date().timeIntervalSince1970)) {
         guard let object = json as? [String: Any] else {
             self.init()
             return
         }
+        let latest = now + 86_400
         var raw: [String: [UInt64]] = [:]
         for (emoji, list) in object {
-            raw[emoji] = ((list as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.uint64Value }
+            raw[emoji] = ((list as? [Any]) ?? []).compactMap { value -> UInt64? in
+                guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+                let d = n.doubleValue
+                guard d >= 0, d.rounded() == d, d <= Double(latest) else { return nil }
+                return UInt64(d)
+            }
         }
         self.init(raw)
     }
@@ -51,6 +59,16 @@ public struct ReactionUses: Sendable, Equatable {
         var all = times
         for (emoji, list) in other.times { all[emoji, default: []] += list }
         times = Self.cut(all)
+    }
+
+    /// These uses without `other`'s (the ones a write put on the record).
+    public func removing(_ other: ReactionUses) -> ReactionUses {
+        var left = times
+        for (emoji, list) in other.times {
+            let gone = Set(list)
+            left[emoji] = left[emoji]?.filter { !gone.contains($0) }
+        }
+        return ReactionUses(left)
     }
 
     public func merged(_ other: ReactionUses) -> ReactionUses {

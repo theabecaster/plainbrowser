@@ -14,6 +14,7 @@ import Testing
             "🇲🇽", "🇯🇵", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", // flags: regional indicators, a tag sequence
             "1️⃣", "#️⃣", "*️⃣", // keycaps
             "❤", "©️", // text-default emoji
+            "🏴‍☠️", "👁️‍🗨️", "🧑🏽‍🤝‍🧑🏻", "🫱🏼‍🫲🏿", "1⃣", // more joins, tones both sides, a keycap without its selector
         ]
         for emoji in ok {
             #expect(ReactionEmoji.single(emoji) == emoji, "\(emoji) \(emoji.unicodeScalars.map { String($0.value, radix: 16) })")
@@ -31,6 +32,10 @@ import Testing
             "🇲", // one regional indicator
             "a\u{20E3}", // a keycap on a letter
             "‼︎", // text presentation selector
+            // Malformed sequences (Codex review 1): a tone on a non-base, joiners dangling or
+            // doubled, a tag run on a non-flag or unterminated, a doubled keycap mark.
+            "🔥\u{1F3FD}", "🔥\u{200D}", "🔥\u{200D}\u{200D}🔥", "🔥\u{E0067}\u{E007F}",
+            "\u{1F3F4}\u{E0067}\u{E0062}", "1\u{20E3}\u{20E3}", "1\u{FE0F}\u{FE0F}\u{20E3}",
         ]
         for text in refused {
             #expect(ReactionEmoji.single(text) == nil, "\(text.debugDescription)")

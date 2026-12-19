@@ -5123,13 +5123,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         let mine = message.reactions.first { $0.isMine }?.emoji
         let picker = ChatTapbackView(emojis: ReactionUses.row(model.quickReactions.row, showing: mine), selected: mine, anyEmoji: true)
-        picker.onPick = { [weak self, weak picker] emoji in
-            guard let self, let picker else { return }
-            // From the keyboard the emoji already on the message stays: only the row's own button
-            // takes a reaction back.
-            if picker.isPicking, emoji == mine { return }
-            self.react(emoji, to: message)
-        }
+        // From the keyboard the emoji already on the message stays (`ChatTapbackView` leaves it):
+        // only the row's own button takes a reaction back.
+        picker.onPick = { [weak self] emoji in self?.react(emoji, to: message) }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
         let id = message.id
         picker.onKeyboard = { [weak self, weak picker] top in

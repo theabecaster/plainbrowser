@@ -234,18 +234,6 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// The uses' merge in the record: a union, so applying the pending list twice changes nothing,
-    /// and other members stay.
-    @Test func reactionUsesMergeIntoTheRecord() {
-        var record: [String: Any] = ["reaction_uses": ["🔥": [NSNumber(value: 10)]], "future_member": 7]
-        MessagesEngine.apply(.reactionUse("🔥", at: 20), to: &record)
-        MessagesEngine.apply(.reactionUse("🔥", at: 20), to: &record)
-        MessagesEngine.apply(.reactionUse("🙏", at: 5), to: &record)
-        let uses = ReactionUses(json: record["reaction_uses"])
-        #expect(uses.times == ["🔥": [20, 10], "🙏": [5]])
-        #expect(record["future_member"] as? Int == 7)
-    }
-
     /// The record's merge: a topic is added once, never removed, and other members stay.
     @Test func taughtMergesIntoTheRecord() {
         var record: [String: Any] = ["taught": ["older"], "future_member": 7]

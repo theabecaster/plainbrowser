@@ -994,7 +994,7 @@ or that fails to open is no record (written anew); a newer version is left alone
 
 **JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids; a device pins at
 most `FixedChoices.messagesMaxPinned`, the record keeps every pin and never cuts one), `unread_marks` (conversation ids), `cleared` (conversation id →
-`through_seq`), `cleared_by` (conversation id → its latest delete's `delete_id`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `reaction_uses` (one emoji → the seconds of its newest uses, at most 8, for at most the 24 emoji used last; merged as a union, then that cut; 2026-12-19, any-emoji-reactions), `gen` (the record's
+`through_seq`), `cleared_by` (conversation id → its latest delete's `delete_id`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `reaction_uses` (one emoji → the seconds of its newest uses, at most 8, for at most the 24 emoji used last; a writer adds its own as a union, then that cut; 2026-12-19, any-emoji-reactions), `gen` (the record's
 own count of writes, sealed with it). Unknown members are kept and written back.
 
 **Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,

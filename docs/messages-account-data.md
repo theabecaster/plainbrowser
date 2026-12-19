@@ -69,7 +69,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
 | `cleared_by` | conversation id → the id of its latest delete (the `sync` message's `delete_id`) | last writer |
 | `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified |
-| `reaction_uses` | emoji → seconds of its newest uses (at most 8), for the 24 emoji used last: what the quick reactions learn (2026-12-19, any-emoji-reactions; decisions.md) | per op (`reactionUse`): a union of times, then the same cut; idempotent and order-free |
+| `reaction_uses` | emoji → seconds of its newest uses (at most 8), for the 24 emoji used last: what the quick reactions learn (2026-12-19, any-emoji-reactions; decisions.md) | not an op: a phone's uses not yet written wait in `settings.reaction_unsent` and each write puts them on as a union of times, then the same cut; the phone then reads the record's value with its unsent on top |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
 unmark, clear, read receipts, trust) until the server takes a write. To write, it reads the record,

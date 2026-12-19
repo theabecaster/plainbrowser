@@ -40,8 +40,17 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     private var own = false
     private var pickerInterval: OSSignpostIntervalState?
     private(set) var isPicking = false
+    /// The user's own reaction on the message: typed again on the keyboard, it stays (only the
+    /// row's own button takes a reaction back).
+    private let selected: String?
+    /// The emoji button's look before it showed picked.
+    private var restingMore: UIButton.Configuration?
+    /// The row's emoji that can give way where even 36 pt reactions do not fit, last first:
+    /// never the user's own, never the emoji button.
+    private var yielding: [UIButton] = []
 
     init(emojis: [String], selected: String?, anyEmoji: Bool = false) {
+        self.selected = selected
         super.init(frame: .zero)
         catcher.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchDown)
         catcher.isAccessibilityElement = false
@@ -78,6 +87,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
                 self?.dismiss(animated: true)
             }, for: .primaryActionTriggered)
             add(button)
+            if emoji != selected { yielding.append(button) }
         }
         if anyEmoji {
             let button = UIButton(type: .system)
@@ -151,6 +161,13 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
                 for width in widths { width.constant = side }
                 size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
             }
+            // Narrower still (seven at 36 pt need about 264 pt): the row's lowest-ranked emoji
+            // give way, last first; the emoji button reaches every emoji (Codex review 1).
+            while size.width > safe.width - 2 * margin, yielding.count > 1, let last = yielding.popLast() {
+                if let i = row.arrangedSubviews.firstIndex(of: last), i < widths.count { widths.remove(at: i) }
+                last.removeFromSuperview()
+                size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+            }
         }
         self.focus = focus
         self.own = own
@@ -188,6 +205,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         guard let moreButton, !isPicking, superview != nil else { return }
         isPicking = true
         pickerInterval = Signposts.signposter.beginInterval(Signposts.messagesReactPicker)
+        restingMore = moreButton.configuration
         var configuration = moreButton.configuration
         configuration?.background.backgroundColor = Palette.accentOnPaper.withAlphaComponent(0.2)
         configuration?.baseForegroundColor = Palette.accentOnPaper
@@ -205,7 +223,7 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     private func focusField(tries: Int) {
         guard isPicking, window != nil else { return }
         if field.becomeFirstResponder() { return }
-        guard tries > 1 else { return endPickerInterval() }
+        guard tries > 1 else { return stopPicking() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.focusField(tries: tries - 1) }
     }
 
@@ -250,6 +268,28 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         }
     }
 
+    /// No keyboard came (a refusal, a hardware keyboard's own panel): the row is as it was, and
+    /// the button can be tried again (Codex review 1).
+    private func stopPicking() {
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        endPickerInterval()
+        isPicking = false
+        if let moreButton, let restingMore {
+            moreButton.configuration = restingMore
+            moreButton.isSelected = false
+        }
+    }
+
+    /// An emoji that cannot be a reaction (past the protocol's 32 bytes: a kiss with two skin
+    /// tones) or a letter: the emoji button shakes; nothing is sent.
+    private func refuse() {
+        guard let moreButton, !Motion.prefersCrossfade else { return }
+        let shake = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        shake.values = [0, -5, 5, -3, 3, 0]
+        shake.duration = 0.3
+        moreButton.layer.add(shake, forKey: "refuse")
+    }
+
     private func endPickerInterval() {
         guard let pickerInterval else { return }
         self.pickerInterval = nil
@@ -258,9 +298,14 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
 
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
         // Only one emoji reacts; anything else (a letter from another keyboard) is not taken.
-        guard let emoji = ReactionEmoji.single(string) else { return false }
+        guard !string.isEmpty else { return false }
+        guard let emoji = ReactionEmoji.single(string) else {
+            refuse()
+            return false
+        }
         Signposts.signposter.emitEvent(Signposts.messagesReactAny)
-        onPick(emoji)
+        // The user's own emoji typed again stays on the message.
+        if emoji != selected { onPick(emoji) }
         dismiss(animated: true)
         return false
     }

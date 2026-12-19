@@ -12,32 +12,56 @@ public enum ReactionEmoji {
         return clean
     }
 
-    /// Whether one grapheme is an emoji. Scalars from a newer Unicode than this phone knows are
-    /// taken where emoji live (U+1F000 to U+1FAFF, unassigned here), so an emoji from a newer
-    /// iOS still counts on an older one, as the 32-byte cap already bounds it.
+    /// Whether one grapheme is an emoji, by the shape of emoji sequences (UTS #51): a keycap
+    /// (0-9, # or *, an optional U+FE0F, U+20E3), a flag (two regional indicators), a tag flag
+    /// (U+1F3F4, tags, U+E007F), or emoji joined by U+200D, each with an optional U+FE0F or a skin
+    /// tone after a base that takes one. Scalars from a newer Unicode than this phone knows are
+    /// taken where emoji live (U+1F000 to U+1FAFF, unassigned here), so an emoji from a newer iOS
+    /// still counts on an older one, as the 32-byte cap already bounds it.
     public static func isEmoji(_ c: Character) -> Bool {
-        let scalars = Array(c.unicodeScalars)
-        guard let first = scalars.first, scalars.allSatisfy(isPart) else { return false }
-        // A keycap: 0-9, # or *, then (optionally) U+FE0F, then U+20E3.
-        if scalars.contains(where: { $0.value == 0x20E3 }) {
-            return "0123456789#*".unicodeScalars.contains(first) && scalars.last?.value == 0x20E3
+        let s = Array(c.unicodeScalars)
+        guard let first = s.first else { return false }
+        // A keycap.
+        if s.last?.value == 0x20E3 {
+            guard "0123456789#*".unicodeScalars.contains(first) else { return false }
+            return s.count == 2 || (s.count == 3 && s[1].value == 0xFE0F)
         }
-        // A flag: exactly two regional indicators.
-        if isRegional(first) { return scalars.count == 2 && isRegional(scalars[1]) }
-        // ASCII alone is text (the digits, # and * are emoji only as keycaps).
-        if first.isASCII { return false }
-        // A sequence starts with an emoji (a joiner, a selector or a tone never stands first).
-        return first.properties.isEmoji && !first.properties.isEmojiModifier || isFuture(first)
+        // A flag.
+        if isRegional(first) { return s.count == 2 && isRegional(s[1]) }
+        // A tag flag (England, Scotland, Wales): the black flag, tags, the cancel tag.
+        if s.count > 2, s.dropFirst().contains(where: isTag) {
+            guard first.value == 0x1F3F4, s.last?.value == 0xE007F else { return false }
+            return s.dropFirst().dropLast().allSatisfy { isTag($0) && $0.value != 0xE007F }
+        }
+        // Emoji joined by U+200D: never a joiner first, last or twice in a row.
+        var i = 0
+        while true {
+            guard i < s.count, isBase(s[i]) else { return false }
+            let base = s[i]
+            i += 1
+            if i < s.count, s[i].value == 0xFE0F {
+                i += 1
+            } else if i < s.count, s[i].properties.isEmojiModifier {
+                guard base.properties.isEmojiModifierBase || isFuture(base) else { return false }
+                i += 1
+            }
+            if i == s.count { return true }
+            guard s[i].value == 0x200D else { return false }
+            i += 1
+        }
     }
 
-    private static func isPart(_ s: Unicode.Scalar) -> Bool {
-        switch s.value {
-        case 0x200D, 0xFE0F, 0x20E3, 0xE0020...0xE007F: return true
-        default: return s.properties.isEmoji || isFuture(s)
-        }
+    /// An emoji that can start an element: never ASCII (the digits, # and * are emoji only as
+    /// keycaps), a tone, a regional indicator, a tag or a joiner.
+    private static func isBase(_ s: Unicode.Scalar) -> Bool {
+        if s.isASCII || isRegional(s) || isTag(s) { return false }
+        if isFuture(s) { return true }
+        return s.properties.isEmoji && !s.properties.isEmojiModifier && s.value != 0x20E3
     }
 
     private static func isRegional(_ s: Unicode.Scalar) -> Bool { (0x1F1E6...0x1F1FF).contains(s.value) }
+
+    private static func isTag(_ s: Unicode.Scalar) -> Bool { (0xE0020...0xE007F).contains(s.value) }
 
     private static func isFuture(_ s: Unicode.Scalar) -> Bool {
         (0x1F000...0x1FAFF).contains(s.value) && s.properties.generalCategory == .unassigned

@@ -192,8 +192,8 @@ func TestSeventeenTrack(t *testing.T) {
 	if err != nil || r.ID != "100002" || r.Status != Pending || r.Carrier != "ups" {
 		t.Fatalf("register: %+v %v", r, err)
 	}
-	if !strings.Contains(f.bodies[0], `"carrier":100002`) {
-		t.Fatalf("hint not sent: %s", f.bodies[0])
+	if last := f.bodies[len(f.bodies)-1]; !strings.Contains(last, `"carrier":100002`) {
+		t.Fatalf("hint not sent: %s", last)
 	}
 	// Again: already registered reads the record.
 	if r, err := s.Register(ctx, "1Z999AA10123456784", ""); err != nil || r.Status != Delivered {

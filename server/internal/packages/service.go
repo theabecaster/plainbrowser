@@ -635,10 +635,12 @@ func (s *Service) forgetAll(ctx, callCtx context.Context, keys [][]byte, codes [
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			ok = false // entry kept as it was; the app asks again
-		case id == "" || provider == FakeName || provider == (Unconfigured{}).Name():
+		case id == "":
 			gone = append(gone, key)
 		case provider == s.Provider.Name():
 			items, at = append(items, StopItem{ID: id, Code: codes[i]}), append(at, i)
+		case provider == FakeName || provider == (Unconfigured{}).Name():
+			gone = append(gone, key)
 		}
 	}
 	if len(items) > 0 {

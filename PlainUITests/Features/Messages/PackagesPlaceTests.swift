@@ -78,6 +78,7 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(code.waitFor(timeout: 5), "the code's field")
         let save = app.buttons["packages.add.save"]
         XCTAssertFalse(save.isEnabled, "nothing to save yet")
+        code.tap()
         code.typeText("9400 1112 0108 0805 4830 16")
         let carrier = app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch
         XCTAssertTrue(carrier.waitFor(timeout: 5), "the carrier is read")
@@ -104,6 +105,7 @@ final class PackagesPlaceTests: XCTestCase {
         let code = app.textFields["packages.add.code"]
         XCTAssertTrue(code.waitFor(timeout: 5))
         // Words are no code.
+        code.tap()
         code.typeText("hello")
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.add.notACode").firstMatch.waitFor(timeout: 5))
         XCTAssertFalse(app.buttons["packages.add.save"].isEnabled)
@@ -123,6 +125,7 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(add.waitFor(timeout: 5))
         add.tap()
         XCTAssertTrue(code.waitFor(timeout: 5))
+        code.tap()
         code.typeText("C11031500001879")
         let unknown = app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch
         XCTAssertTrue(unknown.waitFor(timeout: 5))
@@ -149,6 +152,7 @@ final class PackagesPlaceTests: XCTestCase {
         app.buttons["packages.add"].firstMatch.tap()
         let code = app.textFields["packages.add.code"]
         XCTAssertTrue(code.waitFor(timeout: 5))
+        code.tap()
         pause(1)
         shot("place-0-2-add")
         code.typeText("9400 1112 0108 0805 4830 16")

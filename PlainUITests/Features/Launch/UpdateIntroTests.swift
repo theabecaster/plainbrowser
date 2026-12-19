@@ -235,14 +235,27 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-over-last-tab-closed-\(tag)")
         app.terminate()
 
-        // Never twice: the next cold launch, with the same splash, shows the page alone.
+        // Never twice: the next cold launch shows the next intro (Packages', declared after
+        // Messages'), not Messages' again; it closes to the page too.
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the next intro did not show")
+        XCTAssertTrue(app.descendants(matching: .any)["introPackagesDemo"].firstMatch.waitFor(timeout: 5), "the next intro is Packages'")
+        XCTAssertFalse(app.descendants(matching: .any)["introMessagesLine"].firstMatch.exists, "Messages' intro showed a second time")
+        tapDone(app)
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForNonExistence(timeout: 5), "the update intro stayed")
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
+        app.terminate()
+
+        // And then none: the launch after shows the page alone.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "the update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
     }
 
     /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still

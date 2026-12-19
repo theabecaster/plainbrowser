@@ -250,7 +250,13 @@
           "text:7631362e747261636b6572426c6f636b"
         ],
         [
+          "text:7631372e7061636b616765537461747573"
+        ],
+        [
           "text:7631372e7061636b61676573"
+        ],
+        [
+          "text:7631372e7061636b6167657353796e63"
         ],
         [
           "text:76322e66617669636f6e73"
@@ -357,6 +363,28 @@
         "receivedAt",
         "sourceURL",
         "sourceTitle"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "package_status" : {
+      "columns" : [
+        "key",
+        "state",
+        "carrierName",
+        "eventText",
+        "eventPlace",
+        "eventAt",
+        "estimateDate",
+        "estimateFrom",
+        "estimateTo",
+        "updatedAt",
+        "checkedAt",
+        "refreshAfter",
+        "failures",
+        "retryAfter",
+        "forget"
       ],
       "rows" : [
 

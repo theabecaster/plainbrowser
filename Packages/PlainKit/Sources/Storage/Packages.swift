@@ -100,34 +100,44 @@ extension AppDatabase {
         }
     }
 
-    /// Marks it received (`at` a date) or on its way again (nil).
+    /// Marks it received (`at` a date) or on its way again (nil). Received, the server is owed a
+    /// forget for its code (docs/messages-api.md §16b); on its way again, it no longer is.
     public func setPackageReceived(id: Int64, at date: Date?) async throws {
         try await writer.write { db in
             let table = "\"\(Schema.package)\""
+            let key = try String.fetchOne(db, sql: "SELECT \"key\" FROM \(table) WHERE \"id\" = ?", arguments: [id])
             if let date {
                 try db.execute(sql: "UPDATE \(table) SET \"receivedAt\" = ? WHERE \"id\" = ?", arguments: [date, id])
+                if let key { try Self.owePackageForget([key], in: db) }
             } else {
                 try db.execute(sql: "UPDATE \(table) SET \"receivedAt\" = NULL WHERE \"id\" = ?", arguments: [id])
+                if let key { try Self.cancelPackageForget(key, in: db) }
             }
         }
     }
 
+    /// Removes it; the server is owed a forget for its code.
     public func removePackage(id: Int64) async throws {
         try await writer.write { db in
+            let key = try String.fetchOne(db, sql: "SELECT \"key\" FROM \"\(Schema.package)\" WHERE \"id\" = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM \"\(Schema.package)\" WHERE \"id\" = ?", arguments: [id])
+            if let key { try Self.owePackageForget([key], in: db) }
         }
     }
 
     /// Removes packages received before `date` (`FixedChoices.packageReceivedKeep` ago) and
-    /// returns their keys (for the server's forget).
+    /// returns their keys; the server is owed a forget for each. Status rows left by a package
+    /// another device deleted (sync) go too.
     @discardableResult
     public func pruneReceivedPackages(before date: Date) async throws -> [String] {
         try await writer.write { db in
             let keys = try String.fetchAll(
                 db, sql: "SELECT \"key\" FROM \"\(Schema.package)\" WHERE \"receivedAt\" IS NOT NULL AND \"receivedAt\" < ?", arguments: [date])
+            try Self.dropOrphanPackageStatuses(in: db)
             guard !keys.isEmpty else { return [] }
             try db.execute(
                 sql: "DELETE FROM \"\(Schema.package)\" WHERE \"receivedAt\" IS NOT NULL AND \"receivedAt\" < ?", arguments: [date])
+            try Self.owePackageForget(keys, in: db)
             return keys
         }
     }

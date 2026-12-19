@@ -1,5 +1,11 @@
 # Messages: the update intro
 
+**Retired 2026-12-18.** Packages' intro (`packages-2026-12`, `packages-update-intro.md`) replaced
+it on the owner's order (update-intro.md §13 item 3): its declaration, eligibility, Keychain reads,
+sign-in writers and `FixedChoices.updateIntroMessagesShips` are deleted; `messages-2026-12` stays
+in `UpdateIntros.history`. The Messages slide is still onboarding's step and a Debug fixture
+(`-PlainUpdateIntroFixture messages`). What follows is the record of what it was.
+
 **Built** (2026-12-05: `docs/decisions.md`, "Update intros, and Messages in the intro";
 `FeatureUI/Intro/UpdateIntroAttempt.swift`, `Messages/MessagesService+UpdateIntro.swift`). On in
 every build since 2026-12-06 ("Messages' intro steps ship in TestFlight").

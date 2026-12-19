@@ -24,6 +24,7 @@ extension ConversationViewController {
         withObservationTracking {
             _ = packages.savedKeys
             _ = packages.packages
+            _ = packages.statuses
         } onChange: { [weak self, weak packages] in
             Task { @MainActor [weak self] in
                 // A model this conversation no longer shows (a profile change) is let go.
@@ -39,6 +40,22 @@ extension ConversationViewController {
         for case let cell as ChatMessageCell in collectionView.visibleCells {
             cell.refreshPackages(animated: animated)
         }
+        askPackageStatuses()
+    }
+
+    /// Strips for saved packages on its way are on screen: their live status is asked (the model
+    /// holds strips to `packageStatusStripInterval` and asks only what is due).
+    func askPackageStatuses() {
+        guard let packages, isViewLoaded, view.window != nil else { return }
+        let shown = collectionView.visibleCells.contains { cell in
+            guard let cell = cell as? ChatMessageCell else { return false }
+            return cell.packageStrips.contains { strip in
+                guard let key = strip.code?.key, let package = packages.package(forKey: key) else { return false }
+                return !package.isReceived
+            }
+        }
+        guard shown else { return }
+        Task { await packages.refreshStatuses(reason: .strip) }
     }
 
     /// Opens the package's carrier page in a new tab, as a link opens (never Apple's redirect). A

@@ -2,6 +2,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import ShellUI
+import Storage
 import UIKit
 
 // Update intros in the app (docs/research/update-intro.md): this scene holds the attempt when its
@@ -66,6 +67,10 @@ extension SceneDelegate: UpdateIntroHost {
     func updateIntroAfterFirstFrame() {
         guard let current = UpdateIntros.current else { return }
         UpdateIntroGate.raiseNewest(to: current)
+        // Packages' check reads the database the launch already opens (packages-update-intro.md
+        // §1.2): one row, off the main thread, never a second opening.
+        let database = AppServices.shared.database
+        PackagesUpdateEligibility.probe = .live(database: { await database.value })
         UpdateIntroAttempt.shared.startCheck()
     }
 

@@ -15,7 +15,8 @@ public nonisolated struct UpdateIntro: Sendable {
     public let sequence: Int
     /// 1 to N, never empty. One is the norm; more only when the owner's order asks.
     public let slides: [UpdateIntroSlide]
-    /// A `FixedChoices` flag with its reason. Off: declared and current, never shown, and
+    /// Whether it shows. Passed `true` directly since the owner forbade off switches
+    /// (2026-12-11; update-intro.md §13 item 8). Off: declared and current, never shown, and
     /// onboarding still marks it seen.
     public let ships: Bool
     public let eligibility: any UpdateIntroEligibility
@@ -36,8 +37,12 @@ public nonisolated struct UpdateIntro: Sendable {
 /// voluntary (update-intro.md §1.1). Named here, apart from `IntroModel.Step`, so the rules build
 /// and test on every platform.
 public nonisolated enum UpdateIntroSlide: String, Sendable, CaseIterable {
-    /// Messages: the offer to sign in or create a Passport (messages-update-intro.md §2).
+    /// Messages: the offer to sign in or create a Passport (messages-update-intro.md §2). In no
+    /// declared intro since Packages replaced it; the fixtures use it (`-PlainUpdateIntroFixture`).
     case messages
+    /// Packages: a tracking code in a chat, its strip's glyph filling in, and the live status
+    /// moving on (packages-update-intro.md §2). Informational: no buttons of its own.
+    case packages
     /// "What's inside": an informational step with no buttons of its own. In no declared intro;
     /// the fixtures use it (`-PlainUpdateIntroFixture`).
     case inside
@@ -77,16 +82,18 @@ public nonisolated struct AlwaysEligible: UpdateIntroEligibility {
 /// never add; never reuse an id or sequence).
 public nonisolated enum UpdateIntros {
     /// Nil when the build has no intro, or its feature is not in the build.
-    public static var current: UpdateIntro? { .messages }
+    public static var current: UpdateIntro? { .packages }
 
     /// Every id ever declared, in sequence order (§13 item 2). Never remove one.
     public static let history: [(id: String, sequence: Int)] = [
         ("messages-2026-12", 1),
+        ("packages-2026-12", 2),
     ]
 
-    /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two` swaps the presented slides
-    /// for a fixture, so the matrix and the tests see the top row with one slide and with two.
-    /// Never changes what is current, seen or marked.
+    /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two|messages` swaps the presented
+    /// slides for a fixture, so the matrix and the tests see the top row with one slide and with
+    /// two, and the Messages slide (retired as an intro, still a slide type) under the update's
+    /// flavor. Never changes what is current, seen or marked.
     public static func presentedSlides(of intro: UpdateIntro, arguments: [String] = ProcessInfo.processInfo.arguments) -> [UpdateIntroSlide] {
         #if DEBUG
         guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainUpdateIntroFixture"),
@@ -94,6 +101,7 @@ public nonisolated enum UpdateIntros {
         switch arguments[index + 1] {
         case "one": return [.inside]
         case "two": return [.inside, .messages]
+        case "messages": return [.messages]
         default: return intro.slides
         }
         #else
@@ -103,12 +111,15 @@ public nonisolated enum UpdateIntros {
 }
 
 nonisolated extension UpdateIntro {
-    /// The first update intro: Messages (messages-update-intro.md §1.1).
-    public static let messages = UpdateIntro(
-        id: "messages-2026-12",
-        sequence: 1,
-        slides: [.messages],
-        ships: FixedChoices.updateIntroMessagesShips,
-        eligibility: MessagesUpdateEligibility()
+    /// The second update intro: Packages (owner, 2026-12-18; packages-update-intro.md §1). It
+    /// replaced Messages' (`messages-2026-12`, sequence 1), whose id stays in `history`.
+    public static let packages = UpdateIntro(
+        id: "packages-2026-12",
+        sequence: 2,
+        slides: [.packages],
+        // Always on: the owner forbids feature flags and off switches (2026-12-11), which
+        // supersedes the per-intro ships flag of update-intro.md §13 item 8.
+        ships: true,
+        eligibility: PackagesUpdateEligibility()
     )
 }

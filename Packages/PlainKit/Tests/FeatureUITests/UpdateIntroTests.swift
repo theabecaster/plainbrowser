@@ -1,10 +1,12 @@
 import BrowserCore
 import Foundation
+import Storage
 import Testing
 @testable import FeatureUI
 
-// The update intro mechanism (docs/research/update-intro.md §12.2) and its Messages instance
-// (messages-update-intro.md §7): keys, arguments, rules, the attempt's state machine, eligibility.
+// The update intro mechanism (docs/research/update-intro.md §12.2) and its current instance,
+// Packages (packages-update-intro.md §4): keys, arguments, rules, the attempt's state machine,
+// eligibility.
 
 private func freshDefaults() -> UserDefaults {
     let name = "UpdateIntroTests-\(UUID().uuidString)"
@@ -78,17 +80,20 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(!current.slides.isEmpty)
     }
 
-    @Test func messagesIsTheFirst() {
-        #expect(UpdateIntro.messages.id == "messages-2026-12")
-        #expect(UpdateIntro.messages.sequence == 1)
-        #expect(UpdateIntro.messages.slides == [.messages])
+    /// Messages was the first (retired, its id kept); Packages is the second and current
+    /// (owner, 2026-12-18).
+    @Test func packagesIsTheSecond() throws {
+        #expect(UpdateIntros.history.first?.id == "messages-2026-12")
+        #expect(UpdateIntros.history.first?.sequence == 1)
+        #expect(UpdateIntro.packages.id == "packages-2026-12")
+        #expect(UpdateIntro.packages.sequence == 2)
+        #expect(UpdateIntro.packages.slides == [.packages])
+        #expect(try #require(UpdateIntros.current).id == UpdateIntro.packages.id)
     }
 
-    /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
-    /// as under `swift test`) ships the update intro, so updaters meet Messages once.
-    @Test func messagesShipsInEveryBuild() {
-        #expect(UpdateIntro.messages.ships)
-        #expect(FixedChoices.updateIntroMessagesShips)
+    /// No off switch (owner, 2026-12-11): every build ships it.
+    @Test func packagesShipsInEveryBuild() {
+        #expect(UpdateIntro.packages.ships)
     }
 
     #if os(iOS)
@@ -133,9 +138,10 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
 
     @Test func fixtures() {
         let isolated = ["-PlainInMemoryStore", "-PlainUpdateIntroFixture"]
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["one"]) == [.inside])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.packages])
     }
     #endif
 }
@@ -494,36 +500,37 @@ private final class FakeHost: UpdateIntroHost {
     }
 }
 
-@Suite struct MessagesUpdateEligibilityTests {
-    private func eligibility(
-        session: MessagesPresence = .absent, key: MessagesPresence = .absent, online: Bool = true, signedIn: Bool = false
-    ) -> MessagesUpdateEligibility {
-        MessagesUpdateEligibility(probe: MessagesUpdateProbe(
-            session: { session }, accountKey: { key }, hasSession: { signedIn }, networkSatisfied: { online }))
+@Suite struct PackagesUpdateEligibilityTests {
+    private func eligibility(saved: Bool?) -> PackagesUpdateEligibility {
+        PackagesUpdateEligibility(probe: PackagesUpdateProbe(hasSavedPackage: { saved }))
     }
 
-    /// messages-update-intro.md §1.2, every outcome.
+    /// packages-update-intro.md §1.2, every outcome.
     @Test func checks() async {
-        #expect(await eligibility().check() == .show)
-        #expect(await eligibility(session: .present).check() == .notNeeded("session"))
-        #expect(await eligibility(key: .present).check() == .notNeeded("accountKey"))
-        #expect(await eligibility(session: .present, key: .unavailable).check() == .notNeeded("session"))
-        #expect(await eligibility(session: .unavailable, key: .present).check() == .notNeeded("accountKey"))
-        #expect(await eligibility(session: .unavailable).check() == .notNow("keychain"))
-        #expect(await eligibility(key: .unavailable).check() == .notNow("keychain"))
-        #expect(await eligibility(online: false).check() == .notNow("offline"))
+        #expect(await eligibility(saved: false).check() == .show)
+        #expect(await eligibility(saved: true).check() == .notNeeded("saved"))
+        #expect(await eligibility(saved: nil).check() == .notNow("store"))
     }
 
-    /// The live reads answer true, false or nil (unreadable).
-    @Test func presenceFromAKeychainRead() {
-        #expect(MessagesPresence(true) == .present)
-        #expect(MessagesPresence(false) == .absent)
-        #expect(MessagesPresence(nil) == .unavailable)
+    /// Unwired (no database handed over yet), the store reads as unreadable: not now, never a
+    /// showing to someone who may have saved packages.
+    @Test func unwiredWaits() async {
+        #expect(await PackagesUpdateEligibility(probe: PackagesUpdateProbe()).check() == .notNow("store"))
     }
 
-    @MainActor @Test func stillDueUntilASignIn() {
-        #expect(eligibility().stillDue())
-        #expect(!eligibility(signedIn: true).stillDue())
-        #expect(eligibility().mightShow())
+    /// The live read against a real database: empty shows, one saved package is not needed.
+    @Test func liveRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let live = PackagesUpdateEligibility(probe: .live(database: { database }))
+        #expect(await live.check() == .show)
+        try await database.savePackage(key: "1Z999AA10123456784", code: "1Z999AA10123456784", carrier: .ups, name: "Shoes")
+        #expect(await live.check() == .notNeeded("saved"))
+        let closed = PackagesUpdateEligibility(probe: .live(database: { nil }))
+        #expect(await closed.check() == .notNow("store"))
+    }
+
+    @MainActor @Test func mightShowAndStillDue() {
+        #expect(eligibility(saved: false).mightShow())
+        #expect(eligibility(saved: false).stillDue())
     }
 }

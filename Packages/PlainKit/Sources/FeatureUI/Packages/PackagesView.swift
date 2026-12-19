@@ -15,15 +15,19 @@ public struct PackagesActions {
     public var chatTitle: (UUID) -> String?
     /// Opens the chat at the message (the presenter dismisses).
     public var openMention: (PackageMentionItem) -> Void
+    /// Opens Messages to sign in, for live status (the presenter dismisses).
+    public var signIn: () -> Void
 
     public init(
         track: @escaping (SavedPackage) -> Void, mentions: @escaping (String) async -> [PackageMentionItem],
-        chatTitle: @escaping (UUID) -> String?, openMention: @escaping (PackageMentionItem) -> Void
+        chatTitle: @escaping (UUID) -> String?, openMention: @escaping (PackageMentionItem) -> Void,
+        signIn: @escaping () -> Void
     ) {
         self.track = track
         self.mentions = mentions
         self.chatTitle = chatTitle
         self.openMention = openMention
+        self.signIn = signIn
     }
 }
 
@@ -53,6 +57,15 @@ public struct PackagesView: View {
                 if !model.received.isEmpty {
                     Section(PackagesWording.received) { rows(model.received) }
                 }
+                // Signed out of Messages: live status waits; one quiet row, never a nag.
+                if model.needsSignIn, !model.onTheWay.isEmpty, model.query.isEmpty {
+                    Section {
+                        Button(PackagesWording.signInForStatus, systemImage: "person.crop.circle") { actions.signIn() }
+                            .font(.subheadline)
+                            .tint(.secondary)
+                            .accessibilityIdentifier("packages.signIn")
+                    }
+                }
             }
             .paperSheet()
             .animation(.snappy(duration: 0.25), value: model.packages)
@@ -80,7 +93,7 @@ public struct PackagesView: View {
     private func rows(_ packages: [SavedPackage]) -> some View {
         ForEach(packages) { package in
             NavigationLink(value: package.key) {
-                PackageRow(package: package)
+                PackageRow(package: package, status: model.status(forKey: package.key))
             }
             .accessibilityIdentifier("packages.row")
             .swipeActions(edge: .leading) {
@@ -106,6 +119,8 @@ public struct PackagesView: View {
 /// A row: the name, then the carrier and the code, short.
 struct PackageRow: View {
     let package: SavedPackage
+    /// Its live status: the dots and the date at the trailing edge while it's on its way.
+    var status: PackageStatus?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -122,7 +137,13 @@ struct PackageRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            Spacer(minLength: 8)
+            if !package.isReceived, let status {
+                PackageRowStatus(display: PackageStatusDisplay(status))
+                    .transition(.opacity)
+            }
         }
+        .animation(.snappy(duration: 0.3), value: status?.state)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityValue(package.isReceived ? PackagesWording.received : "")
@@ -163,6 +184,18 @@ struct PackageDetailView: View {
                     .controlSize(.large)
                     .listRowSeparator(.hidden)
                     .accessibilityIdentifier("package.detail.track")
+                }
+                if let status = model.status(forKey: key) {
+                    Section(PackagesWording.liveStatus) {
+                        PackageStatusSection(display: PackageStatusDisplay(status))
+                    }
+                } else if model.needsSignIn, !package.isReceived {
+                    Section(PackagesWording.liveStatus) {
+                        Button(PackagesWording.signInForStatus, systemImage: "person.crop.circle") { actions.signIn() }
+                            .font(.subheadline)
+                            .tint(.secondary)
+                            .accessibilityIdentifier("package.detail.signIn")
+                    }
                 }
                 Section {
                     HStack {
@@ -216,6 +249,7 @@ struct PackageDetailView: View {
         .onDisappear { if let package { rename(package) } }
         .task(id: key) {
             Signposts.signposter.emitEvent(Signposts.packageDetail, "show")
+            Task { await model.refreshStatuses(reason: .detail) }
             mentions = await actions.mentions(key)
         }
     }

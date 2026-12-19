@@ -5,6 +5,7 @@ import Messages
 import Observation
 import PlainShared
 import ShellUI
+import Storage
 import UIKit
 
 // Messages in the app (docs/architecture.md, "Messages engine"): the one `MessagesService`, and
@@ -78,8 +79,6 @@ extension AppServices {
                 activityKit = kit
             }
         }
-        // A sign-in in this process counts for the update intro at once.
-        MessagesUpdateEligibility.probe = .live(service: { service })
         // A mention row's tap (docs/research/comment-mentions-design.md §3): a new tab on the
         // page with Site Comments at the comment, after a fresh catch-up and the check; else the
         // chat, as any row, through the route's own chat path, so its checks hold until the chat
@@ -152,8 +151,7 @@ extension AppServices {
         // step (`passport.otherWindow`) on the front browser otherwise.
         let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
             BrowserViewController.preparePassportSignDelivery(
-                frontBrowser: { [weak self] in self?.frontBrowser },
-                beforeOpen: { UpdateIntroGate.markSeen(.messages) }
+                frontBrowser: { [weak self] in self?.frontBrowser }
             )
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
@@ -230,12 +228,8 @@ extension AppServices {
             // Beside the database; an in-memory run keeps the liked hearts in memory.
             dataDirectory: options.inMemory ? nil : options.directory,
             showPassport: { _, closed in
-                let done: @MainActor () -> Void = {
-                    if service.account.account != nil { UpdateIntroGate.markSeen(.messages) }
-                    closed()
-                }
                 // No Passport came up (none is installed): the sheet goes on as it was.
-                if PassportHost.shared.present(onClosed: done) == nil { closed() }
+                if PassportHost.shared.present(onClosed: closed) == nil { closed() }
             },
             sendInMessages: { [weak browser] card, over in browser?.sendInMessages(card: card, from: over) }
         )
@@ -628,7 +622,11 @@ enum MessagesBackgroundRefresh {
                 // A countdown pass at every wake: what is over goes (a fresh start runs its
                 // launch pass already; this one is for a Plain that was running).
                 CountdownActivities.boundedPass(launch: false)
-                let work = Task { await service.backgroundRefresh() }
+                let work = Task {
+                    await service.backgroundRefresh()
+                    // Saved packages' live status (docs/messages-api.md §16b).
+                    await AppServices.shared.refreshPackageStatuses()
+                }
                 task.expirationHandler = AppServices.expiration(cancelling: work)
                 Task {
                     await work.value
@@ -654,6 +652,21 @@ enum MessagesBackgroundRefresh {
             request.earliestBeginDate = min(day, over ?? day)
             try? BGTaskScheduler.shared.submit(request)
         }
+    }
+}
+
+extension AppServices {
+    /// A background wake asks Plain's server about every profile's saved packages that are due
+    /// (docs/messages-api.md §16b): delivered ones are marked received and forgets owed go. Then
+    /// each window reads what was written. The work runs off the main thread.
+    func refreshPackageStatuses() async {
+        let source = MessagesEntry.packageStatusSource
+        let profileData = stores.profileData
+        for id in stores.tabs.store.profiles.map(\.id) {
+            guard !Task.isCancelled, let database = await profileData.database(for: id) else { continue }
+            _ = await Task.detached(priority: .utility) { await PackageStatusRefresh.run(store: database, source: source) }.value
+        }
+        for browser in browsers.allObjects { browser.packagesRefreshedInBackground() }
     }
 }
 

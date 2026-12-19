@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -346,6 +347,12 @@ protocol MessagesBackend: Sendable {
     @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
     /// The messages that mention a package's code (its key), newest first (tracking-codes §8.2).
     func packageMentions(key: String) async -> [PackageMention]
+    /// Saved packages' live status from Plain's server (docs/messages-api.md §16b), at most
+    /// `FixedChoices.packageStatusBatch` codes. Signed out: `.notSignedIn`; over the account's
+    /// limit: `.rateLimited`.
+    func packageStatus(_ requests: [PackageStatusRequest]) async throws -> [PackageStatusAnswer]
+    /// The server stops tracking `keys` (at most `packageStatusForgetBatch`); true once it took it.
+    func packageForget(_ keys: [String]) async -> Bool
 }
 
 /// Backends without countdowns (the preview) refuse them.

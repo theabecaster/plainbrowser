@@ -32,6 +32,17 @@ nonisolated public enum PackagesWording {
     public static var packageSavedTitle: String { packageSaved }
     static let done = String(localized: "Done")
 
+    static let liveStatus = String(localized: "Live Status")
+    static let signInForStatus = String(localized: "Sign In for Live Status")
+
+    // Live status, as VoiceOver says it (the screen shows symbols and the track).
+    static let statusWaiting = String(localized: "Waiting for the carrier")
+    static let statusInTransit = String(localized: "On its way")
+    static let statusOutForDelivery = String(localized: "Out for delivery")
+    static let statusDelivered = String(localized: "Delivered")
+    static let statusProblem = String(localized: "Delivery problem")
+    static let statusUnknown = String(localized: "Not found yet")
+
     /// The name a save suggests (§7.3): the sender and carrier ("From Ana · UPS"); the user's own
     /// message or a page: "UPS package".
     public static func suggestion(carrier: PackageCarrier, from sender: String?) -> String {

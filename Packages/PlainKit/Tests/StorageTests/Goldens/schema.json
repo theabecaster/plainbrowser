@@ -25,7 +25,9 @@
     "v16.trackerBlock",
     "v16.historyImport",
     "v16.sync",
-    "v17.packages"
+    "v17.packages",
+    "v17.packagesSync",
+    "v17.packageStatus"
   ],
   "objects" : [
     [
@@ -158,6 +160,12 @@
       "index",
       "sqlite_autoindex_package_1",
       "package",
+      null
+    ],
+    [
+      "index",
+      "sqlite_autoindex_package_status_1",
+      "package_status",
       null
     ],
     [
@@ -426,6 +434,12 @@
     ],
     [
       "table",
+      "package_status",
+      "package_status",
+      "CREATE TABLE \"package_status\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"state\" TEXT, \"carrierName\" TEXT, \"eventText\" TEXT, \"eventPlace\" TEXT, \"eventAt\" DATETIME, \"estimateDate\" TEXT, \"estimateFrom\" DATETIME, \"estimateTo\" DATETIME, \"updatedAt\" DATETIME, \"checkedAt\" DATETIME, \"refreshAfter\" DATETIME, \"failures\" INTEGER NOT NULL DEFAULT 0, \"retryAfter\" DATETIME, \"forget\" INTEGER NOT NULL DEFAULT 0)"
+    ],
+    [
+      "table",
       "profile",
       "profile",
       "CREATE TABLE \"profile\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"name\" TEXT NOT NULL, \"position\" INTEGER NOT NULL)"
@@ -687,6 +701,24 @@
       "sync_favorite_title",
       "favorite",
       "CREATE TRIGGER sync_favorite_title AFTER UPDATE OF title ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_ad",
+      "package",
+      "CREATE TRIGGER sync_package_ad AFTER DELETE ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', old.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_ai",
+      "package",
+      "CREATE TRIGGER sync_package_ai AFTER INSERT ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', new.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_au",
+      "package",
+      "CREATE TRIGGER sync_package_au AFTER UPDATE OF code, carrier, name, savedAt, receivedAt, sourceURL, sourceTitle ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', new.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
     ],
     [
       "trigger",

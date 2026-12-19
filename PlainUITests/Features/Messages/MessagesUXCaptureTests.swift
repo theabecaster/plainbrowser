@@ -28,10 +28,11 @@ final class MessagesUXCaptureTests: XCTestCase {
         }
     }
 
-    /// The update intro's one slide, as it comes in after the splash.
+    /// The Messages slide under the update intro's flavor, as it comes in after the splash (a
+    /// fixture since Packages replaced Messages' intro).
     func testCaptureUpdateIntro() throws {
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash"]
+        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash", "-PlainUpdateIntroFixture", "messages"]
         app.launch()
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 15), "the update intro shows")
         pause(3)

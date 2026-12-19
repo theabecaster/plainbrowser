@@ -11,13 +11,20 @@ import WebEngine
 
 extension BrowserViewController {
     func wirePackages() {
+        sheets.packageStatusSource = MessagesEntry.packageStatusSource
         sheets.packagesChanged = { [weak self] model in self?.packagesDidChange(model) }
     }
 
     /// The window's profile (or its database) changed: Messages' strips follow its packages.
     func packagesDidChange(_ model: PackagesModel?) {
+        if let model, model.statusSource == nil { model.statusSource = MessagesEntry.packageStatusSource }
         messagesUI.surface?.packages = model
         sidePaneUI.controller?.messages?.packages = model
+    }
+
+    /// iOS woke Plain in the background: the window's packages read what the app's refresh wrote.
+    public func packagesRefreshedInBackground() {
+        sheets.packages()?.refresh()
     }
 
     /// More's places row: Packages, once something is saved (tracking-codes §7.5).
@@ -108,10 +115,18 @@ extension BrowserViewController {
                 self?.closeSheet {
                     _ = self?.showMessages(opening: mention.conversationID, revealing: mention.messageID, cause: .user)
                 }
+            },
+            signIn: { [weak self] in
+                // Messages opens on its sign-in when signed out.
+                self?.closeSheet { _ = self?.showMessages(cause: .user) }
             }
         )
         let sheet = sheets.packagesSheet(opening: key, actions: actions, onDone: { [weak self] in self?.closeSheet() })
         present(sheet, signpost: Signposts.packagesShow)
+        // Live status for what is due (docs/messages-api.md §16b), off the main thread.
+        if let model = sheets.packages() {
+            Task { await model.refreshStatuses(reason: .opened) }
+        }
     }
 }
 #endif

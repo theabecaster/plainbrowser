@@ -13,6 +13,8 @@ import UIKit
 final class IntroModel {
     enum Step: String, CaseIterable {
         case promise, inside, icon, blocking, browseForMe, messages, defaultBrowser
+        /// Packages (an update intro's slide, never onboarding's): packages-update-intro.md §2.
+        case packages
     }
 
     /// The first-run intro, or an update intro (docs/research/update-intro.md §4.1): the same
@@ -28,9 +30,9 @@ final class IntroModel {
 
     /// The steps in order. Browse for Me only where Apple Intelligence can run (`IntroSetup`),
     /// decided once before the first step; the icon step only where the icon can change
-    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages only where it ships
-    /// (`FixedChoices.updateIntroMessagesShips`); the default-browser step only when its prompts
-    /// are on. An update intro's slides are fixed.
+    /// (`AppIconSupport`: not for an iPhone app on a Mac); Messages in every build (an isolated
+    /// test run only when asked); the default-browser step only when its prompts are on. An
+    /// update intro's slides are fixed.
     private(set) var steps: [Step]
     /// The step on screen; nil during the splash and after the intro ends.
     private(set) var step: Step?
@@ -68,6 +70,9 @@ final class IntroModel {
     private(set) var aiBecameReady = false
     /// The Browse for Me demo has run its one automatic play.
     var browseDemoPlayed = false
+    /// The Packages demo has played (the glyph filled, the status moved on): a fold rebuilds the
+    /// step at its end, never plays it again (update-intro.md §5.3).
+    var packagesDemoPlayed = false
 
     /// Runs on every step change, for the view controller's mark, field and VoiceOver.
     @ObservationIgnored var onStepChange: ((Step?) -> Void)?
@@ -124,7 +129,9 @@ final class IntroModel {
             return false
             #endif
         }
-        return FixedChoices.updateIntroMessagesShips
+        // Every build since the Messages release (owner, 2026-12-06); its ships flag went with
+        // Messages' update intro (2026-12-18), since the owner forbids off switches.
+        return true
     }
 
     /// The steps before the model's answer (Browse for Me is added by `setAIAvailability`).
@@ -136,6 +143,8 @@ final class IntroModel {
             case .messages: messagesStep
             case .defaultBrowser: defaultBrowserStep
             case .promise, .inside, .blocking: true
+            // An update intro's slide only: onboarding lists Packages among its rows (`InsideStep`).
+            case .packages: false
             }
         }
     }
@@ -340,6 +349,7 @@ extension UpdateIntroSlide {
         switch self {
         case .messages: .messages
         case .inside: .inside
+        case .packages: .packages
         }
     }
 }

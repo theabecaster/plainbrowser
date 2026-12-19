@@ -22,7 +22,8 @@ doc for its slides, eligibility and strings. Instances:
 
 | Id | Feature | Doc |
 |---|---|---|
-| `messages-2026-12` | Messages | `messages-update-intro.md` |
+| `messages-2026-12` | Messages (retired 2026-12-18) | `messages-update-intro.md` |
+| `packages-2026-12` | Packages (current) | `packages-update-intro.md` |
 
 ## Depends on
 
@@ -65,12 +66,12 @@ struct UpdateIntro {
     let id: String              // "<feature>-<yyyy-mm>", never reused: "messages-2026-12"
     let sequence: Int           // strictly increasing across all intros ever declared: 1, 2, ...
     let slides: [IntroModel.Step]          // 1...N, never empty
-    let ships: Bool             // a FixedChoices flag, e.g. updateIntroMessagesShips
+    let ships: Bool             // true: no off switches (owner, 2026-12-11; §13 item 8)
     let eligibility: any UpdateIntroEligibility
 }
 
 enum UpdateIntros {
-    static let current: UpdateIntro? = .messages   // nil when no intro is current
+    static let current: UpdateIntro? = .packages   // nil when no intro is current
 }
 ```
 
@@ -91,8 +92,9 @@ enum UpdateIntros {
   5. run its async work with the slide generation of §3.4, so a late callback never draws on a
      slide that was left;
   6. list the system sheets and dialogs it can raise, so a command can close them (§4.3).
-- **Ships** is a `FixedChoices` flag with its reason. Off: the intro is declared and current, never
-  shown, and onboarding still marks it seen (§2.3). On: shown to those eligible.
+- **Ships** is `true`, passed directly: the owner forbids feature flags and off switches
+  (2026-12-11; §13 item 8). The field stays for the mechanism's rules: off, the intro is
+  declared and current, never shown, and onboarding still marks it seen (§2.3).
 - `current` is `nil` when the build has no intro, or when its feature is not in the build.
 
 ### 1.2 Eligibility
@@ -544,7 +546,7 @@ New in `FixedChoices.swift`, with its reason as the comment:
 
 | Name | Value | Reason |
 |---|---|---|
-| One `ships` flag per intro (`updateIntroMessagesShips` today) | Per instance | Each instance's doc gives its value and reason |
+| None since 2026-12-18: each intro passes `ships: true` (no off switches, owner 2026-12-11; §13 item 8). `updateIntroMessagesShips` went with Messages' intro | — | — |
 
 Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `IntroMotion` value,
 `Motion.crossfadeDuration`, `introButtonMaxWidth`, `introWideMaxWidth`.
@@ -709,7 +711,7 @@ feature, never two current at once.
    both to `UpdateIntrosHistoryTests`' list. Never reuse either.
 3. **Replace, don't add.** Change `UpdateIntros.current` to the new intro and delete the old one's
    declaration and its eligibility code. Leave the old id in the history list. Delete its ships
-   flag from `FixedChoices`.
+   flag from `FixedChoices` if it had one.
 4. **Slides.** Usually one: the feature's own step type. More only when the order asks. Each meets
    §1.1's slide rules. If the feature has no step type, one is designed under the order; whether
    it also joins onboarding is a separate onboarding decision.
@@ -721,8 +723,9 @@ feature, never two current at once.
    (every string earns its place).
 7. **Eligibility.** Write `mightShow`, `check` and `stillDue` for the feature: who already uses
    it (`.notNeeded`), when it could only fail (`.notNow`). Unit tests per rule.
-8. **Ships flag.** `updateIntro<Feature>Ships` in `FixedChoices` with its reason; on in the build
-   the owner says.
+8. **No ships flag.** The owner forbids feature flags and off switches (2026-12-11), which is
+   newer than this checklist's flag: pass `ships: true` in the declaration with a one-line
+   comment why, and add nothing to `FixedChoices`. The intro ships in the build it lands in.
 9. **Music and haptics.** Nothing: the update ladder and the companion cover any slide count
    (§7). A new step type plays its rung with no cues of its own until those lanes add some.
 10. **Instance doc.** A short `docs/research/<feature>-update-intro.md`: id, slides, eligibility,

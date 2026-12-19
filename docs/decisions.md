@@ -18965,3 +18965,51 @@ owner's decisions below override it where they differ.
   package saved, renamed, marked received or removed; the newer change wins, and a package
   removed on one device is removed on the others. Where a code was mentioned in Messages is
   never synced: each device finds that in its own messages.
+- **Live status comes from Plain's server, and Track never opens its page** (owner,
+  2026-12-18 18:35). Tapping a code or Track always opens the shipper's own page, built in the
+  app from Plain's carrier table; the server's `tracking_url` is never decoded, stored or opened.
+  The server (docs/messages-api.md §16b) is only the status source, any Messages session can
+  ask, and the app asks only for saved packages still on their way, only when the answer's
+  `refresh_after_s` has passed (`PackageStatusPolicy`), backing off by doubling to an hour when
+  the server can't answer. Received, deleted and pruned packages are forgotten on the server;
+  a forget that fails waits in the database for the next pass. Statuses are per device
+  (`package_status`, migration v17.packageStatus, no triggers): each device asks for itself.
+- **Status is a glance, not text.** Four steps on a line (waiting, in transit, out for
+  delivery, delivered) in the accent, the current one pulsing; a problem turns its step orange
+  with a triangle; delivered is green. The estimate is a date with a calendar glyph. At most one
+  short line, the last event and its town, in the detail only; the list row shows the dots and
+  the date. Signed out of Messages, one quiet "Sign In for Live Status" row, never a prompt.
+
+## Packages' update intro (owner, 2026-12-18, tracking-codes)
+
+The owner's order, 2026-12-18 (update-intro.md §13 item 1): "A new reusable what's-new intro for
+Packages with the FULL onboarding look, feel and sound. Reuse FeatureUI/Intro,
+MessagesService+UpdateIntro and Soundtrack. Shown once per id. Do NOT change onboarding except to
+add Packages as one entry in its smaller-features list." Instance doc:
+`docs/research/packages-update-intro.md`.
+
+- **Id `packages-2026-12`, sequence 2,** one slide, `.packages`: a new intro step type
+  (`IntroPackagesStep.swift`) in the intro's own look (the dawn as a band, `DisplayText`, the
+  entrances, the wide layouts), informational, so its way out is the update's Done. It shows the
+  feature with its real pieces: a chat bubble with a code, the package strip under it whose glyph
+  fills in the accent, and the saved package's `PackageStatusTrack` moving from in transit to out
+  for delivery. Under Reduce Motion it shows that end at once.
+- **It replaces Messages' intro** (§13 item 3): `UpdateIntro.messages`, `MessagesUpdateEligibility`
+  and its probe, `MessagesService.updateIntroReads` and the three writers that marked
+  `messages-2026-12` seen on a sign-in are gone; the id stays in `UpdateIntros.history`. The
+  Messages slide type stays (onboarding's step), reachable in an update's flavor only through the
+  Debug fixture `-PlainUpdateIntroFixture messages`.
+- **No ships flag.** The owner forbids feature flags and off switches (2026-12-11), which is newer
+  than §13 item 8: the intro passes `ships: true`, and `FixedChoices.updateIntroMessagesShips` is
+  deleted (onboarding's Messages step, which read it, is on in every build as it already was).
+- **Eligibility reads the database.** `check()` reads one row of the saved packages from the
+  database the launch already opens (`PackagesUpdateProbe.live(database:)`, wired after the first
+  frame): a saved package is `.notNeeded("saved")`, an unreadable store `.notNow("store")`. Only
+  the main (Personal) profile's database: opening the others during the splash would cost the
+  launch. `stillDue()` is true: no in-memory mirror of every window's packages exists, and a save
+  needs a chat or a page the splash covers.
+- **Music and haptics:** nothing new (update-intro.md §7). One slide plays the update ladder's
+  rung 4; the step has no cues or haptics of its own, as the other informational steps.
+- **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
+  rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
+  step already scrolls, so it still fits the Duo's outer screen.

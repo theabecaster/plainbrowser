@@ -36,6 +36,8 @@ public final class FeatureSheets {
     private var packagesModel: (database: AppDatabase, model: PackagesModel)?
     /// The window's packages changed owner (a profile change, the database opening).
     var packagesChanged: ((PackagesModel?) -> Void)?
+    /// Where the packages ask their live status (docs/messages-api.md §16b); the shell sets it.
+    var packageStatusSource: (any PackageStatusSource)?
     #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
@@ -92,6 +94,7 @@ public final class FeatureSheets {
         guard let database = activeDatabase else { return nil }
         if let packagesModel, packagesModel.database === database { return packagesModel.model }
         let model = PackagesModel(store: database)
+        model.statusSource = packageStatusSource
         packagesModel = (database, model)
         model.refresh()
         return model

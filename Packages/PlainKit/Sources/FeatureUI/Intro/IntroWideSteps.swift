@@ -295,6 +295,10 @@ extension StepView {
                 DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")
                     .accessibilityFocused($headingFocused)
                     .entrance(2)
+            case .packages:
+                PackagesHeading()
+                    .accessibilityFocused($headingFocused)
+                    .entrance(1)
             }
         }
         .accessibilitySortPriority(3)
@@ -313,6 +317,9 @@ extension StepView {
                     .multilineTextAlignment(.center)
                     .padding(.top, 12)
                     .entrance(4)
+            case .packages:
+                PackagesLine()
+                    .entrance(3)
             default:
                 EmptyView()
             }
@@ -373,6 +380,9 @@ struct IntroStepPicture: View {
             // Shown, not told: a link from another app opening in Plain, already blocked.
             LinkHandoffDemo()
                 .entrance(3)
+        case .packages:
+            PackagesDemo(model: model)
+                .entrance(2)
         }
     }
 }
@@ -386,6 +396,7 @@ private struct IntroFeatureRows: View {
             ("shield.lefthalf.filled", "Blocking Everywhere", "Ads, trackers and cookie banners stay off every site."),
             ("archivebox.fill", "Tabs Tidy Themselves", "Tabs you leave for a day move to a searchable archive."),
             ("eye.slash.fill", "Private Tabs", "No history, and their site data goes when you close them."),
+            ("shippingbox.fill", "Packages, Tracked", "Codes in chats open the carrier's page."),
         ] + (canUnfold ? [("rectangle.split.2x1.fill", "Made for iPhone Duo", "Unfold for two pages side by side.")] : [])
     }
 

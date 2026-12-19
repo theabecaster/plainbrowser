@@ -30,11 +30,15 @@ final class KeyboardCaptureTests: XCTestCase {
         }
     }
 
-    /// The update intro's Messages slide: the same form on the update's page.
+    /// The Messages slide under the update intro's flavor (a fixture since Packages replaced
+    /// Messages' intro): the same form on the update's page.
     func testKeyboard2UpdateIntro() throws {
         for scene in ["email-typo", "email-late", "handle-taken"] where wanted("kb-update-\(scene)") {
             let app = XCUIApplication.isolated()
-            app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash", "-PlainIntroPassport", scene]
+            app.launchArguments += [
+                "-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash", "-PlainUpdateIntroFixture", "messages",
+                "-PlainIntroPassport", scene,
+            ]
             app.launch()
             _ = app.staticTexts["updateIntroNewInPlain"].waitFor(timeout: 20)
             pause(4)

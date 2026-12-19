@@ -41,6 +41,7 @@ enum Schema {
     static let syncDevice = "syncDevice"
     static let syncState = "syncState"
     static let package = "package"
+    static let packageStatus = "package_status"
 }
 
 extension AppDatabase {
@@ -273,6 +274,14 @@ extension Schema {
         // triggers mark a saved, renamed, received or removed package, keyed by its code.
         migrator.registerMigration("v17.packagesSync") { db in
             try SyncSchema.createPackages(in: db)
+        }
+
+        // A saved package's live status (docs/messages-api.md §16b), one row per key: the server's
+        // last answer (`state` its wire word; `refreshAfter` NULL for a final one), the failures
+        // in a row and the wait after them, and `forget` 1 while the server is owed a forget.
+        // Not synced (no triggers): each device asks the server itself.
+        migrator.registerMigration("v17.packageStatus") { db in
+            try db.execute(sql: #"CREATE TABLE "package_status" ("key" TEXT PRIMARY KEY NOT NULL, "state" TEXT, "carrierName" TEXT, "eventText" TEXT, "eventPlace" TEXT, "eventAt" DATETIME, "estimateDate" TEXT, "estimateFrom" DATETIME, "estimateTo" DATETIME, "updatedAt" DATETIME, "checkedAt" DATETIME, "refreshAfter" DATETIME, "failures" INTEGER NOT NULL DEFAULT 0, "retryAfter" DATETIME, "forget" INTEGER NOT NULL DEFAULT 0)"#)
         }
     }
 

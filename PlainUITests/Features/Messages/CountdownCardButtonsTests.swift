@@ -4,7 +4,7 @@ import XCTest
 /// The countdown card's buttons reach Plain (owner, 2026-12-18: "the In and options buttons on
 /// the Live Activity don't work at all now"). A probe card that can be answered goes up; each
 /// answer is tapped on the Lock Screen card, and Plain must have received each one
-/// (`CountdownActivityProbe.noteAnswer`, through `CountdownAnswerIntent` and
+/// (`CountdownActivityProbe.takeAnswer`, through `CountdownAnswerIntent` and
 /// `CountdownActivityActions`). A tap on the card itself brings Plain to the front. The expanded
 /// island is not tapped here: a synthesized tap there never reaches the card's button on the
 /// simulator (2026-12-18), while it does on the test iPhone (`CountdownCardDeviceTapTests`).
@@ -27,13 +27,58 @@ final class CountdownCardButtonsTests: XCTestCase {
         openLockScreen()
         allowLiveActivitiesIfAsked()
         for title in ["I'm in", "Late", "Can't"] {
-            let button = springboard.buttons[title].firstMatch
+            let button = answer(title)
             XCTAssertTrue(button.waitFor(timeout: 10), "no \(title) on the Lock Screen card")
             button.tap()
-            settle(2)
+            // Past the wait: a tap on a card still drawn waiting answers nothing.
+            settle(3)
         }
         shot("lock-after-taps")
         XCTAssertEqual(answers(app), "in,late,out", "the Lock Screen card's answers did not all reach Plain")
+    }
+
+    /// An answer the probe takes 6 s to take (countdown-answer-pending, owner 2026-12-19): the card
+    /// shows Late held from the tap; once Plain has the tap, Late's bar fills and I'm in and Can't
+    /// step back alike; a tap on I'm in then changes nothing and is never taken; Late is chosen
+    /// once taken. Shots: before, then about every 0.6 s (the seconds since the tap in the log)
+    /// (XCUITest does not report a card's toggle state, so the shots show the wait and the probe's
+    /// record shows what Plain took).
+    func testAnAnswerWaitsOnTheCardThenShows() throws {
+        let app = show("open", answer: "6:taken")
+        springboard.activate()
+        settle(3)
+        openLockScreen()
+        allowLiveActivitiesIfAsked()
+        let late = answer("Late")
+        XCTAssertTrue(late.waitFor(timeout: 10), "no Late on the Lock Screen card")
+        shot("card-wait-00-before")
+        late.tap()
+        let tapped = Date()
+        series("card-wait", from: tapped, until: 4.5)
+        answer("I'm in").tap()
+        shot("card-wait-20-second-tap")
+        series("card-wait", from: tapped, until: 7.5, first: 21)
+        settle(6)
+        shot("card-wait-40-chosen")
+        XCTAssertEqual(answers(app), "late", "the tap during the wait never reached Plain")
+    }
+
+    /// An answer the probe refuses after 3 s: the card waits, shows the refused answer in Coral
+    /// with its ! for a moment, then goes back. Shots about every 0.6 s (the seconds since the tap
+    /// in the log), then the card back.
+    func testARefusedAnswerGoesBackOnTheCard() throws {
+        let app = show("open", answer: "3:refused")
+        springboard.activate()
+        settle(3)
+        openLockScreen()
+        allowLiveActivitiesIfAsked()
+        let out = answer("Can't")
+        XCTAssertTrue(out.waitFor(timeout: 10), "no Can't on the Lock Screen card")
+        out.tap()
+        series("card-refused", from: Date(), until: 9)
+        settle(4)
+        shot("card-refused-40-back")
+        XCTAssertEqual(answers(app), "out")
     }
 
     func testATapOnTheCardOpensPlain() throws {
@@ -49,6 +94,26 @@ final class CountdownCardButtonsTests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Shots about every 0.6 s until `until` seconds after `start`, named "<prefix>-<nn>" so each
+    /// row's sheet pairs them; the seconds since `start` of each go to the test's log.
+    private func series(_ prefix: String, from start: Date, until: TimeInterval, first: Int = 1) {
+        var index = first
+        while Date().timeIntervalSince(start) < until {
+            let name = String(format: "%@-%02d", prefix, index)
+            print(String(format: "shot %@ at %.1f s", name, Date().timeIntervalSince(start)))
+            shot(name)
+            index += 1
+            settle(0.4)
+        }
+    }
+
+    /// A card answer: a button to VoiceOver, which XCUITest may still list as a switch (the card
+    /// draws answers as toggles, countdown-answer-pending).
+    private func answer(_ title: String) -> XCUIElement {
+        let button = springboard.buttons[title].firstMatch
+        return button.exists ? button : springboard.switches[title].firstMatch.exists ? springboard.switches[title].firstMatch : button
+    }
 
     /// Notification Center over the Home Screen: the Lock Screen's cards, live and tappable.
     private func openLockScreen() {
@@ -76,8 +141,8 @@ final class CountdownCardButtonsTests: XCTestCase {
         return got
     }
 
-    private func show(_ style: String) -> XCUIApplication {
-        let app = phase("show", extra: ["-PlainActivityProbeStyle", style])
+    private func show(_ style: String, answer: String? = nil) -> XCUIApplication {
+        let app = phase("show", extra: ["-PlainActivityProbeStyle", style] + (answer.map { ["-PlainActivityProbeAnswer", $0] } ?? []))
         let text = app.staticTexts["activity.probe"].firstMatch.label
         XCTAssertTrue(text.contains("style=\(style) started=1 live=1 done"), "probe show \(style): \(text)")
         return app

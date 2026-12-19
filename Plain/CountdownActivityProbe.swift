@@ -131,6 +131,9 @@ enum CountdownActivityProbe {
         if let answers = answersFile, case .absent = probeRead(answers) {} else if answersFile != nil {
             return "phase=show style=\(requested) error=staleAnswers done"
         }
+        if let mode = argumentValue("-PlainActivityProbeAnswer"), let file = answerModeFile {
+            try? Data(mode.utf8).write(to: file, options: .atomic)
+        }
         // "<style>@<icon>" draws the card in that app icon's colors (countdown-card-colors): the
         // probe writes the card's icon to the group's real folder; `end` puts the app's own back.
         let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)
@@ -260,21 +263,45 @@ enum CountdownActivityProbe {
         return "phase=show style=\(requested) started=\(started) live=\(live) done"
     }
 
-    /// The file where a probe card's buttons leave their answers (`noteAnswer`), in the group's
+    /// The file where a probe card's buttons leave their answers (`takeAnswer`), in the group's
     /// real folder next to the probe's records; `show` and `end` remove it.
     private static var answersFile: URL? {
         AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answers.txt")
     }
 
+    /// How a probe card's answers are taken (countdown-answer-pending): "<seconds>:<taken|refused>"
+    /// from `show`'s `-PlainActivityProbeAnswer`, kept in the group's real folder because the
+    /// card's button may run in a process launched without the probe's arguments. Absent: taken at
+    /// once.
+    private static var answerModeFile: URL? {
+        AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answer-mode.txt")
+    }
+
     /// A probe card's button reached Plain (`CountdownAnswerIntent` through
-    /// `CountdownActivityActions`): the answer is written down for `answers`, and nothing else
-    /// runs. False for every real card (its tag is never the probe's).
-    static func noteAnswer(key: String, answer: String, accountTag: String?) -> Bool {
-        guard accountTag == self.accountTag, key.hasPrefix("probe-"), let file = answersFile else { return false }
+    /// `CountdownActivityActions`): the answer is written down for `answers`, the card waits as
+    /// the answer mode says, then its record takes the answer (taken) or keeps its own (refused).
+    /// Nil for every real card (its tag is never the probe's).
+    static func isProbeCard(key: String, accountTag: String?) -> Bool {
+        accountTag == self.accountTag && key.hasPrefix("probe-")
+    }
+
+    static func takeAnswer(key: String, answer: String, accountTag: String?) async -> CountdownCardAnswerFlow.Outcome? {
+        guard isProbeCard(key: key, accountTag: accountTag), let file = answersFile else { return nil }
         var lines = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
         lines += answer + "\n"
         try? Data(lines.utf8).write(to: file, options: .atomic)
-        return true
+        let mode = answerModeFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").map(String.init) ?? []
+        let wait = mode.first.flatMap(Double.init) ?? 0
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        if mode.count == 2, mode[1] == "refused" { return .refused }
+        if let records = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
+            _ = updateRecords(records) { all in
+                all[key]?.answer = answer
+                all[key]?.rev += 1
+            }
+        }
+        return .taken
     }
 
     /// The answers the probe cards' buttons sent, in order ("in,late,out").
@@ -316,6 +343,7 @@ enum CountdownActivityProbe {
             }
         }
         if let answers = answersFile { try? FileManager.default.removeItem(at: answers) }
+        if let mode = answerModeFile { try? FileManager.default.removeItem(at: mode) }
         if let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") {
             _ = updateRecords(file) { records in records = records.filter { $0.value.accountTag != accountTag } }
             if let photos = CountdownCardPhotos.directory(forRecordsFile: file) {

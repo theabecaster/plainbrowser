@@ -36,6 +36,47 @@ final class CountdownAnswersTests: XCTestCase {
         shot("countdown-answers-answered")
     }
 
+    /// An answer the server takes a moment to show (countdown-answer-pending, owner 2026-12-19):
+    /// the tapped button waits at once (selected, its emoji breathing, the others stepped back),
+    /// another tap meanwhile changes nothing, and the buttons go once the answer is shown.
+    func testATappedAnswerWaitsThenShows() throws {
+        let app = launch(["-PlainCountdownAnswerDelay", "4"])
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let late = app.buttons["chat.countdown.answer.late"].firstMatch
+        XCTAssertTrue(late.waitFor(timeout: 10))
+        pause(1)
+        shot("countdown-wait-0-before")
+        late.tap()
+        XCTAssertTrue(late.isSelected, "the tapped answer waits at once")
+        // Four shots about a third of a breath apart: the emoji's ink is seen changing.
+        for index in 1...4 {
+            shot("countdown-wait-1-waiting-\(index)")
+            pause(0.2)
+        }
+        // A second answer while it waits does nothing.
+        app.buttons["chat.countdown.answer.in"].firstMatch.tap()
+        XCTAssertTrue(late.isSelected, "still Late waiting")
+        XCTAssertFalse(app.buttons["chat.countdown.answer.in"].firstMatch.isSelected)
+        XCTAssertTrue(late.waitForAbsence(timeout: 8), "the buttons go once the answer shows")
+        pause(1.5)
+        shot("countdown-wait-3-shown")
+    }
+
+    /// An answer that never shows: after the wait's limit the buttons come back, none selected.
+    func testAnAnswerNeverShownComesBack() throws {
+        let app = launch(["-PlainCountdownAnswerRefuse"])
+        XCTAssertTrue(open("Game night", in: app), "Game night opens")
+        let out = app.buttons["chat.countdown.answer.out"].firstMatch
+        XCTAssertTrue(out.waitFor(timeout: 10))
+        out.tap()
+        XCTAssertTrue(out.isSelected, "waiting")
+        let back = NSPredicate { _, _ in !out.isSelected }
+        let came = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 12)
+        XCTAssertEqual(came, .completed, "the answer goes back after the limit")
+        shot("countdown-wait-refused")
+        XCTAssertTrue(app.buttons["chat.countdown.answer.in"].firstMatch.exists, "the buttons are all there again")
+    }
+
     /// The first time: the line over the buttons, read first in the group; the first answer
     /// ends it, and it does not come back in this chat.
     func testFirstTimeMomentEndsWithTheFirstAnswer() throws {

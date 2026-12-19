@@ -49,6 +49,15 @@ actor SystemActivityKit: ActivityKitLike {
         try await core.end(cardID: cardID, timestampSeconds: timestampSeconds)
     }
 
+    /// Plain's own mark on a card (countdown-answer-pending), ordered with every other update.
+    @discardableResult
+    func mark(
+        key: String, accountTag: String?,
+        _ change: @Sendable (CountdownActivityAttributes.ContentState) -> CountdownActivityAttributes.ContentState?
+    ) async -> CountdownActivityAttributes.ContentState? {
+        await core.mark(key: key, accountTag: accountTag, change)
+    }
+
     nonisolated func events() -> AsyncStream<CountdownActivityEvent> {
         AsyncStream { continuation in
             let registry = WatcherRegistry()

@@ -131,6 +131,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// due until the account has it (`taught` in its settings record); the message it shows on in
     /// this visit; whether it showed on screen and its sweep played.
     var countdownIntroDue = false
+    /// Answers tapped on a countdown that the bubble has not shown yet (countdown-answer-pending):
+    /// the answer, its signpost interval, and the limit after which it goes back.
+    var countdownAnswersWaiting: [UUID: CountdownAnswerWait] = [:]
+    /// Answers that went back while their row was off screen: its Coral edge shows at its next draw.
+    var countdownAnswersRefused: [UUID: CountdownAnswer] = [:]
     var countdownIntroMessage: UUID?
     var countdownIntroShown = false
     var countdownIntroSwept = false
@@ -2580,6 +2585,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
             }
             cell.packageState = { [weak self] key in self?.packageState(key) ?? (saved: false, name: nil) }
+            // Before the row is filled in: it draws an answer being taken (countdown-answer-pending).
+            cell.countdownWaiting = { [weak self] message in self?.countdownAnswerWaiting(on: message) }
+            cell.countdownRefused = { [weak self] id in self?.takeCountdownRefusal(on: id) }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }

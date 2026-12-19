@@ -809,7 +809,29 @@ public final class MessagesFixtureModel: MessagesUIModel {
         countdownIntroTaught = true
     }
 
+    /// How the made-up server takes an answer (countdown-answer-pending): after this many seconds
+    /// (`-PlainCountdownAnswerDelay <s>`), or never (`-PlainCountdownAnswerRefuse`). At once otherwise.
+    public var countdownAnswerDelay: TimeInterval = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-PlainCountdownAnswerDelay"), arguments.indices.contains(i + 1) else { return 0 }
+        return TimeInterval(arguments[i + 1]) ?? 0
+    }()
+    public var countdownAnswerRefuses = ProcessInfo.processInfo.arguments.contains("-PlainCountdownAnswerRefuse")
+
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        if countdownAnswerRefuses { return }
+        if countdownAnswerDelay > 0 {
+            let delay = countdownAnswerDelay
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                self?.applyCountdownAnswer(answer, on: message, in: conversation)
+            }
+            return
+        }
+        applyCountdownAnswer(answer, on: message, in: conversation)
+    }
+
+    private func applyCountdownAnswer(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
             // The answer is the user's reaction, at once (answers-as-reactions).

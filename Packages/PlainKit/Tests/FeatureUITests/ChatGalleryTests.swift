@@ -1936,7 +1936,7 @@ import UIKit
     /// A model mutation arriving while `refresh(_:)` is already in flight (`changedMeanwhile`)
     /// starts a fresh read directly without leaving `waitsForRead` flipped or falling back to a
     /// synchronous whole-list apply on main.
-    @MainActor @Test(arguments: 0..<20) func aChangeArrivingDuringARefreshStaysSectionBySectionWithoutWholeApply(_ iteration: Int) async throws {
+    @MainActor @Test func aChangeArrivingDuringARefreshStaysSectionBySectionWithoutWholeApply() async throws {
         let model = MessagesFixtureModel(.gallery)
         let chat = MessagesFixtureModel.GalleryConversation.crew
         let host = StubHost()

@@ -585,6 +585,41 @@ Same host, alternating jobs, 6 runs a side (load 2-150): worst landing median 5.
 (seed 7 / 8), 5.73 / 5.76 ms with the fix; max 6.15 ms on dev, 5.83 ms with the fix. The pin move
 whose total reads 8.27 ms (cover 2.58 ms) is a sum over its turns; its busiest turn is about 6 ms.
 
+App memory with 10 tabs, +4.2 MB on step (1), where it goes (open, for the owner). It is not the
+keys (above), and it does not grow with use: two tabs after 0, 1 and 20 switches read +1.1, +1.8
+and +1.8 MB against perf-baseline. A probe at the end of the 10-tab flow (diag only) counted 22 more
+views and layers, every one new UI since perf-baseline (`BrowserRootView`, the pill grabber, the
+host label, the toast button, the search rows' scroll view, one bar-button stack, 2 image views, 10
+plain views), malloc in use +1.6 MB, internal memory +3.5 MB, graphics 0.
+
+A heap census of the app at rest after the same flow, one run a side, test Mac 2 (`heap` and
+`vmmap --summary` on the simulator's Plain process; perf-baseline 0c5b386e8 and step (1) 6691266aa,
+both with the diag probe; output in `build/perf-pass-1217-proof/census.out`, `census-base.out`,
+`classdiff.txt`):
+
+| Malloc zone, allocated | perf-baseline | Step (1) |
+|---|---|---|
+| Default zone (the app's own objects) | 30.2 MB | 28.7 MB |
+| QuartzCore | 503 KB | 475 KB |
+| WebKit Malloc (in the app process) | 16.8 MB, 72 MB freed but held | 114 MB, none held |
+
+| Region, dirty | perf-baseline | Step (1) | Difference |
+|---|---|---|---|
+| WebKit Malloc (with its empty pages) | 88.4 MB | 103.9 MB | +15.5 MB |
+| Malloc Small + Large | 34.5 MB | 33.1 MB | -1.4 MB |
+| CG Raster Data | 0.3 MB | 1.5 MB | +1.2 MB |
+| `__DATA` + `__DATA_CONST` (bigger app binary) | 16.7 MB | 18.2 MB | +1.5 MB |
+
+The 148 biggest classes by count add +0.7 MB net, spread thin: `NSMutableDictionary` storage +134
+KB, `CFString` +68 KB, method caches +58 KB, arrays +81 KB, Auto Layout observations +32 KB (670
+more), trait collections +28 KB, keyboard layout tree `UIKBTree` +22 KB (277 more), `CGImage` +11 KB (33 more).
+No class or cache of Plain's own is in the list; nothing holds over 150 KB more. The app's own heap
+is not bigger, and the WebKit zone's reading is a snapshot of its allocator's own timing (perf-
+baseline held 72 MB of freed pages that step (1) had already given back), not a fix target. So the
++4.2 MB is spread over the features added since perf-baseline (their views, images, code and
+caches), with no single fix that keeps them. The metric stays worse than baseline; the owner
+decides.
+
 ## bar-reveal-scroll-up (dev 97fd5e57a, 2026-12-18)
 
 A move up mid-page brings the tab strip back with the bar on the top-bar screens. `perf-ab.sh` against

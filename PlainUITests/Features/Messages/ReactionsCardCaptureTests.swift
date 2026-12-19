@@ -106,8 +106,10 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
     }
 
-    /// Frame strips at a quarter speed: the card growing from the pill, a filter's pick (the
+    /// The moments of the frame strips, at a quarter speed, for a screen recording made alongside
+    /// (`scripts/matrix.sh --record`): the card growing from the pill, a filter's pick (the
     /// selection sliding, the rows crossfading, the card following their height), and All again.
+    /// XCUITest waits for the app to settle after each tap, so screenshots alone see only the end.
     func testCaptureTheCardsMotion() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list", "-PlainAnimationSpeed", "0.25"]
@@ -122,15 +124,21 @@ final class ReactionsCardCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForAbsence(timeout: 5))
         pause(1)
         let frame = row.frame
+        moment("open")
         row.coordinate(withNormalizedOffset: .zero).withOffset(pillOffset ?? CGVector(dx: frame.width / 2, dy: frame.height - 8)).tap()
-        burst("reactions-open", seconds: 2.4)
+        shot("reactions-open")
         XCTAssertTrue(card.waitFor(timeout: 3))
         let fire = app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '🔥'")).firstMatch
         XCTAssertTrue(fire.waitFor(timeout: 3))
+        pause(1)
+        moment("pick")
         fire.tap()
-        burst("reactions-pick", seconds: 2.4)
+        shot("reactions-pick")
+        pause(1)
+        moment("all")
         app.descendants(matching: .any)["chat.reactions.filter.all"].firstMatch.tap()
-        burst("reactions-all", seconds: 2.4)
+        shot("reactions-all")
+        pause(1)
     }
 
     private func ivysQuestion(in app: XCUIApplication) -> XCUIElement {
@@ -164,13 +172,9 @@ final class ReactionsCardCaptureTests: XCTestCase {
         app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap()
     }
 
-    private func burst(_ name: String, seconds: TimeInterval) {
-        let start = Date()
-        var index = 0
-        while Date().timeIntervalSince(start) < seconds {
-            shot(String(format: "\(name)-%02d", index))
-            index += 1
-        }
+    /// A moment the strips are cut from, in epoch seconds (`run-t0.txt` is the recording's start).
+    private func moment(_ name: String) {
+        print(String(format: "REACTIONS moment %@ %.3f", name, Date().timeIntervalSince1970))
     }
 
     /// Where the last tap found the pill, from the row's top left: tried first next time.

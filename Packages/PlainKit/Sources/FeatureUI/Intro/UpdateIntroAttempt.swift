@@ -216,6 +216,15 @@ public final class UpdateIntroAttempt {
         }
     }
 
+    /// Tests: returns once no check is running (a fall-through starts the next one).
+    func checksSettled() async {
+        var last: Task<Void, Never>?
+        while let task = checkTask, task != last {
+            last = task
+            await task.value
+        }
+    }
+
     /// The next follower still unseen (another writer, such as a sign-in, may have marked one).
     private func nextFollower() -> UpdateIntro? {
         while !followers.isEmpty {

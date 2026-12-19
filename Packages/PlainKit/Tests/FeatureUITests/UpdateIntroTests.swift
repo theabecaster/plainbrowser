@@ -627,7 +627,7 @@ private nonisolated struct Answers: UpdateIntroEligibility {
         #expect(attempt.begin(current, followers: followers, override: .none, host: host))
         attempt.splashEnded("metal", checkWait: .seconds(60))
         attempt.startCheck()
-        for _ in 0 ..< 200 where attempt.phase == .pending { try await Task.sleep(for: .milliseconds(10)) }
+        await attempt.checksSettled()
         #expect(attempt.phase != .pending)
         return attempt
     }

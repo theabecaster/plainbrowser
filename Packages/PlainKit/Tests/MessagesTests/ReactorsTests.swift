@@ -154,6 +154,8 @@ import Testing
         let id = await pair.ben.send("trail at 9?", in: pair.conversation)
         try await eventually("Ana has it") { await pair.ana.item("trail at 9?", in: pair.conversation) != nil }
         try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        // Ben's reaction reaches Ana before hers, so the order (first reacted, first listed) is fixed.
+        try await eventually("Ana sees Ben's") { await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.count == 1 }
         try await pair.ana.engine.react(emoji: "😂", messageID: id, conversationID: pair.conversation)
         try await eventually("both show") { await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.count == 2 }
         let item = try #require(await pair.ana.item("trail at 9?", in: pair.conversation))

@@ -19150,9 +19150,11 @@ any emoji and the whole thing be smart enough so the ones you use ... show in th
 have a default few that are what we have now and replace as users get usages." Research:
 docs/research/notes.md, "Tapbacks with any emoji in Messages".
 
-- **The row:** six emoji, then an emoji button (`face.smiling`, Messages' grey face), in the
-  message menu and on the double tap's card. Six is today's length: the menu's one-row width rule
-  and the side pane's two rows stay. The button brings up the system emoji keyboard (no custom
+- **The row:** on the double tap's card six emoji, then an emoji button (`face.smiling`,
+  Messages' grey face). In the message menu five, then the button: UIKit's menu is about 250 pt
+  wide and the first capture cut a seventh element off; five and the button keep the menu's six
+  slots, its one-row width rule and the side pane's two rows. The menu's five follow the same
+  rule with the six's lowest-ranked left out (❓ at first; the user's own reaction always shows). The button brings up the system emoji keyboard (no custom
   grid: the keyboard has search, skin tones, recents and every new emoji, at no cost to Plain).
   The double tap's card stays over the message while the keyboard is up, riding above it where the
   keyboard would cover it; the menu's button opens that card once the message has landed. The

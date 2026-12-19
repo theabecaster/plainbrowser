@@ -21,6 +21,9 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
     static let anyEmojiSymbol = "face.smiling"
     var onPick: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
+    /// The emoji keyboard's top in this view's space, as it comes: the conversation brings the
+    /// message into view above it (the history scrolls for the keyboard and may take it away).
+    var onKeyboard: (CGFloat) -> Void = { _ in }
     let card = UIView()
     private let row = UIStackView()
     private let catcher = UIControl()
@@ -213,7 +216,10 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
         guard isPicking, let window, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let keyboard = convert(window.convert(end, from: window.screen.coordinateSpace), from: window)
         let shown = keyboard.height > 0 && keyboard.minY < bounds.maxY
-        if shown { endPickerInterval() }
+        if shown {
+            endPickerInterval()
+            onKeyboard(keyboard.minY)
+        }
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         // A turn later: the history has taken its new offset for the keyboard by then.
         DispatchQueue.main.async { [weak self] in
@@ -232,8 +238,10 @@ final class ChatTapbackView: UIView, UITextFieldDelegate {
             if target.minY < safe.minY + 56 { target.origin.y = anchor.maxY + Spacing.s }
         }
         if let keyboardTop, target.maxY > keyboardTop - Spacing.s {
-            target.origin.y = max(safe.minY + Spacing.s, keyboardTop - Spacing.s - target.height)
+            target.origin.y = keyboardTop - Spacing.s - target.height
         }
+        // Never off the screen's top, whatever happened to the message.
+        target.origin.y = max(safe.minY + Spacing.s, target.origin.y)
         guard target != card.frame else { return }
         if Motion.prefersCrossfade || duration == 0 {
             card.frame = target

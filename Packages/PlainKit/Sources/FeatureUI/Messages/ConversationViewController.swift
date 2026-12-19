@@ -5131,9 +5131,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             self.react(emoji, to: message)
         }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
+        let id = message.id
+        picker.onKeyboard = { [weak self, weak picker] top in
+            // After the history's own move for the keyboard (a turn later), before the card follows.
+            DispatchQueue.main.async { self?.keepAboveKeyboard(id, keyboardTop: top, room: (picker?.card.bounds.height ?? 0) + 2 * Spacing.s) }
+        }
         tapback = picker
         picker.show(over: focus, in: view, own: message.isOwn)
         if picking { picker.pickAny() }
+    }
+
+    /// The emoji keyboard came for a message's reaction: the message stays in view between the
+    /// composer and the top, with `room` above it for the quick reactions' card. The history
+    /// moves only as far as it must.
+    private func keepAboveKeyboard(_ id: UUID, keyboardTop: CGFloat, room: CGFloat) {
+        guard let index = indexByMessage[id],
+              let attributes = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0)) else { return }
+        collectionView.layoutIfNeeded()
+        let frame = collectionView.convert(attributes.frame, to: view)
+        let composerTop = composer.convert(composer.bounds, to: view).minY
+        let bottom = min(keyboardTop, composerTop) - Spacing.s
+        let top = view.safeAreaLayoutGuide.layoutFrame.minY + room
+        var delta: CGFloat = 0
+        if frame.minY < top { delta = frame.minY - top } else if frame.maxY > bottom { delta = min(frame.maxY - bottom, frame.minY - top) }
+        guard abs(delta) > 0.5 else { return }
+        let inset = collectionView.adjustedContentInset
+        let maxY = max(-inset.top, collectionView.contentSize.height + inset.bottom - collectionView.bounds.height)
+        var offset = collectionView.contentOffset
+        offset.y = min(max(-inset.top, offset.y + delta), maxY)
+        // A layer animation, so the card that follows a turn later reads where the message lands.
+        if Motion.prefersCrossfade {
+            collectionView.setContentOffset(offset, animated: false)
+        } else {
+            UIView.animate(springDuration: Motion.popoverOpen.duration, bounce: 0) { self.collectionView.setContentOffset(offset, animated: false) }
+        }
     }
 
     /// The menu's emoji button: once the message has landed, the quick reactions' card stands
@@ -5151,7 +5182,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         guard menuPhase != .none else { return open() }
         menuLeftConversation = true
         // A turn after the landing: the menu's window gives the focus back first.
-        afterMenuLanded = { DispatchQueue.main.async { open() } }
+        afterMenuLanded = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { open() } }
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

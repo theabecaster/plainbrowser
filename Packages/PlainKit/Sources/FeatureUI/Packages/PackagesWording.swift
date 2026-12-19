@@ -3,8 +3,8 @@ import Foundation
 
 /// Every word Packages shows (docs/research/tracking-codes.md §7.7). New words need the owner's
 /// approval: the list with Spanish is in the lane's proof folder (build/tracking-codes-proof/strings.md).
-nonisolated enum PackagesWording {
-    static let packages = String(localized: "Packages")
+nonisolated public enum PackagesWording {
+    public static let packages = String(localized: "Packages")
     static let savePackage = String(localized: "Save Package")
     static let savePackageEllipsis = String(localized: "Save Package…")
     static let showPackage = String(localized: "Show Package")

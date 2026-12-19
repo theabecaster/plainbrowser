@@ -710,6 +710,11 @@ public final class MessagesService {
         await backend.galleryItem(key: key, conversationID: conversationID)
     }
 
+    /// The messages that mention a saved package's code, newest first; a local index, not synced.
+    public func packageMentions(key: String) async -> [PackageMention] {
+        await backend.packageMentions(key: key)
+    }
+
     /// Pins or unpins an item for the user, on every device of the account. The gallery reads
     /// again once the store has it.
     public func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool {

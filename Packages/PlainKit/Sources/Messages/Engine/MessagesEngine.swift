@@ -663,6 +663,8 @@ actor MessagesEngine: MessagesBackend {
     var active = false
     /// The gallery's background link finder is running (one pass per activation).
     var galleryLinksRunning = false
+    /// The package mention finder's pass is under way (`findPackageMentionsInBackground`).
+    var packageMentionsRunning = false
     /// A drain of gone messages' pins is on its way (`dropGonePins`).
     var gonePinDrainScheduled = false
     var gonePinDrainAgain = false
@@ -3099,6 +3101,8 @@ actor MessagesEngine: MessagesBackend {
                 // The gallery's addresses, a batch at a time while Plain is in front: a chat's first
                 // Links tab then has little left to read (chat-gallery design §4.1).
                 Task(priority: .background) { await self.findGalleryLinksInBackground() }
+                // Where packages were mentioned, the same way (tracking-codes §8.2).
+                Task(priority: .background) { await self.findPackageMentionsInBackground() }
                 Task(priority: .background) { await self.dropGonePins() }
                 await resume()
                 // Back from the background with a conversation still on screen: what came meanwhile

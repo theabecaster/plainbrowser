@@ -2680,7 +2680,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.showSettings()
         }
         settings.accessibilityIdentifier = "menu.settings"
-        let places = [history, readingList, favorites, settings]
+        // Packages once something is saved (tracking-codes §7.5), after Reading List.
+        let places = [history, readingList] + [packagesMenuItem()].compactMap { $0 } + [favorites, settings]
         if !sheets.isReady { for item in places { item.attributes = .disabled } }
         return places
     }

@@ -766,6 +766,12 @@ final class MessagesStore: Sendable {
             // on another phone drops what the server took from then on (`withdrawTeamBodies`).
             try db.execute(sql: "ALTER TABLE team_send ADD COLUMN server_at INTEGER")
         }
+        m.registerMigration("m27.package-mentions") { db in
+            // Where each package tracking code was mentioned (docs/research/tracking-codes.md
+            // §8.2): a local index by the code's key, never synced; every message with a code's
+            // digits waits to be read once.
+            try db.execute(sql: MessagesEngine.packageMentionSchema)
+        }
         return m
     }
 

@@ -42,6 +42,22 @@ public final class PackagesModel {
 
     @ObservationIgnored private var generation = 0
     public var hasPackages: Bool { !packages.isEmpty }
+    /// The search field's words (name, carrier or code), filtered in memory: a list of at most
+    /// `packagesLimit` short rows.
+    public var query = ""
+
+    /// On their way, newest saved first, as the search leaves them.
+    public var onTheWay: [SavedPackage] { packages.filter { !$0.isReceived && matches($0) } }
+    /// Received ones (kept `packageReceivedKeep`), newest received first.
+    public var received: [SavedPackage] { packages.filter { $0.isReceived && matches($0) } }
+
+    private func matches(_ package: SavedPackage) -> Bool {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return true }
+        let code = PackageCodes.key(words)
+        return package.name.localizedStandardContains(words) || package.carrier.name.localizedStandardContains(words)
+            || (!code.isEmpty && package.key.contains(code))
+    }
 
     public func package(forKey key: String) -> SavedPackage? { packages.first { $0.key == key } }
     public func package(id: Int64) -> SavedPackage? { packages.first { $0.id == id } }

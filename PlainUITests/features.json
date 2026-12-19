@@ -887,10 +887,14 @@
         "Packages/PlainKit/Sources/FeatureUI/Packages/**",
         "Packages/PlainKit/Sources/FeatureUI/Messages/ChatPackageStrip.swift",
         "Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Packages.swift",
-        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Packages.swift"
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Packages.swift",
+        "Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Packages.swift",
+        "Packages/PlainKit/Sources/ShellUI/Messages/MessagesService+Packages.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures+Packages.swift"
       ],
       "classes": [
-        "PackageStripTests"
+        "PackageStripTests",
+        "PackagesPlaceTests"
       ]
     }
   }

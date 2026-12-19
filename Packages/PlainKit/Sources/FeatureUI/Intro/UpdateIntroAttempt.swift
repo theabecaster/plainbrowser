@@ -328,7 +328,7 @@ public final class UpdateIntroAttempt {
     private func checkIsLate() {
         guard phase == .pending, holdsKeyboard else { return }
         holdsKeyboard = false
-        Signposts.signposter.emitEvent(Signposts.updateIntroLate, "\(intro?.id ?? "", privacy: .public)")
+        Signposts.signposter.emitEvent(Signposts.updateIntroLate, "\(self.intro?.id ?? "", privacy: .public)")
         host?.releaseUpdateIntroHold(reload: true)
     }
 

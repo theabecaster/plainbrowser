@@ -103,10 +103,15 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        // Docked, the card already sits inside the pane's safe area: the window's insets (the
+        // Duo's status rail) would only push its contents off center.
+        let sides: (NSLayoutXAxisAnchor, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor) = dock == nil
+            ? (view.safeAreaLayoutGuide.leadingAnchor, view.safeAreaLayoutGuide.trailingAnchor, view.safeAreaLayoutGuide.topAnchor)
+            : (view.leadingAnchor, view.trailingAnchor, view.topAnchor)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: sides.0, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: sides.1, constant: -16),
+            stack.topAnchor.constraint(equalTo: sides.2, constant: 16),
             field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             saveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])

@@ -185,12 +185,13 @@ public final class UpdateIntroAttempt {
     /// The check's answer, hopped to the main actor. `introID`: the intro it answers for (nil in
     /// tests: the current one), so an answer for an intro already fallen through is ignored.
     func checkAnswered(_ answer: UpdateIntroCheck, generation: Int, introID: String? = nil) {
+        // An answer for an intro already fallen through owns no interval and decides nothing.
+        if let introID, introID != intro?.id { return }
         if let checkInterval {
             Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "\(String(describing: answer), privacy: .public)")
             self.checkInterval = nil
         }
         guard generation == self.generation, phase == .pending, let intro else { return }
-        if let introID, introID != intro.id { return }
         self.answer = answer
         switch answer {
         case .show:
@@ -201,14 +202,12 @@ public final class UpdateIntroAttempt {
             // Not needed is final for this intro, never for the launch: the next unseen declared
             // intro checks now, under the same splash and the same check wait (a waiting splash
             // end keeps its deadline). At most one intro still shows: the attempt shows once.
+            // Signposts: the attempt still decides once (`updateIntro.decide`, for the intro it
+            // ends on); the fallen-through intro's answer is in its `updateIntro.checks` interval.
             guard let next = nextFollower() else { return abandon("notNeeded:\(reason)") }
-            Signposts.signposter.emitEvent(
-                Signposts.updateIntroDecide, "\(intro.id, privacy: .public) notNeeded:\(reason, privacy: .public) next"
-            )
             self.intro = next
             self.answer = nil
             checkTask = nil
-            Signposts.signposter.emitEvent(Signposts.updateIntroEligible, "\(next.id, privacy: .public)")
             runCheck(next)
         case .notNow(let reason):
             // Not now keeps its turn: the later intros stay queued behind it (§1.2).

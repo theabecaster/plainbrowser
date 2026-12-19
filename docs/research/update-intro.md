@@ -626,7 +626,7 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
 | `updateIntro.eligible` | Event | Before the first frame: `mightShow` was true |
 | `updateIntro.hold` | Event | The second keyboard hold was taken |
 | `updateIntro.checks` | Interval | `check()`, from start to its answer |
-| `updateIntro.decide` | Event | Once per eligible attempt: `show`, or the abandon reason: `splash:<ending>`, `notNow:<reason>`, `notNeeded:<reason>`, `late`, `seen`, `stillDue`, `busy`, `inactive`, `tipSlot`, `command`, `disconnected` |
+| `updateIntro.decide` | Event | Once per eligible attempt, for the intro it ends on after any fall-through (§3.3; a fallen-through intro's `notNeeded` is in its `updateIntro.checks` interval): `show`, or the abandon reason: `splash:<ending>`, `notNow:<reason>`, `notNeeded:<reason>`, `late`, `seen`, `stillDue`, `busy`, `inactive`, `tipSlot`, `command`, `disconnected` |
 | `updateIntro.build` | Interval | From the splash's `onEnd` to the first committed frame |
 | `updateIntro.show` | Animation interval | From the window becoming visible to the last part settled |
 | `updateIntro.end` | Event | The close reason |

@@ -78,7 +78,9 @@ import Testing
 /// (`MessagesServiceModel.reactors(of:in:)`: a Foundation `UUID`'s text for the message, lowercase
 /// for the author and the conversation). The store keeps ids in lowercase and `ID16` reads only
 /// that form, so an uppercase message id found nobody and the card closed before it opened.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
+// Not on the main actor: in the iOS run the other suites keep it busy, and the waits here would
+// starve (both tests ran out there on 2026-12-19, and passed alone). Only the service's calls hop.
+@Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
     let server = FakeServer()
 
     private func person(_ name: String) async throws -> TestDevice {
@@ -119,12 +121,16 @@ import Testing
         let mine = await ana.send("in", in: group)
         try await eventually("Ben has Ana's") { await ben.item("in", in: group) != nil }
         try await eventually("Cy has Ana's") { await cy.item("in", in: group) != nil }
-        for id in [theirs, mine] {
-            try await ben.engine.react(emoji: "👍", messageID: id, conversationID: group)
-            try await cy.engine.react(emoji: "😂", messageID: id, conversationID: group)
-            try await ana.engine.react(emoji: "👍", messageID: id, conversationID: group)
+        // One after another, each seen by Ana before the next: the card's order is the reactions'.
+        for (id, text) in [(theirs, "trail at 9?"), (mine, "in")] {
+            for (n, (d, emoji)) in [(ben, "👍"), (cy, "😂"), (ana, "👍")].enumerated() {
+                try await d.engine.react(emoji: emoji, messageID: id, conversationID: group)
+                try await eventually("Ana sees \(n + 1) on \(text)") {
+                    await ana.item(text, in: group)?.reactions.map(\.count).reduce(0, +) == n + 1
+                }
+            }
         }
-        let service = MessagesService(backend: ana.engine)
+        let service = await MessagesService(backend: ana.engine)
         for text in ["trail at 9?", "in"] {
             try await eventually("Ana sees all three on \(text)") {
                 await ana.item(text, in: group)?.reactions.map(\.count).reduce(0, +) == 3
@@ -152,7 +158,7 @@ import Testing
         try await eventually("both show") { await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.count == 2 }
         let item = try #require(await pair.ana.item("trail at 9?", in: pair.conversation))
         let found = try await asked(
-            MessagesService(backend: pair.ana.engine), message: item.id, author: item.sender.accountID, conversation: pair.conversation
+            await MessagesService(backend: pair.ana.engine), message: item.id, author: item.sender.accountID, conversation: pair.conversation
         )
         #expect(found.map(\.emoji) == ["❤️", "😂"])
         #expect(found.map { $0.people.map(\.shownName) } == [["ben"], ["ana"]])

@@ -148,6 +148,26 @@ import UIKit
         #expect(Self.ids(ConversationListViewController.pinnedInOrder(model.conversations)) == [11, 10, 12])
     }
 
+    /// A chat pinned on another device mid-carry shows the model's order under the finger, and
+    /// the drop still goes where the finger is (Codex on fix-pinned-drop-fade).
+    @Test func aPinFromElsewhereMidCarryKeepsTheDrop() async throws {
+        let (model, controller, window) = await Self.showPinnedList()
+        defer { Self.tearDownWindow(window) }
+        let cell = try #require(controller.pinnedCellForTest)
+        let tiles = controller.pinnedTilesForTest
+        let start = tiles[0].center, end = tiles[2].center
+        cell.carryForTest(from: start, through: [CGPoint(x: start.x + 20, y: start.y), end]) {
+            model.setPinned(true, for: Self.row(1, at: 0).id)
+            // The model's new pins reach the cell now, between the last move and the drop.
+            cell.show(ConversationListViewController.pinnedInOrder(model.conversations), open: { _ in }, menu: { _ in nil })
+            #expect(cell.tilesForTest.compactMap(\.chatID).count == 4, "the new pin shows mid-carry")
+        }
+        try await Self.landed(cell, controller)
+        let order = Self.ids(ConversationListViewController.pinnedInOrder(model.conversations))
+        #expect(order.firstIndex(of: 10) == 2, "the carried chat lands in the third place: \(order)")
+        #expect(Set(order) == [10, 11, 12, 1])
+    }
+
     /// A pin made after a reorder lands last; an unpin closes its gap.
     @Test func aNewPinLandsLast() {
         let model = MessagesFixtureModel(.standard)

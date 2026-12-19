@@ -1885,6 +1885,9 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         guard let current = current(session.localDragSession) else { return }
+        // The place under the finger now: a pin or unpin from another device mid-carry showed
+        // the model's order, and the drop still goes where the finger is.
+        follow(current, to: session.location(in: grid))
         endCarry(current, inside: true, at: session.location(in: self))
     }
 
@@ -1978,12 +1981,15 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
     #if DEBUG
     /// The carry's own steps without a finger: lifted from the tile at `location` (in the grid),
     /// the moves, the let-go (`inside`: over the grid).
-    func carryForTest(from location: CGPoint, through moves: [CGPoint], inside: Bool = true) {
+    func carryForTest(from location: CGPoint, through moves: [CGPoint], inside: Bool = true, beforeLetGo: () -> Void = {}) {
         guard carry == nil, let tile = grid.tiles.values.first(where: { $0.frame.contains(location) }), let id = tile.chatID else { return }
         let started = PinCarry(id: id, home: grid.order, grab: CGPoint(x: tile.center.x - location.x, y: tile.center.y - location.y))
         carry = started
         lift(started)
         for move in moves { follow(started, to: move) }
+        beforeLetGo()
+        // As `performDrop`: the place under the finger at the drop.
+        if inside, let last = moves.last, carry === started { follow(started, to: last) }
         endCarry(started, inside: inside, at: nil)
     }
 

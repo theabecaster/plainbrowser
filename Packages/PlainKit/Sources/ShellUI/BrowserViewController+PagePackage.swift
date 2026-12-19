@@ -31,6 +31,11 @@ extension BrowserViewController {
             return
         }
         followSavedPackages(model)
+        // Until the saved packages are read, a saved code would look unsaved: nothing yet.
+        guard model.isLoaded else {
+            pill.setPackage(.hidden, value: nil)
+            return
+        }
         let saved = model.savedKeys.contains(code.key)
         let face = rules.pillPackage(saved ? .saved : .unsaved)
         // VoiceOver: the saved package's name, else the carrier the code is for.
@@ -77,6 +82,7 @@ extension BrowserViewController {
 
     private func trackSavedPackages(_ model: PackagesModel) {
         withObservationTracking {
+            _ = model.isLoaded
             _ = model.savedKeys
             _ = model.packages
         } onChange: { [weak self, weak model] in
@@ -97,7 +103,9 @@ extension BrowserViewController {
     /// The glyph tapped: Add Package with the page's code and carrier filled in and the name
     /// focused, or the saved package.
     func pagePackageTapped() {
-        guard presentedViewController == nil, let tab = currentTab, let code = pagePackageOnScreen, let model = sheets.packages() else { return }
+        guard presentedViewController == nil, let tab = currentTab, let code = pagePackageOnScreen, let model = sheets.packages(),
+              model.isLoaded
+        else { return }
         if model.savedKeys.contains(code.key) {
             Signposts.signposter.emitEvent(Signposts.packagePagePill, "saved")
             showPackage(key: code.key, from: "pill")

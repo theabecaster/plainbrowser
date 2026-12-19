@@ -19225,14 +19225,21 @@ tracking in that tab to the saved Packages list."
   alone is two taps from the page. The page is kept as the package's source. Save closes the
   whole sheet onto the page, where the glyph has filled; Back goes to the Packages list. **Saved:**
   the package's detail opens. Signpost `package.pagePill` ("add" or "saved").
-- **What yields on a narrow pill.** The pill's leading glyphs give the host their room in this
-  order: Messages, the package, Site Comments, Page Appearance (Listen never yields). The package
+- **What yields on a narrow pill.** The package glyph takes its place in the existing order: on
+  the phone bar's narrow pill Page Appearance gives its room first, as before; then Messages, the
+  package, Site Comments (Listen never yields). The package
   goes before Site Comments because Site Comments is the owner's "always there" (2026-12-07) and
   the package's action stays in More: Save Package offers the address's code first. Carrier hosts
   are short ("ups.com", "fedex.com"; "tools.usps.com" shows as "usps.com" where the whole host has
   no room), so on every phone in the matrix both glyphs fit beside the host (proof:
   build/packages-from-page-proof/).
-- **No setting** (FixedChoices: nothing new; the shapes are code, each with its source here).
+- **Read once, decided at the tap.** The address is cut into its path segments, query items and
+  fragment as written, then each value is decoded once, so an encoded "/", "&" or "#" never makes
+  a parameter; routes match whole segments ("/trackanything" is not "/track"). A tap acts only on
+  the answer for the address on screen, and only once the saved packages are read (until then a
+  saved code would look unsaved, so the glyph waits). More's Save Package decides saved or not at
+  the tap too.
+- **No setting.** One FixedChoice: `packagePageValueLimit` (64), the longest value read as a code.
 
 ## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
 

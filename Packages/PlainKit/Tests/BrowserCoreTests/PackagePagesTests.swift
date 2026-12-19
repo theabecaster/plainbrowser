@@ -101,6 +101,24 @@ import Testing
         }
     }
 
+    /// Whole segments only, and an encoded "/", "&" or "#" inside a value stays inside it.
+    @Test func routesAndValuesKeepTheirShape() {
+        for address in [
+            "https://www.ups.com/trackanything?tracknum=1Z999AA10123456784",
+            "https://www.ups.com/us/en/track?tracknum=1Z999AA10123456784",
+            "https://www.dhl.com/global-en/home/careers.html?tracking-id=1234567891",
+            "https://www.correos.es/es/es/empresas?tracking-number=PQ4F6P0703673180128001A",
+            "https://www.dhl.de/de/privatkunden.html?piececode=00340434161094042557",
+            "https://www.fedex.com/en-us/shipping.html?trknbr=449044304137821",
+            "https://track.amazon.com/tracking/TBA123456789012%2Fjunk",
+            "https://track.amazon.com/tracking/TBA123456789012/more",
+            "https://www.canadapost-postescanada.ca/track-reperage/en#/search?other=x%26searchFor=7023210039414604",
+            "https://www.ups.com/track?other=x%26tracknum=1Z999AA10123456784",
+        ] {
+            #expect(found(address) == nil, "\(address)")
+        }
+    }
+
     @Test func otherSitesAndLookalikesHaveNone() {
         for address in [
             "https://example.com/track?tracknum=1Z999AA10123456784",

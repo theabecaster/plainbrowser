@@ -35,6 +35,10 @@ extension FixedChoices {
     /// Digits a text needs before any rule runs (the prefilter): every code Plain knows has at
     /// least nine (an S10 code), so a message with fewer skips recognition at once.
     public static let packageMinimumDigits = 9
+    /// The longest value a carrier's tracking address may hold for the pill's package glyph
+    /// (`PackagePages`): a code is at most `packageTypedLength`'s 40 letters and digits, written
+    /// with a few spaces or dashes; a longer value is something else and is not read.
+    public static let packagePageValueLimit = 64
     /// Saved packages a list reads at most: years of parcels, one cheap indexed read.
     public static let packagesLimit = 1_000
 

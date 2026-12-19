@@ -21,12 +21,12 @@ final class PillPackageTests: XCTestCase {
         XCTAssertTrue(glyph.waitFor(timeout: 10), "a carrier's tracking page has the package glyph")
         XCTAssertEqual(glyph.label, "Add Package")
         XCTAssertEqual(glyph.value as? String, "UPS")
-        // Beside Site Comments, toward the host.
+        // Right after Site Comments, toward the host, in one row and one size.
         let comments = app.buttons["pill.comments"].firstMatch
-        if comments.waitFor(timeout: 5) {
-            XCTAssertEqual(glyph.frame.minY, comments.frame.minY, accuracy: 1, "one row with Site Comments")
-            XCTAssertEqual(glyph.frame.size.width, comments.frame.size.width, accuracy: 0.5, "sized as Site Comments")
-        }
+        XCTAssertTrue(comments.waitFor(timeout: 5), "Site Comments shows (its test fixtures)")
+        XCTAssertEqual(glyph.frame.midY, comments.frame.midY, accuracy: 1, "one row with Site Comments")
+        XCTAssertEqual(glyph.frame.size.width, comments.frame.size.width, accuracy: 0.5, "sized as Site Comments")
+        XCTAssertEqual(glyph.frame.minX, comments.frame.maxX, accuracy: 1, "right after Site Comments")
         glyph.tap()
         XCTAssertTrue(app.otherElements["packagesSheet"].waitFor(timeout: 5), "Packages opens")
         let code = app.textFields["packages.add.code"]
@@ -57,12 +57,14 @@ final class PillPackageTests: XCTestCase {
         // The carrier's home page: no code, no glyph.
         app.go(to: server.address("/carrier/www.ups.com/us/en/Home.page"), heading: "Carrier Tracking")
         XCTAssertTrue(glyph.waitForAbsence(timeout: 5), "the carrier's home page has none")
-        // Another site's page.
+        // Another site's page: back on the tracking page first, so the glyph's going is this page's.
+        app.go(to: server.address("/carrier/www.ups.com/track?tracknum=1Z999AA10123456784"), heading: "Carrier Tracking")
+        XCTAssertTrue(glyph.waitFor(timeout: 10))
         app.go(to: server.address("/a"), heading: "Page A")
-        // Nothing to wait for: a pause long enough for a read to land (a slow Mac only makes it pass).
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertFalse(glyph.exists, "another site's page has none")
-        // A private tab: Packages are the profile's, never offered there.
+        XCTAssertTrue(glyph.waitForAbsence(timeout: 5), "another site's page has none")
+        // A private tab: Packages are the profile's, never offered there. The Site Comments glyph
+        // has none there either, so the check is that the page is on screen and has no glyph; a
+        // short pause first only ever lets a wrong glyph show (a slow Mac makes it pass, never fail).
         app.pickInTabsMenu("menu.newPrivateTab")
         app.go(to: server.address("/carrier/www.ups.com/track?tracknum=1Z999AA10123456784"), heading: "Carrier Tracking")
         RunLoop.current.run(until: Date().addingTimeInterval(1))

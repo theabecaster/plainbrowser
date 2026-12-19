@@ -111,8 +111,11 @@ struct PackageAddView: View {
                 read = nil
                 return
             }
-            // Read already (a page's code, its carrier the page's): nothing to read again.
-            if let read, read.text == text { return }
+            // The page's code (typed away and back too): its carrier stays the page's.
+            if let seed, PackageCodes.key(text) == seed.code.key {
+                read = (text, seed.code)
+                return
+            }
             let code = await Self.recognize(text)
             guard !Task.isCancelled, text == entered else { return }
             read = (text, code)
@@ -176,7 +179,9 @@ struct PackageAddView: View {
         let chosen = !typed.isEmpty ? typed : code.carrier == .other ? code.carrier.name : namePrompt
         Signposts.signposter.emitEvent(Signposts.packageAddSave, "\(code.carrier.rawValue, privacy: .public)")
         Task {
-            let stored = await model.save(code, name: chosen, sourceURL: seed?.sourceURL, sourceTitle: seed?.sourceTitle)
+            // The page is the source of its own code only, never of another one typed over it.
+            let fromPage = seed.flatMap { $0.code.key == code.key ? $0 : nil }
+            let stored = await model.save(code, name: chosen, sourceURL: fromPage?.sourceURL, sourceTitle: fromPage?.sourceTitle)
             saving = false
             guard stored != nil else { return }
             // The glyph a strip fills with says "saved" in the chat; here the list's new row and

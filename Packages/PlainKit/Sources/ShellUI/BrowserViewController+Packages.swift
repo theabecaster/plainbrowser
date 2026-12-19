@@ -72,8 +72,10 @@ extension BrowserViewController {
             let label = named ? "\(code.carrier.name) · \(PackageCode.shortened(code.key))"
                 : saved ? PackagesWording.packageSavedTitle : PackagesWording.savePackageEllipsisTitle
             let action = UIAction(title: label, image: UIImage(systemName: saved ? "shippingbox.fill" : "shippingbox")) { [weak self] _ in
-                guard let self else { return }
-                if saved {
+                // Decided at the tap, not when More opened: the page may have moved on (a
+                // redirect, the site's own navigation), and the code may have been saved since.
+                guard let self, self.currentTab === tab, tab.url == url, model.isLoaded else { return }
+                if model.savedKeys.contains(code.key) {
                     self.showPackage(key: code.key, from: "page")
                 } else {
                     self.savePagePackage(code, url: url, title: title)

@@ -32,6 +32,17 @@ nonisolated struct ChatReactors: Equatable {
     var rows: [Row] { groups.flatMap(\.rows) }
     var isEmpty: Bool { groups.isEmpty }
 
+    /// The card's filter by emoji (All, then each emoji with its count, as Apple's Messages
+    /// has): only where there are two kinds or more; with one, the one tab would say what the
+    /// list already says.
+    var filters: Bool { groups.count > 1 }
+
+    /// The groups a filter shows: `emoji` nil (All), or one that is gone, shows every group.
+    func shown(_ emoji: String?) -> [Group] {
+        guard let emoji, let group = groups.first(where: { $0.emoji == emoji }) else { return groups }
+        return [group]
+    }
+
     init(groups: [Group]) { self.groups = groups }
 
     /// The card's list for `reactions` (a message's, as the chips show them). `me`: the user, for
@@ -57,6 +68,12 @@ nonisolated struct ChatReactors: Equatable {
             groups.insert(groups.remove(at: mine), at: 0)
         }
         self.groups = groups
+    }
+
+    /// What VoiceOver says for a filter's tab: "All, 12", "👍, 5", on a countdown "In, 3".
+    static func spokenTab(_ group: Group?, total: Int) -> String {
+        guard let group else { return "\(MessagesWording.reactionsAll), \(total)" }
+        return "\(group.title ?? group.emoji), \(group.rows.count)"
     }
 
     /// What VoiceOver says for a row: "You, 👍", "Ana Reyes, In".

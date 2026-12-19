@@ -145,6 +145,8 @@ nonisolated enum MessagesWording {
     static func removeReaction(_ emoji: String) -> String { String(localized: "Remove \(emoji)") }
     /// VoiceOver's action that opens who reacted.
     static let reactionsTitle = String(localized: "Reactions")
+    /// The reactions' card's first filter: every reaction (reaction-details).
+    static let reactionsAll = String(localized: "All", comment: "The reactions' card: the filter that shows every reaction")
     static func openLink(_ host: String) -> String { String(localized: "Open \(host)") }
     static let copy = String(localized: "Copy")
     static let copyLink = String(localized: "Copy Link")

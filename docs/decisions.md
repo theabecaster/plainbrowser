@@ -18927,3 +18927,32 @@ Late and Can't (the vote reached the chat), but the card never changed: no chose
 - **Considered:** the answer itself in the content state (the record already has it, and every
   other record change would still not redraw); a timestamp above the server's stamp (a server
   update could then be older than Plain's and be dropped).
+
+## Messages: the reactions' card filters by emoji; a tap shows, never votes (2026-12-18, reaction-details)
+
+Owner: "when a message has reaction emojis under it, touching the reactions should open a view
+showing who reacted with which emoji", like Apple's Messages (a list of people per reaction,
+grouped or filtered by emoji, with counts), in Plain's own look.
+
+- **What was there.** reaction-who (2026-12-16) already opened a card from the reactions' pill:
+  a row a person (picture, name, emoji), the user's own row first and a tap on it takes the
+  reaction back, on a countdown under "In", "Late", "Can't". Kept as it was, including that tap.
+- **Added: a filter strip** pinned at the card's top when the message has two kinds of reaction
+  or more: "All 12", then each emoji with its count, in the list's order (Apple's Messages has
+  All and a tab per tapback). With one kind there is no strip: its one tab would repeat the list.
+  A pick slides the selection (`Motion.selection`), crossfades the rows and the card follows
+  their height (`Motion.content`). This reverses reaction-who's "no counts in the card" for the
+  tabs only: the owner asked for counts; rows still carry none.
+- **The gesture: a tap on the pill shows, on every message, countdowns included.** Tapping the
+  pill never voted: on a countdown the vote is the quick reactions (hold), the double tap, the
+  menu's I'm in, Late, Can't, and the buttons under it (answers-as-reactions). So no long press
+  and no second gesture: one tap, one meaning everywhere. Taking back one's own answer from the
+  card's own row still works as before (on someone else's running countdown it takes the answer
+  back). Flagged for the owner.
+- **No haptic** for opening or for a pick: the result is on screen (ui-reference, "Haptics", rule 1).
+- **The card stays paper**, as the quick reactions' card it grows from (glass is for floating
+  controls only, ui-reference).
+- **Pictures never flash.** Every person's row view is kept while the card is open, across
+  picks and live changes, and configured again, so the shared `ChatAvatarView` never draws a
+  picture twice (a new view fades its photo in).
+- Signpost: `messages.reactions.filter` (event, the rows it shows).

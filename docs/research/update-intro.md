@@ -46,7 +46,9 @@ doc for its slides, eligibility and strings. Instances:
 - **In turn, not replacing** (lead, 2026-12-18, with Packages' intro): every declared intro stays
   declared (`UpdateIntros.declared`, in sequence order), and the current one is the oldest this
   device has not seen. Someone who never saw the older one sees it first, and the newer one on a
-  later launch; at most one shows per launch. Onboarding marks every declared intro seen. The
+  later launch; at most one shows per launch. An intro whose check answers "not needed" hands the
+  same launch to the next one (§3.3, "Falling through"). Onboarding marks every declared intro
+  seen. The
   older text below that says a new intro retires the old one is superseded by this.
 - **When:** the **first cold launch** after the update (owner, 2026-12-07): a cold launch from
   the Home Screen or the app switcher, with no link waiting, whatever it opens to (a search, a
@@ -266,9 +268,24 @@ intro adds nothing before it:
 After the first frame, off the main thread, one task per process: the instance's `check()`.
 
 - `.show`: wait for the splash's end.
-- `.notNeeded(reason)`: mark seen; the attempt is abandoned.
-- `.notNow(reason)`: abandoned, nothing written (next cold launch). Any unreadable store (a
-  Keychain error, a locked data-protection class) is `.notNow`, never `.notNeeded`.
+- `.notNeeded(reason)`: mark seen, then **fall through** (below); with no intro left, the attempt
+  is abandoned.
+- `.notNow(reason)`: abandoned, nothing written (next cold launch). Later intros stay queued
+  behind it: it keeps its turn. Any unreadable store (a Keychain error, a locked data-protection
+  class) is `.notNow`, never `.notNeeded`.
+
+**Falling through** (owner bug, build 2612191241: someone signed in to Messages never got
+Packages' intro on the update's first launch). "Not needed" is final for that intro, never for
+the launch. The attempt begins with the current intro and its followers
+(`UpdateIntroRules.followers`): the declared intros after it that are unseen, ship (or run under
+`-PlainRespectUpdateIntroSeen`) and whose `mightShow()` is true. On `.notNeeded` the next one
+still unseen becomes the attempt's intro and its check runs at once, under the same splash and
+the same check wait: a splash end already waiting keeps its deadline. Validation (§3.4) then runs
+on that intro. Still at most one intro per launch (the attempt shows once), and never on a launch
+where onboarding showed (the attempt never begins without `PlainIntroSeen`, and the host's
+blocker answers `onboarded` if onboarding showed in this process). A forced argument
+(`-PlainShowUpdateIntro`, `-PlainUpdateIntroDue`) has no followers. `-PlainUpdateIntroSignedIn`
+(Debug, isolated runs only) makes Messages' check find a session, for the UI test of this path.
 
 ### 3.4 The attempt and its presentation
 

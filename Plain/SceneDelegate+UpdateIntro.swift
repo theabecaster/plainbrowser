@@ -23,7 +23,13 @@ extension SceneDelegate: UpdateIntroHost {
             launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil || newWindowRequest != nil,
             hasSplash: true
         )
-        guard might, UpdateIntroAttempt.shared.begin(current, override: override, host: self) else { return }
+        guard might else { return }
+        // An intro whose check answers "not needed" hands the launch to the next one (§3.3).
+        let followers = UpdateIntroRules.followers(
+            of: current, declared: UpdateIntros.declared, override: override,
+            isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { $0.eligibility.mightShow() }
+        )
+        guard UpdateIntroAttempt.shared.begin(current, followers: followers, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
         // What a touch or a key during the splash started decides whether it still shows (§3.1).
         window.watchesLaunchInput = true
@@ -78,6 +84,9 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
+        // Never on a launch where onboarding showed (a new user): onboarding marks every declared
+        // intro, and this keeps it so even if an attempt began in another scene first.
+        if IntroGate.wasSeenThisLaunch { return "onboarded" }
         // A key reached the app (a key command, or typing), or a finger is still down: the person
         // is at work. A touch that lifted counts only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {

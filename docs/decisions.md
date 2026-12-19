@@ -19142,3 +19142,22 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
   activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
   parameter in app code.
+
+## Update intros fall through a "not needed" (2026-12-19, fix-intro-fallthrough)
+
+Owner, build 2612191241: "I don't get the update intro for packages like I asked for?!!" The
+current intro is the oldest unseen declared one, and a launch tried only that one. For someone
+signed in to Messages, Messages' check answers `.notNeeded("session")`: the attempt marked it seen
+and gave up, so no intro showed, and Packages' waited for another cold launch.
+
+- **Decision:** `.notNeeded` marks the intro seen and the same attempt goes on to the next unseen
+  declared intro (`UpdateIntroRules.followers`), under the same splash and check wait. The first
+  intro that should show does show (update-intro.md §3.3, "Falling through").
+- **Kept:** at most one intro per launch; each once, counted when visible; `.notNow` keeps its turn
+  (later intros stay queued behind it, so a deferred older intro is never skipped); no intro on a
+  launch where onboarding showed (a host blocker `onboarded` beside the `PlainIntroSeen` rule); a
+  new install's onboarding, finished or skipped, marks every declared intro, and one interrupted
+  leaves `PlainIntroSeen` unset, so no update intro is ever due before it (owner, 2026-12-19:
+  update intros are for updaters only).
+- **Why not show Packages first:** the order stays the owner's (Messages, then Packages); only an
+  intro that cannot apply to this person gives way.

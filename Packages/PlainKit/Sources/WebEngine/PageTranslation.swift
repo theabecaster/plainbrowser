@@ -167,7 +167,23 @@ enum PageTranslation {
             }
             return text.slice(0, \(FixedChoices.translateSampleLength));
           };
-          const report = (text) => h.postMessage({ type: 'language', lang: document.documentElement.lang || '', sample: text }).catch(() => {});
+          // Text that may hold a package tracking code (six digits in a row): a few short pieces,
+          // read by the app for the page menu's Save Package (tracking-codes §7.4).
+          const codes = () => {
+            const root = document.body;
+            if (!root) return '';
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) =>
+              n.parentElement && SKIP.test(n.parentElement.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+            const found = [];
+            let read = 0;
+            while (found.length < \(FixedChoices.packagePagePieces) && read < \(FixedChoices.packagePageReadLength) && walker.nextNode()) {
+              const t = walker.currentNode.nodeValue;
+              read += t.length;
+              if (/[0-9]{6}/.test(t)) found.push(t.trim().slice(0, 300));
+            }
+            return found.join('\\n');
+          };
+          const report = (text) => h.postMessage({ type: 'language', lang: document.documentElement.lang || '', sample: text, codes: codes() }).catch(() => {});
           // A page shown again from the back-forward cache commits as a new page: its translation
           // (if any) is undone and its language reported again.
           addEventListener('pageshow', (event) => {

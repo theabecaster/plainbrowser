@@ -20,14 +20,14 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     /// - Parameters:
     ///   - source: the control it hangs on; `rect` within it (its bounds when nil).
-    public init(suggestion: String, source: UIView, rect: CGRect? = nil, onSave: @escaping (String) -> Void) {
+    public init(suggestion: String, source: UIView?, rect: CGRect? = nil, onSave: @escaping (String) -> Void) {
         self.suggestion = suggestion
         self.onSave = onSave
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
         if let popover = popoverPresentationController {
             popover.sourceView = source
-            popover.sourceRect = rect ?? source.bounds
+            if let source { popover.sourceRect = rect ?? source.bounds }
             popover.permittedArrowDirections = [.up, .down]
             popover.delegate = self
             // Compact width: a sheet just the card's height, over the keyboard. A popover there
@@ -37,6 +37,12 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = 24
         }
+    }
+
+    /// The card hung on a bar item or a view (`sourceItem`): the page menu's More.
+    public convenience init(suggestion: String, sourceItem: any UIPopoverPresentationControllerSourceItem, onSave: @escaping (String) -> Void) {
+        self.init(suggestion: suggestion, source: nil, rect: nil, onSave: onSave)
+        popoverPresentationController?.sourceItem = sourceItem
     }
 
     @available(*, unavailable)

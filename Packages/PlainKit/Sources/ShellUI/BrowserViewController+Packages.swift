@@ -41,6 +41,51 @@ extension BrowserViewController {
         }
     }
 
+    /// The page menu's Save Package, when the page holds a code (strong forms, §7.4), never in a
+    /// private tab. Saved: Package Saved in the accent, which opens its detail. Two or more
+    /// codes: a menu of them.
+    func savePackageMenuItem(for tab: Tab, url: URL) -> UIMenuElement? {
+        guard !tab.isPrivate, !tab.pagePackageCodes.isEmpty, let model = sheets.packages() else { return nil }
+        let codes = tab.pagePackageCodes
+        let title = tab.title
+        func item(_ code: PackageCode, named: Bool) -> UIAction {
+            let saved = model.savedKeys.contains(code.key)
+            let label = named ? "\(code.carrier.name) · \(PackageCode.shortened(code.key))"
+                : saved ? PackagesWording.packageSavedTitle : PackagesWording.savePackageEllipsisTitle
+            let action = UIAction(title: label, image: UIImage(systemName: saved ? "shippingbox.fill" : "shippingbox")) { [weak self] _ in
+                guard let self else { return }
+                if saved {
+                    self.showPackage(key: code.key, from: "page")
+                } else {
+                    self.savePagePackage(code, url: url, title: title)
+                }
+            }
+            if saved { action.state = .on }
+            action.accessibilityIdentifier = "menu.savePackage"
+            return action
+        }
+        if codes.count == 1 { return item(codes[0], named: false) }
+        let menu = UIMenu(
+            title: PackagesWording.savePackageEllipsisTitle, image: UIImage(systemName: "shippingbox"),
+            children: codes.prefix(FixedChoices.packagePagePieces).map { item($0, named: true) }
+        )
+        return menu
+    }
+
+    /// The naming card on More, the suggestion "UPS package"; the page is kept as its source.
+    private func savePagePackage(_ code: PackageCode, url: URL, title: String?) {
+        guard let model = sheets.packages() else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.packageSaveCard)
+        let card = PackageNameCard(suggestion: PackagesWording.suggestion(carrier: code.carrier, from: nil), sourceItem: moreSource) { name in
+            Task { await model.save(code, name: name, sourceURL: url, sourceTitle: title) }
+        }
+        // After the page sheet has gone: one sheet at a time.
+        let show = { [weak self] in
+            self?.present(card, animated: true) { Signposts.signposter.endInterval(Signposts.packageSaveCard, interval) }
+        }
+        if presentedViewController != nil { closeSheet(then: show) } else { show() }
+    }
+
     /// A carrier's page in a new tab, as a chat's link opens.
     private func openPackagePage(_ url: URL) {
         let tab = session.tabs.newTab(url: url)

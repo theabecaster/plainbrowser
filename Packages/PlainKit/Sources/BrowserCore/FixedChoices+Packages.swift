@@ -25,4 +25,11 @@ extension FixedChoices {
     /// Apple's answers on weak package codes kept by message text, at most: a chat's worth and
     /// more, small next to the measure cache; past it the cache starts over (a re-ask is cheap).
     public static let packageAgreementsKept = 512
+
+    /// Pieces of a page's text (each with six digits in a row) read for its package codes, at
+    /// most: an order page lists a few shipments; a long table is not a shipping page.
+    public static let packagePagePieces = 30
+    /// Characters of a page's text walked for those pieces, at most: an order page's whole text,
+    /// a long article's first part, in the page's own process at load.
+    public static let packagePageReadLength = 200_000
 }

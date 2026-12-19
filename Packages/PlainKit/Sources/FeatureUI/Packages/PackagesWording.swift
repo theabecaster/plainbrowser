@@ -27,11 +27,14 @@ nonisolated public enum PackagesWording {
     static let empty = String(localized: "Packages you save show here.")
     static let search = String(localized: "Search Packages")
     static let packageSaved = String(localized: "Package Saved")
+    /// The page menu's chip (ShellUI): Save Package… and, once saved, Package Saved.
+    public static var savePackageEllipsisTitle: String { savePackageEllipsis }
+    public static var packageSavedTitle: String { packageSaved }
     static let done = String(localized: "Done")
 
     /// The name a save suggests (§7.3): the sender and carrier ("From Ana · UPS"); the user's own
     /// message or a page: "UPS package".
-    static func suggestion(carrier: PackageCarrier, from sender: String?) -> String {
+    public static func suggestion(carrier: PackageCarrier, from sender: String?) -> String {
         if let sender, !sender.isEmpty {
             String(localized: "From \(sender) · \(carrier.name)")
         } else {

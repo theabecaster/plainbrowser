@@ -80,10 +80,9 @@ import Testing
 /// that form, so an uppercase message id found nobody and the card closed before it opened.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
     let server = FakeServer()
-    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String) async throws -> TestDevice {
-        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: Self.fastSleep)
+        let d = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: GroupSeenTests.fastSleep)
         try await d.signUp(name: name, handle: name)
         await d.engine.setActive(true)
         try await eventually("stream") { await d.probe.connection == .connected }

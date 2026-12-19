@@ -263,6 +263,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var updateIntroEndingWaitsForActive: String?
     var replayObserver: (any NSObjectProtocol)?
     var showedUpdateIntro = false
+    /// The scene went to the background: on its return a cut-short update intro tries again.
+    var updateIntroReturning = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -735,6 +737,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // system made in the background): its splash never played, and never will.
         launchSplash?.sceneDidLeave()
         updateIntroSceneLeft()
+        updateIntroSceneEnteredBackground()
         // Nothing to save while the intro is up: the browser (and its engine) is not built yet.
         guard browserShown else { return }
         // This device's open tabs and anything waiting go to iCloud now.

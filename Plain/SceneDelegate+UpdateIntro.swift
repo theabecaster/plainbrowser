@@ -31,6 +31,11 @@ extension SceneDelegate: UpdateIntroHost {
         )
         guard UpdateIntroAttempt.shared.begin(current, followers: followers, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
+        // The check starts now, off the main thread, so its answer is in by the splash's end even
+        // on the slow first launch after an update (owner bug, build 2612191358). Packages' reads
+        // the database the launch already opens: one row, never a second opening.
+        wirePackagesProbe()
+        UpdateIntroAttempt.shared.startCheck()
         // What a touch or a key during the splash started decides whether it still shows (§3.1).
         window.watchesLaunchInput = true
     }
@@ -57,12 +62,53 @@ extension SceneDelegate: UpdateIntroHost {
     }
 
     func updateIntroSceneBecameActive() {
+        if updateIntroReturning {
+            updateIntroReturning = false
+            resumeUpdateIntroAttempt()
+        }
         guard let ending = updateIntroEndingWaitsForActive else { return }
         updateIntroEndingWaitsForActive = nil
         updateIntroSplashEnded(ending)
     }
 
-    /// The scene left the foreground: a pending attempt waits for the next cold launch.
+    /// Plain is back in front after the background, with no update intro shown in this process:
+    /// one whose launch attempt was cut short (or a launch for a link, which has none) tries
+    /// again now, by the same rules as a launch, instead of waiting for the next cold launch,
+    /// which on a phone can be days away (owner bug, builds 2612191241 and 2612191358).
+    private func resumeUpdateIntroAttempt() {
+        guard browserShown, browser != nil, let current = UpdateIntros.current,
+              window?.windowScene?.activationState == .foregroundActive else { return }
+        let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
+        let defaults = TestIsolation.defaults
+        let might = UpdateIntroRules.mightShow(
+            current: current, override: override, introSeen: defaults.bool(forKey: IntroGate.seenKey),
+            seen: UpdateIntroGate.isSeen(current, defaults: defaults), onboardedThisLaunch: IntroGate.wasSeenThisLaunch,
+            instanceMightShow: current.eligibility.mightShow(),
+            launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil || newWindowRequest != nil,
+            hasSplash: true
+        )
+        guard might else { return }
+        let followers = UpdateIntroRules.followers(
+            of: current, declared: UpdateIntros.declared, override: override,
+            isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { $0.eligibility.mightShow() }
+        )
+        wirePackagesProbe()
+        UpdateIntroAttempt.shared.resume(current, followers: followers, override: override, host: self)
+    }
+
+    /// Packages' check reads the database the launch already opens (packages-update-intro.md
+    /// §1.2): one row, off the main thread, never a second opening.
+    private func wirePackagesProbe() {
+        let database = AppServices.shared.database
+        PackagesUpdateEligibility.probe = .live(database: { await database.value })
+    }
+
+    /// The scene went to the background: its next return may try a cut-short intro again.
+    func updateIntroSceneEnteredBackground() {
+        updateIntroReturning = true
+    }
+
+    /// The scene left the foreground: a pending attempt waits for the next return to Plain.
     func updateIntroSceneLeft() {
         updateIntroEndingWaitsForActive = nil
         UpdateIntroAttempt.shared.sceneLeft(self)
@@ -73,10 +119,7 @@ extension SceneDelegate: UpdateIntroHost {
     func updateIntroAfterFirstFrame() {
         guard let current = UpdateIntros.current else { return }
         UpdateIntroGate.raiseNewest(to: current)
-        // Packages' check reads the database the launch already opens (packages-update-intro.md
-        // §1.2): one row, off the main thread, never a second opening.
-        let database = AppServices.shared.database
-        PackagesUpdateEligibility.probe = .live(database: { await database.value })
+        // Started with the attempt; this only covers an attempt begun without one.
         UpdateIntroAttempt.shared.startCheck()
     }
 
@@ -87,6 +130,13 @@ extension SceneDelegate: UpdateIntroHost {
         // Never on a launch where onboarding showed (a new user): onboarding marks every declared
         // intro, and this keeps it so even if an attempt began in another scene first.
         if IntroGate.wasSeenThisLaunch { return "onboarded" }
+        // A return to Plain: the launch's input watch is long over. Anything over the browser,
+        // or words being typed, waits for the next return.
+        if UpdateIntroAttempt.shared.isResuming {
+            guard let browser, browser.isCalmForUpdateIntro, pendingCommands.isEmpty, pendingImportToken == nil,
+                  newWindowRequest == nil else { return "busy" }
+            return nil
+        }
         // A key reached the app (a key command, or typing), or a finger is still down: the person
         // is at work. A touch that lifted counts only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {
@@ -113,6 +163,9 @@ extension SceneDelegate: UpdateIntroHost {
 
     func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
         (window as? BrowserWindow)?.watchesLaunchInput = false
+        // The keyboard draws above every window: after a late check or on a return to Plain it
+        // is up, and goes down under the intro (a launch held it down from the first frame).
+        if !UpdateIntroAttempt.shared.holdsKeyboard { browser?.holdKeyboardForLateUpdateIntro() }
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
         controller.messagesEngine = messagesEngine

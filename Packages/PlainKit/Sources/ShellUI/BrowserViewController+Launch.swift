@@ -108,6 +108,14 @@ extension BrowserViewController {
         bar.allowsHidingShortcuts = true
     }
 
+    /// An update intro comes in after the keyboard was given back (a late check, or a return to
+    /// Plain): the keyboard goes down under it now, and the field keeps its focus, so closing
+    /// the intro (`releaseLaunchKeyboard(.updateIntro)`) brings it back as a launch's does.
+    public func holdKeyboardForLateUpdateIntro() {
+        holdLaunchKeyboard(.updateIntro)
+        pill.textField.reloadInputViews()
+    }
+
     /// The splash is opening (or gone), or the update intro closed: when no hold is left the
     /// keyboard rises if the field still has focus and `reload` asks for it (a command's page
     /// opening asks not to). Releasing a hold that is not held does nothing.
@@ -147,6 +155,13 @@ extension BrowserViewController {
         // showed (another one when the saved tab is gone).
         guard let tab = currentTab else { return launchUI.placeholder != nil }
         return tab.id == (launchUI.restoredTabID ?? hint.tabID)
+    }
+
+    /// An update intro tried again on a return to Plain (`UpdateIntroAttempt.resume`): nothing is
+    /// over the browser (no sheet, gallery or menu) and nothing is being typed. Whatever page or
+    /// search the person left is fine: the intro covers it and gives it back as it was.
+    public var isCalmForUpdateIntro: Bool {
+        presentedViewController == nil && !isShowingGallery && (!isEditingAddress || (pill.textField.text ?? "").isEmpty)
     }
 
     /// Validation step 6: the launch's one tip slot (`FeatureTips`), so no tip follows the update

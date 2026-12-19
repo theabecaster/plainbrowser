@@ -1938,7 +1938,11 @@ final class PinnedCell: UICollectionViewListCell, UIContextMenuInteractionDelega
             // The release is the landing: the drop, in a new place only.
             Haptic.drop.play(in: self, at: location ?? grid.center)
         } else {
-            Signposts.signposter.emitEvent(Signposts.messagesPinReorder, inside ? "home" : "cancel")
+            if inside {
+                Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "home")
+            } else {
+                Signposts.signposter.emitEvent(Signposts.messagesPinReorder, "cancel")
+            }
             restore(carry.home)
         }
         bindMoves()

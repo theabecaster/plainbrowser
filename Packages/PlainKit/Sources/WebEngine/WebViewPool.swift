@@ -457,7 +457,9 @@ public final class WebViewPool {
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))
         controller.addUserScript(DarkPages.frameScript)
         controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
-        if translator != nil { controller.addUserScript(PageTranslation.languageScript) }
+        if translator != nil {
+            controller.addUserScript(isPrivate ? PageTranslation.privateLanguageScript : PageTranslation.languageScript)
+        }
         if !accessWatch.isEmpty { controller.addUserScript(AccessRequestWatch.script) }
         // Its message handler is added by the tab's `Slot`, which judges the reports.
         if contentRules?.trackerJudge != nil { controller.addUserScript(UserScripts.blockedLoads) }

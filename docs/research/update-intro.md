@@ -23,6 +23,7 @@ doc for its slides, eligibility and strings. Instances:
 | Id | Feature | Doc |
 |---|---|---|
 | `messages-2026-12` | Messages | `messages-update-intro.md` |
+| `packages-2026-12` | Packages | `packages-update-intro.md` |
 
 ## Depends on
 
@@ -42,9 +43,11 @@ doc for its slides, eligibility and strings. Instances:
 - **Who:** an install whose onboarding finished or was skipped, that has not seen the current
   intro's id, and that the intro's own eligibility allows. **Once per id per device, counted the
   moment it is visible.** A new user's onboarding marks the current id as seen.
-- **Replacing:** a new intro retires the old one from the code. Someone who saw the old one sees
-  the new one once. Someone who never saw the old one never will. Someone who updates across two
-  sees only the current one.
+- **In turn, not replacing** (lead, 2026-12-18, with Packages' intro): every declared intro stays
+  declared (`UpdateIntros.declared`, in sequence order), and the current one is the oldest this
+  device has not seen. Someone who never saw the older one sees it first, and the newer one on a
+  later launch; at most one shows per launch. Onboarding marks every declared intro seen. The
+  older text below that says a new intro retires the old one is superseded by this.
 - **When:** the **first cold launch** after the update (owner, 2026-12-07): a cold launch from
   the Home Screen or the app switcher, with no link waiting, whatever it opens to (a search, a
   fresh search over the last tab, or the last tab itself). It comes in as the splash ends; the
@@ -707,9 +710,8 @@ feature, never two current at once.
    feature, and that it gets an update intro.
 2. **Id and sequence.** `<feature>-<yyyy-mm>` of the build it ships in; sequence = last + 1. Add
    both to `UpdateIntrosHistoryTests`' list. Never reuse either.
-3. **Replace, don't add.** Change `UpdateIntros.current` to the new intro and delete the old one's
-   declaration and its eligibility code. Leave the old id in the history list. Delete its ships
-   flag from `FixedChoices`.
+3. **Add after, don't replace** (2026-12-18). Append the new intro to `UpdateIntros.declared`;
+   leave every earlier one and its eligibility as it is. Each shows once, in turn.
 4. **Slides.** Usually one: the feature's own step type. More only when the order asks. Each meets
    §1.1's slide rules. If the feature has no step type, one is designed under the order; whether
    it also joins onboarding is a separate onboarding decision.
@@ -721,8 +723,8 @@ feature, never two current at once.
    (every string earns its place).
 7. **Eligibility.** Write `mightShow`, `check` and `stillDue` for the feature: who already uses
    it (`.notNeeded`), when it could only fail (`.notNow`). Unit tests per rule.
-8. **Ships flag.** `updateIntro<Feature>Ships` in `FixedChoices` with its reason; on in the build
-   the owner says.
+8. **No ships flag** for a new intro: the owner forbids feature flags and off switches
+   (2026-12-11), so it passes `ships: true`. Earlier intros keep their flags as they are.
 9. **Music and haptics.** Nothing: the update ladder and the companion cover any slide count
    (§7). A new step type plays its rung with no cues of its own until those lanes add some.
 10. **Instance doc.** A short `docs/research/<feature>-update-intro.md`: id, slides, eligibility,

@@ -486,14 +486,23 @@ import Testing
             .favoritesOrder([url("a"), url("b")]),
             .readingItem(SyncedReadingItem(url: url("r"), title: "R", siteName: "S", excerpt: "E", addedAt: Date(timeIntervalSince1970: 1), readAt: nil)),
             .historyPage(url: url("h"), title: "H", visits: [SyncedVisit(date: Date(timeIntervalSince1970: 5), kind: .typed)]),
+            .package(SyncedPackage(
+                key: "1Z999", code: "1Z 999", carrier: .ups, name: "Shoes", savedAt: Date(timeIntervalSince1970: 7),
+                receivedAt: Date(timeIntervalSince1970: 9), sourceURL: url("p"), sourceTitle: "Order")),
+            .package(SyncedPackage(
+                key: "1Z998", code: "1Z998", carrier: .ups, name: "UPS", savedAt: Date(timeIntervalSince1970: 7),
+                receivedAt: nil, sourceURL: nil, sourceTitle: nil)),
         ]
         for payload in payloads {
             let record = SyncRecordCodec.record(for: payload, id: id, type: "T", modifiedAt: Date(), systemFields: nil)
-            for key in ["url", "title", "urls", "visits"] { #expect(record[key] == nil) }
+            for key in ["url", "title", "urls", "visits", "key", "code", "carrier", "name", "sourceURL", "sourceTitle"] {
+                #expect(record[key] == nil)
+            }
             let type = switch payload {
             case .favorite: SyncRecordType.favorite
             case .favoritesOrder: SyncRecordType.favoritesOrder
             case .readingItem: SyncRecordType.readingItem
+            case .package: SyncRecordType.package
             default: SyncRecordType.historyPage
             }
             let typed = SyncRecordCodec.record(for: payload, id: id, type: type, modifiedAt: Date(), systemFields: nil)

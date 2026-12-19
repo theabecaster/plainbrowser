@@ -344,6 +344,8 @@ protocol MessagesBackend: Sendable {
     /// One item as the store has it now (its message read alone), nil when it is gone.
     func galleryItem(key: String, conversationID: String) async -> GalleryItem?
     @discardableResult func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) async -> Bool
+    /// The messages that mention a package's code (its key), newest first (tracking-codes §8.2).
+    func packageMentions(key: String) async -> [PackageMention]
 }
 
 /// Backends without countdowns (the preview) refuse them.

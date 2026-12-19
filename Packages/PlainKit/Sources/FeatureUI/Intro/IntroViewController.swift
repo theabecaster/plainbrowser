@@ -521,6 +521,8 @@ public final class IntroViewController: UIViewController {
         case .browseForMe: .browseForMe
         case .messages: .messages
         case .defaultBrowser: .defaultBrowser
+        // Never in onboarding (an update intro's slide, which plays its rung above).
+        case .packages: .update(slide: 0, of: 1)
         }
     }
 

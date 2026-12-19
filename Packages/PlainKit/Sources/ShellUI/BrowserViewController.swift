@@ -2382,7 +2382,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// Where the sheet points from on a wide screen: More in the bar, or the pill.
-    private var moreSource: any UIPopoverPresentationControllerSourceItem {
+    var moreSource: any UIPopoverPresentationControllerSourceItem {
         // The skinny bar has no More: the pill, whose long press opens the same sheet.
         if rules.usesSkinnyBar { return pill }
         if usesVerticalBar || chromeOnTop, let item = barItems[.more] { return item }
@@ -2604,6 +2604,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if rules.readLater, let isSaved = marks?.isSaved {
             chips.append(readLaterMenuItem(for: tab, url: url, isSaved: isSaved))
         }
+        if let package = savePackageMenuItem(for: tab, url: url) { chips.append(package) }
         if let send = sendInPlainMenuItem(rules) { chips.append(send) }
         if let comments = siteCommentsMenuItem(for: tab, rules: rules) { chips.append(comments) }
         var rows: [PageSheetModel.Row] = []
@@ -2680,7 +2681,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.showSettings()
         }
         settings.accessibilityIdentifier = "menu.settings"
-        let places = [history, readingList, favorites, settings]
+        // Packages once something is saved (tracking-codes §7.5), after Reading List.
+        let places = [history, readingList] + [packagesMenuItem()].compactMap { $0 } + [favorites, settings]
         if !sheets.isReady { for item in places { item.attributes = .disabled } }
         return places
     }

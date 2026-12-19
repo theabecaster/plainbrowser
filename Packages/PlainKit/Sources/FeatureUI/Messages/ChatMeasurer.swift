@@ -26,6 +26,9 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     /// An answer button's emoji and word (subheadline semibold), and the one-time line over them.
     let answer: UIFont
     let answerIntro: UIFont
+    /// A package strip's carrier (footnote semibold) and code (footnote, monospaced).
+    let packageCarrier: UIFont
+    let packageCode: UIFont
     /// The text's colors, taken on the main actor (the palette is its own), used off it.
     let ownText: UIColor
     let theirText: UIColor
@@ -84,6 +87,11 @@ nonisolated struct ChatFonts: @unchecked Sendable {
         countdown = UIFont.monospacedDigitSystemFont(ofSize: footerStrong.pointSize * 1.15, weight: .semibold)
         answer = ChatMetrics.font(.subheadline, weight: .semibold, traits: traits)
         answerIntro = ChatMetrics.font(.footnote, traits: traits)
+        packageCarrier = ChatMetrics.font(.footnote, weight: .semibold, traits: traits)
+        packageCode = UIFontMetrics(forTextStyle: .footnote).scaledFont(
+            for: .monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)).pointSize, weight: .regular),
+            compatibleWith: traits
+        )
         ownBodyAttrs = [.font: body, .foregroundColor: ownText]
         theirBodyAttrs = [.font: body, .foregroundColor: theirText]
         waitingBodyAttrs = [.font: italicBody, .foregroundColor: quietText]
@@ -380,6 +388,16 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var links: [(range: NSRange, url: URL)] = []
     /// The mentions in `attributedText` (its own units): a tap on one opens that person.
     var mentions: [(range: NSRange, mention: ChatMention)] = []
+    /// Package tracking codes in `attributedText` (tracking-codes §7.2), underlined like links: a
+    /// tap tracks one. The first `packageStripsPerMessage` get a strip under the bubble (carrier,
+    /// code and the save glyph); "+1 more" past them opens the message's menu.
+    var packageCodes: [PackageCode] = []
+    var packageStrips: [(code: PackageCode, frame: CGRect)] = []
+    var packageMore: CGRect?
+    var packageMoreText: String?
+    /// A code here waits on Apple's word (`PackageAgreements`): the row is measured again once
+    /// it is known.
+    var packageAgreementPending = false
     var isEmojiOnly = false
     var reactions: CGRect?
     var reactionText: String?
@@ -476,6 +494,11 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.attributedText = nil
         covered.links = []
         covered.mentions = []
+        covered.packageCodes = []
+        covered.packageStrips = []
+        covered.packageMore = nil
+        covered.packageMoreText = nil
+        covered.packageAgreementPending = false
         covered.isEmojiOnly = false
         covered.reactions = nil
         covered.reactionText = nil
@@ -564,6 +587,13 @@ nonisolated struct ChatMeasureCache: @unchecked Sendable {
     /// strings/arrays). `overflow` handles duplicate `RowID`s if a caller ever passes them.
     fileprivate(set) var byID: [ChatTimeline.RowID: Entry] = [:]
     fileprivate(set) var overflow: [Key: ChatRowLayout] = [:]
+
+    /// Forgets the layouts measured before Apple's word on a weak package code
+    /// (`packageAgreementPending`): measured again, they take the answer that came since.
+    mutating func dropPackageAgreementPending() {
+        byID = byID.filter { !$0.value.layout.packageAgreementPending }
+        overflow = overflow.filter { !$0.value.packageAgreementPending }
+    }
     /// The rows the last measure had to measure (tests: what a change costs).
     fileprivate(set) var misses = 0
 
@@ -881,6 +911,7 @@ nonisolated enum ChatMeasurer {
             }
             let foundLinks: [(range: NSRange, url: URL)]
             let shownMentions: [MentionDisplay.Span]
+            var foundCodes: [PackageCode] = []
             if !isWaiting, !emojiOnly {
                 // An automatic answer is plain text: nothing in it is tappable, whatever the
                 // server's checks let through (assistant guardrails, point A). Abe's words keep
@@ -889,18 +920,28 @@ nonisolated enum ChatMeasurer {
                 let automatic = message.team?.byline != nil
                 foundLinks = automatic ? [] : shown?.links ?? links(in: text)
                 shownMentions = shown?.mentions ?? []
+                // Not in a message on its way (it is recognized once it has left), nor in an
+                // automatic answer (§7.1).
+                if !automatic, message.kind == .message, message.delivery != .sending, message.delivery != .failed {
+                    foundCodes = packageCodes(in: text, links: foundLinks.map(\.range), pending: &layout.packageAgreementPending)
+                }
             } else {
                 foundLinks = []
                 shownMentions = []
             }
             let attributed: NSAttributedString
-            if foundLinks.isEmpty, shownMentions.isEmpty {
+            if foundLinks.isEmpty, shownMentions.isEmpty, foundCodes.isEmpty {
                 attributed = NSAttributedString(string: text, attributes: baseAttrs)
             } else {
                 let mutable = NSMutableAttributedString(string: text, attributes: baseAttrs)
                 layout.links = foundLinks
                 for link in foundLinks {
                     mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
+                }
+                // A code is underlined as a link is (Apple's look), never colored.
+                layout.packageCodes = foundCodes
+                for code in foundCodes {
+                    mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: code.range)
                 }
                 for span in shownMentions {
                     guard let mention = message.mentions.first(where: { $0.person.uuidString.lowercased() == span.account.uuidString }) else { continue }
@@ -1010,6 +1051,10 @@ nonisolated enum ChatMeasurer {
             layout.reactions = CGRect(x: x, y: top, width: pill.width, height: pill.height)
             layout.reactionText = text
             y = top + pill.height
+        }
+
+        if !layout.packageCodes.isEmpty, let bubbleFrame = layout.bubble {
+            y = packageStrips(into: &layout, below: bubbleFrame, y: y, maxWidth: maxBubble, fonts: fonts, place: place)
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {

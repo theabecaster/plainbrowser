@@ -981,6 +981,11 @@ final class TestServer: @unchecked Sendable {
                 <p>Venez tôt pour trouver le meilleur pain de la région.</p>
                 """
             return ("200 OK", html("Le marché", body).replacingOccurrences(of: "<html>", with: "<html lang=\"fr\">"))
+        case "/order":
+            // A shop's order page with a UPS tracking code: the page menu's Save Package.
+            let body = "<h1>Your order</h1><p>Order 4417-2209 has shipped.</p>"
+                + "<p>Carrier: UPS. Tracking number: <b>1Z999AA10123456784</b></p><p>Thanks for shopping.</p>"
+            return ("200 OK", html("Your order", body))
         case "/french-article":
             // Readerable and foreign at once: the page menu's tallest page state (Show Reader and
             // Translate Page both apply).

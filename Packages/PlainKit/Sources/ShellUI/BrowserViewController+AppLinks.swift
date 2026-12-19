@@ -255,7 +255,7 @@ extension BrowserViewController {
             guard session.tabs.entry(id) != nil, let tab = frameTab, tab.navigationCount == navigations else { return .nothing }
             tab.loadFromOutside(url, closesTabOnHandoff: false)
             return .tab(tab)
-        case .chat, .comments, .otherApp, .system:
+        case .chat, .comments, .packages, .otherApp, .system:
             // Only the pane effect is gated via `LateWork`: the link's tab still opens even when a
             // newer pane choice arrived while iOS answered (M1).
             var openedTab: Tab!
@@ -287,7 +287,7 @@ private extension LinkSource {
     var allowsOtherSchemes: Bool {
         switch self {
         case .chat, .comments: true
-        case .otherApp, .system, .card, .frameExit: false
+        case .otherApp, .system, .card, .frameExit, .packages: false
         }
     }
 }

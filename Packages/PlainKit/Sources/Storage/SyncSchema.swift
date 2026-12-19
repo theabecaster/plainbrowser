@@ -135,6 +135,22 @@ enum SyncSchema {
             "sync_tab_au", "UPDATE OF url, title, isArchived, lastActiveAt, profileID", on: Schema.tab,
             when: "NOT new.isArchived OR NOT old.isArchived", mark(.device, "''"))
     }
+
+    /// Saved packages' triggers (migration "v17.packagesSync"): like the reading list's, keyed by
+    /// the package's code (`key`).
+    static func createPackages(in db: Database) throws {
+        let now = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
+        func mark(_ key: String) -> String {
+            "INSERT OR REPLACE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES ('\(SyncKind.package.rawValue)', \(key), \(now));"
+        }
+        let package = Schema.package.quotedDatabaseIdentifier
+        try db.execute(sql: "CREATE TRIGGER sync_package_ai AFTER INSERT ON \(package) WHEN plain_sync_tracking() BEGIN \(mark("new.key")) END")
+        try db.execute(sql: "CREATE TRIGGER sync_package_ad AFTER DELETE ON \(package) WHEN plain_sync_tracking() BEGIN \(mark("old.key")) END")
+        try db.execute(sql: """
+            CREATE TRIGGER sync_package_au AFTER UPDATE OF code, carrier, name, savedAt, receivedAt, sourceURL, sourceTitle \
+            ON \(package) WHEN plain_sync_tracking() BEGIN \(mark("new.key")) END
+            """)
+    }
 }
 
 extension AppDatabase {

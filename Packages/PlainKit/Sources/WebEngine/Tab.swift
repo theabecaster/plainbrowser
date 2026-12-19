@@ -143,6 +143,12 @@ public final class Tab: Identifiable {
     /// What Translate Page would translate into: set only when the page is in a language the user
     /// doesn't read and the device can translate it. Nil leaves the page menu item out.
     public internal(set) var translationTarget: Locale.Language?
+    /// Package tracking codes on the page (strong forms only, tracking-codes §7.4), found in its
+    /// text when its language is checked; never in a private tab. The page menu's Save Package.
+    public internal(set) var pagePackageCodes: [PackageCode] = []
+    /// The document those codes were read from: the menu offers them only on that page, never
+    /// on an address a failed load left in the bar.
+    public internal(set) var pagePackageCodesURL: URL?
     /// Whether the page shows its own text, a translation on its way, or a translation.
     public internal(set) var translation = TranslationState.original
     /// The trackers Plain blocked on the page on screen (the Privacy Report's page section).

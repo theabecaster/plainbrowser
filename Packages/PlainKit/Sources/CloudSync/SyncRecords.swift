@@ -5,7 +5,8 @@ import Storage
 
 /// Plain's zones in the user's private database (docs/decisions.md, "iCloud sync"): `plain`
 /// holds the profile list and each device's open tabs; each profile has a zone of its own for its
-/// favorites, reading list and history, so deleting a profile is one zone delete everywhere.
+/// favorites, reading list, saved packages and history, so deleting a profile is one zone delete
+/// everywhere.
 public enum SyncZone {
     public static let plainName = "plain"
     static let profilePrefix = "profile-"
@@ -40,6 +41,7 @@ enum SyncRecordType {
     static let readingItem = "ReadingItem"
     static let historyPage = "HistoryPage"
     static let historyClear = "HistoryClear"
+    static let package = "Package"
 }
 
 /// This device as other devices list it.
@@ -60,10 +62,10 @@ enum FetchedRecord {
 }
 
 /// Plain values to CloudKit records and back. Everything that names a page or a person (URLs,
-/// titles, profile and device names, visit lists, tabs) is in `encryptedValues`: end-to-end
-/// encrypted on the device with keys in the user's iCloud Keychain (end to end with Advanced Data
-/// Protection). Only dates, positions and kinds are plain fields (CloudKit's own metadata is plain
-/// either way).
+/// titles, profile and device names, visit lists, tabs, package codes, carriers and names) is in
+/// `encryptedValues`: end-to-end encrypted on the device with keys in the user's iCloud Keychain
+/// (end to end with Advanced Data Protection). Only dates, positions and kinds are plain fields
+/// (CloudKit's own metadata is plain either way).
 enum SyncRecordCodec {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()
@@ -77,6 +79,7 @@ enum SyncRecordCodec {
         case .historyClear: SyncRecordType.historyClear
         case .profile: SyncRecordType.profile
         case .device: SyncRecordType.device
+        case .package: SyncRecordType.package
         }
     }
 
@@ -118,6 +121,15 @@ enum SyncRecordCodec {
             secret["tabs"] = (try? encoder.encode(tabs)) ?? Data()
             secret["name"] = device?.name ?? ""
             record["kind"] = (device?.kind ?? .phone).rawValue
+        case .package(let package):
+            secret["key"] = package.key
+            secret["code"] = package.code
+            secret["carrier"] = package.carrier.rawValue
+            secret["name"] = package.name
+            secret["sourceURL"] = package.sourceURL?.absoluteString
+            secret["sourceTitle"] = package.sourceTitle
+            record["savedAt"] = package.savedAt as NSDate
+            record["receivedAt"] = package.receivedAt as NSDate?
         }
         return record
     }
@@ -153,6 +165,15 @@ enum SyncRecordCodec {
             guard let id = UUID(uuidString: record.recordID.recordName), let name = secret["name"] as? String else { return nil }
             let position = (record["position"] as? NSNumber)?.intValue ?? 0
             return .payload(.profile(id: id, name: name, position: position), modifiedAt: modifiedAt)
+        case SyncRecordType.package:
+            guard let key = secret["key"] as? String, !key.isEmpty, let code = secret["code"] as? String,
+                  let carrier = secret["carrier"] as? String, let name = secret["name"] as? String
+            else { return nil }
+            let package = SyncedPackage(
+                key: key, code: code, carrier: PackageCarrier(rawValue: carrier), name: name,
+                savedAt: record["savedAt"] as? Date ?? modifiedAt, receivedAt: record["receivedAt"] as? Date,
+                sourceURL: url("sourceURL"), sourceTitle: secret["sourceTitle"] as? String)
+            return .payload(.package(package), modifiedAt: modifiedAt)
         case SyncRecordType.device:
             let tabs = (secret["tabs"] as? Data).flatMap { try? decoder.decode([DeviceTab].self, from: $0) } ?? []
             let kind = OtherDevice.Kind(rawValue: record["kind"] as? String ?? "") ?? .phone

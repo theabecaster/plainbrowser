@@ -33,6 +33,9 @@ import Testing
     private static let notCompared: Set<String> = [
         "conversation.last_activity_at", "team_send.server_at", "friend.account_id", "friend.handle",
         "chat_delete.conversation", "chat_delete.delete_id", "chat_delete.through",
+        // m27's tables, new in the update (its backfill notes every message to read for codes).
+        "package_mention.key", "package_mention.message_id", "package_mention.conversation_id", "package_mention.sort_key",
+        "package_mention_todo.message_id",
     ]
 
     private static func contents(_ db: Database, skip: Set<String> = []) throws -> [String: [String]] {
@@ -124,7 +127,7 @@ import Testing
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
         // Ran once, after the old ones.
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions"])
         // Every chat by the rule: Cat's and Dan's back to when they were made; the others as
         // they were (Ben's by its last message, Eve's and the group's when they were made).
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }

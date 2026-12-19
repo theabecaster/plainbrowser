@@ -269,6 +269,32 @@ extension XCTestCase {
         }
     }
 
+    /// Attaches the one screen that shows the app, named `name` with no size: on the Duo the other
+    /// screen is dark (the brighter of the two is taken), so a contact sheet's rows line up.
+    @MainActor
+    func attachShowingScreen(_ name: String) {
+        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        let shot = shots.max { brightness($0.image) < brightness($1.image) } ?? XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// Mean brightness of a 16 by 16 thumbnail: a dark screen is near 0.
+    private func brightness(_ image: UIImage) -> Double {
+        guard let cg = image.cgImage else { return 0 }
+        var pixels = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        guard let context = CGContext(
+            data: &pixels, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return 0 }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        var sum = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) { sum += Int(pixels[index]) + Int(pixels[index + 1]) + Int(pixels[index + 2]) }
+        return Double(sum) / Double(16 * 16 * 3 * 255)
+    }
+
     /// Attaches the main screen (`XCUIScreen.main`), named `name`.
     @MainActor
     func attachMainScreen(_ name: String) {

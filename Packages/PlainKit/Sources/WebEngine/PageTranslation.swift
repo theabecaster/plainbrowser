@@ -146,10 +146,14 @@ enum PageTranslation {
     static let handlerName = "plainTranslate"
 
     static let languageScript = WKUserScript(
-        source: languageSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
+        source: languageSource(readsCodes: true), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
+    )
+    /// A private tab's: no package codes are read from its page at all (tracking-codes §7.4).
+    static let privateLanguageScript = WKUserScript(
+        source: languageSource(readsCodes: false), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
     )
 
-    static let languageSource = """
+    static func languageSource(readsCodes: Bool) -> String { """
         (() => {
           if (window !== window.top || !/^https?:$/.test(location.protocol)) return;
           const h = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.\(handlerName);
@@ -167,7 +171,25 @@ enum PageTranslation {
             }
             return text.slice(0, \(FixedChoices.translateSampleLength));
           };
-          const report = (text) => h.postMessage({ type: 'language', lang: document.documentElement.lang || '', sample: text }).catch(() => {});
+          // Text that may hold a package tracking code (six digits, spaced or not): a few short
+          // pieces, read by the app for the page menu's Save Package (tracking-codes §7.4). Never
+          // in a private tab, whose script has none of this.
+          const codes = () => {
+            if (!\(readsCodes)) return '';
+            const root = document.body;
+            if (!root) return '';
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) =>
+              n.parentElement && SKIP.test(n.parentElement.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+            const found = [];
+            let read = 0;
+            while (found.length < \(FixedChoices.packagePagePieces) && read < \(FixedChoices.packagePageReadLength) && walker.nextNode()) {
+              const t = walker.currentNode.nodeValue;
+              read += t.length;
+              if ((t.match(/[0-9]/g) || []).length >= 6) found.push(t.trim().slice(0, 300));
+            }
+            return found.join('\\n');
+          };
+          const report = (text) => h.postMessage({ type: 'language', lang: document.documentElement.lang || '', sample: text, codes: codes() }).catch(() => {});
           // A page shown again from the back-forward cache commits as a new page: its translation
           // (if any) is undone and its language reported again.
           addEventListener('pageshow', (event) => {
@@ -181,6 +203,7 @@ enum PageTranslation {
           else addEventListener('load', () => report(sample()), { once: true });
         })();
         """
+    }
 
     /// The events the reader's world sends around its copy of the page: the original text goes
     /// in place for the copy, then the translation comes back (ReaderExtractor names them too;

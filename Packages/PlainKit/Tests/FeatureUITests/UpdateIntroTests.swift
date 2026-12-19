@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import Storage
 import Testing
 @testable import FeatureUI
 
@@ -57,12 +58,24 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(two.integer(forKey: UpdateIntroGate.newestKey) == 2)
     }
 
-    /// A new user's onboarding (finish or skip) spends the current intro, whatever its ships flag.
-    @Test func onboardingMarksTheCurrentIntro() throws {
+    /// A new user's onboarding (finish or skip) spends every declared intro, whatever its ships
+    /// flag: nothing is left to show.
+    @Test func onboardingMarksEveryIntro() {
         let defaults = freshDefaults()
-        let current = try #require(UpdateIntros.current)
         UpdateIntroGate.onboardingFinished(defaults: defaults)
-        #expect(UpdateIntroGate.isSeen(current, defaults: defaults))
+        #expect(UpdateIntros.declared.allSatisfy { UpdateIntroGate.isSeen($0, defaults: defaults) })
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
+    }
+
+    /// Each declared intro in turn: Messages' first, Packages' once Messages' is seen, then none.
+    /// A newer intro never retires an older one this device hasn't met.
+    @Test func introsShowInTurn() {
+        let defaults = freshDefaults()
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.messages.id)
+        UpdateIntroGate.markSeen(.messages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.packages.id)
+        UpdateIntroGate.markSeen(.packages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
 
@@ -72,16 +85,27 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         let history = UpdateIntros.history
         #expect(Set(history.map(\.id)).count == history.count)
         #expect(zip(history, history.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
-        let current = try #require(UpdateIntros.current)
-        #expect(history.contains { $0.id == current.id && $0.sequence == current.sequence })
-        #expect(current.sequence == history.last?.sequence)
-        #expect(!current.slides.isEmpty)
+        let declared = UpdateIntros.declared
+        #expect(declared.map(\.id) == Array(history.suffix(declared.count)).map(\.id))
+        #expect(declared.map(\.sequence) == Array(history.suffix(declared.count)).map(\.sequence))
+        #expect(declared.allSatisfy { !$0.slides.isEmpty })
     }
 
     @Test func messagesIsTheFirst() {
         #expect(UpdateIntro.messages.id == "messages-2026-12")
         #expect(UpdateIntro.messages.sequence == 1)
         #expect(UpdateIntro.messages.slides == [.messages])
+    }
+
+    @Test func packagesIsTheSecond() {
+        #expect(UpdateIntro.packages.id == "packages-2026-12")
+        #expect(UpdateIntro.packages.sequence == 2)
+        #expect(UpdateIntro.packages.slides == [.packages])
+    }
+
+    /// No off switch (owner, 2026-12-11): every build ships it.
+    @Test func packagesShipsInEveryBuild() {
+        #expect(UpdateIntro.packages.ships)
     }
 
     /// The Messages release (owner, 2026-12-06): the TestFlight app (the bundle id without `.dev`,
@@ -136,6 +160,8 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
         #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["packages"]) == [.packages])
+        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
     }
     #endif
 }
@@ -525,5 +551,40 @@ private final class FakeHost: UpdateIntroHost {
         #expect(eligibility().stillDue())
         #expect(!eligibility(signedIn: true).stillDue())
         #expect(eligibility().mightShow())
+    }
+}
+
+@Suite struct PackagesUpdateEligibilityTests {
+    private func eligibility(saved: Bool?) -> PackagesUpdateEligibility {
+        PackagesUpdateEligibility(probe: PackagesUpdateProbe(hasSavedPackage: { saved }))
+    }
+
+    /// packages-update-intro.md §1.2, every outcome.
+    @Test func checks() async {
+        #expect(await eligibility(saved: false).check() == .show)
+        #expect(await eligibility(saved: true).check() == .notNeeded("saved"))
+        #expect(await eligibility(saved: nil).check() == .notNow("store"))
+    }
+
+    /// Unwired (no database handed over yet), the store reads as unreadable: not now, never a
+    /// showing to someone who may have saved packages.
+    @Test func unwiredWaits() async {
+        #expect(await PackagesUpdateEligibility(probe: PackagesUpdateProbe()).check() == .notNow("store"))
+    }
+
+    /// The live read against a real database: empty shows, one saved package is not needed.
+    @Test func liveRead() async throws {
+        let database = try AppDatabase.inMemory()
+        let live = PackagesUpdateEligibility(probe: .live(database: { database }))
+        #expect(await live.check() == .show)
+        try await database.savePackage(key: "1Z999AA10123456784", code: "1Z999AA10123456784", carrier: .ups, name: "Shoes")
+        #expect(await live.check() == .notNeeded("saved"))
+        let closed = PackagesUpdateEligibility(probe: .live(database: { nil }))
+        #expect(await closed.check() == .notNow("store"))
+    }
+
+    @MainActor @Test func mightShowAndStillDue() {
+        #expect(eligibility(saved: false).mightShow())
+        #expect(eligibility(saved: false).stillDue())
     }
 }

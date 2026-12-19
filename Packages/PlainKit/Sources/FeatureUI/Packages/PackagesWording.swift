@@ -18,7 +18,8 @@ nonisolated public enum PackagesWording {
     static func more(_ count: Int) -> String { String(localized: "+\(count) more") }
     static let track = String(localized: "Track")
     static let mentionedIn = String(localized: "Mentioned In")
-    static func savedFrom(_ host: String) -> String { String(localized: "Saved from \(host)") }
+    static func savedOn(_ day: String) -> String { String(localized: "Saved \(day)") }
+    static func savedOn(_ day: String, from host: String) -> String { String(localized: "Saved \(day) from \(host)") }
     static let received = String(localized: "Received")
     static let notReceived = String(localized: "Not Received")
     static let deletePackage = String(localized: "Delete Package")

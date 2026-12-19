@@ -94,8 +94,37 @@ public final class FeatureSheets {
         let model = PackagesModel(store: database)
         packagesModel = (database, model)
         model.refresh()
+        #if DEBUG
+        Self.seedPackagesForCaptures(model)
+        #endif
         return model
     }
+
+    #if DEBUG
+    /// `-PlainPackagesSeed <count>`, isolated Debug runs only: that many saved packages across
+    /// the carriers, a few received, so captures show the place with one package and with many.
+    private static func seedPackagesForCaptures(_ model: PackagesModel) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainPackagesSeed"),
+              index + 1 < arguments.count, let count = Int(arguments[index + 1]), count > 0, model.packages.isEmpty else { return }
+        let samples: [(String, PackageCarrier, String)] = [
+            ("1Z999AA10123456784", .ups, "Speakers"), ("9400111899223197428490", .usps, "Book from Ana"),
+            ("TBA123456789012", .amazon, "Phone case"), ("449044304137821", .fedex, "Desk lamp"),
+            ("PQ4F6P0703673180128001A", .correos, "Sneakers"), ("1234567890", .dhl, "Coffee beans"),
+            ("RB123456785US", .post("US"), "Birthday gift"),
+        ]
+        Task {
+            for index in 0..<count {
+                let (base, carrier, name) = samples[index % samples.count]
+                let key = index < samples.count ? base : String(base.dropLast(2)) + String(format: "%02d", index)
+                let code = PackageCode(range: NSRange(location: 0, length: key.utf16.count), written: key, key: key, carrier: carrier, isStrong: true)
+                let label = index < samples.count ? name : "\(name) \(index / samples.count + 1)"
+                guard let saved = await model.save(code, name: label) else { continue }
+                if index % 5 == 4 { await model.setReceived(saved, true) }
+            }
+        }
+    }
+    #endif
 
     /// The window's import over its profile's data; nil while that is not open.
     ///

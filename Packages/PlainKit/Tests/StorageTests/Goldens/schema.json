@@ -26,8 +26,7 @@
     "v16.historyImport",
     "v16.sync",
     "v17.packages",
-    "v17.packagesSync",
-    "v17.packageStatus"
+    "v17.packagesSync"
   ],
   "objects" : [
     [
@@ -160,12 +159,6 @@
       "index",
       "sqlite_autoindex_package_1",
       "package",
-      null
-    ],
-    [
-      "index",
-      "sqlite_autoindex_package_status_1",
-      "package_status",
       null
     ],
     [
@@ -431,12 +424,6 @@
       "package",
       "package",
       "CREATE TABLE \"package\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"key\" TEXT NOT NULL UNIQUE, \"code\" TEXT NOT NULL, \"carrier\" TEXT NOT NULL, \"name\" TEXT NOT NULL, \"savedAt\" DATETIME NOT NULL, \"receivedAt\" DATETIME, \"sourceURL\" TEXT, \"sourceTitle\" TEXT)"
-    ],
-    [
-      "table",
-      "package_status",
-      "package_status",
-      "CREATE TABLE \"package_status\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"state\" TEXT, \"carrierName\" TEXT, \"eventText\" TEXT, \"eventPlace\" TEXT, \"eventAt\" DATETIME, \"estimateDate\" TEXT, \"estimateFrom\" DATETIME, \"estimateTo\" DATETIME, \"updatedAt\" DATETIME, \"checkedAt\" DATETIME, \"refreshAfter\" DATETIME, \"failures\" INTEGER NOT NULL DEFAULT 0, \"retryAfter\" DATETIME, \"forget\" INTEGER NOT NULL DEFAULT 0)"
     ],
     [
       "table",

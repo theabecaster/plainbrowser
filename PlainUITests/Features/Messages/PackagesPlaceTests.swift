@@ -58,6 +58,47 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Received"].firstMatch.waitFor(timeout: 3), "a Received section")
     }
 
+    /// Frame strips for the design lead: the place with one package and with twenty, the
+    /// detail (with Mentioned In), and a row's long-press menu.
+    func testCapturePlace() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        for count in [1, 20] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "packages", "-PlainPackagesSeed", "\(count)", "-PlainNoLaunchSearch"]
+            app.launch()
+            XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+            openMore(app)
+            dismissMenu(app)
+            pause(2)
+            openMore(app)
+            let packages = app.buttons["menu.packages"]
+            XCTAssertTrue(packages.waitFor(timeout: 5))
+            shot("place-\(count)-0-more")
+            packages.tap()
+            let row = app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch
+            XCTAssertTrue(row.waitFor(timeout: 5))
+            pause(0.8)
+            shot("place-\(count)-1-list")
+            if count > 1 {
+                app.swipeUp()
+                pause(0.8)
+                shot("place-\(count)-2-list-scrolled")
+                app.swipeDown()
+                pause(0.8)
+            }
+            row.press(forDuration: 1.0)
+            pause(0.8)
+            shot("place-\(count)-3-menu")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            pause(0.8)
+            row.tap()
+            XCTAssertTrue(app.textFields["package.detail.name"].waitFor(timeout: 5))
+            pause(1.5)
+            shot("place-\(count)-4-detail")
+            app.terminate()
+        }
+    }
+
     private func shot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

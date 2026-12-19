@@ -98,33 +98,56 @@ public struct PackagesView: View {
                 }
                 .tint(Style.destructive)
             }
+            // As Reading List's rows: the row's own actions on a long press.
+            .contextMenu {
+                Button(PackagesWording.trackPackage, systemImage: "arrow.up.forward.app") {
+                    Signposts.signposter.emitEvent(Signposts.packageTrack, "list")
+                    actions.track(package)
+                }
+                Button(PackagesWording.copyCode, systemImage: "doc.on.doc") {
+                    Signposts.signposter.emitEvent(Signposts.packageCopy, "list")
+                    UIPasteboard.plain.string = package.key
+                }
+                Button(
+                    package.isReceived ? PackagesWording.notReceived : PackagesWording.received,
+                    systemImage: package.isReceived ? "shippingbox" : "checkmark"
+                ) {
+                    Task { await model.setReceived(package, !package.isReceived) }
+                }
+                Section {
+                    Button(PackagesWording.delete, systemImage: "trash", role: .destructive) {
+                        Task { await model.remove(package) }
+                    }
+                }
+            }
         }
         .paperRows()
     }
 }
 
-/// A row: the name, then the carrier and the code, short.
+/// A row in Reading List's shape: the name, then one footnote line with the carrier (its mark,
+/// as words), the code short and the day it was saved.
 ///
-/// No live status in v1 (owner, 2026-12-18): the carrier's name is its mark. The row's trailing
-/// edge is left free for a small per-carrier status mark, should some carrier's status come later.
+/// No live status in v1 (owner, 2026-12-18). Should a carrier's status come later, its mark joins
+/// the footnote line; nothing is held for it now.
 struct PackageRow: View {
     let package: SavedPackage
 
+    private var detail: String {
+        [package.carrier.name, PackageCode.shortened(package.key), package.savedAt.formatted(.dateTime.month(.abbreviated).day())]
+            .joined(separator: " · ")
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: package.isReceived ? "shippingbox" : "shippingbox.fill")
-                .foregroundStyle(package.isReceived ? Color.secondary : Style.accent)
-                .imageScale(.large)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(package.name)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                Text("\(package.carrier.name) · \(PackageCode.shortened(package.key))")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(package.name)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -179,9 +202,7 @@ struct PackageDetailView: View {
                             .contentTransition(.symbolEffect(.replace))
                             .accessibilityIdentifier("package.detail.copy")
                     }
-                    if let host = package.sourceURL?.host() {
-                        Text(PackagesWording.savedFrom(host)).font(.footnote).foregroundStyle(.secondary)
-                    }
+                    Text(savedLine(package)).font(.footnote).foregroundStyle(.secondary)
                 }
                 if let mentions, !mentions.isEmpty {
                     Section(PackagesWording.mentionedIn) {
@@ -239,6 +260,13 @@ struct PackageDetailView: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != package.name else { return }
         Task { await model.rename(package, to: trimmed) }
+    }
+
+    /// "Saved Dec 18", or "Saved Dec 18 from shop.example".
+    private func savedLine(_ package: SavedPackage) -> String {
+        let day = package.savedAt.formatted(.dateTime.month(.abbreviated).day())
+        guard let host = package.sourceURL?.host() else { return PackagesWording.savedOn(day) }
+        return PackagesWording.savedOn(day, from: host)
     }
 
     private func copy(_ package: SavedPackage) {

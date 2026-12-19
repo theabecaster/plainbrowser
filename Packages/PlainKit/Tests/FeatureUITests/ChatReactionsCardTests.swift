@@ -23,7 +23,7 @@ import DesignSystem
 
     static func p(_ i: Int) -> ChatPerson { people[i] }
 
-    /// Thirty people over six emoji: the card at its busiest.
+    /// Thirty people over six emoji, and the user's own 👍 (31 rows): the card at its busiest.
     static let thirty: [ChatReaction] = {
         let crowd = people + ["Rosa", "Yuki", "Elena", "Kwame", "Liam", "Sofia", "Diego", "Aiko", "Nina", "Femi"]
             .enumerated().map { ChatPerson(id: UUID(), name: "\($0.element) \(["Ruiz", "Ito", "Petrova", "Asante", "Byrne"][$0.offset % 5])", handle: $0.element.lowercased()) }
@@ -177,6 +177,19 @@ import DesignSystem
         card.update(ChatReactors(next, me: Self.me, countdown: false))
         #expect(card.filter == nil)
         #expect(Self.find("chat.reactions.mine", in: card) === mine)
+        // The selection stands under the picked tab after a live change and a text size change.
+        @MainActor func selectionUnderPick() throws {
+            stage.layoutIfNeeded()
+            let strip = try #require(Self.find("chat.reactions.filters", in: card) as? UIScrollView)
+            let picked = try #require(Self.all("chat.reactions.filter.all", in: card).first)
+            let pill = try #require(strip.subviews.first { !($0 is UIStackView) && $0.bounds.width > 0 })
+            let tab = picked.convert(picked.bounds, to: strip)
+            #expect(abs(pill.frame.midX - tab.midX) < 1 && abs(pill.frame.width - tab.width) < 1, "pill \(pill.frame) tab \(tab)")
+        }
+        try selectionUnderPick()
+        card.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+        card.layoutIfNeeded()
+        try selectionUnderPick()
         card.dismiss(animated: false)
     }
 

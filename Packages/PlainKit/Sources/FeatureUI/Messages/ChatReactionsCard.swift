@@ -35,6 +35,9 @@ final class ChatReactionsCard: UIView {
     /// The filter shown: nil is All.
     private(set) var filter: String?
     private var tabViews: [ChatReactionsTab] = []
+    /// Where the selection goes: the newest place, read when a Reduce Motion fade lands, so a fade
+    /// that a later change overtook never puts it back.
+    private var selectionTarget: CGRect = .zero
     /// Every row of the card, shown or filtered out, by `Row.id`: reused, never made again.
     private var rowViews: [String: ChatReactorRowView] = [:]
     /// The message's reactions the people were last asked for, and how many asks went: only
@@ -165,7 +168,8 @@ final class ChatReactionsCard: UIView {
         }
         tabStack.layoutMargins = UIEdgeInsets(top: 0, left: ChatMetrics.s, bottom: 0, right: ChatMetrics.s)
         tabStack.isLayoutMarginsRelativeArrangement = true
-        styleTabs(animated: false)
+        // Only the tabs' looks here: the selection moves once `place` has sized the new strip.
+        for tab in tabViews { tab.setPicked(tab.emoji == filter, animated: false) }
     }
 
     private func fillRows() {
@@ -232,19 +236,23 @@ final class ChatReactionsCard: UIView {
             x: tabStack.frame.minX + picked.frame.minX, y: (tabs.bounds.height - height) / 2,
             width: picked.frame.width, height: height
         )
+        selectionTarget = target
         let move = {
-            self.selection.frame = target
-            self.selection.layer.cornerRadius = height / 2
+            self.selection.frame = self.selectionTarget
+            self.selection.layer.cornerRadius = self.selectionTarget.height / 2
         }
         if animated, !Motion.prefersCrossfade, selection.frame.width > 0 {
             UIView.animate(springDuration: Motion.selectionSpring.duration, bounce: Motion.selectionSpring.bounce, options: [.allowUserInteraction, .beginFromCurrentState], animations: move)
         } else if animated {
-            // Reduce Motion: the selection fades to its place, nothing slides.
+            // Reduce Motion: the selection fades to its place, nothing slides. The place is read
+            // when the fade lands (`selectionTarget`): a change meanwhile wins.
             UIView.animate(withDuration: Motion.selectionLabelOut, animations: { self.selection.alpha = 0 }, completion: { _ in
                 move()
                 UIView.animate(withDuration: Motion.selectionLabelIn) { self.selection.alpha = 1 }
             })
         } else {
+            selection.layer.removeAllAnimations()
+            selection.alpha = 1
             move()
         }
         tabs.scrollRectToVisible(target.insetBy(dx: -ChatMetrics.l, dy: 0), animated: animated)
@@ -321,7 +329,9 @@ final class ChatReactionsCard: UIView {
         if let area, area.intersects(safe) { safe = safe.intersection(area) }
         let margin = safe.width < Self.width + 2 * ChatMetrics.m ? ChatMetrics.xs : ChatMetrics.m
         let width = min(Self.width, safe.width - 2 * margin)
-        let maxHeight = max(Metrics.tapTarget * 2 + tabsHeight, min(safe.height * 0.6, 460))
+        // At least two rows under the strip, but never past the room there is (a keyboard, a short
+        // pane, a large text size): then the list scrolls.
+        let maxHeight = min(max(Metrics.tapTarget * 2 + tabsHeight, min(safe.height * 0.6, 460)), max(Metrics.tapTarget, safe.height - 2 * margin))
         let size = fittingSize(width: width, maxHeight: maxHeight)
         var x = own ? message.maxX - size.width : message.minX
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
@@ -389,7 +399,10 @@ final class ChatReactionsCard: UIView {
     func update(_ reactors: ChatReactors) {
         guard !reactors.isEmpty else { return dismiss(animated: superview != nil) }
         guard reactors != self.reactors else { return }
-        let focused = (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)?.accessibilityIdentifier
+        let focusedView = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
+        let focused = focusedView?.accessibilityIdentifier
+        // A tab in focus: the same emoji's tab after the strip is made again (All for All).
+        let focusedTab = (focusedView as? ChatReactionsTab).map { Optional($0.emoji) }
         self.reactors = reactors
         guard superview != nil else { return fill() }
         UIView.transition(with: content, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
@@ -397,8 +410,11 @@ final class ChatReactionsCard: UIView {
         }
         place(animated: true)
         styleTabs(animated: false)
-        // VoiceOver stays in the card: on the user's own row when it was there, else the first.
-        if focused != nil {
+        // VoiceOver stays in the card: on the tab it was on, or the user's own row when it was
+        // there, else the first.
+        if let focusedTab, let tab = tabViews.first(where: { $0.emoji == focusedTab }) ?? tabViews.first {
+            UIAccessibility.post(notification: .layoutChanged, argument: tab)
+        } else if focused != nil {
             let target = stack.arrangedSubviews.first { $0.accessibilityIdentifier == focused && $0.isAccessibilityElement }
                 ?? stack.arrangedSubviews.first { $0.isAccessibilityElement }
             UIAccessibility.post(notification: .layoutChanged, argument: target)

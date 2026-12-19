@@ -99,7 +99,9 @@ final class ReactionsCardCaptureTests: XCTestCase {
         all.tap()
         XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app).count == 4 }, "All again: \(people(in: app))")
         XCTAssertTrue(people(in: app).first?.hasPrefix("You, 👍") == true)
-        // Your own row still takes yours back from the filter's card.
+        // Your own row still takes yours back, from a picked filter too.
+        app.descendants(matching: .any).matching(identifier: "chat.reactions.filter").matching(NSPredicate(format: "label BEGINSWITH '👍'")).firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { self.people(in: app).count == 2 }, "👍 shows you and Sam: \(people(in: app))")
         app.descendants(matching: .any)["chat.reactions.mine"].firstMatch.tap()
         XCTAssertTrue(card.waitForAbsence(timeout: 3), "taking it back closes the card")
     }

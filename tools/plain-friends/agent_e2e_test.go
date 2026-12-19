@@ -156,11 +156,12 @@ func TestAgentE2E(t *testing.T) {
 	type seen struct {
 		client proto.ID
 		text   string
+		raw    []byte
 	}
 	var fromAgents []seen
 	owner.observe = func(in *Incoming) {
 		if in.Body.T == "text" && in.Body.Text != nil && in.Header.SenderAccount == agentID {
-			fromAgents = append(fromAgents, seen{in.Header.ClientID, *in.Body.Text})
+			fromAgents = append(fromAgents, seen{in.Header.ClientID, *in.Body.Text, in.Raw})
 		}
 	}
 	drain := func(f *Friend) {
@@ -219,7 +220,7 @@ func TestAgentE2E(t *testing.T) {
 			t.Fatalf("first send: %q", out)
 		}
 		acceptRequest()
-		if len(fromAgents) != 1 || fromAgents[0].text != "[lead] Dry run: the first message, which is the request." {
+		if len(fromAgents) != 1 || fromAgents[0].text != "[plainbrowser/lead] Dry run: the first message, which is the request." {
 			t.Fatalf("the owner got %+v", fromAgents)
 		}
 	}
@@ -230,7 +231,7 @@ func TestAgentE2E(t *testing.T) {
 	code, _, _ = cli(nil, "", "send", "--from", lane, "Dry run: a question from the lane.")
 	want(code, 0, "lane send")
 	drain(owner)
-	if len(fromAgents) != n+1 || fromAgents[n].text != "[plain-dev-cli] Dry run: a question from the lane." {
+	if len(fromAgents) != n+1 || fromAgents[n].text != "[plainbrowser/plain-dev-cli] Dry run: a question from the lane." {
 		t.Fatalf("the owner got %+v", fromAgents)
 	}
 	if _, _, err := owner.sayText(ctx, dm, "Dry run: the answer for the lane.", &proto.Reply{ClientID: fromAgents[n].client, SenderAccount: agentID}); err != nil {
@@ -265,8 +266,35 @@ func TestAgentE2E(t *testing.T) {
 	code, out, _ = cli(nil, "", "inbox", "--for", lane, "--wait", "90", "--json")
 	want(code, 0, "lane inbox")
 	got := lines(out)
-	if len(got) != 2 || got[0] != (line{lane, "Dry run: the answer for the lane."}) || got[1] != (line{"", "Dry run: a note for every agent."}) {
+	if len(got) != 2 || got[0] != (line{"plainbrowser/" + lane, "Dry run: the answer for the lane."}) || got[1] != (line{"", "Dry run: a note for every agent."}) {
 		t.Fatalf("lane inbox %+v", got)
+	}
+	// A countdown from the lane, as the app sends one; the stand-in answers
+	// In, as the Live Activity's button does, and the lane's inbox shows it.
+	code, out, _ = cli(nil, "", "send", "--from", lane, "--countdown", "5", "Dry run: a countdown from the lane.")
+	want(code, 0, "countdown send")
+	if !strings.Contains(out, "countdown 5 min: accepted") {
+		t.Fatalf("countdown send: %q", out)
+	}
+	drain(owner)
+	cd := fromAgents[len(fromAgents)-1]
+	if cd.text != "[plainbrowser/"+lane+"] Dry run: a countdown from the lane.\n⏱ 5 min" || countdownOf(cd.raw) != 300 {
+		t.Fatalf("the countdown the owner got: %q %s", cd.text, cd.raw)
+	}
+	answer := mustJSON(map[string]any{"t": "reaction", "target": cd.client, "target_author": agentID, "emoji": "👍", "remove": false, "answer": "in"})
+	if _, _, err := owner.send(ctx, Send{Conv: dm, Body: answer, Class: proto.ClassMessage, SelfCopy: true,
+		Notify: func(a proto.ID) uint8 {
+			if a == agentID {
+				return proto.NotifyQuiet
+			}
+			return proto.NotifyNone
+		}}); err != nil {
+		t.Fatalf("the owner's answer: %v", err)
+	}
+	code, out, _ = cli(nil, "", "inbox", "--for", lane, "--wait", "90", "--json")
+	want(code, 0, "lane inbox after the countdown")
+	if got := lines(out); len(got) != 1 || got[0] != (line{"plainbrowser/" + lane, "countdown answer: In 👍"}) {
+		t.Fatalf("lane inbox after the countdown %+v", got)
 	}
 	code, out, _ = cli(nil, "", "inbox", "--for", "lead", "--json")
 	want(code, 0, "lead inbox")
@@ -314,15 +342,19 @@ func TestAgentE2E(t *testing.T) {
 	want(code, exitRemote, "over SSH")
 	code, _, _ = cli(nil, "", "send", "--from", lane, "Dry run: token=abcdefghijklmnop")
 	want(code, exitScope, "a credential")
-	code, _, _ = cli(nil, "", "send", "--from", "someone", "Dry run: a made-up agent.")
-	want(code, exitScope, "an unknown agent")
+	code, _, _ = cli(nil, "", "send", "--from", "Someone", "Dry run: a bad name.")
+	want(code, exitScope, "a bad name")
+	code, _, _ = cli(nil, "", "send", "--from", "aloud/someone", "Dry run: another project's name.")
+	want(code, exitScope, "another project's name")
 	drain(owner)
-	// Three either way: request, lane, second; or lane, first, second.
-	wantTexts := []string{"[lead] Dry run: the first message, which is the request.", "[plain-dev-cli] Dry run: a question from the lane.", "[lead] Dry run: the second from lead."}
+	// Four either way: request, lane, countdown, second; or lane, countdown,
+	// first, second.
+	countdownText := "[plainbrowser/plain-dev-cli] Dry run: a countdown from the lane.\n⏱ 5 min"
+	wantTexts := []string{"[plainbrowser/lead] Dry run: the first message, which is the request.", "[plainbrowser/plain-dev-cli] Dry run: a question from the lane.", countdownText, "[plainbrowser/lead] Dry run: the second from lead."}
 	if n == 0 {
-		wantTexts = []string{wantTexts[1], "[lead] Dry run: the first from lead.", wantTexts[2]}
+		wantTexts = []string{wantTexts[1], countdownText, "[plainbrowser/lead] Dry run: the first from lead.", wantTexts[3]}
 	}
-	if len(fromAgents) != 3 {
+	if len(fromAgents) != 4 {
 		t.Fatalf("the owner got %+v", fromAgents)
 	}
 	for i, w := range wantTexts {

@@ -30,7 +30,7 @@ func main() {
 	}
 	sys := &agentSys{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
 		Store: keychainStore, Dir: filepath.Join(home, "Library", "Application Support", "plain-dev"),
-		Guard: defaultGuard, Worktrees: filepath.Join(home, "plainbrowser", ".claude", "worktrees"),
+		Guard: defaultGuard, Getwd: os.Getwd,
 		Servers: agentServers, HTTP: &http.Client{Timeout: 40 * time.Second},
 		Poll: agentDefaultPollS * time.Second, Now: time.Now}
 	os.Exit(agentMain(os.Args[1:], sys))

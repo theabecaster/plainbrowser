@@ -1962,6 +1962,16 @@ import UIKit
             model.holdsGalleryReads = true
             controller.pinForTest(firstPin.id, true)
             try await until(controller, "first pin refresh starts") { controller.refreshingForTest }
+            // The tapped pin's own move is planned off main and does not wait for the held reads.
+            // Let it land first: on a loaded machine the plan could otherwise still be in flight
+            // when the fresh read lands, and that landing cancels it (`pinMovesDiscarded`) instead
+            // of the move applying, so the wait below never saw a move apply.
+            try await until(controller, "the tapped pin's own move lands while its refresh is held", each: {
+                controller.view.layoutIfNeeded()
+                controller.collectionView.layoutIfNeeded()
+            }) {
+                controller.pinMovesAppliedForTest > movesBefore
+            }
 
             // Mutate again while the first refresh is paused so `changedMeanwhile` is true on landing.
             model.setGalleryPinned(true, item: secondPin, in: chat)

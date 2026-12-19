@@ -420,5 +420,19 @@ extension XCUIApplication {
         XCTFail("a keyboard stands under the menu on a phone", file: file, line: line)
         #endif
     }
+
+    /// `skipForTheSimulatorsKeyboard` for a check at the end of a longer test, whose earlier
+    /// steps should still count: a field that holds the focus fails, as does any keyboard on a
+    /// phone; on a simulator a keyboard with no field in focus is its own and passes, noted.
+    func assertNoFieldHoldsTheKeyboard(file: StaticString = #filePath, line: UInt = #line) {
+        guard keyboards.firstMatch.exists else { return }
+        let focused = descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertFalse(focused.exists, "a field holds the keyboard under the menu: \(focused.debugDescription)", file: file, line: line)
+        #if targetEnvironment(simulator)
+        XCTContext.runActivity(named: "the simulator drew a keyboard for the press with no field in focus") { _ in }
+        #else
+        XCTFail("a keyboard stands under the menu on a phone", file: file, line: line)
+        #endif
+    }
 }
 #endif

@@ -127,11 +127,17 @@ simulators hide the software keyboard), XCUITest's long press draws one over the
 the menu and the lifted message move up for it (fix-hold-keyboard, 2026-12-16: on test Mac 1 the
 keyboard count is 0 at the list, in the chat and at rest, and 1 under the held message's menu, with
 no launch search). A real phone shows none (the 14 Pro, 6 of 6 clean). Check on the phone before
-calling it a bug.
+calling it a bug. The iPhone Duo's simulator (its own runtime) draws it on this Mac too: it
+ignores the Mac's keyboard, so a hold there shows the keyboard where the iPhone 17 on this Mac shows
+none (fix-duo-menu-keyboard, 2026-12-19: on 17, duo-outer and duo-inner no field held the focus,
+the app's first responder stayed the browser and no keyboard-will-show came; probes in
+`build/fix-duo-menu-keyboard-proof/`).
 
 The hold tests (`MessageHoldTests`, `CountdownHoldTests`) check it right after the press
 (`skipForTheSimulatorsKeyboard`): a keyboard with a field in focus fails, and a keyboard with none
-skips the test with that reason, named in the run's summary. They count on this Mac and on a phone.
+skips the test with that reason, named in the run's summary. A check at the end of a longer test
+uses `assertNoFieldHoldsTheKeyboard` instead: the same rule, but the simulator's keyboard passes
+with a note, so the steps before it still count. They count on this Mac and on a phone.
 They also launch with `-PlainNoLaunchSearch` (isolated Debug runs only), with no launch search and
 no fallback search, so nothing of Plain's raises a keyboard before the press.
 

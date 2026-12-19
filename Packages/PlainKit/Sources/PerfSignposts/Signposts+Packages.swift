@@ -35,6 +35,12 @@ extension Signposts {
     public static let packageMentions: StaticString = "package.mentions"
     /// A mention tapped: the chat opens at its message (event).
     public static let packageMentionOpen: StaticString = "package.mentionOpen"
+    /// Interval: a page's address read for a carrier's tracking code (`PackagePages`, off the
+    /// main thread; the carrier found, or "none").
+    public static let packagePageRead: StaticString = "package.pageRead"
+    /// The pill's package glyph tapped (event): "add" opens Add Package with the page's code,
+    /// "saved" opens the saved package.
+    public static let packagePagePill: StaticString = "package.pagePill"
     /// Interval: one status request to Plain's server.
     public static let packageStatus: StaticString = "package.status"
 }

@@ -897,12 +897,16 @@
         "Packages/PlainKit/Sources/ShellUI/Messages/MessagesService+Packages.swift",
         "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures+Packages.swift",
         "Packages/PlainKit/Sources/FeatureUI/Intro/IntroPackagesStep.swift",
-        "Packages/PlainKit/Sources/FeatureUI/Intro/UpdateIntroPackages.swift"
+        "Packages/PlainKit/Sources/FeatureUI/Intro/UpdateIntroPackages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/PackagePages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/ControlRules+Packages.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+PagePackage.swift"
       ],
       "classes": [
         "PackageStripTests",
         "PackagesPlaceTests",
         "PagePackageTests",
+        "PillPackageTests",
         "UpdateIntroTests/testPackagesDoneEndsInTheSearch"
       ]
     }

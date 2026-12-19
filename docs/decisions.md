@@ -19175,6 +19175,65 @@ experience should just be improved over all".
 - Signposts: `package.addShow` (Add Package asked for, to its field), `package.addRecognize`,
   `package.addPaste`, `package.addSave`; `package.moreMenu` went with "+N more".
 
+## Packages from a carrier's page (owner, 2026-12-19, packages-from-page)
+
+Owner: "On a carrier's website, on the tracking page, add a package icon in the address bar,
+fitted into the space by the Site Comments button. It leads you to add the package you are
+tracking in that tab to the saved Packages list."
+
+- **Read from the address, never the page.** Every carrier Plain has a template for puts the code
+  in the address (`PackageCarrier.table`), so the code is read there (`PackagePages.code(in:)`),
+  off the main thread, once per address (`package.pageRead`). No page content is read for it:
+  the three carriers whose code is only in a form (Estafeta, Correos de México, Correo Argentino)
+  get no glyph, and More's Save Package still finds a strong code in a page's text as before.
+- **The shapes, and their sources** (`PackagePages.shapes`). The host is matched whole or as a
+  subdomain's parent, the path by prefix, https only; a value must be a code by Add Package's own
+  rules (`PackageCodes.typed`: a known form with its check, or one run of letters and digits of a
+  code's length), letters and digits only, the whole value (never a code inside other words).
+  "Template" is Plain's own (tracking-codes §3, checked 2026-12-18); "checked" is an HTTP status
+  or redirect read on 2026-12-19 with a phone's user agent and made-up codes.
+  - UPS, `ups.com` under `/track` or `/WebTracking`: `tracknum` (template; checked 200, also with
+    `loc=en_US`), `trackNums` (`/WebTracking/track?track=yes&trackNums=`, checked 200),
+    `InquiryNumber1` (`wwwapps.ups.com/WebTracking/processInputRequest`, checked 200).
+  - USPS, `tools.usps.com/go/TrackConfirmAction…`: `tLabels` (template), its first code when it
+    lists several with commas. USPS answers scripts 403, so no other shape could be checked.
+  - FedEx, `fedex.com` under `/fedextrack`, `/wtrk/track`, `/apps/fedextrack`: `trknbr`
+    (template; checked 301 to `/wtrk/track/?trknbr=`, where the page ends) and `tracknumbers`
+    (checked: `/apps/fedextrack/?tracknumbers=` 301 to `/fedextrack/?tracknumbers=`, 301 to
+    `/wtrk/track/?tracknumbers=`).
+  - DHL, `dhl.com`: `tracking-id` (template; DHL timed out to a script, so its other country and
+    language paths are taken on the template's parameter alone).
+  - Amazon, `track.amazon.com/tracking/<code>` (template; checked 200).
+  - Correos, `correos.es`: `tracking-number` (template; checked 200).
+  - Canada Post, `canadapost-postescanada.ca/track-reperage`: the fragment's `searchFor`
+    (template; the page reads it with its script).
+  - Royal Mail, `royalmail.com/track-your-item`: the fragment's `/tracking-results/<code>`
+    (template; royalmail.com answers scripts 403).
+  - Deutsche Post, `dhl.de`: `piececode` (template; checked 200).
+  - La Poste, `laposte.fr/outils/suivre-vos-envois` (template; checked 200) and its English
+    `/outils/track-a-parcel`, `code` (checked 200).
+- **The carrier is the page's.** A code read from a carrier's page is that carrier's, whatever
+  form it takes (a USPS page tracking an S10 code from China is USPS's; a DHL page's JJD code is
+  DHL's though Plain has no rule for it): the page tracked it, so its Track opens the same page.
+- **The glyph** sits right after Site Comments toward the host (`shippingbox`, outline, in the
+  ink, as Site Comments); once the code is saved, `shippingbox.fill` in the accent, the mark the
+  save left (as the chat strip's saved glyph). Never in a private tab (Packages are the profile's
+  data, and Save Package is never offered there). State rules: docs/state-rules.md §3, "Package
+  glyph in the pill".
+- **A tap, not saved:** Packages opens at Add Package with the code and its carrier filled in and
+  the name focused; the name's prompt ("UPS package") is what an empty name saves as, so Save
+  alone is two taps from the page. The page is kept as the package's source. Save closes the
+  whole sheet onto the page, where the glyph has filled; Back goes to the Packages list. **Saved:**
+  the package's detail opens. Signpost `package.pagePill` ("add" or "saved").
+- **What yields on a narrow pill.** The pill's leading glyphs give the host their room in this
+  order: Messages, the package, Site Comments, Page Appearance (Listen never yields). The package
+  goes before Site Comments because Site Comments is the owner's "always there" (2026-12-07) and
+  the package's action stays in More: Save Package offers the address's code first. Carrier hosts
+  are short ("ups.com", "fedex.com"; "tools.usps.com" shows as "usps.com" where the whole host has
+  no room), so on every phone in the matrix both glyphs fit beside the host (proof:
+  build/packages-from-page-proof/).
+- **No setting** (FixedChoices: nothing new; the shapes are code, each with its source here).
+
 ## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
 
 - **Owner: "Spotlight exclusion: yes".** Plain puts no page in iPhone search or Siri suggestions:

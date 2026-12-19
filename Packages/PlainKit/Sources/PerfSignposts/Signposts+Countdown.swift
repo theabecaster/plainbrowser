@@ -24,6 +24,9 @@ extension Signposts {
     /// A Live Activity card's answer stopped before it was sent (event, with a fixed reason and the
     /// app state; never a key, tag or words: V5).
     public static let messagesCountdownAnswerDropped: StaticString = "messages.countdown.answerDropped"
+    /// An answer waiting on its card or in the bubble, from the tap to the answer shown (interval,
+    /// ends "taken" or "refused"); "ignored" (event) for a tap while one waits.
+    public static let messagesCountdownAnswerPending: StaticString = "messages.countdown.answerPending"
     /// A Live Activity started (event, local or push).
     public static let messagesCountdownActivityStart: StaticString = "messages.countdown.activityStart"
     /// A Live Activity ended (event, with why).

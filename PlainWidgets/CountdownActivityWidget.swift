@@ -84,7 +84,7 @@ struct CountdownExpandedView: View {
             }
             .accessibilityElement(children: .combine)
             if let record, record.canAnswer, state.z != 1 {
-                CountdownButtons(record: record, accountTag: accountTag, onIsland: true)
+                CountdownButtons(record: record, accountTag: accountTag, state: state, onIsland: true)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(2)
             }
@@ -100,6 +100,8 @@ struct CountdownLook: Sendable {
 
 extension EnvironmentValues {
     @Entry var countdownLook = CountdownLook()
+    /// The answer is held (tapped, waiting): its emoji a little larger (countdown-answer-pending).
+    @Entry var countdownAnswerHeld = false
 }
 
 /// The card's colors, from `CountdownCardStyle` (Palette's values) and the chosen icon's
@@ -174,7 +176,7 @@ struct CountdownLockView: View {
             }
             .accessibilityElement(children: .combine)
             if let record, record.canAnswer, state.z != 1 {
-                CountdownButtons(record: record, accountTag: accountTag, onIsland: false)
+                CountdownButtons(record: record, accountTag: accountTag, state: state, onIsland: false)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(2)
             }
@@ -539,6 +541,7 @@ struct CountdownFace: View {
 struct CountdownButtons: View {
     let record: CountdownActivityRecord
     let accountTag: String?
+    var state: CountdownActivityAttributes.ContentState?
     let onIsland: Bool
 
     var body: some View {
@@ -561,18 +564,33 @@ struct CountdownButtons: View {
     }
 
     private func button(_ answer: CountdownCardAnswer) -> some View {
-        Button(intent: CountdownAnswerIntent(key: record.key, answer: answer.wire, accountTag: accountTag)) {
+        let look = CountdownCardPending.look(of: answer.wire, chosen: record.answer, pending: state?.p, failed: state?.f)
+        // A toggle: iOS draws a toggle's new state at once, before the intent even reaches Plain
+        // ("Toggle updates its appearance optimistically", WidgetKit), so the tapped answer waits
+        // from the tap; Plain's own redraw then calms the others (countdown-answer-pending). The
+        // dispatch to Plain took about 1.5 s on the simulator, too long for a button with no mark.
+        return Toggle(isOn: look == .pending, intent: CountdownAnswerIntent(key: record.key, answer: answer.wire, accountTag: accountTag, duringWait: state?.p != nil)) {
             HStack(spacing: 5) {
-                // The answer's reaction: what tapping it makes on the message. Never spoken.
-                Text(answer.emoji).accessibilityHidden(true)
+                // The answer's reaction: what tapping it makes on the message. Never spoken. A
+                // refused answer shows the failed mark in its place for a moment.
+                Group {
+                    if look == .failed {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(CountdownColors.color(CountdownCardStyle.coral))
+                            .transition(.opacity)
+                    } else {
+                        CountdownAnswerEmoji(emoji: answer.emoji)
+                    }
+                }
+                .accessibilityHidden(true)
                 Text(answer.title)
             }
         }
-        .buttonStyle(CountdownCapsuleStyle(
-            chosen: record.answer == answer.wire, quiet: record.answer != nil && record.answer != answer.wire, onIsland: onIsland
-        ))
+        .toggleStyle(CountdownAnswerToggleStyle(look: look, since: state?.t, onIsland: onIsland))
         .accessibilityLabel(answer.title)
-        .accessibilityAddTraits(record.answer == answer.wire ? .isSelected : [])
+        // Spoken as a button, as before: the toggle is only how the tap shows at once.
+        .accessibilityRemoveTraits(.isToggle)
+        .accessibilityAddTraits(look == .chosen || look == .pending ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -590,34 +608,76 @@ struct CountdownCardAnswer {
     ]
 }
 
+/// An answer as a toggle: on is "tapped, waiting" (drawn by iOS at the tap, then by Plain's
+/// `p`); its look is otherwise the card's. The press is the capsule's own.
+struct CountdownAnswerToggleStyle: ToggleStyle {
+    let look: CountdownCardChipLook
+    var since: Double?
+    let onIsland: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        // Plain's own wait wins over the toggle's: a second tap while one waits (Plain ignores
+        // it) never makes the waiting answer look open or a calm one look waiting.
+        let shown: CountdownCardChipLook = switch look {
+        case .pending, .calm: look
+        default: configuration.isOn ? .pending : look
+        }
+        Button { configuration.isOn.toggle() } label: {
+            configuration.label.environment(\.countdownAnswerHeld, shown == .pending)
+        }
+        .buttonStyle(CountdownCapsuleStyle(look: shown, since: since, onIsland: onIsland))
+    }
+}
+
 /// An answer capsule. At touch-down it sinks and its fill deepens at once (owner, 2026-12-15:
 /// "the tap itself feels like nothing was pressed"), before the answer's own slower change to
 /// the chosen fill. 36 pt tall, at least 44 pt to the finger.
 struct CountdownCapsuleStyle: ButtonStyle {
-    let chosen: Bool
-    /// Another answer is chosen: this one steps back to an outline (still a button, still one tap).
-    var quiet = false
+    /// Chosen, open, quiet (another answer is chosen: an outline, still a button, still one tap),
+    /// waiting, calm (another answer waits) or refused (countdown-answer-pending).
+    let look: CountdownCardChipLook
+    /// When a waiting answer was tapped: its bar fills from here.
+    var since: Double?
     let onIsland: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
-    @Environment(\.countdownLook) private var look
+    @Environment(\.countdownLook) private var cardLook
+
+    private var chosen: Bool { look == .chosen }
+    private var quiet: Bool { look == .quiet || look == .calm || look == .failed }
 
     func makeBody(configuration: Configuration) -> some View {
         let dark = onIsland || scheme == .dark
         let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
-        let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
-        let pressed = configuration.isPressed
+        let theme = CountdownColors.theme(cardLook, onIsland: onIsland, dark: dark)
+        // A waiting answer keeps the press's deeper fill: the finger's mark stays while Plain works.
+        let pressed = configuration.isPressed || look == .pending
+        let coral = CountdownColors.color(CountdownCardStyle.coral)
+        let stops = CountdownColors.stops(theme.chosen, muted: dimmed, onIsland: onIsland, dark: dark)
         let fill: AnyShapeStyle = chosen
             ? AnyShapeStyle(LinearGradient(
                 // Never muted: its words stay 4.5:1 on it (the system dims the whole card).
                 colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
                 startPoint: .leading, endPoint: .trailing
             ))
+            // Refused: a Coral wash under the Coral mark and edge, so the moment reads at a glance.
+            : look == .failed && !dimmed ? AnyShapeStyle(coral.opacity(0.22))
+            // Held (tapped, waiting; from the tap on, before Plain has it too): the chosen
+            // gradient's own colors, washed, under a full-strength edge of them, so the tap reads
+            // at once as "in progress", never as the solid chosen fill (design review 2026-12-19).
+            : look == .pending && !dimmed ? AnyShapeStyle(LinearGradient(
+                colors: stops.map { $0.opacity(CountdownCardStyle.heldWash) },
+                startPoint: .leading, endPoint: .trailing
+            ))
             : AnyShapeStyle(ink.opacity(dimmed || (quiet && !pressed) ? 0 : (pressed ? 0.24 : 0.1)))
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            // Held: bolder words at full ink on the wash.
+            .font(.subheadline.weight(look == .pending ? .bold : .semibold))
             // On the icon's gradient: its own text color, 4.5:1 or more on every stop.
-            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink.opacity(quiet ? 0.78 : 1))
+            .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink.opacity(quiet && look != .calm ? 0.78 : 1))
+            // Calm (another answer waits): the whole answer steps back, its emoji too, the same on
+            // both sides of the waiting one.
+            .opacity(look == .calm ? CountdownCardStyle.calmOpacity : 1)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
@@ -629,9 +689,52 @@ struct CountdownCapsuleStyle: ButtonStyle {
                     if chosen, pressed { Capsule().fill(dark ? Color.white.opacity(0.2) : Color.black.opacity(0.18)) }
                 }
             }
-            .overlay(dimmed || quiet ? Capsule().strokeBorder(ink.opacity(dimmed ? 0.4 : 0.26), lineWidth: 1) : nil)
+            .overlay(dimmed || quiet ? Capsule().strokeBorder(edge(ink: ink), lineWidth: look == .failed ? 1.5 : 1) : nil)
+            .overlay(look == .pending && !dimmed
+                ? Capsule().strokeBorder(LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing), lineWidth: 1.5)
+                : nil)
+            // Waiting: a thin bar of the icon's color fills along the capsule's foot by itself (a
+            // date-relative progress view is the one thing besides timer text that moves on a Live
+            // Activity with no update). Always On draws it still.
+            // Only Plain's own wait has a bar: it knows when the wait began. The toggle's instant
+            // "on" (drawn by iOS from a copy made before the tap) has no start to fill from.
+            .overlay(alignment: .bottom) {
+                if look == .pending, since != nil {
+                    ProgressView(timerInterval: CountdownCardPending.barInterval(since: since), countsDown: false) {
+                        EmptyView()
+                    } currentValueLabel: {
+                        EmptyView()
+                    }
+                    .progressViewStyle(.linear)
+                    .tint(stops.last ?? ink)
+                    .labelsHidden()
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 3)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                }
+            }
             .contentShape(Capsule().inset(by: -4))
             .scaleEffect(pressed ? CountdownCardStyle.pressScale : 1)
             .animation(.easeOut(duration: CountdownCardStyle.pressSeconds), value: pressed)
+    }
+
+    /// The outline: Coral on a refused answer, else the ink's quiet edge.
+    private func edge(ink: Color) -> Color {
+        if look == .failed { return CountdownColors.color(CountdownCardStyle.coral) }
+        return ink.opacity(dimmed ? 0.4 : (look == .calm ? 0.16 : 0.26))
+    }
+}
+
+/// An answer's emoji: a little larger while the answer is held, so the tap shows at once
+/// (countdown-answer-pending, design review 2026-12-19).
+struct CountdownAnswerEmoji: View {
+    let emoji: String
+    @Environment(\.countdownAnswerHeld) private var held
+
+    var body: some View {
+        Text(emoji)
+            .scaleEffect(held ? CountdownCardStyle.heldEmojiScale : 1)
+            .transition(.opacity)
     }
 }

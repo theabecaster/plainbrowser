@@ -35,6 +35,10 @@ final class CountdownCardRenderTests: XCTestCase {
             Look(name: "dimmed", record: record(answer: "in"), state: running, dimmed: true),
             Look(name: "dimmed-zero", record: record(answer: "late", label: "I'm on"), state: zero, dimmed: true),
             Look(name: "hidden", record: record(answer: nil, words: false), state: running),
+            // An answer being taken (countdown-answer-pending): Late waits over In, its bar 2 s in;
+            // then refused: the failed mark on Late, In as it was.
+            Look(name: "waiting", record: record(answer: "in"), state: CountdownCardPending.pending(running, answer: "late", since: now.timeIntervalSince1970 - 2)),
+            Look(name: "refused", record: record(answer: "in"), state: CountdownCardPending.failed(running, answer: "late")),
         ]
         for icon in CountdownCardIcon.allCases {
             for dark in [false, true] {

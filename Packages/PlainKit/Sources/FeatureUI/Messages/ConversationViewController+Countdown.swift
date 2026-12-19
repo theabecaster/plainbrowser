@@ -4,20 +4,102 @@ import DesignSystem
 import MessagesCore
 import PerfSignposts
 import UIKit
+import os
 
 // Countdowns in the conversation (docs/research/chat-timer-plan.md §4.1; docs/state-rules.md,
 // "Messages: countdowns"): the answers, the sender's changes, Nudge, the ticker that moves the
 // visible times once a second, and the menus.
+
+/// An answer tapped on a countdown that the bubble has not shown yet (countdown-answer-pending).
+struct CountdownAnswerWait {
+    let answer: CountdownAnswer
+    let interval: OSSignpostIntervalState
+    let limit: Task<Void, Never>
+}
+
 extension ConversationViewController {
     /// Answers from the bubble's capsule, a menu or VoiceOver. The capsules fold into the face as
     /// the row is measured again (`Motion.content`, a crossfade under Reduce Motion).
     func answerCountdown(_ answer: CountdownAnswer?, on message: ChatMessage) {
         guard let c = message.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
+        // An answer still being taken: taps meanwhile do nothing, so they cannot pile up
+        // (countdown-answer-pending, owner 2026-12-19).
+        if countdownAnswersWaiting[message.id] != nil {
+            // A row not drawn since is never told: the chat's own copy says whether it was shown.
+            let shown = model.messages(in: conversationID).last(where: { $0.id == message.id })?.countdown?.myAnswer != nil
+            // A tap on buttons still drawn waiting does nothing, even once the answer is in; one
+            // on the answer itself (taking it back, from a menu or VoiceOver) goes on.
+            let drawnWaiting = countdownCell(for: message.id)?.isShowingCountdownWait ?? false
+            if shown { endCountdownAnswerWait(on: message.id, shown: true) }
+            if !shown || drawnWaiting {
+                Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswerPending, "ignored")
+                return
+            }
+        }
+        // The buttons show until the bubble has the answer: the tapped one waits, the others
+        // step back, from this frame on.
+        if let answer, c.myAnswer == nil {
+            beginCountdownAnswerWait(answer, on: message.id)
+        }
         animateNextLayout = true
         // The first answer ends the one-time line; it fades with the buttons in the answer's own
         // layout (the store's change measures the row again).
         if answer != nil { endCountdownIntro(remeasure: false) }
         model.answerCountdown(answer, on: message.id, in: conversationID)
+    }
+
+    // MARK: An answer being taken (countdown-answer-pending, owner 2026-12-19)
+
+    private func beginCountdownAnswerWait(_ answer: CountdownAnswer, on id: UUID) {
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesCountdownAnswerPending, id: Signposts.signposter.makeSignpostID())
+        let limit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.messagesCountdownAnswerPendingLimit))
+            guard !Task.isCancelled else { return }
+            self?.endCountdownAnswerWait(on: id, shown: false)
+        }
+        countdownAnswersWaiting[id] = CountdownAnswerWait(answer: answer, interval: interval, limit: limit)
+        countdownCell(for: id)?.showCountdownWaiting(answer)
+    }
+
+    /// What a row draws for `id` now: the waiting answer, or nil once the bubble has an answer
+    /// (the wait ends there, and the bubble's own change plays).
+    func countdownAnswerWaiting(on message: ChatMessage) -> CountdownAnswer? {
+        guard let wait = countdownAnswersWaiting[message.id] else { return nil }
+        if let c = message.countdown, c.myAnswer != nil || !c.isRunning(at: Date()) {
+            endCountdownAnswerWait(on: message.id, shown: true)
+            return nil
+        }
+        return wait.answer
+    }
+
+    /// The wait ends: shown (the bubble has the answer, or the countdown ended), or at the limit
+    /// without it, when the answers come back with the failed cue.
+    func endCountdownAnswerWait(on id: UUID, shown: Bool) {
+        guard let wait = countdownAnswersWaiting.removeValue(forKey: id) else { return }
+        wait.limit.cancel()
+        // At the limit the bubble may have it after all (a row not on screen is never drawn).
+        let taken = shown || model.messages(in: conversationID).last(where: { $0.id == id })?.countdown?.myAnswer == wait.answer
+        guard !taken else {
+            Signposts.signposter.endInterval(Signposts.messagesCountdownAnswerPending, wait.interval, "taken")
+            return
+        }
+        Signposts.signposter.endInterval(Signposts.messagesCountdownAnswerPending, wait.interval, "refused")
+        Haptic.failed.play(in: view)
+        if let cell = countdownCell(for: id) {
+            cell.showCountdownRefused(wait.answer)
+        } else {
+            // Off screen: the Coral edge shows when the row is next drawn.
+            countdownAnswersRefused[id] = wait.answer
+        }
+    }
+
+    /// A refusal the row has not shown yet (it was off screen): shown once, at its next draw.
+    func takeCountdownRefusal(on id: UUID) -> CountdownAnswer? {
+        countdownAnswersRefused.removeValue(forKey: id)
+    }
+
+    private func countdownCell(for id: UUID) -> ChatMessageCell? {
+        collectionView.visibleCells.lazy.compactMap { $0 as? ChatMessageCell }.first { $0.message?.id == id }
     }
 
     // MARK: The one-time moment (owner, 2026-12-16, countdown-answers-clear)

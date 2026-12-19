@@ -502,6 +502,52 @@ Apple's SwiftUI documentation (read 2026-12-15 via Context7):
   (`FixedChoices.messagesCountdownCardPressScale`, `…PressSeconds`), then the existing slower
   change to the chosen state.
 
+## A countdown answer on a Live Activity: what can show the wait (checked 2026-12-19, countdown-answer-pending)
+
+Apple's documentation (developer.apple.com, read 2026-12-19 from its JSON): WidgetKit "Adding
+interactivity to widgets and Live Activities" and "Animating data updates in widgets and Live
+Activities", SwiftUI `invalidatableContent(_:)` and `ProgressView.init(timerInterval:countsDown:...)`.
+
+- **Where the intent runs:** "if the intent conforms to ... `LiveActivityIntent` ... the system
+  performs the app intent in the app's process." So `perform()` can call `Activity.update` itself
+  before any other work: the card redraws as soon as Plain has the tap (Plain's
+  `allowedExecutionTargets` is `[.main]` too, fix-activity-locked).
+- **`invalidatableContent(_:)`:** "In an interactive widget a view is invalidated from the moment
+  the user interacts with a control on the widget to the moment when a new timeline update has
+  been presented"; the view "will change its appearance". Apple asks for it "to let a person know
+  that the widget is waiting to update its content". Seen on a Live Activity (iPhone 17 simulator,
+  iOS 27.2, 2026-12-19): the whole button row dims until the app's update is drawn.
+- **`Toggle` is drawn optimistically:** "`Toggle` updates its appearance optimistically and
+  indicates its new state immediately — without waiting for the result of the performed action."
+  A `Button` is not. Seen on a Live Activity (same run): a toggle's custom style drew its "on"
+  look in the shot taken right after the tap, while the app's own redraw came about 1.5 s later
+  (the system's dispatch of the `LiveActivityIntent` into the running app); on a freshly reset
+  simulator it came 4.5 to 5.5 s later (iPhone 17 and iPhone Duo, card matrix, same day).
+  The "on" look is drawn from a copy the extension made before the tap: a
+  `ProgressView(timerInterval:)` started at `Date()` in that copy showed full at the tap, so a
+  view in it cannot know when the tap was.
+- **Date-relative progress view:** seen filling from empty on the Lock Screen card between
+  updates (shots about 0.6 s apart, iPhone 17 and iPhone Duo simulators, 2026-12-19).
+- **The yellow card on a fresh iPhone 17 simulator** is not Plain's color (Plain's card is paper
+  or Deep Lagoon; no yellow in its code): the card shows yellow from its start until the app's
+  first update of it, on `dev` before countdown-answer-pending as well (same test, same row;
+  build/countdown-answer-pending-proof/yellow-on-dev). Cause not found; it does not show on the
+  iPhone Duo simulator or after the first update.
+- **XCUITest** does not report a Live Activity toggle's on state (neither `isSelected` nor
+  `value`): tests read the app's own record of what it took.
+- **Animation:** "Animations in widgets and Live Activities have a maximum duration of two
+  seconds"; they play when the content changes (an update), with the built-in transitions
+  (`opacity`, `move`, `slide`, `push`), `contentTransition`, and `animation(_:value:)`. Nothing
+  says a repeating animation or a repeating symbol effect runs between updates; none is relied on.
+  Always On: "the system doesn't perform animations".
+- **What moves with no update:** timer text (`Text(timerInterval:)`, `.timer`) and date-relative
+  progress views: `ProgressView(timerInterval:countsDown:)` "shows continuous progress within a date
+  range"; "Date-relative progress views ... don't support custom styles" (so no custom ring).
+- **Stamps:** an update at the card's own stamp with a different state is drawn (fix-liveactivity-chosen,
+  `d`); a newer stamp would make an older server push be dropped, so the waiting redraw keeps the
+  card's own `w`.
+- **Haptics:** still none available from a card or its intent (above, "Press feedback").
+
 ## The system's timer text: what it can draw (checked 2026-12-15, macOS 27.2 SDK)
 
 Printed from `SystemFormatStyle` itself (`format(_:)` on a 1 h 4 min 56 s countdown), the only

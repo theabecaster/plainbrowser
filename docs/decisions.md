@@ -19105,3 +19105,62 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
   rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
   step already scrolls, so it still fits the Duo's outer screen.
+
+## A countdown answer waits visibly (owner, 2026-12-19, countdown-answer-pending)
+
+Owner, testing a countdown on his iPhone: "I press the button and it doesn't feel like I did
+anything ... a regular user will keep tapping the same button. there needs to be a visual status
+that the state is being transitioned."
+
+- **Live Activity: the wait travels in the content state.** The card is drawn only from its
+  content state and its App Group record, and the work an answer needs (Plain woken, Messages
+  started, the effects pass, the card's update) takes a second or more. So the first thing Plain
+  does with a tap (`CountdownCardAnswerFlow`, before any pass or network work) is redraw the card
+  with `p` (the answer waiting) and `t` (when it was tapped), at the card's own stamp. The runner's
+  next update, built from the record, carries neither, so the wait ends with the answer drawn.
+  Refused (not signed in, another account's card, the runner did not take it): `f` for
+  2.5 s, then the card as it was. The pass not settling within the budget is not a refusal: the
+  card keeps waiting through the send and the last pass. A tap on the card while an answer waits
+  does nothing. iOS hands a tap to Plain a second or more late, so the buttons of a card drawn
+  waiting carry that in their intent (`duringWait`): such a tap does nothing however late it
+  arrives, and as its toggle drew itself on, Plain draws the card again.
+- **One writer for the card.** The marks go through the same `CountdownActivityKitCore` actor as
+  the runner's updates (`mark`), so they are ordered with them and read the content last drawn
+  when ActivityKit's read-back lags. A card with no stamp gets no mark: Plain never sends an update
+  without the server's stamp.
+- **Why a bar and not a spinner or a pulse.** A Live Activity runs no animation between updates;
+  only date-relative views move by themselves (docs/research/notes.md, "A countdown answer on a
+  Live Activity"). A `ProgressView(timerInterval:)` along the tapped capsule's foot is the one
+  motion the card can show while it waits; it fills over 6 s, longer than a normal answer takes,
+  so it is never full while waiting. It starts empty when Plain's wait is drawn: the toggle's
+  instant "on" is drawn by iOS from a copy made before the tap, which cannot know when the tap
+  was, so that moment shows the held answer without a bar (design review, 2026-12-19: a bar
+  started from the copy's time showed full).
+- **The held answer is unmistakable from the tap.** The moment before Plain has the tap can last
+  1.5 to 5 s, the longest the person looks at, and only the tapped toggle's own "on" look can show
+  it. So that look is strong: the chosen gradient's colors washed at 38% under a full-strength
+  1.5 pt edge of them, bold words at full ink, the emoji 18% larger, and the press's sink. It is
+  the chosen answer's family but never its solid fill (design review, 2026-12-19).
+- **Even, clear looks.** While an answer waits, the other two step back alike: the whole capsule,
+  emoji included, at 45%, as in the chat. A refused answer gets a Coral wash, a 1.5 pt Coral edge
+  and the Coral ! in place of its emoji. Before Plain's wait is drawn, a second tap can show a
+  second answer held (iOS draws each toggle on its own); Plain ignores that tap and its redraw
+  puts the answer back.
+- **The answers are toggles.** The tap reached Plain about 1.5 s after it on the simulator (the
+  system's dispatch of the intent), so a redraw from Plain alone left the tap looking dead for that
+  long. iOS draws a `Toggle`'s new state at the tap without waiting for its intent ("Toggle updates
+  its appearance optimistically", WidgetKit), so each answer is a toggle whose "on" look is the
+  waiting one: the tapped answer waits from the tap, and Plain's redraw then calms the others.
+  VoiceOver still hears a button (`isToggle` removed). `invalidatableContent` was tried and
+  dropped: on the simulator it dimmed the whole row, the waiting answer too, until Plain's update.
+- **The chat waits the same way.** The bubble's buttons stay until the answer is shown: the tapped
+  one holds the press's tint and its emoji breathes at the typing dots' pace (the conversation's
+  one waiting rhythm), the others step back. Not shown within 8 s: the buttons come back with the
+  tapped one's edge Coral and the `failed` haptic (the haptic even if the row scrolled away; the
+  Coral edge then shows when it is next drawn). Taps meanwhile do nothing.
+- **What "taken" means.** Plain's answer is local first (the countdown's journal), so the chosen
+  state shows when Plain has the answer, not when the server confirms it; a server refusal later
+  corrects the card and the bubble as before (fix-liveactivity-chosen).
+- **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
+- **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
+  timestamp for the waiting redraw (a server push with an older stamp would then be dropped).

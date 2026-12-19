@@ -36,6 +36,19 @@ extension FixedChoices {
     /// How long that press takes to show: the system's own quick press (ui-motion `Motion.quick`,
     /// 0.15 s), so a held finger sees it under it.
     public static let messagesCountdownCardPressSeconds = 0.15
+    /// An answer waiting for Plain (owner, 2026-12-19: "there needs to be a visual status that the
+    /// state is being transitioned"): the tapped answer's thin bar fills over this many seconds by
+    /// itself (a Live Activity draws nothing new between updates; a date-relative progress view
+    /// moves on its own). A card answer usually settles in 1 to 3 s (Plain woken, its pass, the
+    /// card's update); 6 s keeps the bar visibly moving the whole time without filling first.
+    public static let messagesCountdownAnswerPendingSeconds = 6.0
+    /// How long a refused answer shows its Coral mark before the card goes back to how it was: long
+    /// enough to be seen on a glance at the Lock Screen, short of reading as a lasting state.
+    public static let messagesCountdownAnswerFailedSeconds = 2.5
+    /// In the chat: an answer the bubble has not shown after this long goes back with the failed
+    /// cue. Plain's own answer is local first (the countdown's journal) and shows in well under a
+    /// second; 8 s is only ever reached when something stopped it.
+    public static let messagesCountdownAnswerPendingLimit = 8.0
     /// The first countdown a person can answer (owner, 2026-12-16, countdown-answers-clear): one
     /// sweep of light crosses its three buttons once, slow enough to follow with the eye (0.9 s,
     /// about three of ui-motion's content moves) and half a second after the row is on screen,

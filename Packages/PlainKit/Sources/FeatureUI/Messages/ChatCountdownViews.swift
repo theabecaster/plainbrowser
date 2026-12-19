@@ -147,7 +147,7 @@ final class CountdownCapsule: UIButton {
         emojiView.text = CountdownWording.emoji(answer)
         wordView.text = CountdownWording.capsule(answer)
         wordView.textColor = Palette.ink
-        backgroundColor = Palette.paperCard
+        backgroundColor = waiting == .waiting ? Palette.pressed : Palette.paperCard
         accessibilityLabel = CountdownWording.capsule(answer)
         accessibilityIdentifier = "chat.countdown.answer.\(answer.rawValue)"
         updateEdge()
@@ -183,8 +183,68 @@ final class CountdownCapsule: UIButton {
     private func updateEdge() {
         let high = traitCollection.accessibilityContrast == .high
         let dark = traitCollection.userInterfaceStyle == .dark
+        if waiting == .waiting {
+            layer.borderColor = Palette.accent.resolvedColor(with: traitCollection).withAlphaComponent(high ? 0.9 : 0.6).cgColor
+            return
+        }
         layer.borderColor = Palette.ink.resolvedColor(with: traitCollection)
             .withAlphaComponent(high ? 0.45 : (dark ? 0.24 : 0.16)).cgColor
+    }
+
+    /// How this answer stands while one is being taken (countdown-answer-pending).
+    enum Waiting: Equatable {
+        case none
+        /// Tapped, not yet shown by the bubble: the press's tint holds and the emoji breathes.
+        case waiting
+        /// Another answer waits: this one steps back.
+        case calm
+    }
+
+    private(set) var waiting: Waiting = .none
+    private static let breathKey = "answer.wait"
+
+    /// Idempotent: a configure that reset the capsule (its alpha, its tint) gets the look back,
+    /// and a breath already running keeps its phase.
+    func setWaiting(_ next: Waiting) {
+        let changed = next != waiting
+        waiting = next
+        let still = Motion.prefersCrossfade
+        let apply = {
+            self.alpha = next == .calm ? Motion.answerWaitCalm : 1
+            self.backgroundColor = next == .waiting ? Palette.pressed : Palette.paperCard
+            self.emojiView.alpha = next == .waiting && still ? Motion.typingDotStill : 1
+        }
+        if changed {
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+        } else {
+            apply()
+        }
+        if next != .waiting || still { emojiView.layer.removeAnimation(forKey: Self.breathKey) }
+        if next == .waiting, !still, emojiView.layer.animation(forKey: Self.breathKey) == nil {
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 1
+            breath.toValue = Motion.answerWaitRest
+            breath.duration = Motion.answerWaitPeriod / 2
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            emojiView.layer.add(breath, forKey: Self.breathKey)
+        }
+        accessibilityTraits = next == .waiting ? [.button, .selected] : .button
+        updateEdge()
+    }
+
+    func clearRefused() { layer.removeAnimation(forKey: "answer.refused") }
+
+    /// The answer could not be taken: its edge turns Coral for a moment, then back.
+    func showRefused() {
+        let coral = Palette.coral.cgColor
+        let edge = CABasicAnimation(keyPath: "borderColor")
+        edge.fromValue = coral
+        edge.toValue = layer.borderColor
+        edge.duration = FixedChoices.messagesCountdownAnswerFailedSeconds
+        edge.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        layer.add(edge, forKey: "answer.refused")
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

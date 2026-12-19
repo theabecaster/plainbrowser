@@ -467,6 +467,11 @@ final class ChatMessageCell: UICollectionViewCell {
     var onCountdownIntroShown: ((ChatMessageCell) -> Void)?
     /// An answer from VoiceOver's double tap on a button (the conversation answers as for a tap).
     var onCountdownAnswer: ((ChatMessage, CountdownAnswer) -> Void)?
+    /// The answer the conversation is taking on a message, until the bubble shows it
+    /// (countdown-answer-pending): read at every configure, so a row drawn again keeps the wait.
+    var countdownWaiting: ((ChatMessage) -> CountdownAnswer?)?
+    /// An answer that went back while the row was off screen, shown once when it is drawn.
+    var countdownRefused: ((UUID) -> CountdownAnswer?)?
     /// VoiceOver's message element while the answers are their own elements: its actions are the
     /// row's (built only when VoiceOver asks, as the row's own).
     private lazy var spokenCountdown = CountdownSpokenElement(accessibilityContainer: self)
@@ -566,6 +571,9 @@ final class ChatMessageCell: UICollectionViewCell {
         cancelFlights()
         countdownCapsules.forEach { $0.layer.sublayers?.filter { $0 is CAGradientLayer }.forEach { $0.removeFromSuperlayer() } }
         onCountdownAnswer = nil
+        countdownWaiting = nil
+        countdownRefused = nil
+        countdownCapsules.forEach { $0.setWaiting(.none); $0.clearRefused() }
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
@@ -1863,6 +1871,8 @@ final class ChatMessageCell: UICollectionViewCell {
             capsule.frame = placed(item.frame)
             capsule.show(item.answer, font: fonts.answer, leading: layout.answerColumn)
         }
+        showCountdownWaiting(countdownWaiting?(message))
+        if !layout.answerCapsules.isEmpty, let refused = countdownRefused?(message.id) { showCountdownRefused(refused) }
         if let frame = layout.answerIntro, let text = layout.answerIntroText {
             hasCountdownIntro = true
             countdownIntro.isHidden = false
@@ -1877,6 +1887,29 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasCountdownIntro {
             countdownIntro.isHidden = true
         }
+    }
+
+    /// The answers while `answer` is being taken: it waits, the others step back; nil: all as
+    /// they are (countdown-answer-pending).
+    /// Whether the row still draws an answer waiting (its buttons up, one held, the others calm).
+    var isShowingCountdownWait: Bool {
+        countdownCapsules.contains { !$0.isHidden && $0.waiting != .none }
+    }
+
+    func showCountdownWaiting(_ answer: CountdownAnswer?) {
+        for capsule in countdownCapsules {
+            guard !capsule.isHidden, let answer else {
+                capsule.setWaiting(.none)
+                continue
+            }
+            capsule.setWaiting(capsule.answer == answer ? .waiting : .calm)
+        }
+    }
+
+    /// The answer could not be taken: the answers come back, the tapped one's edge Coral for a moment.
+    func showCountdownRefused(_ answer: CountdownAnswer) {
+        showCountdownWaiting(nil)
+        countdownCapsules.first { !$0.isHidden && $0.answer == answer }?.showRefused()
     }
 
     /// An answer's snapshots leave the row at once and their completions do nothing (reuse, a cover

@@ -73,6 +73,8 @@ public final class AppLinkCenter {
         /// answer after timeout cannot double-open or touch the pane again (M1).
         var work: LateWork
         let door: StaticString
+        /// Who asked for the page: `.linkFromOutside` for a link that brought Plain forward.
+        let ask: PageAsk
         /// The unloaded tab shown when the answer was late, and the window that made it.
         weak var tab: Tab?
         weak var tabBrowser: BrowserViewController?
@@ -175,7 +177,7 @@ public final class AppLinkCenter {
     /// stops holding the links after it. The wait starts when the link arrives, so a scene that
     /// is slow to become active (or never does) holds nothing back either: its check runs when
     /// the scene is active, as a late answer.
-    func arrive(_ url: URL, in browser: BrowserViewController, cause: PaneCause) {
+    func arrive(_ url: URL, in browser: BrowserViewController, ask: PageAsk = .outside, cause: PaneCause) {
         let id = UUID()
         let ticket = cause.ticket ?? browser.sidePaneUI.ticket()
         let door: StaticString = if case .late(_, let d) = cause { d } else { "arrival" }
@@ -184,7 +186,7 @@ public final class AppLinkCenter {
             guard !Task.isCancelled else { return }
             self?.run(self?.queue.timeOut(id) ?? [])
         }
-        arrivals[id] = Arrival(url: url, browser: browser, work: LateWork(ticket: ticket), door: door, timeoutTask: timeoutTask)
+        arrivals[id] = Arrival(url: url, browser: browser, work: LateWork(ticket: ticket), door: door, ask: ask, timeoutTask: timeoutTask)
         #if DEBUG
         browser.updateDebugArrivals(state: "pending", loads: 0, timedOut: false)
         #endif
@@ -224,17 +226,19 @@ public final class AppLinkCenter {
                 let url = arrival.url
                 let ticket = arrival.work.ticket
                 let door = arrival.door
+                let ask = arrival.ask
                 let applied: Bool
                 if browser === arrival.browser {
                     applied = browser.sidePaneUI.finish(work: &arrival.work, door: door, content: {
                         _ = browser.showArrivalContent(url, offersRedirects: true)
                     }, pane: {
-                        browser.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+                        browser.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
                     })
                 } else {
                     arrival.work.cancelForAppHandoff()
                     browser.dropStalePaneIntent(door: "arrival.otherWindow")
                     _ = browser.showArrivalContent(url, offersRedirects: true)
+                    browser.linkFromOutsideLandedHere(ask)
                     applied = false
                 }
                 #if DEBUG
@@ -254,6 +258,7 @@ public final class AppLinkCenter {
                 let url = arrival.url
                 let ticket = arrival.work.ticket
                 let door = arrival.door
+                let ask = arrival.ask
                 var heldTab: Tab?
                 let applied: Bool
                 if browser === arrival.browser {
@@ -262,7 +267,7 @@ public final class AppLinkCenter {
                         tab.holdForApp(url)
                         heldTab = tab
                     }, pane: {
-                        browser.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+                        browser.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
                     })
                 } else {
                     // Fallback window: drop pane effect with signpost, still open held tab content.
@@ -275,6 +280,7 @@ public final class AppLinkCenter {
                     }, door: "arrival.otherWindow", onStale: { _ in
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
                     })
+                    browser.linkFromOutsideLandedHere(ask)
                     applied = false
                 }
                 #if DEBUG
@@ -298,6 +304,7 @@ public final class AppLinkCenter {
                 let url = arrival.url
                 let made = arrival.tabBrowser
                 let fallback = browser(for: arrival)
+                let ask = arrival.ask
                 var reportBrowser: BrowserViewController?
                 var didLoad = false
                 arrival.work.finishLateAnswer {
@@ -312,6 +319,7 @@ public final class AppLinkCenter {
                         tab.endAppHandoff()
                         browser.dropStalePaneIntent(door: "arrival.otherWindow")
                         _ = browser.showArrivalContent(url, offersRedirects: true)
+                        browser.linkFromOutsideLandedHere(ask)
                         didLoad = true
                     }
                 }

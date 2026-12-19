@@ -8,11 +8,15 @@ import UIKit
 /// message's reactions change while it shows; never for the rows, so scrolling costs nothing more.
 /// It closes when its message goes, is unsent, hidden or covered, or has no reaction left.
 extension ConversationViewController {
+    /// Each tap on the reactions and what its read found, so a card that does not open says why.
+    nonisolated static let reactionsLog = Logger(subsystem: Signposts.subsystem, category: "reactions")
+
     /// `pill`: the reactions' pill; `focus`: the message's bubble or photo; both in `view`'s
     /// coordinates. The card shows once its people are read (one indexed read, off the main
     /// thread), so it never opens empty or with a name that is about to change.
     func showReactions(for message: ChatMessage, pill: CGRect, focus: CGRect) {
         reactionsCard?.dismiss(animated: false)
+        Self.reactionsLog.debug("reactions tap: \(message.reactions.count, privacy: .public) emoji, \(message.reactions.reduce(0) { $0 + $1.count }, privacy: .public) in all")
         // From the tap to the card's first frame (its people read first): the signpost, and in
         // Debug builds the card's value in ms, which the UI test reports.
         let opening = Signposts.signposter.beginInterval(Signposts.messagesReactionsOpen)
@@ -47,7 +51,14 @@ extension ConversationViewController {
                 guard let self else { return }
                 let found = await self.model.reactors(of: current, in: conversation)
                 guard let card, ask == card.asks, !card.closed, self.reactionsCard === card else { return }
-                let list = ChatReactors(found, me: me, countdown: countdown)
+                var list = ChatReactors(found, me: me, countdown: countdown)
+                Self.reactionsLog.debug("reactions read: \(list.groups.count, privacy: .public) emoji, \(list.rows.count, privacy: .public) people")
+                if list.isEmpty {
+                    // The read named nobody while the message shows reactions: the chips' counts,
+                    // never nothing.
+                    list = ChatReactors.counts(current.reactions, me: me, countdown: countdown)
+                    Self.reactionsLog.notice("reactions read named nobody: counts only (\(list.groups.count, privacy: .public) emoji)")
+                }
                 if card.superview == nil {
                     guard !list.isEmpty else {
                         Signposts.signposter.endInterval(Signposts.messagesReactionsOpen, opening, "empty")

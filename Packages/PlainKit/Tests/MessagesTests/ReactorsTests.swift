@@ -78,7 +78,7 @@ import Testing
 /// (`MessagesServiceModel.reactors(of:in:)`: a Foundation `UUID`'s text for the message, lowercase
 /// for the author and the conversation). The store keeps ids in lowercase and `ID16` reads only
 /// that form, so an uppercase message id found nobody and the card closed before it opened.
-@Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
     let server = FakeServer()
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 

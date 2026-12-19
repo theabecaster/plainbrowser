@@ -54,12 +54,47 @@ nonisolated struct ChatReactors: Equatable {
             if reaction.isMine { rows.append(Row(person: me, emoji: reaction.emoji, isMine: true)) }
             var seen: Set<UUID> = [me.id]
             for person in reaction.people where seen.insert(person.id).inserted {
-                rows.append(Row(person: person, emoji: reaction.emoji, isMine: false))
+                // Someone with neither a name nor a username here (an account gone): never a blank row.
+                var named = person
+                if named.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { named.name = MessagesWording.reactionsUnnamed(1) }
+                rows.append(Row(person: named, emoji: reaction.emoji, isMine: false))
             }
             guard !rows.isEmpty else { continue }
-            let answer = countdown ? CountdownAnswer.allCases.first { $0.emoji == reaction.emoji } : nil
-            groups.append(Group(emoji: reaction.emoji, title: answer.map(CountdownWording.capsule), rows: rows))
+            groups.append(Self.group(reaction.emoji, rows: rows, countdown: countdown))
         }
+        self.groups = Self.ordered(groups, countdown: countdown)
+    }
+
+    /// The card when the read names nobody (the store has no one for this message): the chips'
+    /// emoji and counts, the user's own row, and the rest as "3 people". Never an empty card
+    /// while the message shows reactions.
+    static func counts(_ reactions: [ChatReaction], me: ChatPerson, countdown: Bool) -> ChatReactors {
+        var groups: [Group] = []
+        for reaction in reactions where reaction.count > 0 {
+            var rows: [Row] = []
+            if reaction.isMine { rows.append(Row(person: me, emoji: reaction.emoji, isMine: true)) }
+            let others = reaction.count - rows.count
+            if others > 0 {
+                // One row for them all; its id is the emoji's (`Row.id`), so it never meets a person's.
+                let unnamed = ChatPerson(id: Self.unnamed, name: MessagesWording.reactionsUnnamed(others), handle: "")
+                rows.append(Row(person: unnamed, emoji: reaction.emoji, isMine: false))
+            }
+            guard !rows.isEmpty else { continue }
+            groups.append(group(reaction.emoji, rows: rows, countdown: countdown))
+        }
+        return ChatReactors(groups: ordered(groups, countdown: countdown))
+    }
+
+    /// The people the store cannot name, as one row.
+    static let unnamed = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    private static func group(_ emoji: String, rows: [Row], countdown: Bool) -> Group {
+        let answer = countdown ? CountdownAnswer.allCases.first { $0.emoji == emoji } : nil
+        return Group(emoji: emoji, title: answer.map(CountdownWording.capsule), rows: rows)
+    }
+
+    private static func ordered(_ groups: [Group], countdown: Bool) -> [Group] {
+        var groups = groups
         if countdown {
             // In, Late, Can't, then the rest as they came.
             let rank = { (g: Group) in CountdownAnswer.allCases.firstIndex { $0.emoji == g.emoji } ?? CountdownAnswer.allCases.count }
@@ -67,7 +102,7 @@ nonisolated struct ChatReactors: Equatable {
         } else if let mine = groups.firstIndex(where: { $0.rows.first?.isMine == true }), mine > 0 {
             groups.insert(groups.remove(at: mine), at: 0)
         }
-        self.groups = groups
+        return groups
     }
 
     /// What VoiceOver says for a filter's tab: "All, 12", "👍, 5", on a countdown "In, 3".

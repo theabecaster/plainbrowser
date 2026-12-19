@@ -82,4 +82,34 @@ import Testing
         ], me: Self.me, countdown: true)
         #expect(ChatReactors.spokenTab(countdown.groups[1], total: 2) == "\(CountdownWording.capsule(.late)), 1")
     }
+
+    /// The read named nobody (owner, 2026-12-19: a tap did nothing): the card still opens, with
+    /// the chips' emoji and counts, the user's own row first, the rest as one row.
+    @Test func countsWhenNobodyIsNamed() {
+        let reactions = [
+            ChatReaction(emoji: "❤️", count: 2, isMine: false),
+            ChatReaction(emoji: "👍", count: 3, isMine: true),
+            ChatReaction(emoji: "😂", count: 0, isMine: false),
+        ]
+        let list = ChatReactors.counts(reactions, me: Self.me, countdown: false)
+        #expect(list.groups.map(\.emoji) == ["👍", "❤️"])
+        #expect(list.rows.map(\.person.name) == ["Abe", MessagesWording.reactionsUnnamed(2), MessagesWording.reactionsUnnamed(2)])
+        #expect(list.rows.map(\.isMine) == [true, false, false])
+        #expect(list.filters)
+        #expect(Set(list.rows.map(\.id)).count == list.rows.count)
+        #expect(ChatReactors.counts([ChatReaction(emoji: "👍", count: 1, isMine: true)], me: Self.me, countdown: false).rows.count == 1)
+        #expect(ChatReactors.counts([], me: Self.me, countdown: false).isEmpty)
+        // A countdown keeps its order and words.
+        let countdown = ChatReactors.counts([
+            ChatReaction(emoji: "👎", count: 1, isMine: false), ChatReaction(emoji: "👍", count: 1, isMine: false),
+        ], me: Self.me, countdown: true)
+        #expect(countdown.groups.map(\.title) == [CountdownWording.capsule(.going), CountdownWording.capsule(.out)])
+    }
+
+    /// Someone with neither a name nor a username here: a word, never a blank row.
+    @Test func aBlankNameReadsSomeone() {
+        let gone = ChatPerson(id: UUID(), name: " ", handle: "")
+        let list = ChatReactors([ChatReaction(emoji: "👍", count: 1, isMine: false, people: [gone])], me: Self.me, countdown: false)
+        #expect(list.rows.map(\.person.name) == [MessagesWording.reactionsUnnamed(1)])
+    }
 }

@@ -349,7 +349,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] {
         let found = await service.reactors(
-            messageID: message.id.uuidString, author: Self.string(message.sender.id),
+            messageID: Self.string(message.id), author: Self.string(message.sender.id),
             conversationID: Self.string(conversation)
         )
         return found.map { reaction in

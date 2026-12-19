@@ -310,10 +310,10 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 	if got := p.codes(); len(got) != 1 || got[0] != a {
 		t.Fatal("forget's stop did not carry the code")
 	}
-	// Forget b while the aggregator is down: the entry is gone, the stop
-	// waits for the sweep.
+	// Forget b while the aggregator is down: the entry is gone at once, the
+	// answer says to retry, and the sweep retries the stop too.
 	p.setDown(true)
-	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b}}), 204, "")
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b}}), 503, "unavailable")
 	if e.count(`SELECT count(*) FROM package_status WHERE stop_pending AND entry = '{}'::jsonb`) != 1 {
 		t.Fatal("no pending stop")
 	}
@@ -357,8 +357,9 @@ func TestPackagesForgetAndSweep(t *testing.T) {
 }
 
 // TestPackagesSweepWithoutCode: an aggregator that stops by code (17TRACK)
-// gets the code from forget; the sweep has none, so its rows go and the
-// aggregator's own lifecycle ends the tracking.
+// gets the code from forget. A forget whose stop failed answers 503 and
+// waits, marked, for the app's retry; the sweep, which has no code, drops
+// it after 14 days and leaves the tracking to the aggregator's lifecycle.
 func TestPackagesSweepWithoutCode(t *testing.T) {
 	e, p := packagesEnv(t)
 	p.mu.Lock()
@@ -366,19 +367,28 @@ func TestPackagesSweepWithoutCode(t *testing.T) {
 	p.mu.Unlock()
 	person, _, ana := e.signUp("ana")
 	person.first(ana)
-	a, b := e.secret("NEEDCODE11"), e.secret("NEEDCODE12")
-	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a, b)), 200, "")
+	a, b, c := e.secret("NEEDCODE11"), e.secret("NEEDCODE12"), e.secret("NEEDCODE13")
+	e.want(e.call("POST", "/v1/packages/status", ana, pkgs(a, b, c)), 200, "")
 	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{a}}), 204, "")
-	if got := p.codes(); len(got) != 1 || got[0] != a || e.count(`SELECT count(*) FROM package_status`) != 1 {
+	if got := p.codes(); len(got) != 1 || got[0] != a || e.count(`SELECT count(*) FROM package_status`) != 2 {
 		t.Fatalf("forget: %d rows", e.count(`SELECT count(*) FROM package_status`))
 	}
-	// A forget whose stop failed: the sweep can't stop it without the code,
-	// so the row goes anyway.
 	p.setDown(true)
-	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b}}), 204, "")
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b, c}}), 503, "unavailable")
 	p.setDown(false)
 	e.run("packages_sweep")
-	if e.count(`SELECT count(*) FROM package_status`) != 0 || len(p.codes()) != 1 {
+	if e.count(`SELECT count(*) FROM package_status WHERE stop_pending AND entry = '{}'::jsonb`) != 2 {
+		t.Fatal("the sweep dropped a stop it can't make")
+	}
+	// The app's retry carries the code: stopped and gone.
+	e.want(e.call("POST", "/v1/packages/forget", ana, map[string]any{"codes": []string{b}}), 204, "")
+	if got := p.codes(); len(got) != 2 || got[1] != b || e.count(`SELECT count(*) FROM package_status`) != 1 {
+		t.Fatalf("retry: %d rows", e.count(`SELECT count(*) FROM package_status`))
+	}
+	// No retry in 14 days: the row goes, unstopped.
+	e.clock.Advance(14*24*time.Hour + time.Minute)
+	e.run("packages_sweep")
+	if e.count(`SELECT count(*) FROM package_status`) != 0 || len(p.codes()) != 2 {
 		t.Fatalf("sweep: %d rows, %d stops", e.count(`SELECT count(*) FROM package_status`), len(p.codes()))
 	}
 }

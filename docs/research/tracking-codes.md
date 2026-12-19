@@ -561,8 +561,8 @@ And, after "Reading Site Comments needs none.":
 >   code, filed under a scrambled form of the code (never the code itself), shared by everyone who
 >   saved it, and never writes a code in its logs. Its limits count how many codes your account asks
 >   about, for at most 2 days, without the codes. When you mark a package Received or delete it, Plain
->   tells its server, which tells 17TRACK to stop tracking the code and delete it, and deletes its
->   own copy. Otherwise Plain's copy goes 7 days after the package is delivered, after 14 days with
+>   tells its server, which deletes its own copy and tells 17TRACK to stop tracking the code and
+>   delete it (if 17TRACK can't be reached, Plain tries again later). Otherwise Plain's copy goes 7 days after the package is delivered, after 14 days with
 >   nobody asking, or after 60 days at most; 17TRACK stops tracking on its own 30 days after the
 >   last news or 15 days after delivery, and deletes the code 90 days later. Backups may hold
 >   Plain's copy up to 4 weeks longer. Codes in your chats are never sent: only

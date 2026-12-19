@@ -648,19 +648,19 @@ The derived keys come from `PLAIN_RATE_KEY`: changing that key orphans every cac
 asked again under the new hash, and each costs a registration; the old rows age out in 14 days).
 
 17TRACK names a tracking by its number, so the server stops one only when the request carries the
-code: `forget` (stoptrack, then deletetrack), or a `status` for a code whose stop is pending. The
-`packages_sweep` job runs hourly: rows 7 days after delivery, 14 days unasked, 60 days old, or
-with a stop pending are deleted. With 17TRACK the sweep has no code, so it deletes the row and
-17TRACK's own lifecycle ends the tracking (auto-stop 30 days after the last event or 15 days after
+code: `forget` (stoptrack, then deletetrack, 40 codes a call), or a `status` for a code whose stop
+is pending. A stop 17TRACK doesn't confirm makes `forget` answer 503 and the app retries it. The
+`packages_sweep` job runs hourly: rows 7 days after delivery, 14 days unasked, or 60 days old are
+deleted, and so are forgotten rows whose stop the app has not retried within 14 days. With
+17TRACK the sweep has no code, so it deletes the row and 17TRACK's own lifecycle ends the tracking (auto-stop 30 days after the last event or 15 days after
 delivery; deleted 90 days after it stops). With AfterShip the sweep deletes the tracking first; a
 delete AfterShip doesn't confirm is tried again each hour, and the row goes anyway at 90 days.
 Switching provider leaves the old provider's rows unstoppable; they go by the same rules. No log
 line holds a code: requests log the route only (9.4), and the provider's errors carry no detail
 (`TestPackagesNoLogs`).
 
-17TRACK allows 3 requests a second per endpoint, and the provider paces its calls to that. A
-`forget` of many codes that runs past its 25-second budget leaves the rest to the sweep: their
-rows are deleted and 17TRACK stops them on its own.
+17TRACK allows 3 requests a second per endpoint, and the provider paces its calls to that; a
+caller that times out while waiting gives up its turn.
 
 **Rollout** (the lead; never by a lane):
 

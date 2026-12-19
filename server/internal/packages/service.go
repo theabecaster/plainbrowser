@@ -1,12 +1,14 @@
 package packages
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +204,7 @@ func scrubbed(e stored, code string) stored {
 		return &v
 	}
 	e.TrackingURL = sp(e.TrackingURL)
+	e.Carrier, e.CarrierName = sp(e.Carrier), sp(e.CarrierName)
 	if e.LastEvent != nil {
 		ev := *e.LastEvent
 		ev.Text = scrub(ev.Text, code)
@@ -221,6 +224,7 @@ func restored(e stored, code string) stored {
 		return &v
 	}
 	e.TrackingURL = sp(e.TrackingURL)
+	e.Carrier, e.CarrierName = sp(e.Carrier), sp(e.CarrierName)
 	if e.LastEvent != nil {
 		ev := *e.LastEvent
 		ev.Text = strings.ReplaceAll(ev.Text, codeMark, code)
@@ -592,34 +596,77 @@ func (s *Service) HandleForget(w http.ResponseWriter, r *http.Request) error {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
-	for i, key := range keys {
-		if err := s.forget(ctx, callCtx, key, body.Codes[i]); err != nil {
-			return err
-		}
+	if !s.forgetAll(ctx, callCtx, keys, body.Codes) {
+		// Entries are cleared; the stops that failed wait for the app's
+		// next forget (or a status ask) with the code.
+		return httpx.ErrUnavailable
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-// forget clears one code's entry at once and stops its tracking; a stop
-// that fails stays marked for the sweep.
-func (s *Service) forget(ctx, callCtx context.Context, key []byte, code string) error {
-	unlock := s.locks.lock(key)
-	defer unlock()
-	var provider, id string
-	err := s.Pool.QueryRow(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb, status = 'forgotten'
-		WHERE key = $1 RETURNING provider, tracking_id`, key).Scan(&provider, &id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+// forgetAll clears each code's entry at once and stops its tracking, in
+// one batch when the provider can. It answers false when a stop this
+// provider owns failed: those rows stay marked (stop_pending), and asking
+// again with the code stops them. Rows of the fake, of no provider or
+// with no tracking go at once; rows of another aggregator (after a
+// switch) stay for the sweep.
+func (s *Service) forgetAll(ctx, callCtx context.Context, keys [][]byte, codes []string) bool {
+	// Locks in key order: forgets never wait on each other in a cycle, and
+	// every other path holds one key at a time.
+	order := make([]int, len(keys))
+	for i := range order {
+		order[i] = i
 	}
-	if err != nil {
-		return err
+	sort.Slice(order, func(a, b int) bool { return bytes.Compare(keys[order[a]], keys[order[b]]) < 0 })
+	for _, i := range order {
+		defer s.locks.lock(keys[i])()
 	}
-	if callCtx.Err() != nil || s.stop(callCtx, provider, id, code) != nil {
-		return nil // stop_pending stays: the sweep retries
+	now := s.Clock.Now()
+	var items []StopItem
+	var at []int
+	var gone [][]byte
+	ok := true
+	for i, key := range keys {
+		var provider, id string
+		err := s.Pool.QueryRow(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb,
+			status = 'forgotten', asked_at = $2 WHERE key = $1 RETURNING provider, tracking_id`, key, now).Scan(&provider, &id)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			ok = false // entry kept as it was; the app asks again
+		case id == "" || provider == FakeName || provider == (Unconfigured{}).Name():
+			gone = append(gone, key)
+		case provider == s.Provider.Name():
+			items, at = append(items, StopItem{ID: id, Code: codes[i]}), append(at, i)
+		}
 	}
-	_, err = s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND stop_pending`, key)
-	return err
+	if len(items) > 0 {
+		var errs []error
+		if bs, isBatch := s.Provider.(BatchStopper); isBatch {
+			errs = bs.StopAll(callCtx, items)
+		} else {
+			errs = make([]error, len(items))
+			for k, it := range items {
+				if errs[k] = callCtx.Err(); errs[k] == nil {
+					errs[k] = s.Provider.Stop(callCtx, it.ID, it.Code)
+				}
+			}
+		}
+		for k, i := range at {
+			if errs[k] == nil {
+				gone = append(gone, keys[i])
+			} else {
+				ok = false
+			}
+		}
+	}
+	for _, key := range gone {
+		if _, err := s.Pool.Exec(ctx, `DELETE FROM package_status WHERE key = $1 AND stop_pending`, key); err != nil {
+			ok = false
+		}
+	}
+	return ok
 }
 
 // stop ends a row's tracking at the aggregator. A row with no tracking, or
@@ -631,14 +678,7 @@ func (s *Service) stop(ctx context.Context, provider, id, code string) error {
 	case id == "":
 		return nil
 	case provider == s.Provider.Name():
-		err := s.Provider.Stop(ctx, id, code)
-		if errors.Is(err, ErrNeedsCode) {
-			// The sweep has no code: the aggregator's own lifecycle ends
-			// the tracking (17TRACK: 30 days without an event, 15 days after
-			// delivery; deleted 90 days after it stops).
-			return nil
-		}
-		return err
+		return s.Provider.Stop(ctx, id, code)
 	case provider == FakeName || provider == (Unconfigured{}).Name():
 		return nil
 	}
@@ -692,10 +732,11 @@ func (s *Service) sweepOne(ctx context.Context, now time.Time, key []byte) error
 	unlock := s.locks.lock(key)
 	defer unlock()
 	var provider, id string
-	var registered time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT provider, tracking_id, registered_at FROM package_status
+	var registered, asked time.Time
+	var pending bool
+	err := s.Pool.QueryRow(ctx, `SELECT provider, tracking_id, registered_at, asked_at, stop_pending FROM package_status
 		WHERE key = $1 AND (stop_pending OR delivered_at < $2 OR asked_at < $3 OR registered_at < $4)`,
-		key, now.Add(-KeepDelivered), now.Add(-KeepIdle), now.Add(-KeepMax)).Scan(&provider, &id, &registered)
+		key, now.Add(-KeepDelivered), now.Add(-KeepIdle), now.Add(-KeepMax)).Scan(&provider, &id, &registered, &asked, &pending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -705,6 +746,17 @@ func (s *Service) sweepOne(ctx context.Context, now time.Time, key []byte) error
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	err = s.stop(callCtx, provider, id, "")
 	cancel()
+	if errors.Is(err, ErrNeedsCode) {
+		// The aggregator stops by code and the sweep has none. A forgotten
+		// row whose stop failed waits 14 days for the app's retry (which
+		// carries the code); otherwise the row goes and the aggregator's
+		// own lifecycle ends the tracking (17TRACK: 30 days without an
+		// event, 15 days after delivery; deleted 90 days after it stops).
+		if pending && now.Sub(asked) < KeepIdle && now.Sub(registered) < GiveUp {
+			return nil
+		}
+		err = nil
+	}
 	if err != nil && now.Sub(registered) < GiveUp {
 		// Keep it marked, entry cleared; the next run tries again.
 		_, err := s.Pool.Exec(ctx, `UPDATE package_status SET stop_pending = true, entry = '{}'::jsonb,

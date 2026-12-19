@@ -126,3 +126,13 @@ func Known(s Status) bool {
 	}
 	return false
 }
+
+// StopItem is one tracking to stop: the provider's id and the code.
+type StopItem struct{ ID, Code string }
+
+// BatchStopper is a Provider that stops many trackings in few calls
+// (17TRACK: 40 numbers a call, 3 calls a second). StopAll answers one
+// error per item, nil when that tracking is stopped and deleted.
+type BatchStopper interface {
+	StopAll(ctx context.Context, items []StopItem) []error
+}

@@ -1402,7 +1402,7 @@ Codes travel only in request bodies, never in a path or query, so no access log 
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/packages/status` | `{"packages": [{"code", "carrier"?}]}`, 1 to 20 entries | 200 `{"packages": [...]}`, one entry per asked code, in the asked order |
-| `POST /v1/packages/forget` | `{"codes": [...]}`, 1 to 100 codes | 204. The server stops tracking each code with the aggregator and deletes its cache row now, whoever asked for it. A code it doesn't track is the same 204. The codes themselves travel here because 17TRACK stops and deletes a tracking by its number, and the server keeps no code to send |
+| `POST /v1/packages/forget` | `{"codes": [...]}`, 1 to 100 codes | 204. The server stops tracking each code with the aggregator and deletes its cache row now, whoever asked for it. A code it doesn't track is the same 204. The codes themselves travel here because 17TRACK stops and deletes a tracking by its number, and the server keeps no code to send. When a stop isn't confirmed the answer is 503 `unavailable`: every entry is cleared already, and the app sends the same `forget` again later (each code's stop is tried again; the confirmed ones are a no-op) |
 
 - `code`: the package's `key` as the app stores it (`docs/research/tracking-codes.md` §8.1): uppercase ASCII letters
   and digits only, 6 to 40 of them. Anything else, an empty list, a list over its cap or the same
@@ -1532,9 +1532,10 @@ the aggregator's tracking end at the first of:
 - 60 days after the server first registered it.
 
 On `forget`, and when someone asks again for a code whose stop is pending, the server stops the
-tracking with the code from the request. An hourly job (`packages_sweep`) deletes the other rows.
-It has no code, so with 17TRACK it cannot stop the tracking: the row goes, and 17TRACK's own
-lifecycle ends the tracking (it stops tracking a number 30 days after its last event or 15 days
+tracking with the code from the request (with 17TRACK, up to 40 codes a call: stop, then delete).
+An hourly job (`packages_sweep`) deletes the other rows. It has no code, so with 17TRACK it
+cannot stop the tracking. A forgotten row whose stop failed waits 14 days for the app's retry;
+any other row goes, and 17TRACK's own lifecycle ends the tracking (it stops tracking a number 30 days after its last event or 15 days
 after delivery, and deletes stopped numbers 90 days later). With AfterShip, which stops by its own
 id, the sweep stops the tracking first; a stop AfterShip doesn't confirm keeps the row (entry
 cleared) and is tried again each hour, and 90 days after registration the row goes anyway. The

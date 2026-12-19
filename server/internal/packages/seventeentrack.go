@@ -35,9 +35,16 @@ type SeventeenTrack struct {
 	// Client is the HTTP client; nil is one with a 10 s timeout.
 	Client *http.Client
 
-	// 17TRACK allows 3 requests a second per endpoint.
-	mu   sync.Mutex
-	next map[string]time.Time
+	// 17TRACK allows 3 requests a second per endpoint: one turn per
+	// endpoint at a time, 350 ms apart.
+	mu    sync.Mutex
+	turns map[string]*stTurn
+	gap   time.Duration // tests: 0 is 350 ms
+}
+
+type stTurn struct {
+	slot chan struct{} // held while a call waits for its moment
+	next time.Time
 }
 
 // SeventeenTrackName is the provider name 17TRACK rows carry.
@@ -154,35 +161,47 @@ type stAnswer struct {
 	} `json:"data"`
 }
 
-// pace keeps each endpoint under 3 requests a second in this process.
+// pace keeps each endpoint under 3 requests a second in this process. A
+// caller whose context ends while waiting gives up its place without
+// reserving a later one.
 func (s *SeventeenTrack) pace(ctx context.Context, op string) error {
 	s.mu.Lock()
-	if s.next == nil {
-		s.next = map[string]time.Time{}
+	if s.turns == nil {
+		s.turns = map[string]*stTurn{}
 	}
-	now := time.Now()
-	at := s.next[op]
-	if at.Before(now) {
-		at = now
+	t := s.turns[op]
+	if t == nil {
+		t = &stTurn{slot: make(chan struct{}, 1)}
+		s.turns[op] = t
 	}
-	s.next[op] = at.Add(350 * time.Millisecond)
 	s.mu.Unlock()
-	if wait := time.Until(at); wait > 0 {
-		t := time.NewTimer(wait)
-		defer t.Stop()
+	select {
+	case t.slot <- struct{}{}:
+	case <-ctx.Done():
+		return ErrUnavailable
+	}
+	defer func() { <-t.slot }()
+	if wait := time.Until(t.next); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
 		select {
 		case <-ctx.Done():
 			return ErrUnavailable
-		case <-t.C:
+		case <-timer.C:
 		}
 	}
+	gap := s.gap
+	if gap == 0 {
+		gap = 350 * time.Millisecond
+	}
+	t.next = time.Now().Add(gap)
 	return nil
 }
 
 // call posts one item to op. Every transport or envelope failure is
 // ErrUnavailable with no detail: the body and 17TRACK's messages may hold
 // the code.
-func (s *SeventeenTrack) call(ctx context.Context, op string, item stItem) (stAnswer, error) {
+func (s *SeventeenTrack) call(ctx context.Context, op string, items ...stItem) (stAnswer, error) {
 	var ans stAnswer
 	if err := s.pace(ctx, op); err != nil {
 		return ans, err
@@ -191,7 +210,7 @@ func (s *SeventeenTrack) call(ctx context.Context, op string, item stItem) (stAn
 	if base == "" {
 		base = "https://api.17track.net"
 	}
-	b, err := json.Marshal([]stItem{item})
+	b, err := json.Marshal(items)
 	if err != nil {
 		return ans, ErrUnavailable
 	}
@@ -247,11 +266,17 @@ func (s *SeventeenTrack) Register(ctx context.Context, code, carrier string) (Re
 	case rc == stCarrierIncorrect && item.Carrier != 0:
 		// The hint was wrong for this code: let 17TRACK detect.
 		return s.Register(ctx, code, "")
-	case rc == stNoCarrier || rc == stCantRegister || rc == stValueInvalid || rc == stFormatInvalid || rc == stFieldInvalid || rc == stCarrierIncorrect:
+	case rc == stNoCarrier || rc == stValueInvalid || rc == stFormatInvalid || rc == stFieldInvalid || rc == stCarrierIncorrect:
+		// Only a hint this provider maps is echoed back, never the
+		// request's raw value.
+		if _, ok := seventeenCarriers[carrier]; !ok {
+			carrier = ""
+		}
 		return Result{Status: NotFound, Carrier: carrier}, nil
 	}
-	// Quota spent (-18019907, -18019908), a key problem, or a code unknown
-	// to this build: nothing registered, try later.
+	// Can't register this carrier now (-18019911), quota spent (-18019907,
+	// -18019908), a key problem, or a code unknown to this build: nothing
+	// registered, try later.
 	return Result{}, ErrUnavailable
 }
 
@@ -295,31 +320,89 @@ func (s *SeventeenTrack) Get(ctx context.Context, id, code string) (Result, erro
 	return Result{}, ErrUnavailable
 }
 
-// Stop implements Provider: stoptrack, then deletetrack (so the record
-// leaves the account at once). Without the code it can't: ErrNeedsCode.
+// Stop implements Provider: StopAll of one. Without the code it can't:
+// ErrNeedsCode.
 func (s *SeventeenTrack) Stop(ctx context.Context, id, code string) error {
 	if code == "" {
 		return ErrNeedsCode
 	}
-	item := stItem{Number: code}
-	if n, err := strconv.Atoi(id); err == nil && n > 0 {
-		item.Carrier = n
+	return s.StopAll(ctx, []StopItem{{ID: id, Code: code}})[0]
+}
+
+// stBatch is 17TRACK's most numbers a call.
+const stBatch = 40
+
+// StopAll implements BatchStopper: stoptrack, then deletetrack (so the
+// record leaves the account at once), 40 numbers a call. An item is
+// stopped only when 17TRACK confirms it: accepted, or rejected as not
+// tracked (stop) or not registered (both); anything else, or an answer
+// that doesn't name it, is ErrUnavailable.
+func (s *SeventeenTrack) StopAll(ctx context.Context, items []StopItem) []error {
+	errs := make([]error, len(items))
+	for lo := 0; lo < len(items); lo += stBatch {
+		hi := min(lo+stBatch, len(items))
+		var req []stItem
+		var at []int
+		for i := lo; i < hi; i++ {
+			if items[i].Code == "" {
+				errs[i] = ErrNeedsCode
+				continue
+			}
+			it := stItem{Number: items[i].Code}
+			if n, err := strconv.Atoi(items[i].ID); err == nil && n > 0 {
+				it.Carrier = n
+			}
+			req, at = append(req, it), append(at, i)
+		}
+		if len(req) == 0 {
+			continue
+		}
+		ok := s.confirm(ctx, "stoptrack", req, stNotTracking, stNotRegistered)
+		var del []stItem
+		var delAt []int
+		for k, i := range at {
+			if ok[k] {
+				del, delAt = append(del, req[k]), append(delAt, i)
+			} else {
+				errs[i] = ErrUnavailable
+			}
+		}
+		if len(del) == 0 {
+			continue
+		}
+		ok = s.confirm(ctx, "deletetrack", del, stNotRegistered)
+		for k, i := range delAt {
+			if !ok[k] {
+				errs[i] = ErrUnavailable
+			}
+		}
 	}
-	ans, err := s.call(ctx, "stoptrack", item)
+	return errs
+}
+
+// confirm calls op for items and answers, per item, whether 17TRACK
+// accepted it or rejected it with one of the tolerated codes.
+func (s *SeventeenTrack) confirm(ctx context.Context, op string, items []stItem, tolerated ...int) []bool {
+	ok := make([]bool, len(items))
+	ans, err := s.call(ctx, op, items...)
 	if err != nil {
-		return err
+		return ok
 	}
-	if rc := ans.rejected(); rc != 0 && rc != stNotTracking && rc != stNotRegistered {
-		return ErrUnavailable
+	done := map[string]bool{}
+	for _, a := range ans.Data.Accepted {
+		done[a.Number] = true
 	}
-	ans, err = s.call(ctx, "deletetrack", item)
-	if err != nil {
-		return err
+	for _, r := range ans.Data.Rejected {
+		for _, c := range tolerated {
+			if r.Error.Code == c {
+				done[r.Number] = true
+			}
+		}
 	}
-	if rc := ans.rejected(); rc != 0 && rc != stNotRegistered {
-		return ErrUnavailable
+	for k, it := range items {
+		ok[k] = done[it.Number]
 	}
-	return nil
+	return ok
 }
 
 // statusOf17 normalizes 17TRACK's main status (its "Reference Data &

@@ -18913,9 +18913,10 @@ Parcels, EasyPost, Shippo, carriers direct) was the lead's, read on 2026-12-18.
   opens Amazon's page for them.
 - **Stop and delete take the code.** 17TRACK names a tracking by number and carrier code, so the
   server keeps 17TRACK's carrier code as the tracking id and gets the code itself from the request:
-  `status` for a refresh, `forget` for a stop (stoptrack, then deletetrack). The server still
-  stores and logs no code. The hourly sweep has no code; for 17TRACK it deletes the row and leaves
-  the tracking to 17TRACK's lifecycle (auto-stop 30 days after the last event or 15 days after
+  `status` for a refresh, `forget` for a stop (stoptrack, then deletetrack, 40 codes a call). The
+  server still stores and logs no code. A stop 17TRACK doesn't confirm makes `forget` answer 503,
+  and the app sends it again; the row waits 14 days for that. The hourly sweep has no code; for
+  17TRACK it deletes the row and leaves the tracking to 17TRACK's lifecycle (auto-stop 30 days after the last event or 15 days after
   delivery; stopped numbers deleted 90 days later). Rejected: keeping the code encrypted so the
   sweep could stop it, because a stored code, even encrypted, is what the design avoids.
 - **Normalization** (17TRACK main status to Plain status): `InfoReceived` `pending`; `InTransit`
@@ -18923,9 +18924,9 @@ Parcels, EasyPost, Shippo, carriers direct) was the lead's, read on 2026-12-18.
   `delivered` (the parcel waits for the person: Plain marks it Received); `DeliveryFailure` and
   `Exception` `exception`; `NotFound` `not_found`; `Expired` `exception` with an event (stuck on
   the way), `not_found` without; none yet or unknown `pending` (no word shown). Registrations
-  17TRACK refuses as undetectable or invalid (-18019903, -18019910 with no hint, -18019911,
+  17TRACK refuses as undetectable or invalid (-18019903, -18019910 with no hint,
   -18010011/12/15) are `not_found` with nothing registered; a wrong hint (-18019910) retries with
-  detection.
+  detection; "can't register this carrier now" (-18019911) and quota errors are `unavailable`.
 - **Links:** users never get an aggregator's link (owner, 2026-12-18); taps open the shipper's own
   page, built in the app. The server passes a carrier link on only when its host is on the
   carrier's own-domain allowlist (wire §16b). 17TRACK gives no per-code link, so it is `null`.

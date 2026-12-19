@@ -172,6 +172,7 @@ control Messages: who has read a group message | Seen faces = read-receipts
 control Messages: who has read a group message | "Seen by" menu = read-receipts
 control Messages: who reacted | The reactions' card = reactions
 control Messages: who reacted | A tap on the user's own row = reactions
+control Messages: who reacted | The filter strip, pinned at the card's top = reactions
 control The sidebar | The rail = tab-layout
 control The sidebar | A tab's plate = tab-layout
 control The sidebar | New Tab = tab-layout

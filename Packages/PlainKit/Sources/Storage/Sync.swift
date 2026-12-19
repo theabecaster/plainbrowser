@@ -1587,7 +1587,9 @@ extension AppDatabase {
                     """,
                     arguments: [
                         synced.code, synced.carrier.rawValue, synced.name, synced.savedAt, synced.receivedAt,
-                        (synced.sourceURL ?? package.sourceURL)?.absoluteString, synced.sourceTitle ?? package.sourceTitle, package.id,
+                        // The winning record's source as it is, none included: a source never
+                        // outlives the change that removed it, nor crosses accounts.
+                        synced.sourceURL?.absoluteString, synced.sourceTitle, package.id,
                     ])
             } else {
                 try db.execute(

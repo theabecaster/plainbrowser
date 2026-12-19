@@ -87,6 +87,12 @@ public final class FeatureSheets {
         packagesChanged?(packages())
     }
 
+    /// Reads the packages again if they were ever read (a return to the app: iCloud may have
+    /// brought some). Off the main thread, like every read.
+    func refreshPackages() {
+        packagesModel?.model.refresh()
+    }
+
     /// The window's profile's saved packages, read once when made; nil while its database opens.
     func packages() -> PackagesModel? {
         guard let database = activeDatabase else { return nil }

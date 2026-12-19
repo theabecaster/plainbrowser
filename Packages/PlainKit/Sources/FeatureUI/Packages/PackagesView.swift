@@ -162,6 +162,9 @@ struct PackageDetailView: View {
     let key: String
     let actions: PackagesActions
     @State private var name = ""
+    /// The person typed in the name: only then does leaving write it (a rename from another
+    /// device meanwhile is never undone by closing the detail).
+    @State private var edited = false
     @State private var mentions: [PackageMentionItem]?
     @State private var asksDelete = false
     @State private var copied = false
@@ -174,7 +177,7 @@ struct PackageDetailView: View {
             Group {
                 if let package {
                     Section {
-                        TextField(PackagesWording.name, text: $name)
+                        TextField(PackagesWording.name, text: Binding(get: { name }, set: { name = $0; edited = true }))
                             .font(.title3.weight(.semibold))
                             .submitLabel(.done)
                             .onSubmit { rename(package) }
@@ -240,6 +243,8 @@ struct PackageDetailView: View {
             }
         }
         .onAppear { name = package?.name ?? "" }
+        // A name changed elsewhere shows here unless the person is editing it.
+        .onChange(of: package?.name) { _, stored in if !edited, let stored { name = stored } }
         .onDisappear { if let package { rename(package) } }
         .task(id: key) {
             Signposts.signposter.emitEvent(Signposts.packageDetail, "show")
@@ -260,6 +265,8 @@ struct PackageDetailView: View {
     }
 
     private func rename(_ package: SavedPackage) {
+        guard edited else { return }
+        edited = false
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != package.name else { return }
         Task { await model.rename(package, to: trimmed) }

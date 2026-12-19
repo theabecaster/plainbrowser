@@ -14,7 +14,7 @@ import Testing
         let me = world.me.uuidString
         return try await world.store.write { db in
             while try MessagesEngine.findPackageMentions(in: db) > 0 {}
-            return try MessagesEngine.packageMentions(key: key, me: me, in: db)
+            return try MessagesEngine.packageMentions(key: key, me: me, waits: "(c.outgoing_request = 1)", in: db)
         }
     }
 

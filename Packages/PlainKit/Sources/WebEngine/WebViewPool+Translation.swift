@@ -40,6 +40,7 @@ extension WebViewPool {
         tab.set(\.translationTarget, nil)
         tab.set(\.translation, .original)
         tab.set(\.pagePackageCodes, [])
+        tab.set(\.pagePackageCodesURL, nil)
     }
 
     /// The page's pieces of text with six digits in a row: its package codes, strong forms only
@@ -47,8 +48,10 @@ extension WebViewPool {
     func receivePageCodes(_ text: String, in slot: Slot) {
         guard let tab = slot.tab, !tab.isPrivate else { return }
         let page = slot.translation.page
+        let document = slot.webView.url
         guard PackageCodes.mightContain(text) else {
             tab.set(\.pagePackageCodes, [])
+            tab.set(\.pagePackageCodesURL, nil)
             return
         }
         Task { [weak slot, weak tab] in
@@ -58,6 +61,7 @@ extension WebViewPool {
             }.value
             guard let slot, let tab, slot.translation.page == page, slot.tab === tab else { return }
             tab.set(\.pagePackageCodes, codes)
+            tab.set(\.pagePackageCodesURL, document)
         }
     }
 

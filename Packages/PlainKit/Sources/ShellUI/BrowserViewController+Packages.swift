@@ -22,7 +22,10 @@ extension BrowserViewController {
 
     /// More's places row: Packages, once something is saved (tracking-codes §7.5).
     func packagesMenuItem() -> UIAction? {
-        guard let model = sheets.packages(), model.hasPackages else { return nil }
+        guard let model = sheets.packages() else { return nil }
+        // Read again for the next time More opens: iCloud may bring packages while it is away.
+        defer { model.refresh() }
+        guard model.hasPackages else { return nil }
         let item = UIAction(title: PackagesWording.packages, image: UIImage(systemName: "shippingbox")) { [weak self] _ in
             self?.showPackages(opening: nil)
         }
@@ -45,7 +48,7 @@ extension BrowserViewController {
     /// private tab. Saved: Package Saved in the accent, which opens its detail. Two or more
     /// codes: a menu of them.
     func savePackageMenuItem(for tab: Tab, url: URL) -> UIMenuElement? {
-        guard !tab.isPrivate, !tab.pagePackageCodes.isEmpty, let model = sheets.packages() else { return nil }
+        guard !tab.isPrivate, !tab.pagePackageCodes.isEmpty, tab.pagePackageCodesURL == url, let model = sheets.packages() else { return nil }
         let codes = tab.pagePackageCodes
         let title = tab.title
         func item(_ code: PackageCode, named: Bool) -> UIAction {
@@ -86,11 +89,11 @@ extension BrowserViewController {
         if presentedViewController != nil { closeSheet(then: show) } else { show() }
     }
 
-    /// A carrier's page in a new tab, as a chat's link opens.
-    private func openPackagePage(_ url: URL) {
-        let tab = session.tabs.newTab(url: url)
-        tab.load(url)
-        show(tab)
+    /// A carrier's page as a chat's link opens: the carrier's app when it claims the address,
+    /// else a new tab in the window's mode (private stays private), with room made for it over
+    /// Messages. `ticket` holds the tap's intent across the sheet's close.
+    private func openPackagePage(_ url: URL, ticket: IntentGate.Ticket) {
+        Task { await openLink(url, from: .packages, cause: .late(ticket, door: "packages.track")) }
     }
 
     /// The Packages sheet, at a package's detail when `opening` names one.
@@ -100,7 +103,9 @@ extension BrowserViewController {
                 // The carrier's own page, from Plain's own table (owner, 2026-12-18).
                 guard let url = package.carrier.trackingURL(for: package.key) ?? package.carrier.trackingPage else { return }
                 if package.carrier.trackingURL(for: package.key) == nil { UIPasteboard.plain.string = package.key }
-                self?.closeSheet { self?.openPackagePage(url) }
+                guard let self else { return }
+                let ticket = self.sidePaneUI.ticket()
+                self.closeSheet { [weak self] in self?.openPackagePage(url, ticket: ticket) }
             },
             mentions: { [weak self] key in await self?.messagesModel?.packageMentions(key: key) ?? [] },
             chatTitle: { [weak self] id in self?.messagesModel?.summary(id)?.title },

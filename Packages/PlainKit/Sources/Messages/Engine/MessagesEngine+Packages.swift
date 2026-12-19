@@ -34,8 +34,8 @@ extension MessagesEngine {
     /// Mentions a package lists at most (newest first).
     nonisolated static let packageMentionsShown = 50
 
-    /// `m27.package-mentions`. A message is noted only when its words hold six digits in a row
-    /// (every code Plain knows has them), so most messages never wait.
+    /// `m27.package-mentions`. A message is noted only when its words hold six digits, spaced or
+    /// not as codes are written (every code Plain knows has them), so most messages never wait.
     nonisolated static let packageMentionSchema = """
         CREATE TABLE package_mention (
           key TEXT NOT NULL,
@@ -49,7 +49,7 @@ extension MessagesEngine {
           message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE
         );
         CREATE TRIGGER package_mention_ai AFTER INSERT ON message
-          WHEN new.state != 4 AND new.body GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9]*'
+          WHEN new.state != 4 AND new.body GLOB '*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*'
         BEGIN
           INSERT OR IGNORE INTO package_mention_todo (message_id) VALUES (new.id);
         END;
@@ -57,10 +57,10 @@ extension MessagesEngine {
         BEGIN
           DELETE FROM package_mention WHERE message_id = new.id;
           INSERT OR IGNORE INTO package_mention_todo (message_id)
-            SELECT new.id WHERE new.state != 4 AND new.body GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9]*';
+            SELECT new.id WHERE new.state != 4 AND new.body GLOB '*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*';
         END;
         INSERT INTO package_mention_todo (message_id)
-          SELECT id FROM message WHERE state != 4 AND body GLOB '*[0-9][0-9][0-9][0-9][0-9][0-9]*';
+          SELECT id FROM message WHERE state != 4 AND body GLOB '*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*';
         """
 
     /// Reads up to `limit` waiting messages; returns how many it read.
@@ -90,9 +90,11 @@ extension MessagesEngine {
         return rows.count
     }
 
-    /// The messages that mention `key`, newest first; hidden messages are left out (the list
-    /// would say where a hidden message is).
-    nonisolated static func packageMentions(key: String, me: String, in db: Database) throws -> [PackageMention] {
+    /// The messages that mention `key`, newest first, only where Messages itself shows them: an
+    /// accepted chat (no request, none waiting), an author not blocked, no hidden message, and no
+    /// media in a chat that hides media (the list would say where each is). `waits` is the
+    /// engine's request test (`waitsSQL`).
+    nonisolated static func packageMentions(key: String, me: String, waits: String, in db: Database) throws -> [PackageMention] {
         let rows = try Row.fetchAll(
             db,
             sql: """
@@ -101,15 +103,17 @@ extension MessagesEngine {
                 JOIN message m ON m.id = p.message_id
                 JOIN conversation c ON c.id = p.conversation_id
                 JOIN contact a ON a.id = m.author_id
-                WHERE p.key = ? AND m.state != 4
-                ORDER BY p.sort_key DESC LIMIT ?
+                WHERE p.key = ? AND m.state != ? AND c.state = ? AND NOT \(waits)
+                  AND NOT EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id)
+                  AND NOT (c.hides_media = 1 AND m.kind != ?)
+                ORDER BY m.sent_at DESC, m.id DESC
                 """,
-            arguments: [key, Int64(packageMentionsShown)]
+            arguments: [key, StoredMessageState.unsent.rawValue, StoredConversationState.active.rawValue, StoredMessageKind.text.rawValue]
         )
         let marks = Set(try Row.fetchAll(db, sql: "SELECT conversation, message FROM hidden_mark").map {
             (($0["conversation"] as String).lowercased() + "/" + ($0["message"] as String).lowercased())
         })
-        return rows.compactMap { r in
+        let visible: [PackageMention] = rows.compactMap { r in
             guard let blob = r["client_id"] as Data?, let client = ID16(blob: blob), let chat = r["server_id"] as String?,
                   !marks.contains(chat.lowercased() + "/" + client.uuidString.lowercased())
             else { return nil }
@@ -120,6 +124,8 @@ extension MessagesEngine {
                 isOwn: account == me, senderName: name
             )
         }
+        // Hidden ones out first, then the newest few.
+        return Array(visible.prefix(packageMentionsShown))
     }
 
     /// Every waiting message read, then the mentions of `key`. Off the main thread, in batches.
@@ -129,7 +135,8 @@ extension MessagesEngine {
         defer { Signposts.signposter.endInterval(Signposts.packageMentions, interval) }
         while let read = await store.attempt("messages.packageMentions", { db in try Self.findPackageMentions(in: db) }), read > 0 {}
         let me = own.account.uuidString
-        return await store.attempt("messages.packageMentionsRead") { db in try Self.packageMentions(key: key, me: me, in: db) } ?? []
+        let waits = waitsSQL()
+        return await store.attempt("messages.packageMentionsRead") { db in try Self.packageMentions(key: key, me: me, waits: waits, in: db) } ?? []
     }
 
     /// The waiting messages, a batch at a time with a pause between, while Plain is in front.

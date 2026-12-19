@@ -18898,3 +18898,32 @@ on something the user can't see; none rests.
 - Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
   and dimming the pill (it is the only sign of what is behind the chat).
 
+
+## A countdown card shows the answer tapped on it (2026-12-18, fix-liveactivity-chosen)
+
+Owner (TestFlight, iPhone Duo, passcode-locked Lock Screen): a friend's countdown card took In,
+Late and Can't (the vote reached the chat), but the card never changed: no chosen answer.
+
+- **Cause.** The card draws the answer from the App Group record, never from its content state.
+  After a tap Plain wrote the record and redrew the card with `update`, but a redraw sent the
+  card's own content (`e`, `z`, `w`, `k`) unchanged, at its own stamp: the very same state the card
+  already showed. iOS is not bound to draw that again; a pushed card redrawn so has kept its old
+  face before (docs/research/notes.md, "A countdown card while Plain is closed": Plain updated the
+  card twice and it kept the ring alone). The test iPhone, which has no passcode, did draw the
+  answer (build/device-liveactivity-proof/14pro-locked-2), so this was never seen there.
+- **Fix.** Every update Plain sends carries `d`, the revision of the record it draws
+  (`ContentState.d`, set in `CountdownActivityKitCore.update`; nil when the card draws no record).
+  An answer, a changed answer, the words or the photo that came after the first draw: each
+  rewrites the record with a new revision, so the redraw's state differs from the one on the card,
+  at the same stamp (still the server's on a pushed card: a write at the stamp the card shows is
+  applied, C14). The view never reads `d`; it draws from the record as before, so what the card
+  shows still follows the record (the answer as the chat's own fold has it: optimistic at the
+  tap, corrected if the server refuses it). The server sends no `d`: its next update drops the
+  mark and the card draws the record again. Builds before it ignore `d`, and `d` of the wrong shape
+  is ignored. `CountdownActivityKitCoreTests.aRedrawAfterAnAnswerSendsANewContentState`.
+- **Rule change.** §13.4 said Plain redraws a pushed card "without writing a field". It still
+  writes none of the server's fields (`e`, `z`, `w`, `k`); `d` is Plain's own and only the view's
+  input, never the server's.
+- **Considered:** the answer itself in the content state (the record already has it, and every
+  other record change would still not redraw); a timestamp above the server's stamp (a server
+  update could then be older than Plain's and be dropped).

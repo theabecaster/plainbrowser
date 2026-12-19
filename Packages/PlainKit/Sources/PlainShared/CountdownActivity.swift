@@ -38,16 +38,25 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// it (owner, 2026-12-15). Absent on every other card, and on builds before b77, which
         /// ignore it. Read only through `key(for:)`.
         public var k: String?
+        /// The revision of the App Group record Plain drew the card with (`CountdownActivityRecord.rev`),
+        /// set only by Plain's own update; nil on what the server sends. The view never reads it: it
+        /// is there so a card whose record changed (an answer tapped on it, the words or photo that
+        /// came after its first draw) gets a content state that differs from the one it shows. iOS
+        /// may keep drawing a card whose update carries the very same state and stamp (owner,
+        /// 2026-12-18: In on a locked phone was taken, the card never showed it). Builds before it
+        /// ignore it.
+        public var d: Int?
 
-        public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil) {
+        public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil, d: Int? = nil) {
             self.e = e
             self.z = z
             self.w = w
             self.k = k
+            self.d = d
         }
 
         private enum CodingKeys: String, CodingKey {
-            case e, z, w, k
+            case e, z, w, k, d
         }
 
         public init(from decoder: any Decoder) throws {
@@ -58,6 +67,8 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             // A pointer of the wrong shape is ignored, never a failed decode: the card then shows
             // the countdown it started for.
             k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
+            // A mark of the wrong shape is ignored, never a failed decode.
+            d = (try? container.decodeIfPresent(Int.self, forKey: .d)) ?? nil
         }
 
         /// The key of the countdown this card shows: the pointer when there is one, else the

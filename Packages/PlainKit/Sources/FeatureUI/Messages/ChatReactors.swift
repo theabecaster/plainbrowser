@@ -23,13 +23,20 @@ nonisolated struct ChatReactors: Equatable {
         /// The countdown's word for it ("In", "Late", "Can't"); nil for a reaction.
         var title: String?
         var rows: [Row]
+        /// People counted beyond the rows: the counts-only card's one row for "3 people" stands
+        /// for 3, so the filter's counts stay the chips'.
+        var extra = 0
         var id: String { emoji }
+        /// How many reacted with it, as the chips say.
+        var count: Int { rows.count + extra }
     }
 
     var groups: [Group]
 
     /// Everyone in the card, in order.
     var rows: [Row] { groups.flatMap(\.rows) }
+    /// How many reacted in all, as the chips say (the filter's All).
+    var count: Int { groups.reduce(0) { $0 + $1.count } }
     var isEmpty: Bool { groups.isEmpty }
 
     /// The card's filter by emoji (All, then each emoji with its count, as Apple's Messages
@@ -80,7 +87,9 @@ nonisolated struct ChatReactors: Equatable {
                 rows.append(Row(person: unnamed, emoji: reaction.emoji, isMine: false))
             }
             guard !rows.isEmpty else { continue }
-            groups.append(group(reaction.emoji, rows: rows, countdown: countdown))
+            var made = group(reaction.emoji, rows: rows, countdown: countdown)
+            made.extra = max(0, others - 1)
+            groups.append(made)
         }
         return ChatReactors(groups: ordered(groups, countdown: countdown))
     }
@@ -108,7 +117,7 @@ nonisolated struct ChatReactors: Equatable {
     /// What VoiceOver says for a filter's tab: "All, 12", "👍, 5", on a countdown "In, 3".
     static func spokenTab(_ group: Group?, total: Int) -> String {
         guard let group else { return "\(MessagesWording.reactionsAll), \(total)" }
-        return "\(group.title ?? group.emoji), \(group.rows.count)"
+        return "\(group.title ?? group.emoji), \(group.count)"
     }
 
     /// What VoiceOver says for a row: "You, 👍", "Ana Reyes, In".

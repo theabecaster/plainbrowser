@@ -96,6 +96,9 @@ import Testing
         #expect(list.rows.map(\.person.name) == ["Abe", MessagesWording.reactionsUnnamed(2), MessagesWording.reactionsUnnamed(2)])
         #expect(list.rows.map(\.isMine) == [true, false, false])
         #expect(list.filters)
+        // The filter's counts are the chips': All 5, 👍 3, ❤️ 2.
+        #expect(list.groups.map(\.count) == [3, 2] && list.count == 5)
+        #expect(ChatReactors.spokenTab(list.groups[0], total: list.count) == "👍, 3")
         #expect(Set(list.rows.map(\.id)).count == list.rows.count)
         #expect(ChatReactors.counts([ChatReaction(emoji: "👍", count: 1, isMine: true)], me: Self.me, countdown: false).rows.count == 1)
         #expect(ChatReactors.counts([], me: Self.me, countdown: false).isEmpty)

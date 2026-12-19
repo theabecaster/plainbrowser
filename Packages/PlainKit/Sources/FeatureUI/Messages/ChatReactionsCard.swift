@@ -157,12 +157,12 @@ final class ChatReactionsCard: UIView {
         tabRule.isHidden = tabs.isHidden
         guard reactors.filters else { return }
         let traits = traitCollection
-        let total = reactors.rows.count
+        let total = reactors.count
         let entries: [(String?, ChatReactors.Group?)] = [(nil, nil)] + reactors.groups.map { ($0.emoji, $0) }
         for (emoji, group) in entries {
             let tab = ChatReactionsTab(emoji: emoji)
             tab.configure(
-                face: group?.emoji ?? MessagesWording.reactionsAll, count: group?.rows.count ?? total,
+                face: group?.emoji ?? MessagesWording.reactionsAll, count: group?.count ?? total,
                 spoken: ChatReactors.spokenTab(group, total: total), traits: traits
             )
             tab.addAction(UIAction { [weak self] _ in self?.select(emoji) }, for: .touchUpInside)

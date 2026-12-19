@@ -871,8 +871,12 @@ actor PreviewBackend: MessagesBackend {
     func reactors(conversationID: String, messageID: String) -> [MessageItem.Reaction] {
         let conversation = byID[conversationID] ?? byID.first { $0.key.lowercased() == conversationID }?.value
         guard let item = conversation?.messages.first(where: { $0.id.lowercased() == messageID }) else { return [] }
-        return item.reactions.filter { $0.count > 0 }.map { reaction in
+        return item.reactions.compactMap { reaction in
             var reaction = reaction
+            // Nobody this account blocked, as the engine's read.
+            reaction.senders.removeAll { blocked.contains($0) }
+            reaction.count = reaction.senders.count
+            guard reaction.count > 0 else { return nil }
             reaction.people = reaction.senders.compactMap { id in
                 if id == Self.me.id { return MessageItem.Sender(accountID: id, handle: Self.me.handle, isMe: true) }
                 return directory.values.first { $0.id == id }.map { MessageItem.Sender(accountID: $0.id, handle: $0.handle, name: $0.name, isMe: false) }

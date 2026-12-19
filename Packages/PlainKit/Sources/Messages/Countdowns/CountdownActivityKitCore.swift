@@ -195,10 +195,25 @@ public actor CountdownActivityKitCore: ActivityKitLike {
         // timestamp; sending `content` at `content.stamp` ensures ActivityKit rejects a stale
         // write if a server push already advanced `w`, and the caller's read-back loop retries
         // with the new `(content, w)`.
-        let state = CountdownActivityMapping.contentState(for: content)
+        var state = CountdownActivityMapping.contentState(for: content)
         let sendStamp = content.stamp
         let currentStaleDate = effectiveContent(for: handle).staleDate
         let staleDate = CountdownActivityMapping.staleDate(forWallMs: staleWallMs) ?? currentStaleDate
+        // The record this update draws, read before the write: its revision goes in the state
+        // (`ContentState.d`), so a card whose record changed since its last draw (an answer
+        // tapped on it) is sent a state that differs from the one it shows, at the same stamp.
+        // iOS may keep showing a card sent the very same state and stamp (owner, 2026-12-18).
+        let wallNow = currentWallMs()
+        let effectiveStaleMs = staleDate.map {
+            CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
+        } ?? staleWallMs
+        let drawn = await renderCurrentRecord(
+            for: state.key(for: handle.attributes),
+            accountTag: handle.attributes.a,
+            wallNowMs: wallNow,
+            staleWallMs: effectiveStaleMs
+        )
+        state.d = drawn?.rev
         await handle.update(
             state: state,
             staleDate: staleDate,
@@ -238,16 +253,6 @@ public actor CountdownActivityKitCore: ActivityKitLike {
             lastAppliedByID.removeValue(forKey: cardID)
         }
 
-        let wallNow = currentWallMs()
-        let effectiveStaleMs = snapshotStaleDate.map {
-            CountdownActivityMapping.milliseconds(fromUnixSeconds: $0.timeIntervalSince1970)
-        } ?? staleWallMs
-        let drawn = await renderCurrentRecord(
-            for: snapshotState.key(for: handle.attributes),
-            accountTag: handle.attributes.a,
-            wallNowMs: wallNow,
-            staleWallMs: effectiveStaleMs
-        )
         metaByID[cardID] = CardRenderMeta(
             drawn: drawn,
             drawnWallMs: wallNow,

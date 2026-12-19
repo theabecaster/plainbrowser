@@ -422,7 +422,8 @@ above. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST $api/v1/auth/age
 5. **Keys:** `plain-dev enroll`. Check: `enrolled: device list v1`.
 6. **The request:** `plain-dev send --from lead "Hi, Night Shift here: your agents' line. We'll
    text when we need you; reply whenever."` (the owner's words, 2026-12-17; the CLI adds the
-   `[lead] ` prefix; the account's display name is "Night Shift").
+   sender's prefix, `[plainbrowser/lead] ` since 2026-12-19, `[lead] ` before; the account's
+   display name is "Night Shift").
    Check: `sent 1 (a request: …)`. The owner taps Accept in Plain; until then every later send
    exits 8. Check: `plain-dev status` shows `owner accepted`.
 7. **The skill:** install `build/plain-dev-cli-proof/SKILL.md` as
@@ -437,7 +438,8 @@ redeploy `plain-server`, then `plain-dev rotate-secret confirm` (sessions made u
 end for good). **A new device:** `plain-dev rotate-device`. **The owner's key
 changed** (a new phone, Start Fresh): every command exits 5 and says so; the lead asks the owner,
 then runs `plain-dev repin` and compares `plain-dev status`'s safety number with his. **A new
-build of the CLI:** the owner, at the Mac, runs `plain-dev adopt` once and enters his login
+build of the CLI** (built and signed as in step 1, from a checkout of the merged commit; the
+item is untouched): the owner, at the Mac, runs `plain-dev adopt` once and enters his login
 password when macOS asks (only right after the lead installed that build: a prompt at any other
 time is refused). **Start over:** `plain-dev forget` deletes the account on the server and the
 item; then steps 2 to 6 again (the owner accepts the new account's request). If the item was lost

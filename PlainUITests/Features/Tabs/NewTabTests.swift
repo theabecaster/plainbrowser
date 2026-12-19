@@ -149,7 +149,7 @@ final class NewTabTests: XCTestCase {
         app.tapNewTab()
         expectNewTabField(app)
         // ⌘T again, on the empty tab with its field up: a new tab beside it.
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
         expectTabCount(app, 3)

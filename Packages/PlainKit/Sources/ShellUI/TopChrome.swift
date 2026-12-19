@@ -405,11 +405,35 @@ struct TopChromeGeometry: Equatable {
     /// `to` (0 expanded, 1 collapsed; the row's part only, `rowBandBottom` above
     /// `collapsedBandBottom`): 0 when it rises. The page's scroll range does not follow the band,
     /// so without a push the growing band would cover the lines
-    /// the reader was on (owner, 2026-12-01). The strip's part needs none: mid-page it stays
-    /// tucked, and at the page's top it rides on the page's own top (`stripReveal`).
+    /// the reader was on (owner, 2026-12-01). The strip's part is `stripGrowth`'s; at the page's
+    /// top it rides on the page's own top (`stripReveal`) and pushes nothing.
     func bandGrowth(from: CGFloat, to: CGFloat) -> CGFloat {
         let a = min(max(from, 0), 1), b = min(max(to, 0), 1)
         return max(0, a - b) * (rowBandBottom - collapsedBandBottom)
+    }
+
+    /// How far the band's bottom comes down over the page as the strip's share goes from `from` to
+    /// `to` (its progress as drawn, `max(strip, reading)`; 1 tucked): the strip's part of the band
+    /// only, the row's is `bandGrowth`'s. 0 when it goes under. Mid-page the strip comes back with
+    /// the bar on a move up (docs/decisions.md, "The tabs come back on a move up"), and the lines
+    /// the reader was on stay just under it, as with the row.
+    func stripGrowth(from: CGFloat, to: CGFloat) -> CGFloat {
+        guard stripHeight > 0 else { return 0 }
+        let a = min(max(from, 0), 1), b = min(max(to, 0), 1)
+        return max(0, a - b) * (expandedBandBottom - rowBandBottom)
+    }
+
+    /// The strip's progress (1 tucked) that puts the band's visible bottom at `bottom` with the
+    /// collapse at `reading`, never further out than all the way, never further under than the
+    /// field (`bandTranslation` draws `max(strip, reading)`). A finger moving up mid-page brings the
+    /// strip out by this, so the band's bottom moves with the page under the finger and never
+    /// covers the lines it brings down (`followUpwardDrag`).
+    func strip(forBandBottom bottom: CGFloat, reading: CGFloat) -> CGFloat {
+        let part = expandedBandBottom - rowBandBottom
+        let r = min(max(reading, 0), 1)
+        guard stripHeight > 0, part > 0 else { return r }
+        let s = (expandedBandBottom - (rowBandBottom - collapsedBandBottom) * r - bottom) / part
+        return min(max(s, r), 1)
     }
 
     /// Where a page at `offset` goes as the band grows by `growth` over it (`bandGrowth`): down by
@@ -423,10 +447,9 @@ struct TopChromeGeometry: Equatable {
     /// How much of the strip a page scrolled to `offset` (its scroll view's `contentOffset.y`)
     /// allows: 1 while the page's top is in view (it starts under the strip, at `expandedInset`),
     /// 0 once it has scrolled the strip's height and its top is at the slim band's bottom
-    /// (`obscuredInset`), in between in step with the page. Mid-page the strip would push a fixed or
-    /// sticky header 44 pt down the page it was reading (the header follows the band,
-    /// `pageObscuredTop`): so mid-page the bar comes back without the strip, as with one tab, and
-    /// the strip comes back with the page's top. 1 without
+    /// (`obscuredInset`), in between in step with the page. A strip latched tucked mid-page
+    /// (`StripTuck`: the page left its top on its own, a coast, a restored position) follows this:
+    /// it comes back with the page's top, or with the bar on the reader's move up. 1 without
     /// a strip. `rest`: where that scroll view's page rests at its top (its
     /// `-adjustedContentInset.top`), `-expandedInset` once the bar's inset is applied.
     func stripReveal(offset: CGFloat, rest: CGFloat? = nil) -> CGFloat {
@@ -624,12 +647,12 @@ enum TopBandHost {
 /// field's own collapse progress, so the field, the band and the strip move as one
 /// (docs/research/strip-collapse.md).
 ///
-/// Mid-page the strip would cover a fixed header resting at the slim band's bottom, so once the
-/// field has fully collapsed with the page's top out of view the strip is *latched*: a move up
-/// brings the row back alone, and the strip comes out only as the page's top comes back into view
-/// (`TopChromeGeometry.stripReveal`, 1:1 with the page). An explicit ask (a tap on the band, the
-/// pointer on it, a drag arriving, another tab shown) releases the latch, and the strip comes back
-/// with the bar.
+/// Once the field has fully collapsed with the page's top out of view the strip is *latched*: the
+/// page moving on its own (a coast, the page's own scroll) never brings it out mid-page; it comes
+/// out as the page's top comes back into view (`TopChromeGeometry.stripReveal`, 1:1 with the page).
+/// The reader's ask releases the latch and the strip comes back with the bar: a move up the page
+/// (`FixedChoices.stripRevealDragTravel`, an upward flick; owner, 2026-12-18, as Safari), a tap on
+/// the band, the pointer on it, a drag arriving, another tab shown.
 struct StripTuck: Equatable {
     /// The strip stays tucked until the page's top is in view or the reader asks for it.
     private(set) var isLatched = false
@@ -664,6 +687,10 @@ struct StripTuck: Equatable {
     /// spring that starts during the release takes over from where the strip is drawn: nothing
     /// jumps, and the band, the clip and the fade all follow the one progress. 0 once it is out.
     var releaseCarry: CGFloat = 0
+    /// While the reader's finger brings the strip out mid-page (`follow(finger:)`): the strip's
+    /// progress the finger has reached, so the band's bottom never runs ahead of the page under
+    /// the finger. The strip is never further under than the field. Nil otherwise.
+    private(set) var fingerStrip: CGFloat?
 
     /// Feeds the field's collapse (`collapse`, 0 to 1) and how much of the strip the page's scroll
     /// position allows (`reveal`, 1 at the page's top); returns the strip's progress.
@@ -678,12 +705,15 @@ struct StripTuck: Equatable {
             isAsked = false
             page = 0
             settleField = 0
-        } else if p >= 1, lastCollapse < 1 || lastReveal >= 1 {
+            fingerStrip = nil
+        } else if p >= 1, fingerStrip.map({ $0 >= 1 }) ?? true, lastCollapse < 1 || lastReveal >= 1 || lastStrip < 1 {
+            // The field arrived collapsed, or a strip the finger held out arrived tucked with it.
             isLatched = true
             isAsked = false
             lead = 1
             page = 1 - r
             settleField = 0
+            fingerStrip = nil
         } else {
             if pageAlone, !isLatched, !isAsked {
                 // The finger is off a page that is not at its top, and the field is out or
@@ -713,7 +743,10 @@ struct StripTuck: Equatable {
                 }
             }
         }
-        let strip = max(isLatched ? max(p, min(max(page, 0), 1)) : min(1, p * lead), min(max(releaseCarry, 0), 1))
+        // Under the finger the strip is where the finger has brought it, and comes out with the
+        // page's top like a latched one as that comes into view.
+        let unlatched = fingerStrip.map { max(p, min($0, 1 - r)) } ?? min(1, p * lead)
+        let strip = max(isLatched ? max(p, min(max(page, 0), 1)) : unlatched, min(max(releaseCarry, 0), 1))
         lastCollapse = p
         lastReveal = r
         lastStrip = strip
@@ -725,10 +758,28 @@ struct StripTuck: Equatable {
     mutating func release(current: CGFloat, collapse: CGFloat) {
         let p = min(max(collapse, 0), 1)
         let s = min(max(current, 0), 1)
+        fingerStrip = nil
         isLatched = false
         isAsked = true
         settleField = 0
         lead = p > 0 ? max(1, s / p) : 1
+    }
+
+    /// The reader's finger, moving up the page, has brought the strip to `strip` (0 out, 1
+    /// tucked): the latch is released (the reader asked, as with a tap on the band) and the strip
+    /// is where the finger puts it until `endFinger`.
+    mutating func follow(finger strip: CGFloat) {
+        isLatched = false
+        isAsked = true
+        settleField = 0
+        lead = 1
+        fingerStrip = min(max(strip, 0), 1)
+    }
+
+    /// The finger lifted: the strip follows the field again from where it is (`release`, or the
+    /// field's way back under), never jumping.
+    mutating func endFinger() {
+        fingerStrip = nil
     }
 
     /// Forgets everything (the strip went away).

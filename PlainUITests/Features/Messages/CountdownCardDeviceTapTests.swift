@@ -9,6 +9,12 @@ import XCTest
 /// Release Plain Dev (`-configuration Release`), the build TestFlight ships.
 @MainActor
 final class CountdownCardDeviceTapTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // A target that is missing or cannot be hit stops the run: no tap lands anywhere else.
+        continueAfterFailure = false
+    }
+
     func testTapTheRealCard() throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("a real card on the test iPhone only")
@@ -41,6 +47,15 @@ final class CountdownCardDeviceTapTests: XCTestCase {
             _ = XCUIDevice.shared.perform(lockButton)
             settle(3)
         } else {
+            // A phone left on its Lock Screen (no passcode: the test iPhone) is opened first, so
+            // the island and Notification Center are reached from the Home Screen. On the Home
+            // Screen the swipe up does nothing; a passcode phone only shows its keypad (nothing is
+            // typed), and the hittable checks below then stop the run.
+            XCUIDevice.shared.press(.home)
+            settle(1)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995))
+                .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+            settle(1.5)
             XCUIDevice.shared.press(.home)
             settle(2)
         }
@@ -68,8 +83,35 @@ final class CountdownCardDeviceTapTests: XCTestCase {
                 _ = XCUIDevice.shared.perform(NSSelectorFromString("pressLockButton"))
                 settle(3)
             }
+            if title == "card" {
+                // The card's body (its name row), found from its first answer: a label search
+                // also matches the sender's notification below it.
+                let first = springboard.buttons["I'm in"].firstMatch
+                XCTAssertTrue(first.waitForExistence(timeout: 10), "no card on the \(place)")
+                XCTAssertTrue(first.isHittable, "the card on the \(place) is not hittable")
+                let f = first.frame, screen = springboard.frame
+                springboard.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.midX - screen.minX, dy: f.minY - 70 - screen.minY)).tap()
+                // The card's link opens Plain Dev; a tap that missed the card leaves it closed.
+                let plain = XCUIApplication.isolated() // the app under test; only its state is read, it is not launched
+                XCTAssertTrue(plain.wait(for: .runningForeground, timeout: 10), "the card tap did not open Plain Dev")
+                settle(3)
+                shot("\(place)-after")
+                continue
+            }
             XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(title) on the \(place) card")
+            // A dimmed Lock Screen keeps the card in the tree but not hittable: a tap there lands
+            // nowhere ({-1, -1}) and must fail, not pass.
+            XCTAssertTrue(target.isHittable, "\(title) on the \(place) card is not hittable")
             target.tap()
+            // PLAIN_CARD_STRIP=1: a frame every half second for the first 3 s after the tap, so a
+            // strip shows how soon the card draws the answer (fix-liveactivity-chosen).
+            if ProcessInfo.processInfo.environment["PLAIN_CARD_STRIP"] == "1" {
+                for k in 1...6 {
+                    settle(0.5)
+                    shot("\(place)-\(n + 1)-t\(k * 5)")
+                }
+            }
             settle(lockedSeconds > 0 ? 5 : 3)
             shot(titles.count > 1 ? "\(place)-after-\(n + 1)" : "\(place)-after")
         }

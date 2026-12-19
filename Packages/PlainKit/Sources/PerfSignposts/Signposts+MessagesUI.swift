@@ -15,6 +15,9 @@ extension Signposts {
     /// "moved" (dropped in a new place), "home" (dropped where it was) or "cancel" (let go away
     /// from the grid); "voiceOver" for a VoiceOver Move Before or Move After.
     public static let messagesPinReorder: StaticString = "messages.pinReorder"
+    /// Interval: a pinned chat carried, from the lift (the finger moved off the menu's hold) until
+    /// it has landed in its place, or back home (fix-pinned-drop-fade, 2026-12-18).
+    public static let messagesPinCarry: StaticString = "messages.pinCarry"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
     /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.

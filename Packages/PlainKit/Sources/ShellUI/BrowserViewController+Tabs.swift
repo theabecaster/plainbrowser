@@ -26,6 +26,8 @@ extension BrowserViewController {
         // With side tabs, the button shows and hides the sidebar; the gallery stays in the menu.
         if !isShowingGallery, toggleSidebar() { return }
         if isShowingGallery {
+            // Over a Full Width pane the switcher goes back to what it covered (`presentGallery`).
+            if tabsUI.gallery?.leavesToWhatItCovered == true { return leaveGalleryWithoutChoice() }
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
                 galleryOpenTab(id, picked: false)
             } else {
@@ -289,8 +291,10 @@ extension BrowserViewController {
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
-            showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, cause: cause)
+            showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, keysGoToField: true, cause: cause)
             beginAddressEditing()
+            // The field has the keys now, from the page that left: it goes (`passKeysOn`).
+            session.pool.releaseKeyHolders()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
             // Another tab the person made (its field open: the moment will see the keyboard).
             switcherHint.personOpenedTab(.inFront)

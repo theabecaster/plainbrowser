@@ -4069,7 +4069,8 @@
      "open a link quietly",
      "background tab",
      "keep the page open",
-     "open later in background"
+     "open later in background",
+     "keep reading this page"
     ],
     "es": [
      "menú de enlace",
@@ -6984,8 +6985,8 @@
     "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo."
    },
    "body": {
-    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. On a countdown the same list shows who is in, who is late and who can't.",
-    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. With more than one kind of emoji, tap one at the top to see only its people, or All for everyone. On a countdown the same list shows who is in, who is late and who can't.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. Con más de un tipo de emoji, toca uno arriba para ver solo a quienes lo usaron, o Todas para ver a todos. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
    },
    "changed": []
   },
@@ -8588,51 +8589,53 @@
   },
   {
    "id": "spotlight",
-   "title": "Find your favorites in iPhone search",
+   "title": "Plain in iPhone search",
    "titles": {
-    "en": "Find your favorites in iPhone search",
-    "es": "Encontrar tus favoritos en la búsqueda del iPhone"
+    "en": "Plain in iPhone search",
+    "es": "Plain en la búsqueda del iPhone"
    },
    "keys": {
     "en": [
      "spotlight",
-     "search my iphone for a favorite",
-     "favorites in spotlight",
+     "iphone search",
      "home screen search",
-     "open a favorite from search"
+     "search my iphone for a favorite"
     ],
     "es": [
      "spotlight",
      "buscar en el iphone",
-     "favoritos en spotlight",
-     "búsqueda del iphone"
+     "búsqueda del iphone",
+     "búsqueda en la pantalla de inicio",
+     "favoritos en spotlight"
     ]
    },
    "context": {
-    "en": "Spotlight lists Plain's favorites; tap one to open it in Plain.",
-    "es": "Spotlight muestra tus favoritos de Plain; toca uno para abrirlo."
+    "en": "Why Plain's pages don't show in iPhone search (Spotlight).",
+    "es": "Por qué las páginas de Plain no salen en la búsqueda del iPhone (Spotlight)."
    },
    "asks": {
     "en": [
      "can i find my favorites from the home screen",
+     "why don't my favorites show in spotlight",
      "plain favorites show up in spotlight",
      "remove plain from spotlight"
     ],
     "es": [
      "puedo buscar mis favoritos desde la pantalla de inicio",
+     "por que mis favoritos no salen en spotlight",
      "mis favoritos salen en spotlight"
     ]
    },
    "place": null,
-   "kind": "howto",
+   "kind": "absent",
    "since": 2612091530,
    "answer": {
-    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
-    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
+    "en": "Plain keeps your pages out of iPhone search: no favorites, tabs, history or Reading List. Spotlight shows only Plain's actions, like Search in Plain and Open Favorite.",
+    "es": "Plain no pone tus páginas en la búsqueda del iPhone: ni favoritos, ni pestañas, ni historial, ni Reading List. Spotlight solo muestra las acciones de Plain, como Search in Plain y Open Favorite."
    },
    "body": {
-    "en": "Swipe down on your Home Screen and type the name of one of your favorites. It shows as a result from Plain: tap it to open it in Plain.",
-    "es": "Desliza hacia abajo en la pantalla de inicio y escribe el nombre de uno de tus favoritos. Aparece como resultado de Plain: tócalo para abrirlo en Plain."
+    "en": "Plain keeps your pages out of iPhone search: no favorites, tabs, history or Reading List. Spotlight shows only Plain's actions, like Search in Plain and Open Favorite.",
+    "es": "Plain no pone tus páginas en la búsqueda del iPhone: ni favoritos, ni pestañas, ni historial, ni Reading List. Spotlight solo muestra las acciones de Plain, como Search in Plain y Open Favorite."
    },
    "changed": []
   },

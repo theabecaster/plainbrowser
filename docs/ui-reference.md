@@ -314,8 +314,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
   tap on it brings the bar back. The page's top boundary is the band's bottom in every state: a
   site's fixed header rests under it and nothing in the page moves when the bar collapses or
   comes back; the strip collapses with the field, riding up on the band's edge and tucking under
-  the row's band line (never a fade), and mid-page the bar comes back without it unless the band
-  is tapped, so it never covers a header the reader did not ask to cover. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
+  the row's band line (never a fade), and on a move up mid-page it comes back with the bar
+  (the band's bottom moving with the page under the finger, a fixed header moving down with it);
+  the page moving on its own never brings it out mid-page. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
   type an address, the pill stays in the bar and the search sheet grows down from it, with Cancel
   beside the field. Chrome at rest: about 11% of the landscape inner screen with one tab, 17.5% with
   the strip at a page's top; 11% while reading.
@@ -551,7 +552,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 
 - Widgets, controls and shortcuts use the app's own words and actions: "Search in Plain", "New Tab", "New Private Tab", "Open Favorite", "Show Tabs", "Open URL". Each ends on the screen a tap in Plain would reach; none adds a mode of its own.
 - The search widget is paper and the brand's dawn window, with the field drawn like the resting pill and favorites as the monogram discs from above the keyboard. Tinted and clear Home Screens get the same shapes as outlines in the tint.
-- Only favorites appear in Spotlight. Nothing from a private tab leaves the app (no Spotlight, no Handoff).
+- No page appears in Spotlight: no favorite, tab, history or Reading List entry (owner, 2026-12-18). Spotlight shows only Plain's actions above, which name no page. Nothing from a private tab leaves the app (no Handoff either).
 - **"Plain" in another app's share sheet** (owner, 2026-12-09: "the buttons are huge ... the share in Plain Messages should be the top priority"): a paper card at the screen's foot over the dimmed host app, as tall as what it holds, with the grabber, Cancel, a swipe down and a tap above it to leave. Sending is its purpose and gets its weight: the link is one compact line at the top, the people fill the card (56 pt faces, two-line names, four to a phone's row, `ShareGrid.Card`), and the search field shows only past three rows of them. Secondary actions never take a row of big tiles: Read Later and Add to Favorites are two quiet capsules in the card's foot, and that same place becomes the note with Send inside it once someone is picked, so nothing above it moves. Outcomes show in place by symbol and motion (the plate's check, the save's filled symbol and "Added to …"); a state with nobody to send to says why in one line with its symbol, once. Rows and words in docs/state-rules.md, "The share sheet".
 
 ## Passport (2026-12-05, msg-passport lane)

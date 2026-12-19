@@ -3,6 +3,7 @@
 3 Packages/PlainKit/Tests/CloudSyncTests/SyncTests.swift
 8 Packages/PlainKit/Tests/ContentBlockingTests/CookieBannerTests.swift
 1 Packages/PlainKit/Tests/DesignSystemTests/PaperTests.swift
+2 Packages/PlainKit/Tests/FeatureUITests/AvatarSteadyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ChatGalleryTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
@@ -65,9 +66,9 @@
 3 Packages/PlainKit/Tests/MessagesTests/NewDeviceJoinTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewDeviceKeyTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NewPhoneSendTests.swift
-2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/NotificationDelegateTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NotificationPictureTests.swift
+2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/PendingRequestSendTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/PinOrderTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ProfilePhotoTests.swift

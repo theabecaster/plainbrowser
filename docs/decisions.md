@@ -1965,7 +1965,8 @@ simulator's 24 pt status bar had hidden this.
   (`FixedChoices.intentsUseSettingsEngine`). It adopts `.system.searchInApp` (iOS 27), the one
   schema that fits without new entities. The `.browser` schema domain is Shortcuts-only and wants
   tab and window entities; snippets add nothing when every action ends in the app.
-- **Spotlight: favorites only.** History stays out (`FixedChoices.spotlightIndexesHistory`):
+- **Spotlight: favorites only.** (Superseded 2026-12-18 by "Spotlight: no pages": Plain puts
+  nothing in Spotlight.) History stays out (`FixedChoices.spotlightIndexesHistory`):
   nobody expects everything they read in system search, Safari keeps it out, and it would need
   chasing on every clear. Private tabs reach nothing. Classic `CSSearchableItem`s behind a
   `SpotlightIndexing` seam, not `IndexedEntity`: same result for a short list, testable on macOS.
@@ -2421,7 +2422,8 @@ Research: docs/research/groups-profiles.md.
 - **Widgets, Spotlight and Shortcuts follow the window's profile.** `SystemSync` follows the
   favorites of the window's profile's database, switching when the window moves to another
   profile, so the Search widget, Spotlight and "Open <favorite>" offer the favorites you see above
-  the keyboard. Their commands (search, open a link or a favorite) and links from other apps open
+  the keyboard. (2026-12-18: Spotlight and the "Open <favorite>" phrase no longer show favorites;
+  see "Spotlight: no pages".) Their commands (search, open a link or a favorite) and links from other apps open
   in the window's profile, as a typed address would. Handoff sends the page on screen, whichever
   profile it is in; private tabs never.
 - **Perf:** nothing on the launch path for one profile. A second profile's database opens once
@@ -16819,18 +16821,24 @@ and from 75% to full size in one frame. Basement's pill moved at most 5.5 px a f
 - **Owner:** "Pinned chats should be draggable when held for a while, so people can place them in
   the order they want." Before this the grid showed the pinned by activity, though the account's
   record already kept them in an order (pin time) and state-rules said "pin order".
-- **The gesture is the system's.** Each tile carries a `UIDragInteraction` beside its context
-  menu, as the tab gallery's cards do: a hold opens the menu, moving while held turns it into the
-  lift (UIKit's own hold time, lift animation and haptic; nothing in FixedChoices for it). The
-  menu is a `UIContextMenuInteraction` with the round face as its preview, not UIControl's own
-  menu (`isContextMenuInteractionEnabled`): that one is the button-style menu, with no lifted
-  preview, and UIKit never hands it to a drag, so on the iPhone 17 the hold ended in the menu and
-  the tile never lifted. A menu-only UI test passes `-PlainUITestNoMenuDrag` ("UI test idle
-  stalls"). Considered: the collection view's own reorder; the pinned grid is one cell, and making
-  each pin an item would move the grid's hand layout into the list's layout for no gain. The
-  grid is laid out by hand (`PinnedGrid`), so a tile glides from any place to any other on
-  `Motion.cardReflow`; a `selection` tick per new place, `drop` on landing (as the gallery).
-  Apple Messages pins work the same way.
+- **The hold is the menu's; what moves is the tile itself (fix-pinned-drop-fade, 2026-12-18).** A
+  hold opens the tile's menu (a `UIContextMenuInteraction` with a still copy of the round face as
+  its preview, not UIControl's button-style menu). Moving the finger turns it into the system's
+  drag (a `UIDragInteraction` on the same view, as the tab gallery's cards: UIKit's hold time,
+  drag start and lift haptic), but the drag's own picture is clear. The real tile follows the
+  finger (`session.location`), its face up `messagesPinCarryScale` on a soft shadow; the others
+  make room on `Motion.cardReflow` with a `selection` tick per new place; at the drop the same
+  tile springs into its place on `cardReflow`, `drop` in a new place, none back home; let go away
+  from the grid and every tile goes back. Until this lane the drag's picture was the face: at
+  the let-go UIKit handed it back over about 80 ms at about 60% opacity, before the drop's
+  delegate could place it, so every drop blinked pale (owner, TestFlight 2026-12-18). No preview
+  fixed that (traced per frame; it is the system's own, outside the app's views). A long-press
+  of our own beside the menu does not work: once the menu shows, its touch reaches only a drag
+  interaction (tried 2026-12-19, the menu stayed up and nothing moved). The drag is app-only and
+  only the grid takes drops, as before. Considered: the collection view's own reorder; the
+  pinned grid is one cell, and making each pin an item would move the grid's hand layout into
+  the list's layout for no gain. A menu-only UI test passes `-PlainUITestNoMenuDrag` ("UI test
+  idle stalls"), which turns the drag off.
 - **Stored as the order, applied as an operation.** A drop writes `pinOrder([ids])`, the pinned
   chats in the order the person left them (`docs/messages-account-data.md` §3). Writes rebase
   pending operations on the record they lost to, so two phones that reorder at once end with the
@@ -18729,11 +18737,11 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
   macOS 27: `build/plain-dev-cli-proof/keychain-acl.md`. Keychain prompts stay off except in
   `adopt`, the owner's step after a new build. The SecKeychain calls are deprecated but hold.
 - **Scope lock, in the binary:** one recipient; text bodies only; 1,000 characters, never cut;
-  a credential-shaped text is refused; 4 messages an hour per agent (2 in 10 minutes), 12 an hour
-  and 40 a day in all; every message starts with `[<agent>]`, where the agent is `lead` or an
-  existing lane worktree's name (a label, not an identity: any agent on the Mac may use any of
-  these names). Only the owner's messages in his DM with `@plain.dev` are kept; others are dropped
-  unseen, and only his DM's request is ever accepted.
+  a credential-shaped text is refused; 4 messages an hour per sender name (2 in 10 minutes), 12 an
+  hour and 40 a day in all; every message starts with `[<project>/<task>] ` (names, below; a label,
+  not an identity: any agent on the Mac may use any task). Only the owner's messages in his DM
+  with `@plain.dev` are kept; others are dropped unseen, and only his DM's request is ever
+  accepted.
 - **Where it runs:** this user on the owner's Mac, at its console; never as root, never under
   SSH or mosh (the variables and the process tree are checked). No daemon, no listener, no
   remote host setting; macOS-only Keychain code, so a copy elsewhere has nothing to read. Remote
@@ -18759,6 +18767,51 @@ accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy polic
 - **Words (owner, 2026-12-17):** the account's display name is "Night Shift"; its first message
   is "[lead] Hi, Night Shift here: your agents' line. We'll text when we need you; reply whenever."
 - **Privacy:** no change: the operator's own account, messaging only the owner, who opted in.
+- **Every session on the Mac, with names (owner, 2026-12-19; plain-dev-names):** any Claude session
+  on this Mac, in any project, may text the owner. Its name is `<project>/<task>`, and the owner
+  sees `[<project>/<task>] ` in front of each text (`[plainbrowser/lead]`, `[aloud/fix-crash]`).
+  - **The project is derived, never typed:** the folder name of the git repository the command
+    runs in, a worktree counting as its main repository (read from `.git` and `commondir`, no git
+    run; paths resolved through symlinks, so every way into a repository names one project;
+    metadata it cannot read, or a git folder without `HEAD`, is refused, never guessed), made
+    lowercase with every other run of characters one hyphen, at most 32. `--from`
+    gives the task (`--from fix-crash`); a full `<project>/<task>` is taken only when its project
+    is that one, so a session cannot speak for another project.
+  - **The task** is the session's short label: its Rex session name or its lane. Each part is 1
+    to 32 of a-z, 0-9 and hyphens, starting with a letter or digit; anything else exits 2. The
+    credential filter reads the whole message, name included.
+  - **Outside every git repository the CLI refuses (exit 2), never `~`** (the one exception is
+    `lead`, below). A `~` project would put
+    every home-folder session under one rate budget and one inbox, so one could read replies
+    meant for another, and the owner could not tell where a text came from. A session there
+    `cd`s into its project first.
+  - **`lead` is Plain's lead, `plainbrowser/lead`, from any folder** (the alias the §9 steps
+    and the old item use). The rate limits, reply routing and inbox cursors key on the full name.
+  - **The prefix is the full name, not a shorter form:** it is exactly what `--for` takes, it
+    tells two projects' same task apart, and at most 68 characters of the 1,000 go to it.
+  - **Old state keeps working:** a name stored before this (`lead`, a lane's worktree name, in the
+    sent records, the log and the cursors) was Plain's and reads as `plainbrowser/<name>`, so its
+    limits, replies and cursor carry over. Old names allowed 40 characters: a longer one reads as
+    its first 32 (a trailing hyphen cut), the name its lane types now; two old lanes alike in
+    their first 32 would share it, a cost accepted for old records only. A reply to a message the Mac no longer remembers still
+    goes to `plainbrowser/lead`. No server or wire change; the new build needs the owner's
+    `plain-dev adopt` once.
+- **Countdowns (owner, 2026-12-19, so he can try the Live Activity's In/Late/Can't buttons):**
+  `plain-dev send --from <task> --countdown <5|10|20|30|60> "<text>"`. The minutes are the app's
+  choices (`FixedChoices.messagesCountdownPresets`). The message is built by the same code as the
+  phone smoke's countdown (`agentCountdown`: the `countdown` body member with its "\n⏱ N min"
+  line, and the bundle's keyed member), so it is the app's countdown on the wire; no new kind.
+  `--countdown` takes exactly `5`, `10`, `20`, `30` or `60` as typed (`0`, `05`, `0x14` exit 1).
+  The text keeps the scope lock and the 1,000 cap, which counts the prefix and the time line; it
+  counts as one message toward every limit. Only once the owner has accepted (exit 8 before): a
+  countdown never rides on the request. Every session sends from the one `@plain.dev`, so a new
+  countdown replaces a running one from another session (the server's rule for one sender); the
+  CLI prints the server's `accepted` or `skipped` for the countdown's record, which says nothing
+  about any one phone's Live Activity. His answer, a `reaction` with `answer` and its own emoji to
+  a message sent as a countdown (the sent record marks it), is kept as `countdown answer: In 👍`
+  (`Late ⏳`, `Can't 👎`) and routed like a reply to that countdown; a plain reaction, a removal, a
+  mismatched emoji or an answer to a plain message is still dropped, so a cleared answer does not
+  show. Proof: the dev dry run (`agent_e2e_test.go`, the lane's countdown and the stand-in's In).
 
 ## Plain Team troubleshooting flows and known problems (2026-12-18, team-fix-flows)
 
@@ -18812,3 +18865,206 @@ Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decision
 - **The dev bot's eval cap is $10 a month** (owner, 2026-12-18; `DefaultEvalMonthlyUSD`, was
   $5, spent this month): the record set at the new hashes (smoke, retrieval, notes) has to run
   before January. The per-run cap stays $1.50. The variable can only lower it.
+
+## The tabs come back on a move up (owner, 2026-12-18, bar-reveal-scroll-up)
+
+The owner: "sometimes I'm in a website that's long and when I scroll up at some point I expect to
+see the tabs but it requires me to go all the way up ... smooth motion, no stutters or frame
+drops, and it does exactly what I expect it to do." Research: docs/research/notes.md, "Safari: the
+bar on a move up".
+
+- **What was wrong:** phones and the Duo's outer screen already brought the bar back on a move up
+  (1:1 from the pill, 24 pt from hidden). Under the top bar (the Duo's inner screen, iPad, Tab
+  Layout Above) the strip was latched tucked mid-page (`StripTuck`, "The tab strip collapses with
+  the address", 2026-11-28) so it would not cover a fixed header; a move up brought the address
+  row back alone and the tabs waited for the page's top. Safari brings its tab bar back with the
+  toolbar on a small move up anywhere. The latch's reason went on 2026-12-02: the page's obscured
+  top follows the band every frame, so a fixed header moves down with the strip.
+- **Chosen:** a move up of the finger mid-page brings the strip back with the bar. The address
+  follows the finger from its first point, as before. The strip joins once the drag has come
+  8 pt up (`FixedChoices.stripRevealDragTravel`: below that a jitter or a nudge to reread a line
+  never pulls the tabs over the page; the same 8 pt as `chromeRevealMinimumTravel`; Chrome's dead
+  zone is 10, Firefox's commit 20). From the join the finger drives it: the band's bottom (the
+  address's part and the strip's together) moves exactly with the page under the finger
+  (`TopChromeGeometry.strip(forBandBottom:reading:)`), so the band never runs ahead of the finger
+  and no line it brings down slides under the bar. Joined where it is drawn: no jump. Moving back
+  down takes the strip back under at the finger's pace; the field and strip both back under
+  latch it again, as reading always did.
+- **Release:** toward an expanded bar the rest comes out with the bar's snap (`StripTuck.release`
+  rides the field) or, with the field already out, the strip's own spring (`Motion.stripRelease`);
+  toward a collapsed bar the strip goes under in that spring beside the field's snap
+  (`tuckFingerStrip`). A drag that starts meanwhile takes the strip from where it is drawn. An
+  upward flick brings the strip too, however short the drag before it. When the bar's spring
+  grows the band over pages no finger holds, the pages are pushed by the strip's part too
+  (`stripGrowth`), as by the row's: the reader's first line stays under the bar.
+- **Unchanged:** the page moving on its own (a coast, Back to a scrolled page, a page's own
+  scroll) keeps a tucked strip tucked mid-page; it comes out with the page's top. Tap on the slim
+  band, pointer, drag arriving: as before. The phone bar's rules are unchanged (they already match
+  Safari's). Find (the side pane) and the keyboard: the same rule. Short pages never collapse.
+  Reduce Motion: nothing slides with the finger; the join brings the strip in the bar's crossfade.
+- **Cost:** per scroll callback a comparison while reading; while the finger drives the strip,
+  one division and the band's transforms the collapse already sets, drawn once a frame (no
+  layout). `Signposts.stripScrollReveal` marks each reveal ("drag", "flick").
+- **Measured** (test Mac 2, simulators, 2026-12-18): iPad `StripCollapseTests/testCollapsePerf`,
+  3 interleaved rounds of 5 against `dev`: `toolbar.scrollStep` median 97 µs against 103,
+  `Scroll_DraggingAndDeceleration` 2.167 s against 2.167. `scripts/perf-ab.sh` against `dev`
+  (8 rounds): no metric slower; ten the same (bar swipe +2.0%, interval -1.8 to +14.7 ms); the
+  three launch metrics inconclusive with intervals across zero (the change touches no launch code).
+- **No setting**, no new words.
+
+## No New Tabs nobody opened (2026-12-18, fix-phantom-new-tabs)
+
+Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser and there's a bunch of new tabs all over ... I'm not missing tabs, just new tabs everywhere, or maybe I am missing them. Could it be the auto archive thing?"
+
+- **Cause 1, the fallback left behind.** The empty tab Plain makes where a list's last tab closed (or at launch with none) became an ordinary empty tab once any other tab of its list showed. New Tab, arriving content and Reopen took it over, but every other way to a tab did not: a link in Messages or a post, an archived tab, a link from another app (app links), a Site Comments link, a summary's source. Each left one New Tab behind, written down and restored at every launch. Now `TabStore.show` removes it with no trace (no batch: it held nothing) once it is off screen. One with a load waiting, a page its engine tab already holds (`holdsContent`: the address reaches the store a turn later) or still in the other pane stays. A window whose tab on screen left the store by another window's change shows the store's choice (`settlePanesWithStore`). `PhantomTabTests` (first three) failed before the fix.
+- **Cause 2, a gone window's empty tabs.** A window whose scene is gone for good joins the first scene's window (`AppTabs.adoptOrphans`, "Open in New Window" above): on the Duo's inner screen, a New Window opened empty brought its empty tab into the first window. `mergeWindow` now leaves the window's fallbacks out; every other tab comes along, an empty one the user opened too, and a split's empty half stays with its split. Fallbacks are memory only, so a window merged at a later launch brings its empty tab along; cause 3's pass takes it after the archive interval. `mergingAWindowLeavesItsEmptyTabsBehind`, guard `mergingAWindowKeepsTheUsersOwnEmptyTabs`.
+- **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
+- **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
+
+## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner; fix-duo-chat-tabswitch)
+
+Owner, TestFlight 2026-12-18, the Duo's inner screen: "i am on chat full screen and press the tab
+switch button on the address bar then the bar is gone, this experience is confusing". Cause: the
+switcher is inserted just above the page area (`pageAreaTopView`), which is under the side pane;
+at Full Width the pane hid it while the bar faded out for it, and a tap where Done was landed in
+the chat. The audit of the whole state (`build/fix-duo-chat-tabswitch-proof/audit.md`) found the
+same kind of thing elsewhere: Back and Forward moved the page out of sight, More's page items
+acted on it unseen, and the outer screen rested its page buttons while the inner one did not.
+
+The design lead's rule: while Messages fills the window and the page's bar is still there, the bar
+belongs to the page behind the chat, and any page control first brings the page forward (the chat
+steps back beside it, as for a tab picked; outer: Messages goes down), then acts. No control acts
+on something the user can't see; none rests.
+
+- **The switcher** goes over Messages and fades in (no zoom into a page that is not on screen);
+  leaving without a choice fades back to Messages as it was. A card picked shows its page.
+  Safari has no such state; the switcher is a whole-window place, so it goes over everything.
+- **Back, Forward**, **the pill** (its address stays, not dimmed: it says what is behind) and
+  **More's page items** bring the page forward first. More's window items act in place.
+- **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
+  (they rested, dim, since 2026-12-07).
+- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
+  More goes to the overflow first.
+- **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
+  it still does: clearing the item's badge before it turns selected did not take it away (the
+  lane's after frames). Open.
+- Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
+  and dimming the pill (it is the only sign of what is behind the chat).
+
+
+## A countdown card shows the answer tapped on it (2026-12-18, fix-liveactivity-chosen)
+
+Owner (TestFlight, iPhone Duo, passcode-locked Lock Screen): a friend's countdown card took In,
+Late and Can't (the vote reached the chat), but the card never changed: no chosen answer.
+
+- **Cause.** The card draws the answer from the App Group record, never from its content state.
+  After a tap Plain wrote the record and redrew the card with `update`, but a redraw sent the
+  card's own content (`e`, `z`, `w`, `k`) unchanged, at its own stamp: the very same state the card
+  already showed. iOS is not bound to draw that again; a pushed card redrawn so has kept its old
+  face before (docs/research/notes.md, "A countdown card while Plain is closed": Plain updated the
+  card twice and it kept the ring alone). The test iPhone, which has no passcode, did draw the
+  answer (build/device-liveactivity-proof/14pro-locked-2), so this was never seen there.
+- **Fix.** Every update Plain sends carries `d`, the revision of the record it draws
+  (`ContentState.d`, set in `CountdownActivityKitCore.update`; nil when the card draws no record).
+  An answer, a changed answer, the words or the photo that came after the first draw: each
+  rewrites the record with a new revision, so the redraw's state differs from the one on the card,
+  at the same stamp (still the server's on a pushed card: a write at the stamp the card shows is
+  applied, C14). The view never reads `d`; it draws from the record as before, so what the card
+  shows still follows the record (the answer as the chat's own fold has it: optimistic at the
+  tap, corrected if the server refuses it). The server sends no `d`: its next update drops the
+  mark and the card draws the record again. Builds before it ignore `d`, and `d` of the wrong shape
+  is ignored. `CountdownActivityKitCoreTests.aRedrawAfterAnAnswerSendsANewContentState`.
+- **Rule change.** §13.4 said Plain redraws a pushed card "without writing a field". It still
+  writes none of the server's fields (`e`, `z`, `w`, `k`); `d` is Plain's own and only the view's
+  input, never the server's.
+- **Considered:** the answer itself in the content state (the record already has it, and every
+  other record change would still not redraw); a timestamp above the server's stamp (a server
+  update could then be older than Plain's and be dropped).
+
+## A link from outside never exposes Messages (owner, 2026-12-18; design lead; link-open-hides-messages)
+
+Owner: "if I open the app by clicking a link, even if what I had before had messages showing, it
+should collapse messages and show the page of the link in its tab properly, so when I click a link
+my messages aren't exposed."
+
+- **Who counts as outside.** A page link that brings Plain forward: the scene's links and
+  activities (`SceneDelegate`: another app's link to the default browser, a universal link, the
+  share extension's Open in Plain, a widget's or Shortcuts' page, Spotlight, Handoff). They ask
+  `PageAsk.linkFromOutside`; links tapped inside Plain (a chat, a post card, Plain Team, a
+  Passport) keep `.outside` and today's rule (beside the page the pane stays).
+- **What it does.** What `.outside` does (the full-screen chat goes down as the page comes in, a
+  post viewer goes), and a side pane on Messages closes too, at any width, in the same
+  `givePageItsRoom` pass (one door, as the page controls' "bring the page forward" uses). The
+  chat's keyboard goes with it (`paneWillHide`, the surface's `endEditing`). Messages keeps its
+  place: opened again it is on the same chat, its scroll and draft as they were.
+- **Only once no app took the link.** The step rides the arrival's pane effect (`LateWork`): a
+  link an app opens (a universal link to its app) changes nothing in Plain.
+- **Cold launch.** `launchWillOpen` sees the launch's page link before the first layout, so a pane
+  left on Messages comes back closed (section and width kept): no frame of the chat before the
+  page. Phones and the Duo closed never bring Messages back at launch already.
+- **Not covered.** The system's app-switcher picture taken when Plain left the screen may still
+  show the chat during iOS's own zoom into Plain on a warm open; Plain draws nothing in it.
+
+## Messages: the reactions' card filters by emoji; a tap shows, never votes (2026-12-18, reaction-details)
+
+Owner: "when a message has reaction emojis under it, touching the reactions should open a view
+showing who reacted with which emoji", like Apple's Messages (a list of people per reaction,
+grouped or filtered by emoji, with counts), in Plain's own look.
+
+- **What was there.** reaction-who (2026-12-16) already opened a card from the reactions' pill:
+  a row a person (picture, name, emoji), the user's own row first and a tap on it takes the
+  reaction back, on a countdown under "In", "Late", "Can't". Kept as it was, including that tap.
+- **Added: a filter strip** pinned at the card's top when the message has two kinds of reaction
+  or more: "All 12", then each emoji with its count, in the list's order (Apple's Messages has
+  All and a tab per tapback). With one kind there is no strip: its one tab would repeat the list.
+  A pick slides the selection (`Motion.selection`), crossfades the rows and the card follows
+  their height (`Motion.content`). This reverses reaction-who's "no counts in the card" for the
+  tabs only: the owner asked for counts; rows still carry none.
+- **The gesture: a tap on the pill shows, on every message, countdowns included.** Tapping the
+  pill never voted: on a countdown the vote is the quick reactions (hold), the double tap, the
+  menu's I'm in, Late, Can't, and the buttons under it (answers-as-reactions). So no long press
+  and no second gesture: one tap, one meaning everywhere. Taking back one's own answer from the
+  card's own row still works as before (on someone else's running countdown it takes the answer
+  back). Flagged for the owner.
+- **No haptic** for opening or for a pick: the result is on screen (ui-reference, "Haptics", rule 1).
+- **The card stays paper**, as the quick reactions' card it grows from (glass is for floating
+  controls only, ui-reference).
+- **Pictures never flash.** Every person's row view is kept while the card is open, across
+  picks and live changes, and configured again, so the shared `ChatAvatarView` never draws a
+  picture twice (a new view fades its photo in).
+- Signpost: `messages.reactions.filter` (event, the rows it shows).
+
+## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
+
+- **Owner: "Spotlight exclusion: yes".** Plain puts no page in iPhone search or Siri suggestions:
+  no favorite, tab, history entry or Reading List page, by title, address or text
+  (`FixedChoices.spotlightGetsNoPages`). It replaces "Spotlight: favorites only" (2026-11-27).
+  Why (the owner gave the decision, not a reason; this is the lane's): what someone browses
+  stays in the browser, and anyone who swipes down on the phone sees Spotlight. No setting: one
+  default fits.
+- **What was there (audit, origin/dev 614f7e919):** Core Spotlight indexed every favorite (title,
+  address, host as keyword, no expiry) through `SystemSync`, with a record `spotlight.json` in the
+  App Group; tapping a result opened it (`SystemActivity`). The Open Favorite App Shortcut had the
+  phrase "Open <favorite> in Plain", and `updateAppShortcutParameters()` ran after each favorites
+  change, which shows one Spotlight tile per favorite name. History, tabs and Reading List were
+  never indexed. Handoff's activity was already never eligible for search or prediction.
+- **Removed:** the indexing (`SpotlightItem`, `replace`, the record), the Spotlight result path,
+  the parameter phrase and the `updateAppShortcutParameters` call (with `SystemSync`'s `onChange`).
+- **Kept (no browsing data):** the six App Shortcuts and their action tiles in Spotlight (Search,
+  New Tab, New Private Tab, Open Favorite, Show Tabs, Open URL); Open Favorite asks which favorite
+  when it runs, inside Shortcuts or Siri, and "Open a favorite in Plain" still works. The Open
+  Favorite action in the Shortcuts app with its favorites list (an App Entity, not indexed).
+  Handoff (never eligible for search or prediction). Messages' communication-notification
+  donations (`INSendMessageIntent`: who wrote, never a page). TipKit events (in-app only).
+- **Cleanup once per build:** the first `SystemSync.follow` of a launch, 5 s after launch at
+  background priority, calls `CSSearchableIndex.deleteAllSearchableItems` and
+  `NSUserActivity.deleteAllSavedUserActivities`, deletes `spotlight.json`, then writes the marker
+  `spotlight-cleared` (this build's `CFBundleVersion`) in the App Group. It runs again when the
+  marker names another build or an older build's `spotlight.json` is back: an older TestFlight
+  build installed in between indexes again (Codex r1-r2). An unreachable index or a record that
+  could not be deleted writes no marker, so the next launch tries again. Cost: one call per app
+  update. Clear History and Data still runs the same clear (whatever iOS kept), with nothing put
+  back.
+- **Guard:** `scripts/lib/check-isolation.zsh` fails on any indexing, searchable or predictable
+  activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
+  parameter in app code.

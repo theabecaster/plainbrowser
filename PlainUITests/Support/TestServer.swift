@@ -579,6 +579,13 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/key-count", "/tally":
+            // Count the key presses the page itself receives (GestureTests: a key typed right
+            // after a tab switch reaches the page on screen, never the one that left).
+            let heading = path == "/key-count" ? "Key Count" : "Key Count Two"
+            return ("200 OK", html("Plain " + heading, "<h1>\(heading)</h1><p id=\"n\">Keys 0</p>"
+                + "<script>let n = 0; addEventListener('keydown', () => { n += 1; "
+                + "document.getElementById('n').textContent = 'Keys ' + n })</script>"))
         case "/popper":
             // A page that opens a window by itself, a moment after it shows, with no tap
             // (PopupNoticeTests): Plain holds it back and says so once.

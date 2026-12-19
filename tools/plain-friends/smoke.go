@@ -106,14 +106,15 @@ func countdownText(words string, minutes int) (string, int) {
 func countdownAnswer(raw []byte) string {
 	var b struct {
 		T      string `json:"t"`
+		Emoji  string `json:"emoji"`
 		Answer string `json:"answer"`
 		Remove bool   `json:"remove"`
 	}
 	if json.Unmarshal(raw, &b) != nil || b.T != "reaction" || b.Remove {
 		return ""
 	}
-	switch b.Answer {
-	case "in", "late", "out":
+	// An answer comes with its own emoji (protocol §9, "Countdowns").
+	if e, ok := answerEmoji[b.Answer]; ok && e == b.Emoji {
 		return b.Answer
 	}
 	return ""
@@ -460,11 +461,11 @@ func (s *smoke) countdown(ctx context.Context, words string, minutes int) int {
 	// The key names the bundle's client id, which send makes: so the bundle
 	// is built here with a client id chosen first.
 	client = proto.NewV7(time.Now())
-	key := countdownKey(s.dm, f.st.AccountID, client)
-	body := mustJSON(map[string]any{"t": "text", "text": text, "countdown": map[string]any{"duration_s": minutes * 60, "line": line}})
+	body, member := agentCountdown(text, line, minutes, s.dm, f.st.AccountID, client)
+	key := member["key"].(string)
 	_, seq, err := f.sendAs(ctx, Send{Conv: s.dm, Body: body, Class: proto.ClassMessage,
 		Notify:    func(proto.ID) uint8 { return proto.NotifyNormal },
-		Countdown: map[string]any{"key": key, "duration_s": minutes * 60}, Result: &res}, client)
+		Countdown: member, Result: &res}, client)
 	if err != nil {
 		return s.fail(err)
 	}

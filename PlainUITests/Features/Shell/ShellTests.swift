@@ -177,7 +177,7 @@ final class ShellTests: XCTestCase {
     /// rule here: between expanded and collapsed the bar follows the finger 1:1 (`ChromeRest`), so
     /// a nudge regrows it by its own length (the iPad's 10 pt collapse came back whole on a 10 pt
     /// nudge); the 24 pt reveal is the hidden bar's (`chromeRevealDistance`), which a top bar never
-    /// is. Mid-page the strip stays tucked, so the band comes back shorter than at the page's top.
+    /// is. Mid-page the strip comes back with it once the move up passes 8 pt (owner, 2026-12-18).
     /// The bottom bar's hide test passed on the Duo's inner screen only
     /// because XCUITest calls the collapsed pill not hittable (2026-12-16: pill 44 to 33.6 pt,
     /// band 74 to 45 pt, still on screen).

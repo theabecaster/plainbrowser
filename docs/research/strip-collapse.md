@@ -55,7 +55,9 @@ nothing of it is drawn while reading.**
    alpha, no squash: the tabs keep their shape until they are under the line. Once fully under,
    the strip is hidden (`isHidden`), so no glass renders while reading. In the status zone the
    clip line is the status row's bottom, so the strip never shows over the clock at any frame.
-3. **Mid-page, the bar comes back without the strip (kept rule).** A fixed or sticky header rests
+3. **Superseded 2026-12-18 for the reader's move up** (docs/decisions.md, "The tabs come back on
+   a move up"): a finger moving up mid-page now brings the strip back with the bar; the latch
+   below still holds for the page moving on its own. **Mid-page, the bar comes back without the strip (kept rule).** A fixed or sticky header rests
    at the slim band's bottom (the page's obscured inset is the slim band in every state,
    docs/decisions.md); the strip would cover it. So once the field has fully collapsed with the
    page's top out of view, the strip is *latched* tucked: a move up brings the row back alone,
@@ -89,7 +91,7 @@ nothing of it is drawn while reading.**
 
 | Trigger | Bar | Strip |
 |---|---|---|
-| Scroll up, page top out of view | expanded (spring) | stays tucked (latched) |
+| Scroll up, page top out of view | expanded (1:1, then the snap) | out with the bar: joins after 8 pt, then the band's bottom moves with the page (2026-12-18) |
 | Scroll up to the page's top | expanded | slides out with the page's top, 1:1 |
 | Top of page (status bar tap) | expanded as the page scrolls up | out with the page's top |
 | Tap on the slim band | expanded | out, with the bar's spring (latch released) |

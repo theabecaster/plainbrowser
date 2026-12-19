@@ -8,11 +8,11 @@ import Testing
 import CoreSpotlight
 #endif
 
-/// Records the index calls instead of touching Spotlight. It can fail the next replace, or hold
-/// the first replace until `release()`, to test retries and ordering.
-private actor FakeIndex: SpotlightIndexing {
+/// Records the calls on Spotlight instead of touching it. The protocol has no call that adds
+/// anything, so a test sees every call Plain makes there. It can fail the next clear, or hold the
+/// first clear until `release()`, to test retries and ordering.
+private actor FakeIndex: SpotlightClearing {
     enum Call: Equatable {
-        case replace([String], domain: String)
         case deleteAll
     }
 
@@ -30,8 +30,8 @@ private actor FakeIndex: SpotlightIndexing {
 
     func setFailNext() { failNext = true }
 
-    func replace(_ items: [SpotlightItem], inDomain domain: String) async throws {
-        calls.append(.replace(items.map(\.identifier), domain: domain))
+    func deleteAll() async throws {
+        calls.append(.deleteAll)
         if holdFirst {
             holdFirst = false
             isHolding = true
@@ -41,10 +41,6 @@ private actor FakeIndex: SpotlightIndexing {
             failNext = false
             throw Failure()
         }
-    }
-
-    func deleteAll() async throws {
-        calls.append(.deleteAll)
     }
 
     var holding: Bool { isHolding && held != nil }
@@ -172,7 +168,9 @@ private actor GatedIconFetcher: SiteIconFetching {
 @Suite struct SystemSyncTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "SystemSync-\(UUID().uuidString)")
     private var file: SharedFavoritesFile { SharedFavoritesFile(url: folder.appending(path: "favorites.json")) }
-    private var indexed: SharedFavoritesFile { SharedFavoritesFile(url: folder.appending(path: "spotlight.json")) }
+    /// Where builds before 2026-12-18 remembered what Spotlight took.
+    private var oldRecord: URL { folder.appending(path: "spotlight.json") }
+    private var marker: URL { folder.appending(path: "spotlight-cleared") }
 
     private func favorite(_ name: String) -> SharedFavorite {
         SharedFavorite(url: URL(string: "https://\(name).example")!, title: name.uppercased())
@@ -198,7 +196,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         let index = FakeIndex()
         let widgets = FakeWidgets()
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: widgets)
+        let sync = SystemSync(file: file, index: index, widgets: widgets)
         let following = Task { await sync.follow(database) }
         defer { following.cancel() }
 
@@ -208,16 +206,15 @@ private actor GatedIconFetcher: SiteIconFetching {
         try await eventually("b written") { file.read().map(\.title) == ["A", "b.example"] }
         try await database.removeFavorite(url: URL(string: "https://a.example")!)
         try await eventually("a removed") { file.read().map(\.title) == ["b.example"] }
-        // The shared file is written first; Spotlight and its record after, in the same operation.
         await sync.settled()
-        #expect(await index.calls.last == .replace(["favorite:https://b.example"], domain: "favorites"))
         #expect(widgets.reloads >= 3)
-        #expect(indexed.read().map(\.title) == ["b.example"])
+        // Spotlight gets nothing: the one call is the first follow's clear of older builds' items.
+        #expect(await index.calls == [.deleteAll])
         try? FileManager.default.removeItem(at: folder)
     }
 
     /// The shared favorites carry their sites' icons: a visited site's from the database, a
-    /// never-visited one's fetched once and stored there too. Spotlight gets no icons.
+    /// never-visited one's fetched once and stored there too.
     @Test func favoritesCarryTheirSiteIcons() async throws {
         let database = try AppDatabase.inMemory()
         let visited = Data("visited-icon".utf8)
@@ -226,7 +223,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         let fetcher = FakeIconFetcher(icons: ["b.example": fetched])
         let index = FakeIndex()
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: index, widgets: FakeWidgets(), icons: fetcher)
         let following = Task { await sync.follow(database) }
         defer { following.cancel() }
 
@@ -238,7 +235,6 @@ private actor GatedIconFetcher: SiteIconFetching {
         #expect(file.iconData(for: shared[0]) == visited)
         #expect(file.iconData(for: shared[1]) == fetched)
         #expect(try await database.favicon(forHost: "b.example")?.data == fetched, "the app's lists get it too")
-        #expect(indexed.read().allSatisfy { $0.icon == nil })
 
         // Another change asks no site twice.
         try await database.addFavorite(url: URL(string: "https://d.example")!, title: "D")
@@ -266,7 +262,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         }
         let fetcher = FakeIconFetcher(icons: remoteIcons)
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
         let favorites = (0..<10).map { favorite("site\($0)") }
         await sync.apply(favorites, database: database)
         await sync.settled()
@@ -300,7 +296,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         // persist to SQLite and the shared file before site0 completes.
         let fetcher = GatedIconFetcher(icons: remoteIcons, heldHosts: ["site0.example"])
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
         let favorites = (0..<total).map { favorite("site\($0)") }
         for end in stride(from: 5, through: total, by: 5) {
             await sync.apply(Array(favorites.prefix(end)), database: database)
@@ -334,7 +330,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         let iconData = Data("fresh-icon".utf8)
         let fetcher = GatedIconFetcher(icons: ["a.example": iconData], heldHosts: ["a.example"])
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
         await sync.apply([favorite("a")], database: database)
         try await eventually("initial fetch started") { await fetcher.inFlight == 1 }
 
@@ -363,7 +359,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         }
         let fetcher = GatedIconFetcher(icons: remoteIcons, heldHosts: ["slow.example"])
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
 
         // Start with only one slow host so the remaining worker slots go idle.
         await sync.apply([favorite("slow")], database: database)
@@ -404,7 +400,7 @@ private actor GatedIconFetcher: SiteIconFetching {
         // Hold fetches even after cancellation to simulate slow cooperative unwinding.
         let fetcher = GatedIconFetcher(icons: remoteIcons, heldHosts: held, releaseOnCancel: false)
         let file = file
-        let sync = SystemSync(file: file, indexed: indexed, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: FakeWidgets(), icons: fetcher)
 
         await sync.apply(favorites, database: database)
         try await eventually("all worker slots full") { await fetcher.inFlight == limit }
@@ -432,104 +428,164 @@ private actor GatedIconFetcher: SiteIconFetching {
     @Test func anUnchangedListTouchesNothing() async throws {
         let favorites = [favorite("a")]
         try file.write(favorites)
-        try indexed.write(favorites)
         let index = FakeIndex()
         let widgets = FakeWidgets()
-        let changes = FakeWidgets()
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: widgets) { changes.reloadWidgets() }
+        let sync = SystemSync(file: file, index: index, widgets: widgets)
         // Launch: the same list as last time.
         await sync.apply(favorites)
-        #expect(await index.calls.isEmpty)
         #expect(widgets.reloads == 0)
         await sync.apply([])
-        #expect(await index.calls == [.replace([], domain: SpotlightItem.favoritesDomain)])
         #expect(widgets.reloads == 1)
-        #expect(changes.reloads == 1)
+        #expect(await index.calls.isEmpty, "a change never reaches Spotlight")
         try? FileManager.default.removeItem(at: folder)
     }
 
-    @Test func aFailedIndexIsRetried() async throws {
+    /// Owner, 2026-12-18: Plain's pages stay out of iPhone search. However the favorites change,
+    /// Spotlight only ever gets emptied: the first follow's one-time clear, and nothing else. No
+    /// record of what Spotlight holds is written either.
+    @Test func noPageEverReachesSpotlight() async throws {
+        #expect(FixedChoices.spotlightGetsNoPages)
+        let database = try AppDatabase.inMemory()
+        let index = FakeIndex()
+        let file = file
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        let following = Task { await sync.follow(database) }
+        defer { following.cancel() }
+
+        try await database.addFavorite(url: URL(string: "https://a.example")!, title: "A")
+        try await database.addFavorite(url: URL(string: "https://b.example")!, title: "B")
+        try await eventually("both written") { file.read().count == 2 }
+        try await database.removeFavorite(url: URL(string: "https://a.example")!)
+        try await eventually("a removed") { file.read().count == 1 }
+        await sync.settled()
+        #expect(await index.calls == [.deleteAll])
+        #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The first launch after the update empties Spotlight of what older builds put there, and
+    /// their record goes; a second call in the launch (a profile switch's follow) or a later
+    /// launch never clears again.
+    @Test func olderBuildsSpotlightIsEmptiedOnce() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try SharedFavoritesFile(url: oldRecord).write([favorite("a")])
+        let index = FakeIndex()
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await sync.clearOldSpotlightOnce()
+        await sync.clearOldSpotlightOnce()
+        #expect(await index.calls == [.deleteAll])
+        #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
+
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await relaunched.clearOldSpotlightOnce()
+        #expect(await index.calls == [.deleteAll], "the next launch finds it done")
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// A clear Spotlight refuses leaves no marker: the next launch tries again, then stops.
+    @Test func aFailedOneTimeClearIsRetriedNextLaunch() async throws {
         let index = FakeIndex()
         await index.setFailNext()
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await sync.apply([favorite("a")])
-        #expect(indexed.read().isEmpty, "Spotlight did not take the list, so it is not remembered as indexed")
-        #expect(file.read() == [favorite("a")], "the widgets still get it")
-        // The same list again (a relaunch): Spotlight is tried again, the file is left alone.
-        let relaunched = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await relaunched.apply([favorite("a")])
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await sync.clearOldSpotlightOnce()
+        #expect(!FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
+        await sync.clearOldSpotlightOnce()
+        #expect(await index.calls.count == 1, "once per launch, even after a failure")
+
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await relaunched.clearOldSpotlightOnce()
+        #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
+        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await again.clearOldSpotlightOnce()
         #expect(await index.calls.count == 2)
-        #expect(indexed.read() == [favorite("a")])
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// A replace that fails halfway may have emptied Spotlight: going back to the earlier list
-    /// must index it again, now and after a relaunch.
-    @Test func aFailedReplaceForgetsTheEarlierRecord() async throws {
+    /// An update clears once more: an older build installed in between may have indexed again
+    /// and stopped before writing its record.
+    @Test func eachNewBuildClearsOnce() async throws {
         let index = FakeIndex()
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await sync.apply([favorite("a")])
-        await index.setFailNext()
-        await sync.apply([favorite("b")])
-        #expect(indexed.read().isEmpty)
-        let relaunched = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await relaunched.apply([favorite("a")])
-        #expect(await index.calls.map { if case .replace(let ids, _) = $0 { ids } else { [] } } == [
-            ["favorite:https://a.example"], ["favorite:https://b.example"], ["favorite:https://a.example"],
-        ])
-        #expect(indexed.read() == [favorite("a")])
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1").clearOldSpotlightOnce()
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1").clearOldSpotlightOnce()
+        #expect(await index.calls.count == 1)
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "2").clearOldSpotlightOnce()
+        await SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "2").clearOldSpotlightOnce()
+        #expect(await index.calls.count == 2)
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// Removing the last favorite fails in Spotlight: the empty list is retried, not taken as
-    /// indexed because the record is gone.
-    @Test func aFailedRemovalOfTheLastFavoriteIsRetried() async throws {
+    /// Clear History and Data empties Spotlight (whatever iOS kept of Plain's), keeps the
+    /// favorites in the shared file, and puts nothing back in Spotlight.
+    @Test func clearingBrowsingDataEmptiesSpotlightAndKeepsFavorites() async throws {
         let index = FakeIndex()
-        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await sync.apply([favorite("a")])
-        await index.setFailNext()
-        await sync.apply([])
-        #expect(indexed.readIfPresent() == nil)
-        let relaunched = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets())
-        await relaunched.apply([])
-        #expect(await index.calls.count == 3)
-        #expect(indexed.readIfPresent() == [])
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    @Test func clearingBrowsingDataEmptiesSpotlightThenKeepsFavorites() async throws {
-        let index = FakeIndex()
-        let sync = SystemSync(file: nil, index: index, widgets: FakeWidgets())
+        let file = file
+        let sync = SystemSync(file: file, index: index, widgets: FakeWidgets())
         await sync.apply([favorite("a")])
         await sync.browsingDataCleared()
-        #expect(await index.calls == [
-            .replace(["favorite:https://a.example"], domain: "favorites"),
-            .deleteAll,
-            .replace(["favorite:https://a.example"], domain: "favorites"),
-        ])
+        #expect(await index.calls == [.deleteAll])
+        #expect(file.read() == [favorite("a")])
+        try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Operations run one at a time: a removal queued while a clear waits on Spotlight never
+    /// writes before the clear ends (an interleaved one would write at once), and lands last.
     @Test func aClearNeverPutsBackAFavoriteRemovedAfterIt() async throws {
         let index = FakeIndex(holdFirst: true)
-        let sync = SystemSync(file: nil, index: index, widgets: FakeWidgets())
-        let first = Task { await sync.apply([favorite("a")]) }
-        try await eventually("the first replace held") { await index.holding }
+        let file = file
+        let sync = SystemSync(file: file, index: index, widgets: FakeWidgets())
+        let database = try AppDatabase.inMemory()
+        await sync.apply([favorite("a")], database: database)
         let clear = Task { await sync.browsingDataCleared() }
-        try await Task.sleep(for: .milliseconds(20))
+        try await eventually("the clear held") { await index.holding }
+        let queuedBefore = await sync.queued
         let removal = Task { await sync.apply([]) }
-        try await Task.sleep(for: .milliseconds(20))
+        try await eventually("the removal queued") { await sync.queued == queuedBefore + 1 }
+        await Task.yield()
+        #expect(file.read() == [favorite("a")], "the removal waits for the clear")
         await index.release()
-        _ = await (first.value, clear.value, removal.value)
-        let calls = await index.calls
-        #expect(calls.first == .replace(["favorite:https://a.example"], domain: "favorites"))
-        #expect(calls.last == .replace([], domain: "favorites"), "the removal lands last: \(calls)")
+        _ = await (clear.value, removal.value)
+        await sync.settled()
+        #expect(file.read().isEmpty, "the removal lands last")
+        try? FileManager.default.removeItem(at: folder)
     }
 
-    @Test func spotlightIdentifiersOpenOnlyWebPages() {
-        let item = SpotlightItem(favorite: SharedFavorite(url: URL(string: "https://a.example/x?y=1")!, title: "A"))
-        #expect(SpotlightItem.url(fromIdentifier: item.identifier) == URL(string: "https://a.example/x?y=1"))
-        #expect(SpotlightItem.url(fromIdentifier: "favorite:javascript:alert(1)") == nil)
-        #expect(SpotlightItem.url(fromIdentifier: "other") == nil)
+    /// The one-time clear held by Spotlight: a profile switch's follow asks again and adds no
+    /// second clear; Clear History queued behind it runs its own clear after it, in order.
+    @Test func aHeldOneTimeClearRunsOnceThenClearHistoryFollows() async throws {
+        let index = FakeIndex(holdFirst: true)
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        let first = Task { await sync.clearOldSpotlightOnce() }
+        try await eventually("the one-time clear held") { await index.holding }
+        await sync.clearOldSpotlightOnce()
+        let queuedBefore = await sync.queued
+        let clear = Task { await sync.browsingDataCleared() }
+        try await eventually("Clear History queued") { await sync.queued == queuedBefore + 1 }
+        await Task.yield()
+        #expect(await index.calls == [.deleteAll], "nothing passes the held clear")
+        await index.release()
+        _ = await (first.value, clear.value)
+        await sync.settled()
+        #expect(await index.calls == [.deleteAll, .deleteAll])
+        #expect(FileManager.default.fileExists(atPath: marker.path(percentEncoded: false)))
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// An older build installed over this one indexes again and writes its record: the next
+    /// launch of this one clears again, though the marker is there.
+    @Test func anOlderBuildInBetweenIsClearedAgain() async throws {
+        let index = FakeIndex()
+        let sync = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await sync.clearOldSpotlightOnce()
+        try SharedFavoritesFile(url: oldRecord).write([favorite("a")])
+        let relaunched = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await relaunched.clearOldSpotlightOnce()
+        #expect(await index.calls == [.deleteAll, .deleteAll])
+        #expect(!FileManager.default.fileExists(atPath: oldRecord.path(percentEncoded: false)))
+        let again = SystemSync(file: file, index: index, folder: folder, widgets: FakeWidgets(), build: "1")
+        await again.clearOldSpotlightOnce()
+        #expect(await index.calls.count == 2)
+        try? FileManager.default.removeItem(at: folder)
     }
 
     @Test func activitiesBecomeCommands() {
@@ -537,15 +593,10 @@ private actor GatedIconFetcher: SiteIconFetching {
         web.webpageURL = URL(string: "https://example.com/page")
         #expect(SystemActivity.command(from: web) == .open(URL(string: "https://example.com/page")!))
         #if canImport(CoreSpotlight)
+        // A result an older build put in Spotlight, tapped before the clear: Plain just opens.
         let result = NSUserActivity(activityType: CSSearchableItemActionType)
         result.userInfo = [CSSearchableItemActivityIdentifier: "favorite:https://a.example"]
-        #expect(SystemActivity.command(from: result) == .open(URL(string: "https://a.example")!))
-        let searchable = CoreSpotlightIndex.searchableItem(
-            SpotlightItem(favorite: SharedFavorite(url: URL(string: "https://www.a.example")!, title: "A"))
-        )
-        #expect(searchable.attributeSet.title == "A")
-        #expect(searchable.attributeSet.contentDescription == "a.example")
-        #expect(searchable.expirationDate == .distantFuture)
+        #expect(SystemActivity.command(from: result) == nil)
         #endif
         #expect(SystemActivity.command(from: NSUserActivity(activityType: "other")) == nil)
     }

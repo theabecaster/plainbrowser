@@ -167,8 +167,10 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (a tap: Core Animation; a swipe's release: sampled each frame from the finger's pace) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
 | A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
+| The tab strip coming back on a move up mid-page (top bar) | no token under the finger: the band's bottom set to the page's travel since the join (`TopChromeGeometry.strip(forBandBottom:reading:)`), after 8 pt up (`FixedChoices.stripRevealDragTravel`); on release the bar's snap (`Motion.toolbarSnap`) or the strip's own (`Motion.stripRelease`), pushing the page by the band's growth | none, then the snap | Motion the finger starts follows the finger; the band never runs ahead of the page under it, so no line slides under the bar; the release finishes from where it is drawn (2026-12-18) |
 | The swipe up's first points on the phone bar, before the pan begins | no token: the swipe's own pose (`SwitcherPreview`, `SwitcherSwipe.pose`) set as the finger moves, from 3 pt up (`FixedChoices.barPreLiftStart`); back on `cardReturn` if it was not a swipe | none | The page answers the first movement, and the swipe takes it from the same place (2026-12-11) |
 | The taught swipe up (§4.6) | the swipe's own transition with no finger: to `switcherHintProgress` (0.16 of the way to the card) over `switcherHintRise` (0.32 s, ease out), back on the swipe's own return | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
+| A pinned chat carried (the finger moves off its menu's hold) | the face up `messagesPinCarryScale` on its shadow over `Motion.quickSpring`, then 1:1 under the finger; the others make room on `Motion.cardReflow`; on let-go the same tile springs into its place (or back home) on `cardReflow` | spring 0.15 s, bounce 0.15; spring 0.3 s, bounce 0.1 | The tile itself moves from hold to place; the system drag's picture is clear, so nothing fades and no place is empty at the let-go (fix-pinned-drop-fade, 2026-12-18) |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
 | A Plain Team report card after Send to the Team (`TeamReportCard`) | Edit and Send out and the "Sending…" capsule in over `crossfadeDuration`; the card and the rows below close up on `content` (`teamFolds`); "Sent" and its check replace "Sending…" in place | 0.2 s; the spring 0.32 s | The device card's fold, so a done card has one look; Reduce Motion: the chat crossfades it all |
@@ -202,6 +204,12 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
    fades and shrinks to 0.9 about its center on `surfaceLeave`.
+   The tab switcher opened over something that covers the page (Messages filling the window:
+   the side pane at Full Width, or the surface beside the Duo's vertical bar) has no page on
+   screen to zoom from: it fades in over it on `Motion.quick` while the bar leaves on
+   `galleryChromeLeave`, and leaving without a choice fades it out the same way to what it
+   covered, the bar arriving on `galleryChromeArrive`. A card picked still zooms into its page,
+   the chat stepping back on the divider's spring underneath (design lead, 2026-12-18).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else

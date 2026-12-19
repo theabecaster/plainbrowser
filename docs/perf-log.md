@@ -503,8 +503,62 @@ Bisect, dev's first-parent app-code merges (numbered as in that lane), `perf-ab.
 |---|---|---|---|---|
 | #113 | 0f51e1a84 | +36.1 ms (+12.5%), worse | +23.6 ms (+5.1%), worse | +4.6 MB (+7.9%), worse |
 | #94 | b90fb80d4 | no data (the build's own test fails in setup, `menu.newTab`) | -5.6 ms (-1.2%), same | +1.1 MB (+1.8%), inconclusive |
+| #104 | 6f6635143 | no data (same) | -0.7 ms, same | +1.0 MB, inconclusive |
+| #107 | bff177518 | no data (same) | +1.8 ms (+0.4%), same | +1.7 MB (+2.9%), inconclusive |
+| #108 | 86fc3842b | +29.9 ms (+9.8%), worse | +26.2 ms (+5.7%), worse | +3.3 MB (+5.6%), worse |
+| #110 | 7a8b7b1eb | +25.0 ms (+8.3%), worse | +27.4 ms (+6.0%), worse | +6.0 MB (+11.3%), worse |
 
-So New Tab and most of the memory went worse in #95-#113.
+So New Tab and most of the memory went worse at #108, msg-button-taps. Swipe can't be timed before
+#108 (each build runs its own test), and is worse from #108 on.
+
+Cause, named with diagnostic signposts (diag commits only, never merged; perf-baseline and dev
+0f59b9eff with the same regions, test Mac 1). Everything in the swipe's hand-off and in New Tab
+cost the same on both, except taking the old page off screen in `show(_:)`:
+
+| Step, ms | perf-baseline swipe | dev swipe | perf-baseline New Tab | dev New Tab |
+|---|---|---|---|---|
+| Old web view detached | 10-13 | 41-44 | 5-6 | 15-16 |
+| The claim's `page.becomeFirstResponder()` (next turn) | never runs | 23 | never runs | 12-14 |
+| Hand-off / New Tab to keyboard start | 17-22 | 50-51 | 65-66 | 82-88 |
+
+With a hardware keyboard the page holds the keys (decisions, "Safari's gestures and keys"). The
+simulator counts the Mac's keyboard as attached. #108 let the claim give the keys to the page when
+the browser held them (Codex r63). At perf-baseline the browser kept them after launch and the page
+never took them, so baseline paid neither cost. Now each tab switch took the old web view out of
+the window while it held the keys: it gave them up on the spot, a WebKit and keyboard round trip
+inside the hand-off. The claim then made the new page take them from nothing. Phones without a
+keyboard never paid this.
+
+Fix (branch `perf-pass-1217`): the keys pass straight from page to page inside the switch. The pool
+only hides a detached web view that holds the keys (`detach(_:keepingKeys:)`). The switch gives the
+keys to the new page (the claim's own conditions), or to the field New Tab opens next, and then the
+hidden view leaves the window. No turn passes between, so a key typed right after a switch can only
+land on the page on screen. A first try ran the claim on the next turn and settled it in
+`BrowserWindow.sendEvent` before a key. Codex blocked it: `UIPress.responder` is fixed when
+UIApplication dispatches the event, so a key in that gap could still reach the hidden old page.
+
+That in-switch hand-off (4802a9899) measured worse: passing the keys page to page costs the same
+~45 ms whichever way it is done (perf-baseline vs 4802a9899, test Mac 1, 3 rounds: swipe +39.9 ms,
+worse, hand-off 66 ms; New Tab +10.7 ms, same; memory +5.4 MB, worse). So the hand-off now waits
+for the next turn, out of the swipe (`passKeysOn` / `handOffKeys`): the page that left keeps the
+keys, hidden, until then, and `PlainApplication.sendEvent` runs a waiting hand-off before UIKit
+dispatches any key. New Tab's field still takes the keys at once. Two UI tests type a key right
+after a bar swipe, one with the hand-off held 8 s: the key ran the hand-off, and at dispatch it
+went to the page on screen, never the page that left (isolated Debug notes; the simulator gives
+a page's scripts no typed key, on dev too, so neither a scroll nor a keydown count can show it).
+
+Step (1), app code perf-baseline vs e75e16e9e (diag tests only on both sides), test Mac 1, 5 rounds:
+
+| Metric | perf-baseline | Step (1) | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| Bar swipe (ms) | 295.2 | 304.1 | +4.4 (+1.5%) | [-5.1, +13.8] | same |
+| New Tab to keyboard at rest (ms) | 462.5 | 471.2 | +9.7 (+2.1%) | [+1.0, +18.4] | same |
+| App memory with 10 tabs (MB) | 58.5 | 62.4 | +4.2 (+7.2%) | [+0.1, +8.3] | worse |
+
+The swipe's hand-off is 19 ms again (perf-baseline 20, dev 50). New Tab's keyboard start is 75 ms
+against 65: the field taking the keys from the page, which UIKit does at once. Memory is not the
+keys: dev with the page never taking them (diag b1b0246ad) was also +4.8 MB (54.2 to 62.3). It
+stays open, hunted next inside #108.
 
 Reactors read: not a regression. `ReactorsCostTests` run alone on test Mac 2, 5 times: 0.06-0.07 ms
 at both 60 and 3,000 messages (limit 16 ms). The 20-22 ms misses of 2026-12-16 were load only.
@@ -530,3 +584,61 @@ time a tile shows them. Test Mac 2, instruction-counted main-thread work:
 Same host, alternating jobs, 6 runs a side (load 2-150): worst landing median 5.81 / 5.81 ms on dev
 (seed 7 / 8), 5.73 / 5.76 ms with the fix; max 6.15 ms on dev, 5.83 ms with the fix. The pin move
 whose total reads 8.27 ms (cover 2.58 ms) is a sum over its turns; its busiest turn is about 6 ms.
+
+App memory with 10 tabs, +4.2 MB on step (1), where it goes (open, for the owner). It is not the
+keys (above), and it does not grow with use: two tabs after 0, 1 and 20 switches read +1.1, +1.8
+and +1.8 MB against perf-baseline. A probe at the end of the 10-tab flow (diag only) counted 22 more
+views and layers, every one new UI since perf-baseline (`BrowserRootView`, the pill grabber, the
+host label, the toast button, the search rows' scroll view, one bar-button stack, 2 image views, 10
+plain views), malloc in use +1.6 MB, internal memory +3.5 MB, graphics 0.
+
+A heap census of the app at rest after the same flow, one run a side, test Mac 2 (`heap` and
+`vmmap --summary` on the simulator's Plain process; perf-baseline 0c5b386e8 and step (1) 6691266aa,
+both with the diag probe; output in `build/perf-pass-1217-proof/census.out`, `census-base.out`,
+`classdiff.txt`):
+
+| Malloc zone, allocated | perf-baseline | Step (1) |
+|---|---|---|
+| Default zone (the app's own objects) | 30.2 MB | 28.7 MB |
+| QuartzCore | 503 KB | 475 KB |
+| WebKit Malloc (in the app process) | 16.8 MB, 72 MB freed but held | 114 MB, none held |
+
+| Region, dirty | perf-baseline | Step (1) | Difference |
+|---|---|---|---|
+| WebKit Malloc (with its empty pages) | 88.4 MB | 103.9 MB | +15.5 MB |
+| Malloc Small + Large | 34.5 MB | 33.1 MB | -1.4 MB |
+| CG Raster Data | 0.3 MB | 1.5 MB | +1.2 MB |
+| `__DATA` + `__DATA_CONST` (bigger app binary) | 16.7 MB | 18.2 MB | +1.5 MB |
+
+The 148 biggest classes by count add +0.7 MB net, spread thin: `NSMutableDictionary` storage +134
+KB, `CFString` +68 KB, method caches +58 KB, arrays +81 KB, Auto Layout observations +32 KB (670
+more), trait collections +28 KB, keyboard layout tree `UIKBTree` +22 KB (277 more), `CGImage` +11 KB (33 more).
+No class or cache of Plain's own is in the list; nothing holds over 150 KB more. The app's own heap
+is not bigger, and the WebKit zone's reading is a snapshot of its allocator's own timing (perf-
+baseline held 72 MB of freed pages that step (1) had already given back), not a fix target. So the
++4.2 MB is spread over the features added since perf-baseline (their views, images, code and
+caches), with no single fix that keeps them. The metric stays worse than baseline; the owner
+decides.
+
+## bar-reveal-scroll-up (dev 97fd5e57a, 2026-12-18)
+
+A move up mid-page brings the tab strip back with the bar on the top-bar screens. `perf-ab.sh` against
+dev 703daec7, test Mac 2, 8 rounds, load 1.8-7.1: exit 4. No metric is worse; 10 are the same
+(bar swipe +2.0%, interval -1.8 to +14.7). Three launch metrics are inconclusive with intervals
+across zero (first frame +0.0%, search field focus +1.6%, last-tab launch +4.1%); the change
+touches no launch code. They go to the end-of-work perf pass. iPad `testCollapsePerf`, 3
+interleaved rounds of 5: `toolbar.scrollStep` median 103 µs on dev, 97 µs on the branch; scroll
+drag and deceleration 2.167 s on both.
+
+## perf-pass-1217 step 1: tab-switch key hand-off (dev 049106c30, 2026-12-18)
+
+A tab switch hides a web view that held the keys and hands them to the new page on the next turn,
+out of the swipe. A waiting hand-off runs before UIKit dispatches any key; New Tab's field takes
+the keys at once. `perf-ab.sh` against the tag `perf-baseline`, test Mac 1, 5 rounds: swipe
+295.2 ms vs 304.1 ms (+4.4 ms, interval -5.1 to +13.8, same); New Tab 462.5 vs 471.2 ms (+9.7 ms,
+interval +1.0 to +18.4, same). The swipe's key hand-off is 19 ms (20 at baseline, 50 on dev before).
+Memory after the 10-tab test stays worse (+4.2 MB) and is not this change: a build without the claim
+showed it too. Probes point at about 22 more views with layers plus heap; the hunt continues in
+perf-pass-1217.
+
+Owner decision, 2026-12-19: the +3 to +4.2 MB on the 10-tab memory metric against perf-baseline is accepted as the cost of the UI added since then. The end-of-work A/B treats memory up to +4.2 MB over perf-baseline as at baseline; every other metric is still held at or below it.

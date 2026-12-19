@@ -288,6 +288,61 @@ Plain's design: `docs/research/strip-collapse.md`.
   the tabs leave with the toolbar and come back with it, on a scroll up, a tap at the top, or the
   page's top.
 
+## Safari: the bar on a move up (checked 2026-12-18, bar-reveal-scroll-up)
+
+Owner: "sometimes I'm in a website that's long and when I scroll up at some point I expect to see
+the tabs but it requires me to go all the way up." Safari is closed source and Apple publishes no
+numbers for its bar, so the rules below are from Apple's docs, the press and forum reports;
+**[U]** marks what no source states and Plain's earlier captures do not show (unverified).
+
+- **Scroll down:** iPhone Compact (the iOS 26 default) shrinks the bar to a small capsule with the
+  host; Bottom minimizes the same way; Top recedes its toolbar ([9to5Mac, 2025-09-15](https://9to5mac.com/2025/09/15/iphone-ios-26-safari-new-compact-design/),
+  [2025-06-12](https://9to5mac.com/2025/06/12/iphone-ios-26-safari-new-compact-design/)). On
+  iPadOS, Separate tab bar layout, the tab bar hides with the toolbar ([Apple Community
+  252834692](https://discussions.apple.com/thread/252834692) [I]).
+- **Scroll up, anywhere in the page:** Compact's elements "grow back" (9to5Mac). On iPad "if you
+  scroll upwards, slightly, the tab bar will automatically reappear" (Apple Community 252834692
+  [I]; "not configurable", thread 256211577 [I]). The tabs come back *with* the toolbar, not only
+  at the top. The owner's Duo recording (`docs/research/safari-duo-top.md`): the strip comes back
+  whole with the bar. Apple's own minimizing bars say the same: `.onScrollDown` "minimizes when
+  scrolling down, and expands when scrolling back up" ([UIKit docs](https://developer.apple.com/documentation/uikit/uitabbarcontroller/minimizebehavior/onscrolldown)).
+- **How much, how fast:** no published distance or velocity. "Slightly" (forum) **[U]**: no number.
+  Chrome's dead zone is 10 pt and Firefox's commit 20 pt (`docs/research/scroll-chrome.md`).
+- **Follows the finger or snaps:** iPhone Safari's shrink tracks the scroll and a release finishes
+  it (Plain's earlier recordings beside it, `docs/decisions.md`, "The bar's collapse follows the
+  finger"). Whether the growth on a move up tracks 1:1 or runs as an animation once started is
+  **[U]**; the press says "bounces back".
+- **What hides it again:** scrolling down again (9to5Mac).
+- **Top of the page:** the bar is out (HIG, tab bars: "scrolling to the top of the view" exits the
+  minimized state, [HIG](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+- **Bottom of the page:** Safari keeps the bar out near the page's end rather than open a gap
+  ([Mozilla bug 1921339](https://bugzilla.mozilla.org/show_bug.cgi?id=1921339) [2nd]). The
+  bottom's rubber band: **[U]**.
+- **Short page:** a page that barely scrolls keeps its bar (DTS: the accessory collapses only when
+  content "significantly exceeds the screen height", [forums 809945](https://developer.apple.com/forums/thread/809945)).
+- **Keyboard open:** a page's field brings the bar back above the keyboard (forum reports of the
+  bottom bar appearing after the keyboard, [forums 799216](https://developer.apple.com/forums/thread/799216) [I]); the move-up
+  rule under the keyboard: **[U]**.
+- **Find on Page:** Safari's find bar takes the toolbar's place; no source says what scrolling
+  does then **[U]**.
+- **A page's fixed headers and footers:** iOS 26 Safari draws fixed content up to the floating bar
+  and reports cut-off fixed elements ([forums 800798](https://developer.apple.com/forums/thread/800798));
+  the bar does not move the page's layout (WebKit's obscured insets, `docs/research/notes.md`,
+  WebKit).
+- **Tapping the collapsed bar:** brings it back (Plain's earlier research, `scroll-chrome.md`
+  [2nd]). **The status bar tap** scrolls to the top (`UIScrollView.scrollsToTop`, [docs](https://developer.apple.com/documentation/uikit/uiscrollview/scrollstotop)),
+  and the bar is out there.
+
+**What Plain did differently (dev 642026c6c):** phones and the Duo's outer screen already match:
+a move up takes the bar from the pill back 1:1 (`ChromeCollapse`), and from hidden a 24 pt move
+(or 8 pt at 0.3 pt/ms) brings it back. Under the top bar (the Duo's inner screen, iPad) the tab
+strip was *latched* tucked mid-page: a move up brought the address row back alone and the tabs
+waited for the page's top (`StripTuck`, `docs/research/strip-collapse.md` rule 3), to keep a fixed
+header clear. That is the owner's report. Since 2026-12-02 the page's obscured top follows the
+band every frame (`pageObscuredTop`), so a fixed header moves down with a strip that comes back:
+the latch's reason is gone. Plain now does what Safari does: the tabs come back with the bar on a
+move up (`docs/decisions.md`, "The tabs come back on a move up").
+
 ## Short tab titles (checked 2026-12-08, macOS 27.2 / Xcode 27.2)
 
 What shortens a page title for a cut row (docs/decisions.md, "Short tab titles").

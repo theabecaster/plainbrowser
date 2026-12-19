@@ -13,7 +13,7 @@ public nonisolated enum SplashGate {
     /// - Parameters:
     ///   - alreadyPlayed: this process showed (or decided about) a splash before: only the first
     ///     scene of a cold launch plays it, never a second window or a return from the background.
-    ///   - launchedForCommand: a link from another app, a widget, a shortcut, a Spotlight result
+    ///   - launchedForCommand: a link from another app, a widget, a shortcut
     ///     or Handoff started the app: the page comes first.
     ///   - isNewWindow: the scene was asked for by "Open in New Window".
     public static func shouldPlay(arguments: [String], alreadyPlayed: Bool, launchedForCommand: Bool, isNewWindow: Bool) -> Bool {

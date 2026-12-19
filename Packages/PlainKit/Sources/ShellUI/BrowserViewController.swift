@@ -36,7 +36,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let data: any AddressBarData
     let sheets: FeatureSheets
     /// The window moved to another profile and its history database is open: the app points
-    /// Spotlight, the widgets and Shortcuts at that profile's favorites.
+    /// the widgets and Shortcuts at that profile's favorites.
     public var onProfileDatabaseChange: ((AppDatabase) -> Void)?
     private let onLaunchReady: () -> Void
 
@@ -325,10 +325,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Reload in the pill (docs/decisions.md, "Reload in the pill").
         pill.onReload = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill")
+            self?.bringPageForwardForItsBar()
             self?.reloadPage()
         }
         pill.onStop = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill stop")
+            self?.bringPageForwardForItsBar()
             self?.currentTab?.stopLoading()
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
@@ -336,6 +338,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
+            self?.bringPageForwardForItsBar()
             self?.reloadPageFromOrigin()
         }
 
@@ -663,8 +666,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 item = UIBarButtonItem(primaryAction: action)
             }
             item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
+            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo); Messages
+            // never, as it is the way back while Messages fills the window and the keyboard
+            // shortens the vertical bar: More goes first (design lead, 2026-12-18).
             item.visibilityPriority = kind == .more ? .standard : .high
+            if kind == .messages { item.visibilityPriority = .init(rawValue: item.visibilityPriority.rawValue + 1) }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item
@@ -1031,6 +1037,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.closeCovers.removeAll()
         // The bar is laid out again for the new size: no push for a change the resize makes.
         duo.top.pushReading = nil
+        duo.top.pushStrip = nil
+        // A strip under the finger is not carried into the new size's geometry.
+        endFingerStrip(expanding: collapse.rest == .expanded)
         // A new size is laid out with the status items showing: they come back first.
         if duo.top.statusItemsHidden {
             duo.top.statusReading = 0
@@ -1117,6 +1126,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             expandChrome(animated: true)
             return
         }
+        // The field is the page's: over a chat filling the window the page comes forward with it
+        // (design lead, 2026-12-18).
+        bringPageForwardForItsBar()
         let interval = Signposts.signposter.beginInterval(Signposts.urlBarFocus)
         OpenIntervals.begin(Signposts.urlBarReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.urlBarKeyboardStart, until: UIResponder.keyboardWillShowNotification)
@@ -1523,6 +1535,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Never under a surface that covers the bar (a late launch step under Messages opened by
         // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
         guard !addressBarIsCovered else { return }
+        // The field is the page's: under a whole-width pane the page comes forward with it.
+        bringPageForwardForItsBar()
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
         currentTab?.endAppHandoff()
         // The drawer over the bar steps back: the field and its rows take the screen.
@@ -1963,6 +1977,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The page is moving under the launch picture: the live page takes over now.
         dropLaunchCover(animated: true)
         riseFromEnd = nil
+        // A new drag counts its own move up; a strip a lost drag left under the finger goes on
+        // with the field (`endFingerStrip`).
+        if duo.top.fingerBandBottom != nil { endFingerStrip(expanding: collapse.rest == .expanded) }
+        duo.top.dragUpTravel = 0
+        resumeFingerStrip(on: scrollView)
         // A drag during a snap between expanded and the pill takes the bar from where it is on
         // screen, with no jump. Hiding and coming back are not the finger's: they finish, and the
         // drag can still turn them around (`ChromeCollapse.scrolled`).
@@ -2070,9 +2089,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             tracking: tracking, snapping: snap.isRunning || crossfadeTarget != nil, velocity: velocity,
             canHide: !isHidden && mayHide
         )
+        // Under a top bar a move up mid-page brings the tabs back with the address: the strip's
+        // part of this step, drawn with the field's below.
+        let stripMoved = bar != nil && last != nil
+            && followUpwardDrag(delta: offset - (last?.offsetY ?? offset), tracking: tracking, scrollView: scrollView)
         switch change {
         case .none:
-            break
+            if stripMoved { redrawTopBand() }
         case .moved:
             if collapseInterval == nil {
                 collapseInterval = signposter.beginInterval(Signposts.toolbarCollapse)
@@ -2168,7 +2191,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             pullIndicator.hide()
         }
         defer { expandOnRelease = false }
+        // The strip under the finger (`followUpwardDrag`) goes on with the bar's rest.
+        var expanding = true
+        defer { endFingerStrip(expanding: expanding) }
         guard !isEditingAddress else { return }
+        // Under a top bar an upward flick brings the tabs back with the address, however short
+        // the drag before it.
+        if duo.topGeometry != nil, -velocity.y > ChromeCollapse.clearVelocity,
+           scrollView.contentOffset.y > scrollRange(scrollView).top {
+            releaseLatchedStrip("flick")
+        }
         // The snap starts as the finger lifts, toward the release velocity when it is clear, and
         // runs alongside the page's deceleration instead of waiting for it to end.
         // A reveal under way (a move up brought the bar back mid-drag) finishes as it is.
@@ -2189,6 +2221,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 coastReachesEnd: coastEnd >= nearEnd, atEnd: offset >= nearEnd
             )
         }
+        expanding = rest == .expanded
         let target = rest.progress
         switch rest {
         case .hidden:
@@ -2286,6 +2319,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.swipe.cancel()
         Signposts.signposter.emitEvent(Signposts.navBack)
         notePersonAction()
+        bringPageForwardForItsBar()
         performBack()
     }
 
@@ -2296,7 +2330,25 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(Signposts.navForward)
         notePersonAction()
         dropLaunchCover(animated: true)
+        bringPageForwardForItsBar()
         tab.goForward()
+    }
+
+    /// Whether something the user chose covers the page while its bar is there: the side pane
+    /// with the whole width (a chat filling the window under the top bar), or Messages filling
+    /// the window beside the Duo's vertical bar.
+    var pageIsCoveredForItsBar: Bool {
+        let wholePane = sidePaneUI.isRequested && (sidePaneUI.takesOver || sidePaneUI.widthChoice.takesOver)
+        return wholePane || (isMessagesSurfaceOpen && currentRules().state.usesVerticalBar)
+    }
+
+    /// The bar belongs to the page behind what covers it: a control that acts on the page brings
+    /// it forward first (the chat steps back beside it, or Messages goes down), then acts, so no
+    /// control acts on something the user can't see (design lead, 2026-12-18, pending the owner;
+    /// docs/state-rules.md, "A page covered by Messages").
+    func bringPageForwardForItsBar() {
+        guard pageIsCoveredForItsBar else { return }
+        givePageItsRoom(for: .requestedTab, cause: .user)
     }
 
     /// The page sheet (docs/decisions.md, "Address focus and the page sheet"): from More, a long
@@ -2569,8 +2621,46 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
         model.handsOver.insert("menu.hideItems")
         model.redrawsInPlace = ["menu.zoomOut", "menu.zoomReset", "menu.zoomIn"]
+        // The page's items act on the page: with it covered (a chat filling the window), each
+        // brings the page forward first (`bringPageForwardForItsBar`). Copy Link answers in place,
+        // and the window's items at the end (New Tab, the places, Downloads) need no page.
+        if pageIsCoveredForItsBar {
+            if let reload = model.address?.reload { model.address?.reload = pageFirst(reload) }
+            model.tiles = model.tiles.map(pageFirst)
+            rows = rows.map { row in
+                switch row {
+                case .action(let action, let stays): .action(pageFirst(action), stays: stays)
+                case .menu(let menu): .menu(pageFirst(menu))
+                case .chips(let chips): .chips(chips.map { ($0 as? UIAction).map(pageFirst) ?? ($0 as? UIMenu).map(pageFirst) ?? $0 })
+                }
+            }
+        }
         model.rows = rows + tail
         return model
+    }
+
+    /// `action`, bringing the page forward before it acts (`bringPageForwardForItsBar`): the same
+    /// title, glyph, state and identifier, so the sheet draws and finds it as before.
+    private func pageFirst(_ action: UIAction) -> UIAction {
+        let wrapped = UIAction(
+            title: action.title, subtitle: action.subtitle, image: action.image,
+            identifier: action.identifier, discoverabilityTitle: action.discoverabilityTitle,
+            attributes: action.attributes, state: action.state
+        ) { [weak self] _ in
+            self?.bringPageForwardForItsBar()
+            action.performWithSender(nil, target: nil)
+        }
+        wrapped.accessibilityIdentifier = action.accessibilityIdentifier
+        wrapped.accessibilityLabel = action.accessibilityLabel
+        return wrapped
+    }
+
+    /// A page item's menu (Site Settings, Listen's): each of its choices brings the page forward.
+    private func pageFirst(_ menu: UIMenu) -> UIMenu {
+        menu.replacingChildren(menu.children.map { element in
+            if let submenu = element as? UIMenu { return pageFirst(submenu) }
+            return (element as? UIAction).map(pageFirst) ?? element
+        })
     }
 
     /// History, Reading List, Favorites and Settings: the app's places, the sheet's last row on

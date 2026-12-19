@@ -34,7 +34,7 @@ public enum AppGroup {
     #endif
 }
 
-/// A favorite as the widgets, the Open Favorite intent and Spotlight see it: a name and a page.
+/// A favorite as the widgets and the Open Favorite intent see it: a name and a page.
 public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
     public var url: URL
     public var title: String
@@ -53,7 +53,7 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
         self.icon = icon
     }
 
-    /// The same favorite without its icon (what Spotlight takes).
+    /// The same favorite without its icon.
     public var withoutIcon: SharedFavorite {
         var copy = self
         copy.icon = nil

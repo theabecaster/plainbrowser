@@ -567,6 +567,9 @@ public final class AppTabs {
         store.isLoadWaiting = { [weak self] id in
             self?.engines.contains { $0.engine?.isLoadWaiting(id) == true } ?? false
         }
+        store.holdsContent = { [weak self] id in
+            self?.engines.contains { $0.engine?.holdsContent(id) == true } ?? false
+        }
     }
 
     private struct WeakEngine {

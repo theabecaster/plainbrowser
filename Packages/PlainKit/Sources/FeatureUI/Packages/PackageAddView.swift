@@ -46,7 +46,6 @@ struct PackageAddView: View {
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .keyboardType(.asciiCapable)
-                        .textContentType(.shipmentTrackingNumber)
                         .submitLabel(.next)
                         .focused($focus, equals: .code)
                         .onSubmit { focus = .name }

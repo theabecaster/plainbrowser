@@ -734,6 +734,7 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
+        "AnyEmojiReactionsTests",
         "ReactionsCardCaptureTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",

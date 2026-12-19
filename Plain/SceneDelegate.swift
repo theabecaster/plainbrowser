@@ -226,7 +226,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// This scene showed the intro: its music (and its ending's ring) is this scene's to cut.
     private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
-    private var browserShown = false
+    private(set) var browserShown = false
     weak var browser: BrowserViewController?
     /// A queued system command paired with the window's side-pane ticket taken when it was
     /// received (or nil on cold launch before a browser exists, backfilled when the browser becomes

@@ -19202,6 +19202,9 @@ docs/research/notes.md, "Tapbacks with any emoji in Messages".
 - **Limits:** the protocol's 32-byte cap stays (older recipients refuse more), so the few
   keyboard emoji past it (a kiss or couple with two skin tones, 35 bytes) do not react: the emoji
   button shakes. Raising the cap would need every recipient first.
+- **Privacy manifest:** `activeInputModes` (to ask for the emoji keyboard) is a required-reason
+  API: the app's manifest declares `NSPrivacyAccessedAPICategoryActiveKeyboards`, reason 54BD.1
+  (the active keyboards shape the app's own text UI; never sent off the device).
 - **Sequence shape:** an emoji's scalars must form an emoji sequence (UTS #51): a tone only after
   a base that takes one, joiners only between emoji, tags only in a black-flag tag sequence, a
   keycap exactly. Recipients refuse the rest as `malformed`.

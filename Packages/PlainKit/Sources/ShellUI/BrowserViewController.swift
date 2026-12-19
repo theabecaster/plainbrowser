@@ -2511,7 +2511,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if tabsChips.count > 1 {
             tail.append(.chips(tabsChips))
             tail.append(.chips(places))
-        } else if tabsChips.count + places.count > Self.placesChipsPerRow, let newTab = tabsChips.first {
+        } else if tabsChips.count + places.count > FixedChoices.placesChipsPerRow, let newTab = tabsChips.first {
             // New Tab and the five places are six: New Tab is a row of its own above them, as a
             // lone chip is (packages-polish: Packages is always a place now).
             tail.append(.action(newTab))
@@ -2672,9 +2672,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// History, Reading List, Favorites and Settings: the app's places, the sheet's last row on
     /// every screen. They dim only while the database opens (the first moments after launch).
-    /// Captioned chips one row of the page sheet holds on the narrowest phone (the SE): five
-    /// places fit with each caption whole (`PageSheet`, "Five places chips: measured"); six do not.
-    static let placesChipsPerRow = 5
 
     private func placesForMore() -> [UIAction] {
         let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in

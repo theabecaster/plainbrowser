@@ -22,6 +22,13 @@ extension FixedChoices {
     /// China Post, regional couriers) use 8 to 35 characters; a word or a sentence is not a code.
     public static let packageTypedLength = 8...40
     public static let packageTypedMinimumDigits = 4
+    /// Captioned chips one row of More's page sheet holds on the narrowest phone (the SE): five
+    /// places fit with each caption whole (`PageSheet`, "Five places chips: measured"); six do not,
+    /// so with Packages always a place, New Tab takes a row of its own (packages-polish).
+    public static let placesChipsPerRow = 5
+    /// The most text Add Package reads for a code: a pasted message is a few lines; past this it
+    /// is a page's text, and no code is looked for in it.
+    public static let packageTypedInputLimit = 2_000
     /// A received package stays in Packages' Received section this long, then goes: a delivered
     /// package is clutter, and the chat still has the code.
     public static let packageReceivedKeep: TimeInterval = 30 * 24 * 60 * 60

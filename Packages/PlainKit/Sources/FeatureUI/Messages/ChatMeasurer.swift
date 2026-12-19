@@ -925,7 +925,9 @@ nonisolated enum ChatMeasurer {
                 // Not in a message on its way (it is recognized once it has left), nor in an
                 // automatic answer (§7.1).
                 if !automatic, message.kind == .message, message.delivery != .sending, message.delivery != .failed {
-                    foundCodes = packageCodes(in: text, links: foundLinks.map(\.range), pending: &layout.packageAgreementPending)
+                    // Not inside a link or a mention's name: those keep their own tap.
+                    let taken = foundLinks.map(\.range) + shownMentions.map(\.range)
+                    foundCodes = packageCodes(in: text, links: taken, pending: &layout.packageAgreementPending)
                 }
             } else {
                 foundLinks = []

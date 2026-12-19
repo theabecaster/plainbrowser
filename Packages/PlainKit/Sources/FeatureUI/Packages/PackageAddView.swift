@@ -167,7 +167,10 @@ struct PackageAddView: View {
     /// The system Paste button's text: the code in it fills the field (a pasted message's other
     /// words stay out), else what was pasted, which then reads "Not a tracking code".
     private func paste(_ text: String) async {
+        let before = entered
         let code = await Self.recognize(text)
+        // Typed over while it was read: the typing wins.
+        guard entered == before else { return }
         let shown = code?.written ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
         entered = shown
         read = (shown, code)
@@ -179,11 +182,16 @@ struct PackageAddView: View {
     /// board (`UIPasteboard.plain`), never the owner's clipboard.
     private func lookAtClipboard() async {
         let board = UIPasteboard.plain
+        let change = board.changeCount
         guard board.hasStrings else {
             offersPaste = false
             return
         }
+        // A number too: Apple's tracking detector knows few carriers outside the US, and a
+        // number that is no code reads "Not a tracking code" once pasted.
         let found = try? await board.detectedPatterns(for: [\.shipmentTrackingNumbers, \.number])
+        // The clipboard changed while it was looked at: the later look decides.
+        guard board.changeCount == change else { return }
         offersPaste = !(found?.isEmpty ?? true)
     }
 

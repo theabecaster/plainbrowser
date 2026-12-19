@@ -244,7 +244,7 @@ public enum PackageCodes {
     public static func typed(_ input: String) -> PackageCode? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         // A pasted message is a few lines; a page's text is not a code.
-        guard !trimmed.isEmpty, trimmed.utf16.count <= 2_000 else { return nil }
+        guard !trimmed.isEmpty, trimmed.utf16.count <= FixedChoices.packageTypedInputLimit else { return nil }
         let whole = NSRange(location: 0, length: (trimmed as NSString).length)
         let found = candidates(trimmed, excluding: [])
         if let strong = found.first(where: \.isStrong) { return strong }
@@ -253,16 +253,16 @@ public enum PackageCodes {
         let compact = key(trimmed)
         let shaped = !compact.isEmpty && compact.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) }
         guard shaped else { return nil }
+        // One code written in groups, not words around a number ("Call me 986578788855"): every
+        // group holds a digit, or is a short letter prefix or suffix ("LX", "US").
+        let groups = trimmed.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "\u{00A0}" })
+        guard groups.allSatisfy({ $0.contains(where: \.isNumber) || $0.count <= 3 }) else { return nil }
         if compact != trimmed, var grouped = candidates(compact, excluding: []).first,
            grouped.range == NSRange(location: 0, length: compact.utf16.count) {
             grouped.range = whole
             grouped.written = trimmed
             return grouped
         }
-        // One code written in groups, not words around a number ("Call me 986578788855"): every
-        // group holds a digit, or is a short letter prefix or suffix ("LX", "US").
-        let groups = trimmed.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "\u{00A0}" })
-        guard groups.allSatisfy({ $0.contains(where: \.isNumber) || $0.count <= 3 }) else { return nil }
         let digits = compact.utf8.filter { $0 >= 48 && $0 <= 57 }.count
         guard FixedChoices.packageTypedLength.contains(compact.count), digits >= FixedChoices.packageTypedMinimumDigits else { return nil }
         return PackageCode(range: whole, written: trimmed, key: compact, carrier: .other, isStrong: false)

@@ -904,7 +904,11 @@ final class ChatMessageCell: UICollectionViewCell {
         if let quote { spoken.append("\(MessagesWording.reply): \(quote.text ?? MessagesWording.originalGone)") }
         if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
         if hasMediaView, !mediaView.isHidden { spoken.append(mediaView.spokenDescription) }
-        if let text = layout.attributedText?.string { spoken.append(text) }
+        if layout.packageOnly, let only = layout.packageStrips.first {
+            spoken.append(only.code.written)
+        } else if let text = layout.attributedText?.string {
+            spoken.append(Self.spokenWithCodes(text, strips: layout.packageStrips))
+        }
         // A countdown's 👍, ⏳ and 👎 are its answers, said by name below ("Ana Reyes: In"), never
         // as "thumbs up"; other reactions as ever.
         // Once it has ended they are plain reactions again (the record says who was in).
@@ -1648,10 +1652,29 @@ final class ChatMessageCell: UICollectionViewCell {
             }
             let item = layout.packageStrips[index]
             strip.isHidden = false
-            strip.frame = placed(item.frame)
+            if !layout.packageOnly, let text = layout.text {
+                // A chip sits where its code is in the words, which read left to right whatever the
+                // interface: placed with the text, then at its offset in it (never mirrored alone).
+                let words = placed(text)
+                strip.frame = item.frame.offsetBy(dx: words.minX - text.minX, dy: words.minY - text.minY)
+            } else {
+                strip.frame = placed(item.frame)
+            }
             let state = packageState?(item.code.key) ?? (saved: false, name: nil)
             strip.configure(item.code, saved: state.saved, savedName: state.name, fonts: fonts, isWholeMessage: layout.packageOnly)
         }
+    }
+
+    /// The words as VoiceOver says them: each chip's placeholder (an attachment character) is
+    /// its code again, in order, so a message with chips reads as it was written.
+    nonisolated static func spokenWithCodes(_ text: String, strips: [(code: PackageCode, frame: CGRect)]) -> String {
+        guard !strips.isEmpty else { return text }
+        var codes = strips.map(\.code.written).makeIterator()
+        var spoken = ""
+        for character in text {
+            if character == "\u{FFFC}", let code = codes.next() { spoken += code } else { spoken.append(character) }
+        }
+        return spoken
     }
 
     /// The mention under a point in the text (group mentions): only on the name's own glyphs.

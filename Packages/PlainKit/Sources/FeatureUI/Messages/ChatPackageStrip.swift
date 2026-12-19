@@ -18,9 +18,10 @@ nonisolated extension ChatRowLayout {
         ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 14
     }
 
-    /// A chip in a line of text: tight enough that the line it sits on barely grows.
+    /// A chip in a line of text: never taller than the words' own line, so the line it sits on
+    /// does not grow and the label lays the lines out where the chips' frames say.
     static func packageChipHeight(_ fonts: ChatFonts) -> CGFloat {
-        ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6
+        min(ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6, floor(fonts.body.lineHeight))
     }
 
     /// A strip's width for `code` at `height`: the carrier, the code whole and the glyph's slot,
@@ -62,9 +63,9 @@ nonisolated extension ChatMeasurer {
         let chipped = Array(codes.prefix(FixedChoices.packageChipsPerMessage))
         guard !chipped.isEmpty else { return [] }
         let height = ChatRowLayout.packageChipHeight(fonts)
-        let body = baseAttrs[.font] as? UIFont ?? fonts.packageCode
-        // Centered on the words' capitals, as an inline symbol sits.
-        let lift = ((body.capHeight - height) / 2).rounded()
+        let body = baseAttrs[.font] as? UIFont ?? fonts.body
+        // Inside the line's own ascender and descender, centered: the line keeps its height.
+        let lift = (body.descender + (body.lineHeight - height) / 2).rounded(.down)
         // Last to first, so each range still names its text when it is replaced.
         for code in chipped.reversed() {
             let attachment = NSTextAttachment()
@@ -213,8 +214,11 @@ final class ChatPackageStripView: UIView {
         let glyphFrame = CGRect(x: rtl ? 0 : bounds.width - side, y: 0, width: side, height: side)
         glyph.frame = glyphFrame
         carrierLabel.sizeToFit()
-        let carrierWidth = min(carrierLabel.bounds.width, bounds.width - side - inset)
-        let codeWidth = max(0, bounds.width - side - inset - carrierWidth - 6)
+        // The code is what matters: at the largest text sizes in a narrow strip the carrier gives
+        // way (truncated) so at least half the room is the code's.
+        let room = max(0, bounds.width - side - inset - 6)
+        let carrierWidth = min(carrierLabel.bounds.width, max(room / 2, room - codeLabel.intrinsicContentSize.width))
+        let codeWidth = max(0, room - carrierWidth)
         if rtl {
             carrierLabel.frame = CGRect(x: bounds.width - inset - carrierWidth, y: 0, width: carrierWidth, height: side)
             codeLabel.frame = CGRect(x: carrierLabel.frame.minX - 6 - codeWidth, y: 0, width: codeWidth, height: side)

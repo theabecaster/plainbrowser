@@ -62,6 +62,32 @@ import UIKit
         for strip in row.packageStrips { #expect(bubble.contains(strip.frame), "\(strip.code.key)") }
     }
 
+    /// VoiceOver says a chip's code where it is written; the strip alone says its code.
+    @Test func voiceOverSaysTheCodesAsWritten() throws {
+        let row = try layout("Mine: RB123456785US and TBA123456789012 👍🏽 ok")
+        let shown = try #require(row.attributedText?.string)
+        #expect(ChatMessageCell.spokenWithCodes(shown, strips: row.packageStrips) == "Mine: RB123456785US and TBA123456789012 👍🏽 ok")
+    }
+
+    /// Emoji before a chip: ranges are UTF-16, so a link after it still points at its words.
+    @Test func emojiBeforeAChipKeepTheLinkAfterIt() throws {
+        let row = try layout("📦👨‍👩‍👧 1Z999AA10123456784 https://example.com/x")
+        let shown = try #require(row.attributedText?.string as NSString?)
+        let link = try #require(row.links.first)
+        #expect(shown.substring(with: link.range) == "https://example.com/x")
+    }
+
+    /// Past the cap, codes stay underlined text, and the link after them still lines up.
+    @Test func codesPastTheCapStayText() throws {
+        let codes = (0..<9).map { _ in "TBA123456789012" }.joined(separator: " ")
+        let row = try layout(codes + " https://example.com/y")
+        #expect(row.packageStrips.count == FixedChoices.packageChipsPerMessage)
+        let shown = try #require(row.attributedText?.string as NSString?)
+        #expect(shown.contains("TBA123456789012"), "the ninth stays text")
+        let link = try #require(row.links.first)
+        #expect(shown.substring(with: link.range) == "https://example.com/y")
+    }
+
     @Test func aCodeWithOtherWordsOrAQuoteKeepsItsBubble() throws {
         #expect(!(try layout("1Z999AA10123456784 thanks").packageOnly))
         #expect(!(try layout("Call me on 986578788855").packageOnly), "no code at all")

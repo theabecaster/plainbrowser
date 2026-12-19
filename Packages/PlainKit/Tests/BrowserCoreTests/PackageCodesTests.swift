@@ -173,7 +173,8 @@ import Testing
 
     @Test func typedWordsAreNoCode() {
         for input in ["", "   ", "hello", "Call me 986578788855", "ABCDEFGHIJK", "12345", "1Z99", "see https://example.com/123456789",
-                      "Pedido: 4024 0071 9896 4 llega mañana", String(repeating: "1", count: 41)] {
+                      "Pedido: 4024 0071 9896 4 llega mañana", "Please call 123456789012", "Please call 9865 7878 8855",
+                      String(repeating: "1", count: 41)] {
             #expect(PackageCodes.typed(input) == nil, "\(input)")
         }
     }

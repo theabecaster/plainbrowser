@@ -298,7 +298,7 @@ struct SheetDone: View {
 }
 
 /// Back, on a pushed screen.
-private struct SheetBack: View {
+struct SheetBack: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -472,30 +472,53 @@ struct PaperEmptyState: View {
     /// The sentence with a symbol in it (the More button, as the bar draws it), shown in place of
     /// `message`, which VoiceOver then reads.
     var symbolMessage: Text?
+    /// The one main button an empty state may have (ui-reference, "Empty and first-run
+    /// states"): Packages' Add Package.
+    var action: PaperEmptyAction?
 
     var body: some View {
-        VStack(spacing: Spacing.s) {
-            Image(systemName: systemImage)
-                .font(.title)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityHidden(true)
-                .padding(.bottom, Spacing.xs)
-            (symbolMessage ?? Text(message))
-                .font(.body)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityLabel(message)
-            if let footer {
-                Text(footer)
-                    .font(.footnote)
+        VStack(spacing: Spacing.l) {
+            VStack(spacing: Spacing.s) {
+                Image(systemName: systemImage)
+                    .font(.title)
                     .foregroundStyle(Style.inkSecondary)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, Spacing.xs)
+                (symbolMessage ?? Text(message))
+                    .font(.body)
+                    .foregroundStyle(Style.inkSecondary)
+                    .accessibilityLabel(message)
+                if let footer {
+                    Text(footer)
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("sheetEmptyState")
+            // Its own element after the sentence.
+            if let action {
+                Button(action.title, systemImage: action.systemImage, action: action.perform)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .tint(Style.accent)
+                    .accessibilityIdentifier(action.identifier)
             }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("sheetEmptyState")
     }
+}
+
+/// An empty state's main button.
+struct PaperEmptyAction {
+    let title: String
+    let systemImage: String
+    let identifier: String
+    let perform: () -> Void
 }
 
 /// The empty states that point at the page sheet show its button, More, as the bar draws it:

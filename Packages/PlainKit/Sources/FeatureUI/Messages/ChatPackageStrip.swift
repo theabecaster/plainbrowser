@@ -4,21 +4,32 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-// The package strip (docs/research/tracking-codes.md §7.2, owner decision 2): a slim strip under
-// a bubble whose text holds a tracking code, one per code (at most two): the carrier, the code,
-// and a package glyph that fills in the accent once saved. A tap on its words tracks the package;
-// a tap on the glyph saves it with a name (or, saved, opens it).
+// The package strip (docs/research/tracking-codes.md §7.2; packages-polish, owner 2026-12-19):
+// the carrier, the code and a package glyph that fills in the accent once saved. A message that
+// is only a code is the strip alone, in place of its bubble; a code inside other words is the
+// same strip as a chip where the code is written. A tap on its words tracks the package; a tap
+// on the glyph saves it with a name (or, saved, opens it).
 
 nonisolated extension ChatRowLayout {
-    /// Between the bubble (or its reactions) and the first strip, and between strips.
-    static let packageStripGap: CGFloat = 4
     /// Inside a strip: the words' inset from its leading edge, and the glyph's slot at its trailing end.
     static let packageStripInset: CGFloat = 12
+    /// A message that is only a code: the strip's height, as the strip under a bubble was.
     static func packageStripHeight(_ fonts: ChatFonts) -> CGFloat {
         ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 14
     }
 
-    static func packageGlyphSide(_ fonts: ChatFonts) -> CGFloat { packageStripHeight(fonts) }
+    /// A chip in a line of text: tight enough that the line it sits on barely grows.
+    static func packageChipHeight(_ fonts: ChatFonts) -> CGFloat {
+        ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6
+    }
+
+    /// A strip's width for `code` at `height`: the carrier, the code whole and the glyph's slot,
+    /// never wider than `maxWidth` (the code then cuts in its middle).
+    static func packageStripWidth(_ code: PackageCode, height: CGFloat, fonts: ChatFonts, maxWidth: CGFloat) -> CGFloat {
+        let carrier = ceil((code.carrier.name as NSString).size(withAttributes: [.font: fonts.packageCarrier]).width)
+        let written = ceil((code.key as NSString).size(withAttributes: [.font: fonts.packageCode]).width)
+        return min(maxWidth, packageStripInset + carrier + 6 + written + 4 + height)
+    }
 }
 
 nonisolated extension ChatMeasurer {
@@ -36,37 +47,79 @@ nonisolated extension ChatMeasurer {
         return PackageCodes.recognize(text, apple: apple ?? [], excluding: links)
     }
 
-    /// Lays out the strips under `bubble` from `y`; returns the new bottom.
-    static func packageStrips(
-        into layout: inout ChatRowLayout, below bubble: CGRect, y start: CGFloat, maxWidth: CGFloat, fonts: ChatFonts,
-        place: (CGSize, CGFloat) -> CGRect
-    ) -> CGFloat {
-        var y = start + ChatRowLayout.packageStripGap
-        var bottom = start
-        let height = ChatRowLayout.packageStripHeight(fonts)
-        let shown = layout.packageCodes.prefix(FixedChoices.packageStripsPerMessage)
-        for code in shown {
-            let carrier = ceil((code.carrier.name as NSString).size(withAttributes: [.font: fonts.packageCarrier]).width)
-            let written = ceil((code.key as NSString).size(withAttributes: [.font: fonts.packageCode]).width)
-            let natural = ChatRowLayout.packageStripInset + carrier + 6 + written + 4 + ChatRowLayout.packageGlyphSide(fonts)
-            // As wide as the bubble when it fits (one column), never wider than a bubble may be.
-            let width = min(maxWidth, max(natural, bubble.width))
-            let frame = place(CGSize(width: width, height: height), y)
-            layout.packageStrips.append((code, frame))
-            bottom = frame.maxY
-            y = bottom + ChatRowLayout.packageStripGap
+    /// One clear picture for every chip's placeholder: the attachment only holds the chip's room
+    /// in the line; the chip itself is a view over it (`ChatPackageStripView`), so its glyph can fill.
+    private static let chipPlaceholder = UIImage()
+
+    /// Puts a chip's room in place of each of the first `packageChipsPerMessage` codes in
+    /// `string` (an attachment as wide as the chip), and moves every range after a replaced code
+    /// to where its text now is: the links', the mentions' and the codes'. Returns each chip's
+    /// code with its attachment's index.
+    static func packageChips(
+        in string: NSMutableAttributedString, codes: inout [PackageCode], links: inout [(range: NSRange, url: URL)],
+        mentions: inout [(range: NSRange, mention: ChatMention)], baseAttrs: [NSAttributedString.Key: Any], fonts: ChatFonts, maxWidth: CGFloat
+    ) -> [(code: PackageCode, index: Int)] {
+        let chipped = Array(codes.prefix(FixedChoices.packageChipsPerMessage))
+        guard !chipped.isEmpty else { return [] }
+        let height = ChatRowLayout.packageChipHeight(fonts)
+        let body = baseAttrs[.font] as? UIFont ?? fonts.packageCode
+        // Centered on the words' capitals, as an inline symbol sits.
+        let lift = ((body.capHeight - height) / 2).rounded()
+        // Last to first, so each range still names its text when it is replaced.
+        for code in chipped.reversed() {
+            let attachment = NSTextAttachment()
+            attachment.image = chipPlaceholder
+            let width = ChatRowLayout.packageStripWidth(code, height: height, fonts: fonts, maxWidth: maxWidth)
+            attachment.bounds = CGRect(x: 0, y: lift, width: width, height: height)
+            let chip = NSMutableAttributedString(attachment: attachment)
+            var attrs = baseAttrs
+            attrs.removeValue(forKey: .underlineStyle)
+            chip.addAttributes(attrs, range: NSRange(location: 0, length: chip.length))
+            string.replaceCharacters(in: code.range, with: chip)
         }
-        let extra = layout.packageCodes.count - shown.count
-        if extra > 0 {
-            let text = PackagesWording.more(extra)
-            let size = (text as NSString).size(withAttributes: fonts.footerStrongAttrs)
-            var frame = place(CGSize(width: ceil(size.width) + 2, height: ceil(fonts.footerStrong.lineHeight)), y)
-            frame.origin.x += layout.row.isOwnBubble ? -ChatRowLayout.packageStripInset : ChatRowLayout.packageStripInset
-            layout.packageMore = frame
-            layout.packageMoreText = text
-            bottom = frame.maxY
+        // Where each range now starts: every replaced code before it is one character long.
+        func moved(_ range: NSRange) -> NSRange {
+            var shift = 0
+            for code in chipped where NSMaxRange(code.range) <= range.location { shift += code.range.length - 1 }
+            return NSRange(location: range.location - shift, length: range.length)
         }
-        return bottom
+        var chips: [(code: PackageCode, index: Int)] = []
+        for (index, code) in codes.enumerated() {
+            if index < chipped.count {
+                codes[index].range = NSRange(location: moved(code.range).location, length: 1)
+                chips.append((codes[index], codes[index].range.location))
+            } else {
+                codes[index].range = moved(code.range)
+            }
+        }
+        links = links.map { (moved($0.range), $0.url) }
+        mentions = mentions.map { item in
+            var mention = item.mention
+            mention.range = moved(item.range)
+            return (mention.range, mention)
+        }
+        return chips
+    }
+
+    /// Where each chip's attachment is drawn in the text laid out `width` wide, in the text's
+    /// own coordinates: TextKit as the label lays it out (no line padding), off the main thread.
+    static func packageChipFrames(_ string: NSAttributedString, chips: [(code: PackageCode, index: Int)], width: CGFloat) -> [CGRect] {
+        let storage = NSTextStorage(attributedString: string)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        return chips.map { chip in
+            guard chip.index < string.length, let attachment = string.attribute(.attachment, at: chip.index, effectiveRange: nil) as? NSTextAttachment
+            else { return .zero }
+            let glyph = manager.glyphIndexForCharacter(at: chip.index)
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let baseline = line.minY + manager.location(forGlyphAt: glyph).y
+            let bounds = attachment.bounds
+            return CGRect(x: line.minX + manager.location(forGlyphAt: glyph).x, y: baseline - bounds.maxY, width: bounds.width, height: bounds.height)
+        }
     }
 }
 
@@ -78,6 +131,7 @@ nonisolated extension ChatTimeline.Row {
 }
 
 /// One strip: the carrier and the code on the leading side, the package glyph at the trailing end.
+/// The whole message when it is only a code; a chip where a code is written among other words.
 final class ChatPackageStripView: UIView {
     private(set) var code: PackageCode?
     private let carrierLabel = UILabel()
@@ -108,9 +162,12 @@ final class ChatPackageStripView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ code: PackageCode, saved: Bool, savedName: String?, fonts: ChatFonts) {
+    /// `isWholeMessage`: the message is only this code, so the bubble under the strip draws the
+    /// capsule (and the hold lifts it); a chip in a line of words draws its own.
+    func configure(_ code: PackageCode, saved: Bool, savedName: String?, fonts: ChatFonts, isWholeMessage: Bool) {
         self.code = code
-        backgroundColor = Palette.paperCard
+        backgroundColor = isWholeMessage ? .clear : Palette.paperCard
+        layer.borderWidth = isWholeMessage ? 0 : 0.5
         layer.borderColor = Palette.paperHairline.resolvedColor(with: traitCollection).cgColor
         layer.cornerRadius = bounds.height / 2
         carrierLabel.font = fonts.packageCarrier

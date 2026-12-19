@@ -427,6 +427,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
                 date: date.addingTimeInterval(60), delivery: .read
             ),
             ChatMessage(id: Self.id(9502), sender: leo, isOwn: false, text: "Call me on 986578788855 when they land", date: date.addingTimeInterval(120)),
+            // Only a code (a line break after it, as pasted): the strip alone, no text bubble.
+            ChatMessage(id: Self.id(9503), sender: leo, isOwn: false, text: "RR123456785GB\n", date: date.addingTimeInterval(180)),
         ]
         for message in messages { appendMessage(message, to: Conversation.leo) }
         refreshSummary(Conversation.leo)

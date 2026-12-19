@@ -10,9 +10,18 @@ extension FixedChoices {
         "tracking", "track", "shipment", "shipping", "package", "parcel", "delivery",
         "guia", "rastreo", "rastrear", "seguimiento", "envio", "paquete", "pedido", "entrega",
     ]
-    /// Strips under one message, at most: a third code and more go to the long-press menu ("+1
-    /// more"), so a pasted list never turns a bubble into a table.
-    public static let packageStripsPerMessage = 2
+    /// Codes drawn as chips inside one message's text, at most (packages-polish, owner
+    /// 2026-12-19): a chip replaces the code where it is written, so a message with a few codes
+    /// reads as written; past this a pasted list keeps its codes as underlined text (a tap still
+    /// tracks, the long-press menu still has every one), and a long list never costs a view per
+    /// code.
+    public static let packageChipsPerMessage = 8
+    /// What Packages takes as a code typed or pasted by hand that none of Plain's rules know
+    /// (`PackageCodes.typed`): one run of letters and digits this long, with at least
+    /// `packageTypedMinimumDigits` digits. Carriers Plain has no rule for (OnTrac, LaserShip,
+    /// China Post, regional couriers) use 8 to 35 characters; a word or a sentence is not a code.
+    public static let packageTypedLength = 8...40
+    public static let packageTypedMinimumDigits = 4
     /// A received package stays in Packages' Received section this long, then goes: a delivered
     /// package is clutter, and the chat still has the code.
     public static let packageReceivedKeep: TimeInterval = 30 * 24 * 60 * 60

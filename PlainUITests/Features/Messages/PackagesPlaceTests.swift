@@ -1,10 +1,12 @@
 #if DEBUG
 import XCTest
 
-/// The Packages place (docs/research/tracking-codes.md §7.5, §7.6), on the made-up data
-/// (`-PlainMessagesDesign packages`): More shows Packages only once something is saved; a saved
-/// strip's glyph opens the package's detail, which lists the chat that mentioned it and jumps to
-/// the message; the list marks a package received with a swipe.
+/// The Packages place (docs/research/tracking-codes.md §7.5, §7.6; packages-polish), on the
+/// made-up data (`-PlainMessagesDesign packages`): More shows Packages always; empty, it offers Add
+/// Package, which reads a typed code's carrier and saves it by hand; with packages, "+" in its
+/// header does the same, a code with no carrier is saved too, and a code saved already opens its
+/// package; a saved strip's glyph opens the package's detail, which lists the chat that mentioned
+/// it and jumps to the message; the list marks a package received with a swipe.
 @MainActor
 final class PackagesPlaceTests: XCTestCase {
     override func setUp() async throws {
@@ -36,11 +38,11 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(message.waitFor(timeout: 10), "the chat shows the message")
     }
 
-    func testMoreShowsPackagesOnceSavedAndTheListMarksReceived() throws {
+    func testMoreShowsPackagesBeforeASaveAndTheListMarksReceived() throws {
         let app = launch()
         closeMessages(app)
         openMore(app)
-        XCTAssertFalse(app.buttons["menu.packages"].exists, "no Packages before a save")
+        XCTAssertTrue(app.buttons["menu.packages"].waitFor(timeout: 3), "Packages is a place before any save")
         dismissMenu(app)
         let messages = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(messages.waitFor(timeout: 3))
@@ -50,7 +52,7 @@ final class PackagesPlaceTests: XCTestCase {
         closeMessages(app)
         openMore(app)
         let packages = app.buttons["menu.packages"]
-        XCTAssertTrue(packages.waitFor(timeout: 3), "Packages is a place once something is saved")
+        XCTAssertTrue(packages.waitFor(timeout: 3))
         packages.tap()
         let row = app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch
         XCTAssertTrue(row.waitFor(timeout: 5))
@@ -60,6 +62,108 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(received.waitFor(timeout: 3))
         received.tap()
         XCTAssertTrue(app.staticTexts["Received"].firstMatch.waitFor(timeout: 3), "a Received section")
+    }
+
+    func testTheEmptyPlaceAddsAPackageByHand() throws {
+        let app = launchWithoutMessages()
+        openPackages(app)
+        let empty = app.descendants(matching: .any)["sheetEmptyState"].firstMatch
+        XCTAssertTrue(empty.waitFor(timeout: 5), "the empty place says where packages come from")
+        XCTAssertFalse(app.searchFields.firstMatch.exists, "no search over nothing")
+        let add = app.buttons["packages.add"].firstMatch
+        XCTAssertTrue(add.exists, "Add Package")
+        XCTAssertEqual(app.buttons.matching(identifier: "packages.add").count, 1, "one Add: the empty state's, no \"+\" over nothing")
+        add.tap()
+        let code = app.textFields["packages.add.code"]
+        XCTAssertTrue(code.waitFor(timeout: 5), "the code's field")
+        let save = app.buttons["packages.add.save"]
+        XCTAssertFalse(save.isEnabled, "nothing to save yet")
+        code.typeText("9400 1112 0108 0805 4830 16")
+        let carrier = app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch
+        XCTAssertTrue(carrier.waitFor(timeout: 5), "the carrier is read")
+        XCTAssertTrue(carrier.label.contains("USPS"), carrier.label)
+        XCTAssertTrue(save.isEnabled)
+        let name = app.textFields["packages.add.name"]
+        name.tap()
+        name.typeText("Desk lamp")
+        save.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 5), "back on the list, with the package")
+        XCTAssertTrue(row.label.contains("Desk lamp"), row.label)
+        XCTAssertTrue(row.label.contains("USPS"), row.label)
+        XCTAssertFalse(empty.exists, "the empty state is gone")
+    }
+
+    func testTheListAddsAnyCodeAndFindsOneSavedAlready() throws {
+        let app = launchWithoutMessages(seed: 1)
+        openPackages(app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch.waitFor(timeout: 5), "the seeded package")
+        let add = app.buttons["packages.add"].firstMatch
+        XCTAssertTrue(add.waitFor(timeout: 3), "+ in the list's header")
+        add.tap()
+        let code = app.textFields["packages.add.code"]
+        XCTAssertTrue(code.waitFor(timeout: 5))
+        // Words are no code.
+        code.typeText("hello")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.add.notACode").firstMatch.waitFor(timeout: 5))
+        XCTAssertFalse(app.buttons["packages.add.save"].isEnabled)
+        clear(code)
+        // A code saved already: a tap opens its package.
+        code.typeText("1Z999AA10123456784")
+        let savedLine = app.buttons["packages.add.saved"].firstMatch
+        XCTAssertTrue(savedLine.waitFor(timeout: 5), "it says the code is saved")
+        XCTAssertTrue(savedLine.label.contains("Speakers"), savedLine.label)
+        XCTAssertFalse(app.buttons["packages.add.save"].isEnabled, "never saved twice")
+        savedLine.tap()
+        let detail = app.textFields["package.detail.name"]
+        XCTAssertTrue(detail.waitFor(timeout: 5), "its detail")
+        XCTAssertEqual(detail.value as? String, "Speakers")
+        // Back to the list, then a code no rule knows: saved with no carrier.
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(add.waitFor(timeout: 5))
+        add.tap()
+        XCTAssertTrue(code.waitFor(timeout: 5))
+        code.typeText("C11031500001879")
+        let unknown = app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch
+        XCTAssertTrue(unknown.waitFor(timeout: 5))
+        XCTAssertTrue(unknown.label.contains("Carrier unknown"), unknown.label)
+        app.buttons["packages.add.save"].tap()
+        let generic = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'packages.row' AND label CONTAINS 'C110'")).firstMatch
+        XCTAssertTrue(generic.waitFor(timeout: 5), "saved with its code")
+        XCTAssertTrue(generic.label.hasPrefix("Package"), generic.label)
+    }
+
+    /// Frame strips for the design lead (packages-polish): More with nothing saved, the empty
+    /// place, Add Package empty, with a code read, named, and the list it lands in.
+    func testCapturePlaceEmptyAndAdd() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = launchWithoutMessages()
+        openMore(app)
+        XCTAssertTrue(app.buttons["menu.packages"].waitFor(timeout: 5))
+        pause(0.8)
+        shot("place-0-0-more")
+        app.buttons["menu.packages"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].firstMatch.waitFor(timeout: 5))
+        pause(1)
+        shot("place-0-1-empty")
+        app.buttons["packages.add"].firstMatch.tap()
+        let code = app.textFields["packages.add.code"]
+        XCTAssertTrue(code.waitFor(timeout: 5))
+        pause(1)
+        shot("place-0-2-add")
+        code.typeText("9400 1112 0108 0805 4830 16")
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch.waitFor(timeout: 5))
+        pause(0.8)
+        shot("place-0-3-add-read")
+        let name = app.textFields["packages.add.name"]
+        name.tap()
+        name.typeText("Desk lamp")
+        pause(0.6)
+        shot("place-0-4-add-named")
+        app.buttons["packages.add.save"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch.waitFor(timeout: 5))
+        pause(1)
+        shot("place-0-5-list")
     }
 
     /// Frame strips for the design lead: the place with one package and with twenty, the
@@ -113,6 +217,30 @@ final class PackagesPlaceTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "packages", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
         return app
+    }
+
+    /// Plain with no chat open, optionally with `seed` saved packages.
+    private func launchWithoutMessages(seed: Int = 0) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainNoLaunchSearch"]
+        if seed > 0 { app.launchArguments += ["-PlainPackagesSeed", "\(seed)"] }
+        app.launch()
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+        return app
+    }
+
+    private func openPackages(_ app: XCUIApplication) {
+        openMore(app)
+        let packages = app.buttons["menu.packages"]
+        XCTAssertTrue(packages.waitFor(timeout: 5), "Packages in More")
+        packages.tap()
+        XCTAssertTrue(app.otherElements["packagesSheet"].waitFor(timeout: 5), "the Packages sheet")
+    }
+
+    private func clear(_ field: XCUIElement) {
+        let text = field.value as? String ?? ""
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
     }
 
     private func glyph(carrier: String, in app: XCUIApplication) -> XCUIElement {

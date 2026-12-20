@@ -134,9 +134,11 @@ import Testing
     nonisolated static func data() -> Data? { try? JSONEncoder().encode(help) }
 
     /// The person allowed Plain's AI on the card (team-ai-consent): the chat these tests start with.
-    nonisolated static let allowed = TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
+    static let allowed = TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
 
-    func make(_ recorder: Recorder, consent: TeamConsent? = Self.allowed) async -> TeamChat {
+    func make(_ recorder: Recorder) async -> TeamChat { await make(recorder, consent: Self.allowed) }
+
+    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
             logURL: nil, consent: consent, helpData: { Self.data() }

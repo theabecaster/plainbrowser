@@ -19574,3 +19574,30 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
   never script, style or template text.
 - **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
   never used twice and an entry can go when its tab closes.
+
+## Tabs, windows and the bar: audit fixes (2026-12-20, fix-tabs-windows)
+
+From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (PrivateModeTests).
+
+- **Nothing goes between a split's two halves.** A child of a split's left half goes after the
+  whole split (then after its siblings), so the split stays one entry and one switcher card.
+- **Only a finger let go switches tabs.** A bar swipe the system cancels (a call, Control Center,
+  another gesture) springs back, past half the width too, as the New Tab card already did.
+- **A closed window's batch belongs to every profile it holds.** Reopen Closed Tab in any of
+  those profiles finds it, and shows a tab of the profile asked for.
+- **A list's untouched fallback is no tab of another profile's.** Tabs never offers a list that
+  opens on nothing.
+- **A reopen that lands a tab on another window's screen asks that window to show it**
+  (`AppTabs.requestShow`), so its screen follows the store.
+- **The archive's changes reach every window.** The store counts each change to the archive
+  (`TabStore.archiveRevision`); a window told the store changed elsewhere counts its archive again
+  only when that number moved.
+- **The launch hint is decoded once per value.** The first frame decodes it (it needs it at once);
+  later reads of the same bytes, and the hint a window wrote itself, never decode again.
+- **Search Tabs counts cards.** One split card is one card.
+- **A cancelled press on a bar keeps the bar's changes held for the menu's lift.** A context menu's
+  lift starts with the system cancelling the press, and the menu reports itself visible only once
+  lifted; the gate waits `FixedChoices.barMenuLiftGrace` (0.5 s) before it first looks for a menu.
+  A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
+  stale archive list in a second window gets a second engine tab) needs the restore's callers
+  (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.

@@ -161,24 +161,37 @@ public struct SearchWidgetContent: Hashable, Sendable {
     /// The medium widget's row holds four 44 pt targets with their names.
     public static let favoriteSlots = 4
 
+    /// How long a widget that could not read the file waits to read it again (bug audit W13). The
+    /// app reloads the widget only when the list changes, so without a retry one failed read
+    /// (before the first unlock, say) would leave it empty until the next change. A quarter hour
+    /// is about as often as WidgetKit's budget lets a widget refresh all day.
+    public static let retryAfterFailedRead: TimeInterval = 15 * 60
+
     public var favorites: [SharedFavorite]
     /// The shown favorites' icons (PNG), by favorite id; a favorite without one shows its monogram.
     public var icons: [String: Data]
+    /// The file is there but could not be read: the list is unknown, not empty.
+    public var readFailed: Bool
 
-    public init(favorites: [SharedFavorite], icons: [String: Data] = [:]) {
+    public init(favorites: [SharedFavorite], icons: [String: Data] = [:], readFailed: Bool = false) {
         self.favorites = Array(favorites.prefix(Self.favoriteSlots))
         let shown = Set(self.favorites.map(\.id))
         self.icons = icons.filter { shown.contains($0.key) }
+        self.readFailed = readFailed
     }
 
     /// From the App Group file (empty when there is none), with the icons of the favorites shown.
     public init(file: SharedFavoritesFile?) {
-        let favorites = Array((file?.read() ?? []).prefix(Self.favoriteSlots))
+        let read = file?.readIfPresent()
+        let favorites = Array((read ?? []).prefix(Self.favoriteSlots))
         var icons: [String: Data] = [:]
         for favorite in favorites {
             if let data = file?.iconData(for: favorite) { icons[favorite.id] = data }
         }
-        self.init(favorites: favorites, icons: icons)
+        // No file yet is an empty list (the app writes one and reloads the widget); a file that
+        // is there and does not read is a failure.
+        let failed = read == nil && file.map { FileManager.default.fileExists(atPath: $0.url.path) } == true
+        self.init(favorites: favorites, icons: icons, readFailed: failed)
     }
 
     /// The widget gallery's sample, before the user has favorites of their own.

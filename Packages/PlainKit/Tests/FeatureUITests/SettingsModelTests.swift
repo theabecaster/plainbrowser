@@ -139,6 +139,26 @@ import Testing
         #expect(model.settings.tabLayout == FixedChoices.defaultTabLayout, "back to the stored value, so choosing again saves again")
     }
 
+    /// Bug audit W11: a custom engine whose save failed stayed in the choices, and the saved one
+    /// was gone from them.
+    @Test func aFailedCustomEngineSaveBringsBackTheSavedOne() async throws {
+        let saved = try SettingsModel.customEngine(from: "https://saved.example/?q=%s")
+        var stored = BrowserSettings.defaults
+        stored.searchEngine = saved
+        try await database.saveSettings(stored)
+        let model = SettingsModel(store: FlakySettings(database: database, failSaves: true), clearer: clearer, about: testAbout)
+        await model.load()
+        #expect(model.customEngine == saved)
+        model.customTemplate = "https://failed.example/?q=%s"
+        #expect(model.useCustomTemplate())
+        await model.waitForSaves()
+        await model.waitForSaves()
+        #expect(model.errorMessage != nil)
+        #expect(model.settings.searchEngine == saved)
+        #expect(model.customEngine == saved)
+        #expect(model.engineChoices.filter(\.isCustom) == [saved])
+    }
+
     @Test func aLoadWaitsForSavesStillRunning() async throws {
         let model = SettingsModel(
             store: FlakySettings(database: database, failSaves: false, saveDelay: .milliseconds(50)),

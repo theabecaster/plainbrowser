@@ -35,7 +35,7 @@ nonisolated struct NetscapeBookmarks {
             var pending: (toolbar: Bool, readingList: Bool)?
             var index = 0
             while let open = Self.find(UInt8(ascii: "<"), in: bytes, from: index) {
-                guard let close = Self.find(UInt8(ascii: ">"), in: bytes, from: open + 1) else { break }
+                guard let close = Self.tagEnd(bytes, from: open + 1) else { break }
                 index = close + 1
                 switch Self.tag(bytes, open + 1, close) {
                 case .h3:
@@ -109,6 +109,28 @@ nonisolated struct NetscapeBookmarks {
         guard start < end, let base = bytes.baseAddress else { return nil }
         guard let found = memchr(base.advanced(by: start), Int32(byte), end - start) else { return nil }
         return base.distance(to: UnsafeRawPointer(found))
+    }
+
+    /// The `>` that ends the tag starting at `start` (after its `<`), skipping a `>` inside a quoted
+    /// attribute value (`TITLE="a > b"`). A quote opens a value only right after `=`, as in
+    /// `forEachAttribute`. A value whose quote never closes falls back to the first `>`, as before.
+    private static func tagEnd(_ bytes: UnsafeRawBufferPointer, from start: Int) -> Int? {
+        guard let firstClose = find(UInt8(ascii: ">"), in: bytes, from: start) else { return nil }
+        var index = start
+        while let close = find(UInt8(ascii: ">"), in: bytes, from: index) {
+            guard let equals = find(UInt8(ascii: "="), in: bytes, from: index, upTo: close) else { return close }
+            var valueStart = equals + 1
+            while valueStart < bytes.count, isASCIIWhitespace(bytes[valueStart]) { valueStart += 1 }
+            guard valueStart < bytes.count else { return firstClose }
+            let quote = bytes[valueStart]
+            if quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") {
+                guard let closing = find(quote, in: bytes, from: valueStart + 1) else { return firstClose }
+                index = closing + 1
+            } else {
+                index = valueStart
+            }
+        }
+        return firstClose
     }
 
     private static func asciiEqualsLowercase(_ bytes: UnsafeRawBufferPointer, _ range: Range<Int>, _ lower: StaticString) -> Bool {
@@ -366,7 +388,7 @@ nonisolated struct NetscapeBookmarks {
     private static func text(until closing: Tag, _ bytes: UnsafeRawBufferPointer, from start: Int) -> (String, Int) {
         var index = start
         while let open = find(UInt8(ascii: "<"), in: bytes, from: index) {
-            guard let close = find(UInt8(ascii: ">"), in: bytes, from: open + 1) else { break }
+            guard let close = tagEnd(bytes, from: open + 1) else { break }
             let found = tag(bytes, open + 1, close)
             if found == closing || found == .dt || found == .dl || found == .closeDL {
                 let text = String(decoding: bytes[start..<open], as: UTF8.self)
@@ -380,7 +402,7 @@ nonisolated struct NetscapeBookmarks {
     private static func skipText(until closing: Tag, _ bytes: UnsafeRawBufferPointer, from start: Int) -> Int {
         var index = start
         while let open = find(UInt8(ascii: "<"), in: bytes, from: index) {
-            guard let close = find(UInt8(ascii: ">"), in: bytes, from: open + 1) else { break }
+            guard let close = tagEnd(bytes, from: open + 1) else { break }
             let found = tag(bytes, open + 1, close)
             if found == closing || found == .dt || found == .dl || found == .closeDL {
                 return found == closing ? close + 1 : open

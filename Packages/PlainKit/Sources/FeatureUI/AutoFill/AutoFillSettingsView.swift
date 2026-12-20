@@ -303,6 +303,9 @@ struct AutoFillCardEditor: View {
     @State private var name = ""
     @State private var isScanning = false
     @State private var didAppear = false
+    /// A new card's id, made once: every read of `edited` is the same card, so a second Save
+    /// replaces it instead of adding another (bug audit W11).
+    @State private var draftID = UUID()
     /// The app is not in front: the card is not drawn, so the app switcher's picture has none.
     @State private var isCovered = false
     /// The name's focus (a SwiftUI field).
@@ -377,17 +380,17 @@ struct AutoFillCardEditor: View {
         .sheetTitle(card == nil ? AutoFillRules.addCardTitle : "Card", leading: { EditorBack(isSheetRoot: isSheetRoot) }, trailing: {
             Button("Save") { save() }
                 .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
-                .disabled(edited == nil)
+                .disabled(edited == nil || model.isSaving)
                 .accessibilityIdentifier("autoFill.save")
         })
         .fullScreenCover(isPresented: $isScanning) {
             CardScannerScreen { reading in
                 isScanning = false
                 guard let reading else { return }
-                number = CardNumber.grouped(reading.number)
-                if let month = reading.expiryMonth, let year = reading.expiryYear {
-                    expiry = String(format: "%02d/%02d", month, year % 100)
-                }
+                (number, expiry) = Self.scanned(
+                    number: reading.number, month: reading.expiryMonth, year: reading.expiryYear,
+                    over: (number, expiry)
+                )
                 // What the camera can't read reliably is asked for next.
                 if expiry.isEmpty { cardFocus = .expiry } else { focus = .name }
             }
@@ -411,7 +414,7 @@ struct AutoFillCardEditor: View {
     private var edited: PaymentCard? {
         guard let date = CardNumber.expiry(from: expiry) else { return nil }
         let card = PaymentCard(
-            id: card?.id ?? UUID(), number: number, expiryMonth: date.month, expiryYear: date.year,
+            id: card?.id ?? draftID, number: number, expiryMonth: date.month, expiryYear: date.year,
             holderName: name.trimmingCharacters(in: .whitespaces)
         )
         return card.isValid ? card : nil
@@ -433,6 +436,17 @@ struct AutoFillCardEditor: View {
             onSaved?(card)
             dismiss()
         }
+    }
+
+    /// The number and expiry after a scan. A scan that read no expiry keeps the one typed only
+    /// for the same card: another card never takes the last one's date (bug audit W11).
+    static func scanned(
+        number scannedNumber: String, month: Int?, year: Int?, over current: (number: String, expiry: String)
+    ) -> (number: String, expiry: String) {
+        let number = CardNumber.grouped(scannedNumber)
+        if let month, let year { return (number, String(format: "%02d/%02d", month, year % 100)) }
+        let sameCard = current.number.filter(\.isNumber) == scannedNumber.filter(\.isNumber)
+        return (number, sameCard ? current.expiry : "")
     }
 
     /// A card field took or left the keyboard: the editor's focus follows it.

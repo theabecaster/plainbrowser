@@ -68,6 +68,9 @@ struct CardFieldShaperTests {
         #expect(edit("", 0, 0, "2029-03", .expiry) == Edit(text: "03/29", caret: 5))
         #expect(edit("", 0, 0, " 03/29 ", .expiry) == Edit(text: "03/29", caret: 5))
         #expect(edit("", 0, 0, "0329", .expiry) == Edit(text: "03/29", caret: 5))
+        // Bug audit W11: six digits are MMYYYY, not 03/20.
+        #expect(edit("", 0, 0, "032029", .expiry) == Edit(text: "03/29", caret: 5))
+        #expect(edit("03/20", 0, 5, "122031", .expiry) == Edit(text: "12/31", caret: 5))
     }
 
     @Test func anEditOverASelectionReplacesOnlyIt() {
@@ -141,6 +144,7 @@ struct CardFieldShaperTests {
         #expect(CardFieldShaper.shaped(text: "4242424242424242", as: .number) == "4242 4242 4242 4242")
         #expect(CardFieldShaper.shaped(text: "3 / 2029", as: .expiry) == "03/29")
         #expect(CardFieldShaper.shaped(text: "0329", as: .expiry) == "03/29")
+        #expect(CardFieldShaper.shaped(text: "032029", as: .expiry) == "03/29")
     }
 }
 #endif

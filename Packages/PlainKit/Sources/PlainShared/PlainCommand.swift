@@ -77,8 +77,9 @@ public enum PlainLink {
     /// The command `url` stands for, or nil when it is neither a Plain link nor a web page.
     public static func command(from url: URL) -> PlainCommand? {
         guard let scheme = url.scheme?.lowercased() else { return nil }
-        // A plain web link comes from another app (Plain is the default browser).
-        if scheme == "http" || scheme == "https" { return .open(url, from: .otherApp) }
+        // A plain web link comes from another app (Plain is the default browser). One with no host
+        // (`https:///x`) is no page: it would skip the intro for a tab that never loads.
+        if scheme == "http" || scheme == "https" { return hasHost(url) ? .open(url, from: .otherApp) : nil }
         guard scheme == Self.scheme, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
         }
@@ -92,7 +93,8 @@ public enum PlainLink {
         case "open":
             // Only web pages: a Plain link never opens another scheme.
             guard let address = value("url"), let page = URL(string: address),
-                  let pageScheme = page.scheme?.lowercased(), pageScheme == "http" || pageScheme == "https"
+                  let pageScheme = page.scheme?.lowercased(), pageScheme == "http" || pageScheme == "https",
+                  hasHost(page)
             else { return nil }
             #if DEBUG
             // UI tests reach the other-app path this way: the simulator's default browser is
@@ -117,5 +119,9 @@ public enum PlainLink {
         case "messages": return .openMessages
         default: return nil
         }
+    }
+
+    private static func hasHost(_ url: URL) -> Bool {
+        !(url.host(percentEncoded: false) ?? "").isEmpty
     }
 }

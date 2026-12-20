@@ -252,7 +252,8 @@ public actor SystemSync {
     }
 
     private func write(_ favorites: [SharedFavorite], database: AppDatabase?) async {
-        if shared == nil { shared = file?.read() }
+        // An unreadable file is unknown, not empty: an empty list is written to it, not skipped.
+        if shared == nil { shared = file?.readIfPresent() }
         writeShared(await withIcons(favorites.map(\.withoutIcon), from: database))
     }
 
@@ -273,6 +274,10 @@ public actor SystemSync {
             file?.removeIcons(except: kept)
         } catch {
             log.error("Shared favorites write failed: \(error.localizedDescription, privacy: .public)")
+            // Not written: the file holds what it held, so the next change (or the same list
+            // again) writes it (bug audit W13).
+            shared = nil
+            return
         }
         knownIconFiles = knownIconFiles.filter { kept.contains($0.value.name) }
         shared = favorites
@@ -707,6 +712,8 @@ public actor SystemSync {
             }
         } catch {
             log.error("Shared favorites write failed: \(error.localizedDescription, privacy: .public)")
+            shared = nil
+            return
         }
         shared = updated
         if widgetChanged {

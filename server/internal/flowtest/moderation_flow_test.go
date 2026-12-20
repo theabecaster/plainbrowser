@@ -317,8 +317,14 @@ func TestReportsAndBan(t *testing.T) {
 	e.clock.Advance(20 * time.Hour)
 	e.run("report_reminder")
 	e.bindAlive(otok)
-	if p = e.onePush(); p.aps["alert"].(map[string]any)["body"] != "Report waiting" {
-		t.Fatalf("%s", p.N.Payload)
+	reminders := e.pushes()
+	if len(reminders) != 10 { // the 10 open reports, one push each
+		t.Fatalf("%d reminders", len(reminders))
+	}
+	for _, p := range reminders {
+		if p.aps["alert"].(map[string]any)["body"] != "Report waiting" {
+			t.Fatalf("%s", p.N.Payload)
+		}
 	}
 	e.run("report_reminder")
 	e.noPush()

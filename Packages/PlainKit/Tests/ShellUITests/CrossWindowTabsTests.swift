@@ -35,12 +35,19 @@ import UIKit
         }
     }
 
-    /// Waits for an off-main count to land, bounded.
-    private func wait(until condition: () -> Bool) async {
-        for _ in 0..<200 {
-            if condition() { return }
-            try? await Task.sleep(for: .milliseconds(10))
-            await drainMainQueue()
+    /// Waits for `engine`'s lists to report a change after which `condition` holds (an archive
+    /// count lands off the main thread, then reports); the suite's time limit bounds it.
+    private func wait(_ engine: EngineTabs, until condition: @escaping () -> Bool) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var resumed = false
+            func check() {
+                guard !resumed, condition() else { return }
+                resumed = true
+                engine.onChange = nil
+                done.resume()
+            }
+            engine.onChange = { check() }
+            check()
         }
     }
 
@@ -99,11 +106,13 @@ import UIKit
         database.tabSession.enqueue(.archive([entry], at: Date()))
         a.refreshArchiveState()
         b.refreshArchiveState()
-        await wait { a.hasArchivedTabs && b.hasArchivedTabs }
+        await wait(a) { a.hasArchivedTabs }
+        await wait(b) { b.hasArchivedTabs }
         #expect(a.hasArchivedTabs && b.hasArchivedTabs)
 
         a.deleteArchived([entry.id])
-        await wait { !a.hasArchivedTabs && !b.hasArchivedTabs }
+        await wait(a) { !a.hasArchivedTabs }
+        await wait(b) { !b.hasArchivedTabs }
         #expect(!a.hasArchivedTabs)
         #expect(!b.hasArchivedTabs)
     }

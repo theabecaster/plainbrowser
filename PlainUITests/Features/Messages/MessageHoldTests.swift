@@ -131,6 +131,7 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertTrue(theirs.isHittable, "the message is in view over the keyboard")
         hold(theirs, at: CGVector(dx: 40, dy: min(18, theirs.frame.height / 2)), in: app, showing: "chat.menu.reply")
         pause(0.8)
+        XCTAssertFalse(field.hasKeyboardFocus, "the keyboard steps aside for the menu")
         closeMenu(in: app)
         let back = NSPredicate { _, _ in field.hasKeyboardFocus }
         XCTAssertEqual(
@@ -138,6 +139,8 @@ final class MessageHoldTests: XCTestCase {
             "the composer has the keyboard back for its draft"
         )
         XCTAssertTrue((field.value as? String ?? "").contains("On my way"), "the draft is kept")
+        // The close tap chose nothing: no reply was started (Reply would take the field too).
+        XCTAssertFalse(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "no reply under way")
     }
 
     /// Delete for Me (owner, 2026-12-11): on someone's delivered message it is the menu's last
@@ -239,9 +242,10 @@ final class MessageHoldTests: XCTestCase {
             print("hold-walk menu \(text) \(Date().timeIntervalSince1970)")
             pause(1.2)
             closeMenu(in: app)
-            app.assertNoFieldHoldsTheKeyboard()
             print("hold-walk closed \(text) \(Date().timeIntervalSince1970)")
             pause(1.5)
+            // After the drop: a keyboard brought back would be up by now.
+            app.assertNoFieldHoldsTheKeyboard()
         }
     }
 
@@ -482,13 +486,20 @@ extension XCUIApplication {
         let any = items.firstMatch
         let history = descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
-        let keys = keyboards.firstMatch.exists ? keyboards.firstMatch.frame : .null
+        // Clear of the keys and of the lifted message: it rides beside its menu, so the menu's
+        // frame is widened to the pane's whole width around it.
         let place = history.frame
-        for dy in [0.04, 0.96, 0.5, 0.2, 0.8] where any.exists {
-            let point = CGPoint(x: place.midX, y: place.minY + place.height * dy)
-            guard menu.isNull || !menu.contains(point), keys.isNull || !keys.contains(point) else { continue }
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = any.waitForAbsence(timeout: 3)
+        let keys = keyboards.firstMatch.exists ? keyboards.firstMatch.frame : .null
+        let lifted = menu.isNull ? CGRect.null : CGRect(x: place.minX, y: menu.minY - 80, width: place.width, height: menu.height + 160)
+        let spots = [0.04, 0.96, 0.5, 0.2, 0.8].flatMap { dy in [0.5, 0.15, 0.85].map { CGVector(dx: $0, dy: dy) } }
+        // A pane too short for that (the Duo's inner pane with keys up): clear of the items alone.
+        for clear in [lifted, menu] {
+            for spot in spots where any.exists {
+                let point = CGPoint(x: place.minX + place.width * spot.dx, y: place.minY + place.height * spot.dy)
+                guard clear.isNull || !clear.contains(point), keys.isNull || !keys.contains(point) else { continue }
+                history.coordinate(withNormalizedOffset: spot).tap()
+                _ = any.waitForAbsence(timeout: 3)
+            }
         }
         XCTAssertFalse(any.exists, "the menu closes", file: file, line: line)
     }

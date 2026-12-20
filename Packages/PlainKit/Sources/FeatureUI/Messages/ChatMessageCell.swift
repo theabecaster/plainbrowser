@@ -380,22 +380,13 @@ final class ChatMessageCell: UICollectionViewCell {
         return label
     }()
     private var hasBylineLabel = false
-    /// The package strips under the bubble (tracking-codes §7.2), reused; "+1 more" past them.
+    /// The package strips (tracking-codes §7.2; packages-polish), reused: the chips in the text,
+    /// or the strip that is the whole message. They are the message's own, so a hold lifts them.
     private var packageStripViews: [ChatPackageStripView] = []
-    private lazy var packageMoreLabel: UILabel = {
-        let label = UILabel()
-        label.textColor = Palette.accentOnPaper
-        label.accessibilityIdentifier = "chat.package.more"
-        body.addSubview(label)
-        return label
-    }()
-    private var hasPackageMore = false
     /// Whether a package key is saved, and its name: the strips' glyphs (set by the conversation).
     var packageState: ((String) -> (saved: Bool, name: String?))?
     /// The strips shown, for VoiceOver and the conversation's updates.
     var packageStrips: [ChatPackageStripView] { packageStripViews.filter { !$0.isHidden } }
-    /// "+1 more" in the cell's coordinates, when it shows.
-    var packageMoreFrame: CGRect? { hasPackageMore && !packageMoreLabel.isHidden ? body.convert(packageMoreLabel.frame, to: self) : nil }
     /// Where a place card reads its value and whether it opens now; what a card's tap asks for.
     weak var teamPlaces: (any TeamCardPlaces)?
     var onTeamAction: ((ChatMessage, TeamCardAction) -> Void)?
@@ -697,9 +688,16 @@ final class ChatMessageCell: UICollectionViewCell {
         bubbleView.isHidden = layout.bubble == nil
         if let frame = layout.bubble {
             bubbleView.frame = placed(frame)
-            bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
-            bubbleView.layer.borderWidth = own ? 0 : 0.5
-            bubbleView.layer.cornerRadius = min(MessagesDesign.bubbleRadius, frame.height / 2)
+            if layout.packageOnly {
+                // Only a code: the bubble is the strip's capsule, the same on both sides.
+                bubbleView.backgroundColor = Palette.paperCard
+                bubbleView.layer.borderWidth = 0.5
+                bubbleView.layer.cornerRadius = frame.height / 2
+            } else {
+                bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
+                bubbleView.layer.borderWidth = own ? 0 : 0.5
+                bubbleView.layer.cornerRadius = min(MessagesDesign.bubbleRadius, frame.height / 2)
+            }
         }
         if let frame = layout.teamCard, let mark = message.team {
             hasTeamCardView = true
@@ -914,7 +912,11 @@ final class ChatMessageCell: UICollectionViewCell {
         if let quote { spoken.append("\(MessagesWording.reply): \(quote.text ?? MessagesWording.originalGone)") }
         if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
         if hasMediaView, !mediaView.isHidden { spoken.append(mediaView.spokenDescription) }
-        if let text = layout.attributedText?.string { spoken.append(text) }
+        if layout.packageOnly, let only = layout.packageStrips.first {
+            spoken.append(only.code.written)
+        } else if let text = layout.attributedText?.string {
+            spoken.append(Self.spokenWithCodes(text, strips: layout.packageStrips))
+        }
         // A countdown's 👍, ⏳ and 👎 are its answers, said by name below ("Ana Reyes: In"), never
         // as "thumbs up"; other reactions as ever.
         // Once it has ended they are plain reactions again (the record says who was in).
@@ -955,13 +957,13 @@ final class ChatMessageCell: UICollectionViewCell {
         // A message with Plain Team's cards: the message is read first, then each card's
         // controls, each its own element (VoiceOver can reach Open, Send to Abe, Continue).
         if !packageStrips.isEmpty {
-            // The message, then each strip's Track and Save (and "+1 more").
+            // The message, then each strip's Track and Save.
             spokenMessage.accessibilityLabel = accessibilityLabel
             spokenMessage.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
             spokenMessage.accessibilityTraits = accessibilityTraits
             spokenMessage.accessibilityIdentifier = accessibilityIdentifier
             isAccessibilityElement = false
-            accessibilityElements = [spokenMessage] + packageStrips + (hasPackageMore && !packageMoreLabel.isHidden ? [packageMoreLabel] : [])
+            accessibilityElements = [spokenMessage] + packageStrips
         } else if let cards = teamCardViewIfLoaded {
             spokenMessage.accessibilityLabel = accessibilityLabel
             spokenMessage.accessibilityFrameInContainerSpace = layout.bubble.map(placed) ?? bounds
@@ -1387,9 +1389,8 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasCardView { parts.append(cardView) }
         if hasMediaView { parts.append(mediaView) }
         for (bubble, label) in editBubbles { parts += [bubble, label] }
-        // The package strips under it name its codes: they wait unseen with it.
+        // The package strips are its codes: they wait unseen with it.
         parts += packageStripViews.filter { !$0.isHidden } as [UIView]
-        if hasPackageMore { parts.append(packageMoreLabel) }
         if let only { parts = only }
         // A fade-in still running (`endCoverTransition`) stops here, not after the cover is up.
         for part in parts { part.layer.removeAnimation(forKey: "opacity") }
@@ -1541,8 +1542,6 @@ final class ChatMessageCell: UICollectionViewCell {
         case packageTrack(PackageCode)
         /// A strip's glyph: save it (or show it, saved).
         case packageSave(PackageCode)
-        /// "+1 more": the message's menu.
-        case packageMore
     }
 
     /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
@@ -1568,19 +1567,18 @@ final class ChatMessageCell: UICollectionViewCell {
             let extra = max(0, (44 - reactions.frame.height) / 2)
             if reactions.frame.insetBy(dx: -4, dy: -extra).contains(inBody) { return .reactions }
         }
-        // A strip's own bounds first, then its 44 pt reach: the reach never takes a tap that is
-        // on the strip next to it.
+        // A strip's own bounds first, then its reach: 44 pt for the strip that is the whole
+        // message, a few points for a chip (the lines above and below it keep their links).
         for reach in [false, true] {
             for strip in packageStrips {
                 guard let code = strip.code else { continue }
-                let local = body.convert(inBody, to: strip)
-                let grow = reach ? max(0, (44 - strip.bounds.height) / 2) : 0
-                guard strip.bounds.insetBy(dx: 0, dy: -grow).contains(local) else { continue }
+                let local = liftView.convert(body.convert(inBody, to: liftView), to: strip)
+                let grow = reach ? (layout.packageOnly ? max(0, (44 - strip.bounds.height) / 2) : 4) : 0
+                guard strip.bounds.insetBy(dx: reach ? -2 : 0, dy: -grow).contains(local) else { continue }
                 return strip.saveTarget.contains(local) ? .packageSave(code) : .packageTrack(code)
             }
         }
-        if hasPackageMore, !packageMoreLabel.isHidden, packageMoreLabel.frame.insetBy(dx: -12, dy: -12).contains(inBody) { return .packageMore }
-        // After the strips and "+N more": the footer's wide target would take the line above it.
+        // After the strips: the footer's wide target would take the line above it.
         if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
         if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
         if hasMediaView, !mediaView.isHidden, mediaView.frame.insetBy(dx: -4, dy: -4).contains(inBody) {
@@ -1651,7 +1649,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private func showPackages(_ layout: ChatRowLayout, fonts: ChatFonts) {
         while packageStripViews.count < layout.packageStrips.count {
             let strip = ChatPackageStripView()
-            body.addSubview(strip)
+            // Over the bubble and its words, under the reactions' pill and any cover.
+            liftView.insertSubview(strip, aboveSubview: textLabel)
             packageStripViews.append(strip)
         }
         for (index, strip) in packageStripViews.enumerated() {
@@ -1661,21 +1660,29 @@ final class ChatMessageCell: UICollectionViewCell {
             }
             let item = layout.packageStrips[index]
             strip.isHidden = false
-            strip.frame = placed(item.frame)
+            if !layout.packageOnly, let text = layout.text {
+                // A chip sits where its code is in the words, which read left to right whatever the
+                // interface: placed with the text, then at its offset in it (never mirrored alone).
+                let words = placed(text)
+                strip.frame = item.frame.offsetBy(dx: words.minX - text.minX, dy: words.minY - text.minY)
+            } else {
+                strip.frame = placed(item.frame)
+            }
             let state = packageState?(item.code.key) ?? (saved: false, name: nil)
-            strip.configure(item.code, saved: state.saved, savedName: state.name, fonts: fonts)
+            strip.configure(item.code, saved: state.saved, savedName: state.name, fonts: fonts, isWholeMessage: layout.packageOnly)
         }
-        if let frame = layout.packageMore {
-            hasPackageMore = true
-            packageMoreLabel.isHidden = false
-            packageMoreLabel.font = fonts.footerStrong
-            packageMoreLabel.text = layout.packageMoreText
-            packageMoreLabel.frame = placed(frame)
-            packageMoreLabel.isAccessibilityElement = true
-            packageMoreLabel.accessibilityTraits = .button
-        } else if hasPackageMore {
-            packageMoreLabel.isHidden = true
+    }
+
+    /// The words as VoiceOver says them: each chip's placeholder (an attachment character) is
+    /// its code again, in order, so a message with chips reads as it was written.
+    nonisolated static func spokenWithCodes(_ text: String, strips: [(code: PackageCode, frame: CGRect)]) -> String {
+        guard !strips.isEmpty else { return text }
+        var codes = strips.map(\.code.written).makeIterator()
+        var spoken = ""
+        for character in text {
+            if character == "\u{FFFC}", let code = codes.next() { spoken += code } else { spoken.append(character) }
         }
+        return spoken
     }
 
     /// The mention under a point in the text (group mentions): only on the name's own glyphs.

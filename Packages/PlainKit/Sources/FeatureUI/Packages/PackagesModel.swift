@@ -38,7 +38,6 @@ public final class PackagesModel {
     }
 
     @ObservationIgnored private var generation = 0
-    public var hasPackages: Bool { !packages.isEmpty }
     /// The search field's words (name, carrier or code), filtered in memory: a list of at most
     /// `packagesLimit` short rows.
     public var query = ""

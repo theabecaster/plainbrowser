@@ -116,4 +116,66 @@ import Testing
         #expect(PackageCode.shortened("RB123456785US") == "RB12…85US")
         #expect(PackageCode.shortened("TBA12345") == "TBA12345")
     }
+
+    // MARK: A message that is only a code (packages-polish)
+
+    @Test func aMessageThatIsOnlyACodeIsTheCode() {
+        for text in ["1Z999AA10123456784", "  1Z999AA10123456784\n", "\n1z 999 aa1 01 2345 6784 ", "RR123456785GB"] {
+            let codes = PackageCodes.recognize(text)
+            #expect(PackageCodes.codeOnly(text, codes: codes)?.key == codes.first?.key, "\(text)")
+            #expect(PackageCodes.codeOnly(text, codes: codes) != nil, "\(text)")
+        }
+    }
+
+    @Test func anyOtherWordKeepsTheTextBubble() {
+        for text in ["Tracking: 1Z999AA10123456784", "1Z999AA10123456784 thanks", "1Z999AA10123456784.", "1Z999AA10123456784 RR123456785GB", "hello"] {
+            #expect(PackageCodes.codeOnly(text, codes: PackageCodes.recognize(text)) == nil, "\(text)")
+        }
+        // A weak code with no agreement is no code, so the message stays text.
+        #expect(PackageCodes.codeOnly("986578788855", codes: PackageCodes.recognize("986578788855")) == nil)
+    }
+
+    // MARK: A code added by hand (packages-polish)
+
+    @Test func typedStrongCodesKeepTheirCarrier() {
+        let cases: [(String, PackageCarrier, String)] = [
+            ("1Z999AA10123456784", .ups, "1Z999AA10123456784"),
+            (" 1z 999 aa1 01 2345 6784 ", .ups, "1Z999AA10123456784"),
+            ("9400 1112 0108 0805 4830 16", .usps, "9400111201080805483016"),
+            ("rr123456785gb", .post("GB"), "RR123456785GB"),
+            ("Your UPS package 1Z5R89390357567127 is on its way", .ups, "1Z5R89390357567127"),
+        ]
+        for (input, carrier, key) in cases {
+            let code = PackageCodes.typed(input)
+            #expect(code?.key == key, "\(input)")
+            #expect(code?.carrier == carrier, "\(input)")
+        }
+    }
+
+    @Test func typedWeakCodesNeedNoAppleWhenTheyAreAllThatWasEntered() {
+        #expect(PackageCodes.typed("986578788855")?.carrier == .fedex)
+        #expect(PackageCodes.typed("9865 7878 8855")?.carrier == .fedex, "typed in groups")
+        #expect(PackageCodes.typed("9865 7878 8855")?.key == "986578788855")
+        #expect(PackageCodes.typed("3318810025")?.carrier == .dhl)
+        #expect(PackageCodes.typed("Tracking: 986578788855")?.carrier == .fedex, "a cue word beside it")
+    }
+
+    @Test func typedUnknownCodesAreSavedWithNoCarrier() {
+        for input in ["C11031500001879", "LP00123456789012", "1LS7 2345 6789 0123", "986578788856"] {
+            let code = PackageCodes.typed(input)
+            #expect(code?.carrier == .other, "\(input)")
+            #expect(code?.key == PackageCodes.key(input.trimmingCharacters(in: .whitespaces)), "\(input)")
+        }
+        #expect(PackageCarrier.other.trackingURL(for: "C11031500001879") == nil)
+        #expect(PackageCarrier.other.trackingPage == nil)
+        #expect(!PackageCarrier.other.isKnown)
+    }
+
+    @Test func typedWordsAreNoCode() {
+        for input in ["", "   ", "hello", "Call me 986578788855", "ABCDEFGHIJK", "12345", "1Z99", "see https://example.com/123456789",
+                      "Pedido: 4024 0071 9896 4 llega mañana", "Please call 123456789012", "Please call 9865 7878 8855",
+                      String(repeating: "1", count: 41)] {
+            #expect(PackageCodes.typed(input) == nil, "\(input)")
+        }
+    }
 }

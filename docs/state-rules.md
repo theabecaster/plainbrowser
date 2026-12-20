@@ -423,9 +423,10 @@ choice closes the sheet, a zoom step keeps it open and redraws it),
 Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
 Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
 Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page and on Start, not on a fallback tab alone in its list,
-`ControlRules.moreNewTab`), History, Reading List, Favorites and Settings. Where the phone bar's
+`ControlRules.moreNewTab`), History, Reading List, Packages, Favorites and Settings. Where the phone bar's
 tabs slot is the grabber, New Tab and Show All Tabs ("All Tabs") make a tabs row of their own above
-the places (six chips do not fit one row). Print and Save as PDF
+the places (six chips do not fit one row); New Tab alone with the five places is a row of its own
+above them, for the same reason (packages-polish, 2026-12-19). Print and Save as PDF
 are in the share sheet (Share), as in Safari and Chrome. Without a page (the start screen) it
 holds the rows from the window's chips on.
 
@@ -465,8 +466,9 @@ holds the rows from the window's chips on.
 | New Tab (chip, first of the tabs row) | the phone bar, unless a fallback tab stands alone in its list (`ControlRules.moreNewTab`) | ← same | ← | ← | ← | ← | Opens a tab of the kind on screen. Not where the bar has its own "+". |
 | Show All Tabs (chip "All Tabs", beside New Tab) | the phone bar: where the switcher has something to show | ← same | ← | ← | ← | ← | `ControlRules.moreShowAllTabs`: the grabber's predicate, the swipe up's (principle 3). The phone bar's guaranteed way to the switcher that is neither a gesture nor the grabber's short band (lead, 2026-12-11). The tabs menu's words. Not where the bar has a Tabs button (the Duo, the top bar). |
 | Downloads | while the Downloads list has a row (running, or finished this launch or an earlier one while its file exists) | ← same | ← | ← | ← | ← | Subtitle "1 in progress" while one runs. Clear List empties it and the row goes. |
-| Reading List | shown | shown | shown | shown | shown | shown | After History in the places' chip row (History, Reading List, Favorites, Settings). Always there, like History: its empty state says how to fill it. Dims while the database opens. |
+| Reading List | shown | shown | shown | shown | shown | shown | After History in the places' chip row (History, Reading List, Packages, Favorites, Settings). Always there, like History: its empty state says how to fill it. Dims while the database opens. |
 | History, Favorites, Settings | shown | shown | shown | shown | shown | shown | Dim only in the first moments while the database opens. History opens in the side pane where the pane can show, a sheet elsewhere. |
+| Packages | shown | shown | shown | shown | shown | shown | After Reading List, always, saved packages or none (owner, 2026-12-19: "should show regardless"). Empty, it says where packages come from and offers Add Package; with packages, "+" in its header adds one by hand. Dims while the database opens. |
 
 ## 5. The tabs menu (long press on the tabs slot)
 

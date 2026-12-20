@@ -22,8 +22,15 @@ extension Signposts {
     public static let packagesShow: StaticString = "packages.show"
     /// A package's detail opened (event; from where).
     public static let packageDetail: StaticString = "package.detail"
-    /// Event: "+N more" under a message's strips opened its menu of the other codes.
-    public static let packageMoreMenu: StaticString = "package.moreMenu"
+    /// Interval: Add Package opened from Packages (the empty list's button or the list's "+"),
+    /// to its field on screen.
+    public static let packageAddShow: StaticString = "package.addShow"
+    /// Interval: a typed or pasted code read by Plain's rules (off the main thread).
+    public static let packageAddRecognize: StaticString = "package.addRecognize"
+    /// Event: the system Paste button handed Add Package the clipboard's text.
+    public static let packageAddPaste: StaticString = "package.addPaste"
+    /// Event: Add Package saved a code (carrier, or "other" for a code with no carrier).
+    public static let packageAddSave: StaticString = "package.addSave"
     /// Interval: the mentions of one key read for the detail.
     public static let packageMentions: StaticString = "package.mentions"
     /// A mention tapped: the chat opens at its message (event).

@@ -4935,8 +4935,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             trackPackage(code, from: "tap")
         case .packageSave(let code):
             savePackage(code, of: message, from: cell)
-        case .packageMore:
-            showMenuForMore(of: message, cell: cell)
         case .bubble, .cover, .none:
             break
         }
@@ -5572,7 +5570,6 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
     func editMenuInteraction(
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-        if let key = configuration.identifier as? String, let menu = packageMoreMenu(key) { return menu }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
@@ -5597,7 +5594,6 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
 
     /// The menu points at the message itself (its bubble, card or photos), not at the finger.
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
-        if let key = configuration.identifier as? String, let rect = packageMoreRect(key) { return rect }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let index = indexByMessage[id],
               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let focus = cell.focusFrame

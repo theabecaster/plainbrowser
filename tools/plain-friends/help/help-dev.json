@@ -15069,6 +15069,18 @@
      "text": "React with any emoji: tap the smiley at the end of the row. The row learns the emoji you use most."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message that is only a tracking code shows as the package alone. More › Packages is always there; Add Package saves a code by hand."
+    }
+   ]
   }
  ]
 }

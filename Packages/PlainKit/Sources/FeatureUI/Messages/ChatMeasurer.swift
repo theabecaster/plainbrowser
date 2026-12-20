@@ -388,13 +388,16 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var links: [(range: NSRange, url: URL)] = []
     /// The mentions in `attributedText` (its own units): a tap on one opens that person.
     var mentions: [(range: NSRange, mention: ChatMention)] = []
-    /// Package tracking codes in `attributedText` (tracking-codes §7.2), underlined like links: a
-    /// tap tracks one. The first `packageStripsPerMessage` get a strip under the bubble (carrier,
-    /// code and the save glyph); "+1 more" past them opens the message's menu.
+    /// Package tracking codes in the message (tracking-codes §7.2; packages-polish): the first
+    /// `packageChipsPerMessage` are chips where they are written (the carrier, the code and the
+    /// save glyph), past them underlined like links; a tap tracks one. Every one is in the menu.
     var packageCodes: [PackageCode] = []
+    /// The strips drawn, in row coordinates: the chips in the text, or the one strip that is
+    /// the whole message (`packageOnly`).
     var packageStrips: [(code: PackageCode, frame: CGRect)] = []
-    var packageMore: CGRect?
-    var packageMoreText: String?
+    /// The message is only a tracking code: its bubble is the strip, no text bubble above it
+    /// (owner, 2026-12-19).
+    var packageOnly = false
     /// A code here waits on Apple's word (`PackageAgreements`): the row is measured again once
     /// it is known.
     var packageAgreementPending = false
@@ -496,8 +499,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.mentions = []
         covered.packageCodes = []
         covered.packageStrips = []
-        covered.packageMore = nil
-        covered.packageMoreText = nil
+        covered.packageOnly = false
         covered.packageAgreementPending = false
         covered.isEmojiOnly = false
         covered.reactions = nil
@@ -896,7 +898,7 @@ nonisolated enum ChatMeasurer {
                 message.mentions.first { $0.range.location == range.start }?.name
             }
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
-        if !text.isEmpty || message.quote != nil {
+        words: if !text.isEmpty || message.quote != nil {
             if layout.card != nil || layout.media != nil { y += 3 }
             // A Plain Team answer with a card is a bubble with its card, whatever its words.
             let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && message.team?.hasCard != true
@@ -923,12 +925,29 @@ nonisolated enum ChatMeasurer {
                 // Not in a message on its way (it is recognized once it has left), nor in an
                 // automatic answer (§7.1).
                 if !automatic, message.kind == .message, message.delivery != .sending, message.delivery != .failed {
-                    foundCodes = packageCodes(in: text, links: foundLinks.map(\.range), pending: &layout.packageAgreementPending)
+                    // Not inside a link or a mention's name: those keep their own tap.
+                    let taken = foundLinks.map(\.range) + shownMentions.map(\.range)
+                    foundCodes = packageCodes(in: text, links: taken, pending: &layout.packageAgreementPending)
                 }
             } else {
                 foundLinks = []
                 shownMentions = []
             }
+            // A message that is only a code (whitespace aside): the strip alone is the message,
+            // in place of its bubble (packages-polish, owner 2026-12-19).
+            if message.quote == nil, message.countdown == nil, message.team == nil, layout.card == nil, layout.media == nil,
+               shownMentions.isEmpty, let only = PackageCodes.codeOnly(text, codes: foundCodes) {
+                let height = ChatRowLayout.packageStripHeight(fonts)
+                let size = CGSize(width: ChatRowLayout.packageStripWidth(only, height: height, fonts: fonts, maxWidth: maxBubble), height: height)
+                let frame = place(size, at: y)
+                layout.packageCodes = [only]
+                layout.packageOnly = true
+                layout.bubble = frame
+                layout.packageStrips = [(only, frame)]
+                y += size.height
+                break words
+            }
+            var chips: [(code: PackageCode, index: Int)] = []
             let attributed: NSAttributedString
             if foundLinks.isEmpty, shownMentions.isEmpty, foundCodes.isEmpty {
                 attributed = NSAttributedString(string: text, attributes: baseAttrs)
@@ -938,9 +957,8 @@ nonisolated enum ChatMeasurer {
                 for link in foundLinks {
                     mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
                 }
-                // A code is underlined as a link is (Apple's look), never colored.
-                layout.packageCodes = foundCodes
-                for code in foundCodes {
+                // A code past the chips is underlined as a link is (Apple's look), never colored.
+                for code in foundCodes.dropFirst(FixedChoices.packageChipsPerMessage) {
                     mutable.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: code.range)
                 }
                 for span in shownMentions {
@@ -953,6 +971,13 @@ nonisolated enum ChatMeasurer {
                     tapped.range = span.range
                     layout.mentions.append((span.range, tapped))
                 }
+                // The codes become chips where they are written; what follows them moves up.
+                var codes = foundCodes
+                chips = Self.packageChips(
+                    in: mutable, codes: &codes, links: &layout.links, mentions: &layout.mentions, baseAttrs: baseAttrs, fonts: fonts,
+                    maxWidth: maxBubble - insets.left - insets.right
+                )
+                layout.packageCodes = codes
                 attributed = mutable
             }
             if !text.isEmpty { layout.attributedText = attributed }
@@ -1014,7 +1039,12 @@ nonisolated enum ChatMeasurer {
                     }
                 }
                 if !text.isEmpty {
-                    layout.text = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                    let textFrame = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                    layout.text = textFrame
+                    if !chips.isEmpty {
+                        let frames = Self.packageChipFrames(attributed, chips: chips, width: textFrame.width)
+                        layout.packageStrips = zip(chips, frames).map { ($0.code, $1.offsetBy(dx: textFrame.minX, dy: textFrame.minY)) }
+                    }
                 }
                 if teamCards > 0 {
                     layout.teamCard = CGRect(x: frame.minX + insets.left, y: frame.minY + top + textSize.height, width: maxText, height: teamCards)
@@ -1051,10 +1081,6 @@ nonisolated enum ChatMeasurer {
             layout.reactions = CGRect(x: x, y: top, width: pill.width, height: pill.height)
             layout.reactionText = text
             y = top + pill.height
-        }
-
-        if !layout.packageCodes.isEmpty, let bubbleFrame = layout.bubble {
-            y = packageStrips(into: &layout, below: bubbleFrame, y: y, maxWidth: maxBubble, fonts: fonts, place: place)
         }
 
         if let c = message.countdown, !message.isCovered, let focus = layout.bubble {

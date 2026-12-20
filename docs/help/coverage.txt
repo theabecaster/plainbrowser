@@ -82,6 +82,7 @@ control 4. The page sheet | Leave Private = private-tabs
 control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
 control 4. The page sheet | Downloads = downloads
 control 4. The page sheet | Reading List = reading-list
+control 4. The page sheet | Packages - no article yet: More › Packages explains itself (empty state and Add Package); the release note covers it
 control 4. The page sheet | History, Favorites, Settings = add-favorite
 control 5. The tabs menu | New Tab = new-tab
 control 5. The tabs menu | New Private Tab = private-tabs

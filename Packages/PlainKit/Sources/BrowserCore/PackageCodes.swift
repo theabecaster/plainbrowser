@@ -23,11 +23,16 @@ public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
     public static let canadaPost = PackageCarrier(rawValue: "canadaPost")
     public static func post(_ country: String) -> PackageCarrier { PackageCarrier(rawValue: "post(\(country.uppercased()))") }
 
+    /// A code saved by hand that none of Plain's rules know (`PackageCodes.typed`): no carrier,
+    /// no page of its own. Track searches the code with the person's search engine.
+    public static let other = PackageCarrier(rawValue: "other")
+
     /// The carrier's name as people know it (proper names: the same in every language).
-    /// The carrier's name; a carrier this build doesn't know (synced from a later one) reads as
-    /// "Post" for a country's post, else its id.
+    /// A carrier this build doesn't know (synced from a later one) reads as "Post" for a
+    /// country's post, else its id; a code with no carrier reads "Package".
     public var name: String {
         if let entry = Self.table[rawValue] { return entry.name }
+        if self == .other { return String(localized: "Package") }
         return rawValue.hasPrefix("post(") ? String(localized: "Post") : rawValue
     }
 
@@ -215,6 +220,52 @@ public enum PackageCodes {
         if all.allSatisfy(\.isStrong) { return all }
         let cue = hasCueWord(text)
         return all.filter { $0.isStrong || cue }
+    }
+
+    /// The one code `text` is, whitespace and line breaks aside, among the `codes` found in it:
+    /// a message that is only a tracking code shows as the package alone, with no text bubble
+    /// (packages-polish, owner 2026-12-19). Nil when the text holds anything else.
+    public static func codeOnly(_ text: String, codes: [PackageCode]) -> PackageCode? {
+        guard codes.count == 1, let code = codes.first else { return nil }
+        let ns = text as NSString
+        guard code.range.location != NSNotFound, NSMaxRange(code.range) <= ns.length else { return nil }
+        let before = ns.substring(to: code.range.location)
+        let after = ns.substring(from: NSMaxRange(code.range))
+        return before.allSatisfy(\.isWhitespace) && after.allSatisfy(\.isWhitespace) ? code : nil
+    }
+
+    /// A code typed or pasted into Packages by hand. The person says it is a code, so a weak
+    /// form needs no Apple agreement: its own check is enough when it is all that was entered
+    /// (spaces and dashes allowed), or when a cue word is beside it in a pasted message. A
+    /// strong form is found anywhere in what was pasted. When none of Plain's rules know it, one
+    /// run of letters and digits shaped like a code (`packageTypedLength`,
+    /// `packageTypedMinimumDigits`) is a code with no carrier (`.other`). Nil for anything else.
+    /// Small and synchronous; Packages runs it off the main thread as the field changes.
+    public static func typed(_ input: String) -> PackageCode? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A pasted message is a few lines; a page's text is not a code.
+        guard !trimmed.isEmpty, trimmed.utf16.count <= FixedChoices.packageTypedInputLimit else { return nil }
+        let whole = NSRange(location: 0, length: (trimmed as NSString).length)
+        let found = candidates(trimmed, excluding: [])
+        if let strong = found.first(where: \.isStrong) { return strong }
+        if let weak = found.first, weak.range == whole || hasCueWord(trimmed) { return weak }
+        // Typed in groups ("1234 5678 9012"): the weak forms are contiguous digits.
+        let compact = key(trimmed)
+        let shaped = !compact.isEmpty && compact.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) }
+        guard shaped else { return nil }
+        // One code written in groups, not words around a number ("Call me 986578788855"): every
+        // group holds a digit, or is a short letter prefix or suffix ("LX", "US").
+        let groups = trimmed.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "\u{00A0}" })
+        guard groups.allSatisfy({ $0.contains(where: \.isNumber) || $0.count <= 3 }) else { return nil }
+        if compact != trimmed, var grouped = candidates(compact, excluding: []).first,
+           grouped.range == NSRange(location: 0, length: compact.utf16.count) {
+            grouped.range = whole
+            grouped.written = trimmed
+            return grouped
+        }
+        let digits = compact.utf8.filter { $0 >= 48 && $0 <= 57 }.count
+        guard FixedChoices.packageTypedLength.contains(compact.count), digits >= FixedChoices.packageTypedMinimumDigits else { return nil }
+        return PackageCode(range: whole, written: trimmed, key: compact, carrier: .other, isStrong: false)
     }
 
     // MARK: Rules

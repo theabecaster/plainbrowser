@@ -20,15 +20,16 @@ extension BrowserViewController {
         sidePaneUI.controller?.messages?.packages = model
     }
 
-    /// More's places row: Packages, once something is saved (tracking-codes §7.5).
-    func packagesMenuItem() -> UIAction? {
-        guard let model = sheets.packages() else { return nil }
+    /// More's places row: Packages, always (packages-polish, owner 2026-12-19: empty, it shows
+    /// where packages come from and adds one by hand). Dimmed only while the database opens.
+    func packagesMenuItem() -> UIAction {
+        let model = sheets.packages()
         // Read again for the next time More opens: iCloud may bring packages while it is away.
-        defer { model.refresh() }
-        guard model.hasPackages else { return nil }
+        model?.refresh()
         let item = UIAction(title: PackagesWording.packages, image: UIImage(systemName: "shippingbox")) { [weak self] _ in
             self?.showPackages(opening: nil)
         }
+        if model == nil { item.attributes = .disabled }
         item.accessibilityIdentifier = "menu.packages"
         return item
     }
@@ -100,10 +101,13 @@ extension BrowserViewController {
     func showPackages(opening key: String?) {
         let actions = PackagesActions(
             track: { [weak self] package in
-                // The carrier's own page, from Plain's own table (owner, 2026-12-18).
-                guard let url = package.carrier.trackingURL(for: package.key) ?? package.carrier.trackingPage else { return }
-                if package.carrier.trackingURL(for: package.key) == nil { UIPasteboard.plain.string = package.key }
                 guard let self else { return }
+                // The carrier's own page, from Plain's own table (owner, 2026-12-18). A code saved
+                // by hand with no carrier: a search for it with the person's engine, which names
+                // its carrier (packages-polish).
+                let search = package.carrier == .other ? self.data.searchEngine.resultsURL(for: package.key) : nil
+                guard let url = search ?? package.carrier.trackingURL(for: package.key) ?? package.carrier.trackingPage else { return }
+                if search == nil, package.carrier.trackingURL(for: package.key) == nil { UIPasteboard.plain.string = package.key }
                 let ticket = self.sidePaneUI.ticket()
                 self.closeSheet { [weak self] in self?.openPackagePage(url, ticket: ticket) }
             },

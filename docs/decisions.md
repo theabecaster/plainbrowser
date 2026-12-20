@@ -19066,8 +19066,9 @@ owner's decisions below override it where they differ.
   Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
   the code, say "Code copied" and open their tracking page.
 - **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
-  two (`FixedChoices.packageStripsPerMessage`), then "+N more". Codes are not recognized in
-  messages still sending or failed, nor in automatic answers.
+  two, then "+N more". Replaced on 2026-12-19 by "Packages, polished" below: a message that is
+  only a code is the strip alone, and a code among other words is a chip where it is written.
+  Codes are not recognized in messages still sending or failed, nor in automatic answers.
 - **Saved packages are browser data, not Messages data.** They live in the profile's database
   (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
   does not clear them, as it does not clear the reading list.
@@ -19115,6 +19116,72 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
   rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
   step already scrolls, so it still fits the Duo's outer screen.
+
+## Packages, polished (owner, 2026-12-19, packages-polish)
+
+Owner feedback on TestFlight 2612191241: "packages message seems redundant should be a single
+bubble that looks just like the bottom bar one does now … just ensure there's ways to save and go
+to it like there is now", and "packages in more menu should show regardless of wether you have any
+or not … a way to add a new one from the empty list as well as the list with items already … the
+experience should just be improved over all".
+
+- **A message that is only a tracking code is the strip alone** (owner's choice): the carrier, the
+  code and the save glyph in the strip's capsule, with no text bubble. Whitespace and line breaks
+  around the code do not count (`PackageCodes.codeOnly`). It is the message's bubble: the hold
+  lifts the capsule, reactions sit on its foot, a reply swipe and the menu work as on any bubble,
+  on both sides of the chat the same paper capsule. A quote, a countdown, a photo, a card or a
+  mention keeps the text bubble.
+- **A code among other words is a chip where it is written**, in the same strip style (carrier,
+  code, glyph), and nothing sits under the bubble. Why a chip in place and not strips under the
+  bubble: the code is already in the words, so a strip under them said it twice (the owner's
+  "redundant"); in place, several codes read as the sentence wrote them ("RB…, TBA… and PQ…"), with
+  no second list to match against the first. The chip is a text attachment as wide as the strip
+  (a TextKit attachment, so a code never breaks across lines) with the strip's view over it, so
+  its glyph still fills when saved. Measured off the main thread with the rest of the row.
+- **"+N more" is gone.** It existed so strips under a bubble never stacked into a table; chips in
+  the text don't stack. Up to `FixedChoices.packageChipsPerMessage` (8) codes are chips; past that
+  a pasted list keeps its codes as underlined text (a tap tracks) so a long list never costs a
+  view per code. The long-press menu still lists every code, each its own submenu.
+- **Packages is always in More**, after Reading List, dimmed only while the database opens. With
+  New Tab that makes six chips on the phone bar's row, which the SE cannot fit: New Tab then
+  takes a row of its own above the places, as a lone chip does (`placesChipsPerRow`).
+- **Empty, Packages is designed, not blank:** its glyph, one sentence ("Codes you save from chats
+  and pages show here.") and one main button, Add Package; no search field over nothing. With
+  packages, "+" in the sheet's header adds one (the header's leading side, where Favorites' Edit
+  and Downloads' Clear sit; Done keeps the trailing side).
+- **Add Package by hand:** one screen pushed in the sheet: the code (monospaced, capitals, no
+  autocorrect), the carrier read under it as typed with the rules a chat uses, a name whose prompt
+  is what an empty name saves as ("UPS package"), and Save. A typed code is the person's word that
+  it is a code, so a digits-only form (FedEx, DHL, Estafeta) needs only its own check, no cue word
+  and no Apple agreement (`PackageCodes.typed`); a strong form is found in a pasted message too.
+  Read off the main thread as the field changes.
+- **An unknown code is saved, with no carrier** (`PackageCarrier.other`): one run of letters and
+  digits, 8 to 40 long with at least 4 digits, groups allowed ("1LS7 2345 …"), never words around a
+  number. Why: Plain's table has a dozen carriers and people get parcels from many more (OnTrac,
+  LaserShip, China Post, local couriers); refusing their codes would make Packages useless for
+  them, and a list of what is coming is worth keeping even without a carrier page. Its Track
+  searches the code with the person's search engine, which names the carrier; Plain still never
+  calls a tracker service (no server call, no status). The row shows its code and day; the add
+  screen says "Carrier unknown". A build before this one shows such a package's carrier as
+  "other" and its Track does nothing (TestFlight only).
+- **Paste with no paste alert:** the system Paste button (`PasteButton`), which hands the text over
+  only on the person's tap, so iOS asks nothing. It shows beside the empty field only when Apple's
+  detector sees a tracking number or a number on the clipboard (`detectedPatterns`: patterns,
+  never the text, so no alert either). The pasted message's code fills the field, its other words
+  stay out. The field's own Paste (the edit menu) works for anything the detector missed. An
+  isolated test run never looks at the clipboard.
+- **The code field asks for tracking numbers** (`textContentType(.shipmentTrackingNumber)`), so
+  iOS offers codes from Mail and Messages above the keyboard. The keyboard comes up once the
+  screen has arrived (`onArrival`: after the push's transition), never during it: rising
+  mid-push drops frames on a phone, and it left XCUITest waiting 60 s for animations that had
+  ended (Plain's main thread idle in the spindump, iPhone 17, 2026-12-19). The tests run this
+  same path; nothing is different in a test run.
+- **A code saved already says so** ("Saved as “Speakers”"), Save stays dimmed, and a tap opens
+  that package: never two of one code.
+- **The update intro's demo** shows the new look: the friend's words, then their message that is
+  only the code, drawn as the strip alone.
+- Signposts: `package.addShow` (Add Package asked for, to its field), `package.addRecognize`,
+  `package.addPaste`, `package.addSave`; `package.moreMenu` went with "+N more".
 
 ## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
 

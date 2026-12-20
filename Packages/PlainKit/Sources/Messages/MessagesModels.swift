@@ -776,6 +776,13 @@ public enum ReportedReactionID {
         public let authorID: String
         public let reactorID: String
         public let emoji: String
+
+        public init(messageID: String, authorID: String, reactorID: String, emoji: String) {
+            self.messageID = messageID
+            self.authorID = authorID
+            self.reactorID = reactorID
+            self.emoji = emoji
+        }
     }
 
     public static func make(messageID: String, authorID: String, reactorID: String, emoji: String) -> String {

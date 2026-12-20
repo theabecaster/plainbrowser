@@ -492,16 +492,17 @@ extension XCUIApplication {
         let keys = keyboards.firstMatch.exists ? keyboards.firstMatch.frame : .null
         let lifted = menu.isNull ? CGRect.null : CGRect(x: place.minX, y: menu.minY - 80, width: place.width, height: menu.height + 160)
         let spots = [0.04, 0.96, 0.5, 0.2, 0.8].flatMap { dy in [0.5, 0.15, 0.85].map { CGVector(dx: $0, dy: dy) } }
-        // A history the menu and the keys fill (the Duo's short panes): anywhere else in the
-        // window. While a menu is up the system takes any tap outside it to close the menu, and
-        // nothing under it is touched.
+        // A history the menu and the keys fill (the Duo's short panes): beside it in the window,
+        // at the history's heights only. While a menu is up the system takes a tap outside it to
+        // close the menu, but not one on the status bar, which scrolls the history to its top.
         let window = windows.firstMatch
-        for (area, clear) in [(history, lifted), (window, lifted), (window, menu)] {
-            let frame = area.frame
+        let wide = CGRect(x: window.frame.minX, y: place.minY, width: window.frame.width, height: place.height)
+        for (area, clear) in [(place, lifted), (wide, lifted), (wide, menu)] {
             for spot in spots where any.exists {
-                let point = CGPoint(x: frame.minX + frame.width * spot.dx, y: frame.minY + frame.height * spot.dy)
+                let point = CGPoint(x: area.minX + area.width * spot.dx, y: area.minY + area.height * spot.dy)
                 guard clear.isNull || !clear.contains(point), keys.isNull || !keys.contains(point) else { continue }
-                area.coordinate(withNormalizedOffset: spot).tap()
+                window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: point.x - window.frame.minX, dy: point.y - window.frame.minY)).tap()
                 _ = any.waitForAbsence(timeout: 3)
             }
         }

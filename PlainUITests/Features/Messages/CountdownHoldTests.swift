@@ -64,7 +64,7 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertEqual(later.frame.minY, first.frame.minY, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
         XCTAssertEqual(later.frame.width, first.frame.width, accuracy: 0.5, "the time keeps its width: \(first.raw) then \(later.raw)")
 
-        closeMenu(in: app)
+        app.closeMessageMenu()
         let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && $0.landed > first.landed && !$0.mirror }), "the message lands")
         XCTAssertTrue(landed.inLift, "the time is part of the message in its row: \(landed.raw)")
         XCTAssertTrue(rest.insetBy(dx: -1, dy: -1).contains(landed.frame), "the time is back on the row: \(landed.raw) in \(rest)")
@@ -177,7 +177,7 @@ final class CountdownHoldTests: XCTestCase {
             shot("\(name)-3-menu-end")
         }
         mark(name, "dismiss", app)
-        closeMenu(in: app)
+        app.closeMessageMenu()
         shot("\(name)-4-dismissing")
         pause(1.2)
         mark(name, "landed", app)
@@ -201,24 +201,6 @@ final class CountdownHoldTests: XCTestCase {
             _ = menu.waitFor(timeout: 3)
         }
         XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line)
-    }
-
-    /// A tap on the dimmed conversation, clear of the menu: the system places the menu above or
-    /// below the message, so the tap goes where no item is (a tap at a fixed place once fell on
-    /// Reply, which opened the keyboard and moved the row).
-    private func closeMenu(in app: XCUIApplication) {
-        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'"))
-        let any = items.firstMatch
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
-        let place = history.frame
-        for dy in [0.04, 0.96, 0.5, 0.2, 0.8] where any.exists {
-            let point = CGPoint(x: place.minX + place.width * 0.5, y: place.minY + place.height * dy)
-            guard menu.isNull || !menu.contains(point) else { continue }
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = any.waitForAbsence(timeout: 3)
-        }
-        XCTAssertFalse(any.exists, "the menu closes")
     }
 
     // MARK: The probe

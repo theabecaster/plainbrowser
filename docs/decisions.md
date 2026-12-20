@@ -10435,6 +10435,14 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   the menu showed, so the step is decided by the focus at the press; the return tries a few
   times while the menu's window may still hold the focus. Test: `MessageMenuKeyboardTests` (it
   fails without the change: "the keyboard goes down for the menu").
+  The rule, as in iMessage: the keyboard comes back only when the composer held it at the press
+  (the keys up for typing, a draft or not); with it down, closing a menu never raises it. A
+  draft is not required: iMessage keeps keys that were up whether or not anything was typed.
+  The "composer takes the keyboard back" seen on the Duo's inner pane (2026-12-19) was the hold
+  tests' close tap at a fixed place landing on the menu's Reply, which rightly takes the field;
+  the tests now tap clear of the menu (`closeMessageMenu`) and assert no field holds the keys
+  after a close (`MessageHoldTests/testAClosedMenuLeavesTheKeyboardDown`,
+  `testAKeyboardUpBeforeAHoldComesBack`).
 - **People Nearby's capture on the Duo's inner sheet**: a test fault. Asking whether the row was
   hittable while it had no frame yet failed the test ("Activation point invalid"), and a whole
   `swipeDown` passed the row to the Passport's top, so the collapse tap never came. The test reads

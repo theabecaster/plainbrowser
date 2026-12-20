@@ -92,6 +92,54 @@ final class MessageHoldTests: XCTestCase {
         }
     }
 
+    /// A menu closed with the keyboard down leaves it down: the composer takes it back only when
+    /// it held it at the press, as in Messages. (On the Duo's inner pane a close tap at a fixed
+    /// place fell on Reply, which took the field and shrank the history to 121 pt, 2026-12-19.)
+    func testAClosedMenuLeavesTheKeyboardDown() throws {
+        let app = launch("standard")
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
+        let theirs = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sending you the recording now")).firstMatch
+        XCTAssertTrue(theirs.waitFor(timeout: 10))
+        XCTAssertTrue(theirs.waitForStableFrame(timeout: 5))
+        pause(1)
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        let height = history.frame.height
+        for round in 1...2 {
+            hold(theirs, at: CGVector(dx: 40, dy: 18), in: app, showing: "chat.menu.reply")
+            pause(0.8)
+            closeMenu(in: app)
+            pause(1.5)
+            app.assertNoFieldHoldsTheKeyboard()
+            XCTAssertEqual(history.frame.height, height, accuracy: 1, "round \(round): the history keeps its height")
+        }
+    }
+
+    /// The keyboard up for a draft before the hold: it steps aside for the menu and is back for
+    /// the draft once the menu closes (decisions.md, "The keyboard steps aside for a message's menu").
+    func testAKeyboardUpBeforeAHoldComesBack() throws {
+        let app = launch("standard")
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's conversation opens")
+        let theirs = app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sending you the recording now")).firstMatch
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(theirs.waitFor(timeout: 10) && field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("On my way")
+        XCTAssertTrue(theirs.waitForStableFrame(timeout: 5))
+        pause(1)
+        XCTAssertTrue(theirs.isHittable, "the message is in view over the keyboard")
+        hold(theirs, at: CGVector(dx: 40, dy: min(18, theirs.frame.height / 2)), in: app, showing: "chat.menu.reply")
+        pause(0.8)
+        closeMenu(in: app)
+        let back = NSPredicate { _, _ in field.hasKeyboardFocus }
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 5), .completed,
+            "the composer has the keyboard back for its draft"
+        )
+        XCTAssertTrue((field.value as? String ?? "").contains("On my way"), "the draft is kept")
+    }
+
     /// Delete for Me (owner, 2026-12-11): on someone's delivered message it is the menu's last
     /// item, with no Undo Send; the message leaves the chat and the reply that quoted it reads
     /// "Original message not available". On the user's own message, just sent, Undo Send and
@@ -171,7 +219,7 @@ final class MessageHoldTests: XCTestCase {
             pause(1.2)
             field.tap()
             pause(1.2)
-            capture("The second half is the good part", "hold-9-direct-keyboard", in: app)
+            capture("The second half is the good part", "hold-9-direct-keyboard", in: app, keyboardUp: true)
         }
     }
 
@@ -191,6 +239,7 @@ final class MessageHoldTests: XCTestCase {
             print("hold-walk menu \(text) \(Date().timeIntervalSince1970)")
             pause(1.2)
             closeMenu(in: app)
+            app.assertNoFieldHoldsTheKeyboard()
             print("hold-walk closed \(text) \(Date().timeIntervalSince1970)")
             pause(1.5)
         }
@@ -258,17 +307,6 @@ final class MessageHoldTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
-        // The composer can take the keyboard back after a menu (on the Duo's inner screen the
-        // simulator's keys were up at the press): the history is then a sliver and the search
-        // scrolls past the message (testCaptureHolds on dev too, 2026-12-19). Drag the keys away.
-        let composer = app.textViews["chat.composer.field"].firstMatch
-        let keys = app.keyboards.firstMatch
-        if composer.exists, composer.hasKeyboardFocus, keys.exists {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-                .press(forDuration: 0.05, thenDragTo: keys.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-            _ = keys.waitForNonExistence(timeout: 3)
-            pause(0.8)
-        }
         // Further up: a row out of view is not in the list yet.
         for _ in 0..<5 where !row.waitFor(timeout: 2) {
             history.swipeDown(velocity: .slow)
@@ -309,22 +347,14 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertTrue(shown.waitFor(timeout: 5), "the message's menu opens", file: file, line: line)
     }
 
-    /// A tap on the dimmed conversation, clear of the lifted message and its menu: the top of
-    /// the history at its middle (the header's title would open Info; menus sit lower).
-    private func closeMenu(in app: XCUIApplication) {
-        let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        for dy in [0.12, 0.3, 0.2] where any.exists {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = any.waitForAbsence(timeout: 3)
-        }
-        XCTAssertFalse(any.exists, "the menu closes")
+    private func closeMenu(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.closeMessageMenu(file: file, line: line)
     }
 
     /// One held message's shot. A press that brings no menu (the point fell on a quote, or under
     /// Jump to Latest on a short screen) tries lower and higher on the message; a message that
     /// can't be held on this screen is left out of the sheets, and the log says so.
-    private func capture(_ text: String, _ name: String, in app: XCUIApplication, own: Bool = false, low: Bool = false) {
+    private func capture(_ text: String, _ name: String, in app: XCUIApplication, own: Bool = false, low: Bool = false, keyboardUp: Bool = false) {
         guard let row = row(saying: text, in: app) else { return print("hold-capture skipped \(name): no message saying \(text)") }
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
         let first = point(in: row, own: own, low: low)
@@ -344,6 +374,8 @@ final class MessageHoldTests: XCTestCase {
         shot(name)
         closeMenu(in: app)
         pause(0.9)
+        // With the keyboard down before, closing the menu raises none.
+        if !keyboardUp { app.assertNoFieldHoldsTheKeyboard() }
     }
 
     // MARK: Reading the screen
@@ -440,6 +472,27 @@ final class MessageHoldTests: XCTestCase {
 }
 
 extension XCUIApplication {
+    /// Closes a message's menu with a tap on the dimmed conversation, clear of the menu and the
+    /// keys. The system places the menu above or below the message; on the Duo's inner pane it
+    /// covers the history's top, where a fixed tap fell on Reply, which rightly took the
+    /// composer and its keyboard (fix-hold-composer-keyboard, 2026-12-19; CountdownHoldTests
+    /// met it first).
+    func closeMessageMenu(file: StaticString = #filePath, line: UInt = #line) {
+        let items = descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'"))
+        let any = items.firstMatch
+        let history = descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
+        let keys = keyboards.firstMatch.exists ? keyboards.firstMatch.frame : .null
+        let place = history.frame
+        for dy in [0.04, 0.96, 0.5, 0.2, 0.8] where any.exists {
+            let point = CGPoint(x: place.midX, y: place.minY + place.height * dy)
+            guard menu.isNull || !menu.contains(point), keys.isNull || !keys.contains(point) else { continue }
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+            _ = any.waitForAbsence(timeout: 3)
+        }
+        XCTAssertFalse(any.exists, "the menu closes", file: file, line: line)
+    }
+
     /// On a Mac with no real keyboard (the test Macs) the simulator can draw a software keyboard
     /// for XCUITest's long press, with no field in focus; it moves the menu and the lifted message.
     /// The hold tests then skip with that reason, named in the run's summary, and count where none

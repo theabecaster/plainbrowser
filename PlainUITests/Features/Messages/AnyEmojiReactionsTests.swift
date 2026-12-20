@@ -175,13 +175,7 @@ final class AnyEmojiReactionsTests: XCTestCase {
     }
 
     private func closeMenu(in app: XCUIApplication) {
-        let any = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        for dy in [0.12, 0.3, 0.2] where any.exists {
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = any.waitForAbsence(timeout: 3)
-        }
-        XCTAssertFalse(any.exists, "the menu closes")
+        app.closeMessageMenu()
         pause(0.8)
     }
 

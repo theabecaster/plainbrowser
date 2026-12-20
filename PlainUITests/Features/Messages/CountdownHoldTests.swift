@@ -371,7 +371,13 @@ final class CountdownHoldTests: XCTestCase {
                 // is taller than the room between its bars).
                 let whole = history.frame.insetBy(dx: 0, dy: 8)
                 if room.contains(frame) || (frame.height > room.height && whole.contains(CGPoint(x: frame.midX, y: frame.midY))) { return row }
-                if frame.minY < room.minY { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+                // Into view by the distance it lacks, held at the end: a slow swipe's fling
+                // carried it past the room and back, step after step, until the walk ran out
+                // (iPhone 17, 2026-12-19; MessageHoldTests' row search does the same).
+                let lack = frame.minY < room.minY ? room.minY - frame.minY + 12 : -(frame.maxY - room.maxY + 12)
+                let move = max(-history.frame.height * 0.8, min(history.frame.height * 0.8, lack))
+                let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: move > 0 ? 0.1 : 0.9))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0.3)
             } else if step < 4 {
                 history.swipeUp()
             } else {

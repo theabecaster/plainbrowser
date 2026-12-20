@@ -32,12 +32,27 @@ break).
    accounts get no greeting from it. **Lead** proves the reviewer's path on production;
    **Owner** approves the new notes.
 
-Medium: Block is missing on a group member's row, on reactions (who reacted) and on People Nearby
-rows, and reactions can't be reported (1.2); handles skip the word filter (1.2); the help bot says
-"App Store or TestFlight". Low: help text names Windows and Android; "Update Plain" can pick
-TestFlight on a review install; the device-details card doesn't say where details go; screenshots
-are from 2026-12-09; leftover `team_dms` row after deletion; Release-compiled launch-argument
-hooks (not reachable from an App Store install).
+Medium: handles skip the word filter (1.2); the help bot says "App Store or TestFlight". Low: help
+text names Windows and Android; "Update Plain" can pick TestFlight on a review install; the
+device-details card doesn't say where details go; screenshots are from 2026-12-09; leftover
+`team_dms` row after deletion.
+
+**Fixed in lane ugc-report-block (2026-12-20), pending merge and the server deploy:**
+- **A3:** a group member's row in Info's member list has Report… and Block @handle in its hold
+  menu, the DM's own items and strings. Report… sends their latest message in the group.
+- **A4:** someone else's row in the who-reacted card opens Report… and Block @handle on a tap. A
+  reaction is reported by its own signed envelope, its emoji the content: the device keeps it 30
+  days (migration `m28.reaction-evidence`). Reactions that arrived before the update have none:
+  their Report… shows "No messages to report." and Block. **Lead** deploys the server: until then
+  production prints a reported reaction as "Could not be verified".
+- **A5:** a People Nearby row has a ••• with Report… and Block @handle. Report… sends the person's
+  latest message in a conversation with them, if one exists; for a stranger with none it shows
+  "No messages to report." and Block (reports cover messages only, moderation §14).
+- **A13:** `-PlainSyntheticPresses`, `-PlainMessagesFixtures` (and the `-PlainJoin*` preview
+  hooks it gates), `-PlainDevAccount`, `-PlainHardwareProbe` and `-PlainNotices` are read in
+  Debug builds only. `-PlainMessagesDesign` and `-PlainMessagesOpen` stay in Release, because the
+  Release perf plan scrolls a long chat on them, but need an isolated run (`TestIsolation`). The
+  others were already Debug-only or isolated-only.
 
 Re-verified and holding: the policy, terms and support pages (200, text identical to `docs/`, the
 provider and retention filled); usage strings; the four privacy manifests (ActiveKeyboards `54BD.1`
@@ -173,9 +188,9 @@ History and Search History. AutoFill (2026-12-07) changes no answer and adds not
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
 | Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (LDNOOBW, trimmed; B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** deploys (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
-| Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done**, except reactions (any emoji since 2026-12-17) and People Nearby rows: no Report (2026-12-20, medium) |
+| Report offensive content | Long press, Report…; chat menu; requests; a group member's row; someone else's reaction in the who-reacted card (the reaction itself, its emoji the content); People Nearby rows | Comment menu, Report | **Done** (ugc-report-block, 2026-12-20; the server deploy prints reactions) |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
-| Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** for DMs, requests and comments. Missing (2026-12-20, medium): a group member's row, the who-reacted card, People Nearby rows |
+| Block abusive users | Chat menu, Block; requests; a group member's row; the who-reacted card; People Nearby rows | Comment menu, Block @handle (their comments leave the view) | **Done** (ugc-report-block, 2026-12-20) |
 | Published contact | `/support` (also the App Store support URL), About > Support, the ban notice | Same | **Done** |
 | Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account); rule 11 bars sexual content, nudity and graphic violence in public comments | **Fixed** (B2) |
 | No anonymous or random chat | Signed-in handles, no directory or matching | Signed-in handles | **Done** |

@@ -19430,3 +19430,37 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Report and Block wherever someone else's content shows (App Review 1.2, 2026-12-20, ugc-report-block)
+
+- **The rule.** Every surface that shows another person's content offers Report… and Block on
+  that content or that person, with the DM's own items and words ("Report…", "Block @handle",
+  the same confirmation and report sheet): a message (its menu), a conversation (Info's •••), a
+  request, a commenter's card, a group member's row (Info's member list, hold), someone else's row
+  in the who-reacted card (a tap) and a People Nearby row (its •••). A new surface that shows
+  someone's words, name, picture or reaction gets them too, or it does not ship.
+- **A reaction is reported by its own envelope.** A report sends signed envelopes the server
+  verifies (moderation §6.3), so a reaction is sent as itself, not as a note: the device keeps
+  someone else's current reaction's envelope 30 days, as it keeps a message's (`reaction.evidence`,
+  `keep_until`; migration `m28.reaction-evidence`). The sheet lists it as a line of its own, its
+  emoji the words, chosen, with the messages around it as context. The id the sheet chooses it by
+  is `ReportedReactionID` ("reaction:<message>:<reactor>"), which only the engine reads back.
+  Reactions that came before the update have no envelope: their Report… shows "No messages to
+  report." with Block. The server takes `reaction` items (class `message`) and prints
+  "Reaction: <emoji>".
+- **A group member is reported from the group.** Their latest message in the group starts chosen;
+  with none, Block alone. **A person nearby** is reported from the conversation with them, if one
+  exists; a stranger with none gets Block alone: reports cover messages, not profiles (moderation
+  §14). A profile report would need a server endpoint and new words: not added here.
+- **Where the menus are.** Group members keep Remove in the same hold menu, after Report… and
+  Block. The who-reacted card's own row still takes the reaction back on a tap; someone else's
+  row, a tap, opens the menu (`showsMenuAsPrimaryAction`); the row for people the store cannot
+  name has nobody to report and stays words.
+- **Considered:** a note with the emoji (unverified, and a reaction on the reporter's own message
+  had no message to choose, so nothing could be sent); reporting the reacted message (often the
+  reporter's own).
+- **Test hooks out of Release (audit A13).** A launch argument that makes Plain use made-up data,
+  trust page-made presses or a dev account is read in Debug builds only. One the Release perf plan
+  needs (`-PlainMessagesDesign`, `-PlainMessagesOpen`) is read only in an isolated run
+  (`TestIsolation`). None was reachable from an App Store install; this is tidiness.
+

@@ -13,6 +13,13 @@ import Testing
 
     private func url(_ path: String) -> URL { URL(string: "https://example.com/\(path)")! }
 
+    /// Change times have millisecond resolution and a tie goes by fingerprint, not to the later
+    /// edit: the next edit waits for the clock to move on (no fixed sleep).
+    private func nextMillisecond() async {
+        let start = Date()
+        while Date().timeIntervalSince(start) < 0.002 { await Task.yield() }
+    }
+
     private func pair() async throws -> (FakeDevice, FakeDevice) {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)
@@ -28,11 +35,11 @@ import Testing
         await a.sync(server)
         await b.sync(server)
         let id = try #require(try await a.database.favorite(for: url("page"))?.id)
-        try await Task.sleep(for: .milliseconds(2))
+        await nextMillisecond()
         try await a.database.renameFavorite(id: id, title: "B")
         await a.coordinator.pushOutbox(deviceNow: true)
         let flying = await a.transport.takeOff(a.coordinator)
-        try await Task.sleep(for: .milliseconds(2))
+        await nextMillisecond()
         try await a.database.renameFavorite(id: id, title: "A")
         await a.coordinator.pushOutbox(deviceNow: true)
         await a.transport.land(flying, a.coordinator, to: server, as: "A")
@@ -120,7 +127,7 @@ import Testing
         await a.sync(server)
         await b.sync(server)
         #expect(try await b.database.readingListItem(for: url("article"))?.excerpt?.count == SyncLimits.excerpt)
-        try await Task.sleep(for: .milliseconds(2))
+        await nextMillisecond()
         try await b.database.markReadingListRead(url: url("article"))
         await b.sync(server)
         await a.sync(server)

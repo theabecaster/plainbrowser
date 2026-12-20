@@ -193,7 +193,7 @@ import Testing
         #expect(store.profileID(of: workWindow) == work)
         let second = store.addWindow()
         let p = store.open(url("p"), in: second)
-        let w = store.open(url("w"), in: second, profile: work, inBackground: true)
+        let w = store.open(url("w"), in: second, inBackground: true, profile: work)
         store.closeWindow(second)
         #expect(store.recentlyClosed.last?.tabs.first?.entry.id == p, "the batch's first tab is Personal's")
         #expect(store.lastClosedBatch(in: work)?.tabs.contains { $0.entry.id == w } == true)

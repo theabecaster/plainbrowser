@@ -141,8 +141,8 @@ import Testing
         let recorder = recorder("yes")
         let chat = await tests.make(recorder)
         await tests.until("the account's yes") { chat.aiChoice == true }
+        // The word is handled as it arrives (on the main actor, no hop).
         recorder.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: "no", epoch: 99))
-        try? await Task.sleep(for: .milliseconds(50))
         #expect(chat.aiChoice == true)
     }
 

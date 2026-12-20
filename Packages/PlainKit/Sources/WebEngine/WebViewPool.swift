@@ -1224,6 +1224,8 @@ public final class WebViewPool {
 
     func load(_ url: URL, in tab: Tab) {
         userNavigated(in: tab)
+        // The user's own load in a tab whose saved file could not be read (D7).
+        if let slot = slots[tab.id], slot.savedStateUnreadable { slot.savedStateUserLoad = true }
         performAskedLoad(url, in: tab) { $0.load(URLRequest(url: url)) }
     }
 

@@ -97,6 +97,66 @@ import UIKit
         await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
     }
 
+    /// A press the system cancels is how a context menu's lift starts, and the menu shows as
+    /// visible only once lifted: the hold stays for the lift's grace before the first look, so the
+    /// bar is never rebuilt under a lifting menu (b100, Duo's vertical bar; investigate-flakes).
+    @Test func aCancelledPressKeepsTheHoldThroughTheMenusLift() async {
+        let gate = Self.gate()
+        gate.menuLiftGraceSeconds = 0.3
+        var looks = 0
+        gate.menuIsVisible = { looks += 1; return false }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.menu(.tabs)) { runs += 1 }
+        gate.touchEnded(cancelled: true)
+        await nextTurn()
+        #expect(runs == 0 && gate.isHeld, "held while the menu may still be lifting")
+        #expect(looks == 0, "no look for a menu before its lift could end")
+        await withCheckedContinuation { done in gate.onRelease = { done.resume() } }
+        #expect(runs == 1 && !gate.isHeld, "past the grace with no menu: released")
+        #expect(looks == 1)
+    }
+
+    /// The lifted menu then shows: the hold lasts until it closes.
+    @Test func aMenuThatLiftedAfterACancelKeepsTheHold() async {
+        let gate = Self.gate()
+        gate.menuLiftGraceSeconds = 0.05
+        gate.menuCheckInterval = 0.01
+        var menuShows = true
+        var lookedAgain: CheckedContinuation<Void, Never>?
+        var looks = 0
+        gate.menuIsVisible = {
+            looks += 1
+            if looks == 2 { lookedAgain?.resume(); lookedAgain = nil }
+            return menuShows
+        }
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.toolbarItems) { runs += 1 }
+        await withCheckedContinuation { done in
+            lookedAgain = done
+            gate.touchEnded(cancelled: true)
+        }
+        #expect(runs == 0 && gate.isHeld)
+        await withCheckedContinuation { done in
+            gate.onRelease = { done.resume() }
+            menuShows = false
+        }
+        #expect(runs == 1)
+    }
+
+    /// A finger lifted (not cancelled) still lets go on the next turn: no grace for a tap.
+    @Test func aLiftedPressReleasesWithoutTheGrace() async {
+        let gate = Self.gate()
+        gate.menuLiftGraceSeconds = 3600
+        var runs = 0
+        gate.touchBegan()
+        gate.apply(.value(.tabs)) { runs += 1 }
+        gate.touchEnded()
+        await nextTurn()
+        #expect(runs == 1 && !gate.isHeld)
+    }
+
     @Test func aSecondFingerKeepsTheHoldUntilTheLastLifts() async {
         let gate = Self.gate()
         var runs = 0

@@ -48,6 +48,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     var onSwitchReportedForTests: ((Bool) -> Void)?
     /// Unit tests only: invoked right after a swipe handoff completes, with the new current tab's id.
     var onHandoffForTests: ((UUID) -> Void)?
+    /// Unit tests only: a finger on the pill drags the page `offset` points (negative toward the
+    /// next tab), then lets go (`ended`) or has the touch cancelled by the system.
+    func dragForTests(_ offset: CGFloat, ended: Bool) {
+        beginTabSwipe()
+        track(offset)
+        release(velocity: 0, ended: ended)
+        mode = .none
+    }
     /// Isolated Debug test hold: waits at the slide's end until a press queues or
     /// `TestIsolation.tabSwitchHoldLimit` passes.
     private var heldFinish: (swipe: Swipe, target: CGFloat, timer: Task<Void, Never>)?
@@ -707,8 +715,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         browser.pill.endHostSlide()
     }
 
-    /// `ended` false (the system cancelled the touch): the New Tab card never commits; only a
-    /// finger let go opens a tab.
+    /// `ended` false (the system cancelled the touch: a call, Control Center, another gesture
+    /// won): nothing commits and the page springs back; only a finger let go switches or opens a tab.
     private func release(velocity: CGFloat, ended: Bool = true) {
         guard let swipe, let browser else { return }
         let width = swipe.page.bounds.width
@@ -716,7 +724,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         let rate = UIScrollView.DecelerationRate.normal.rawValue
         let projected = swipe.offset + velocity / 1000 * rate / (1 - rate)
         var target: CGFloat = 0
-        if swipe.neighbour != nil, swipe.side != 0, abs(projected) > width / 2,
+        if ended, swipe.neighbour != nil, swipe.side != 0, abs(projected) > width / 2,
            (projected < 0) == (swipe.side > 0) {
             target = -CGFloat(swipe.side) * width
         } else if swipe.isNewTabCard, swipe.latch.isArmed, ended, velocity < FixedChoices.galleryFlickSpeed {

@@ -77,6 +77,8 @@ final class EngineTabs {
     private var watchedArchive: ProfileID?
     /// The latest count asked for per profile: an older count that ends later is dropped.
     private var archiveCounts: [ProfileID: Int] = [:]
+    /// The store's `archiveRevision` when this window last counted its archive.
+    private var countedArchiveRevision = 0
 
     /// Whether `profile`'s archive holds at least one tab, as last counted.
     func hasArchivedTabs(in profile: ProfileID) -> Bool {
@@ -163,6 +165,9 @@ final class EngineTabs {
     func storeChangedElsewhere() {
         for id in engineTabs.keys where store.tabs[id] == nil { drop(id) }
         checkProfile()
+        // Another window changed the archive (restored, deleted, archived): Archived Tabs here
+        // follows, so an emptied archive is never offered (W14e of the bug audit).
+        if store.archiveRevision != countedArchiveRevision { refreshArchiveState() }
         scheduleChange()
     }
 
@@ -199,21 +204,27 @@ final class EngineTabs {
     /// explicit pick in the switcher (F14 of the tab model).
     var activeProfile: ProfileID { store.profileID(of: window) }
 
-    /// Tabs of the window's other profiles: the switcher can reach them.
+    /// Tabs of the window's other profiles: the switcher can reach them. A list's untouched
+    /// fallback is no tab of the user's (`userTabCount`): counted, Tabs would offer a list that
+    /// opens on nothing (W14b of the bug audit).
     var otherProfilesTabCount: Int {
         guard profiles.count > 1, let window = store.window(windowID) else { return 0 }
         let active = activeProfile
-        return window.tabIDs.count { id in store.tabs[id].map { $0.profileID != active } == true }
+        return window.tabIDs.count { id in
+            store.tabs[id].map { $0.profileID != active } == true && !isFallback(id)
+        }
     }
 
-    /// The other profile whose tab was on screen last; nil when no other profile has one.
+    /// The other profile whose tab was on screen last; nil when no other profile has one (a
+    /// fallback is none).
     var profileWithLatestTab: ProfileID? {
         guard profiles.count > 1, let window = store.window(windowID) else { return nil }
         let active = activeProfile
-        return window.tabIDs.compactMap { store.tabs[$0] }
+        return window.tabIDs.compactMap { id in isFallback(id) ? nil : store.tabs[id] }
             .filter { $0.profileID != active }
             .max { $0.lastActiveAt < $1.lastActiveAt }?.profileID
     }
+
 
     /// Called once per main run loop turn after the window's profile changed (a tab of another
     /// profile was shown, or the profile was deleted): the shell switches history, favorites and
@@ -595,7 +606,7 @@ final class EngineTabs {
             checkProfile()
             app.didChange(from: self)
         }
-        return store.reopenLastClosed(in: activeProfile, window: window)
+        return showReopenedElsewhere(store.reopenLastClosed(in: activeProfile, window: window))
     }
 
     /// Reopens exactly the batch a Reopen offer was made for; nothing if it is gone, or if it is
@@ -608,7 +619,22 @@ final class EngineTabs {
             checkProfile()
             app.didChange(from: self)
         }
-        return store.reopenClosed(batchID, fallbackWindow: window, profile: profile ?? activeProfile, inBackground: inBackground)
+        return showReopenedElsewhere(
+            store.reopenClosed(batchID, fallbackWindow: window, profile: profile ?? activeProfile, inBackground: inBackground)
+        )
+    }
+
+    /// Reopened tabs go back to their own window when it is still open, and the store may show one
+    /// there: that window shows it through its own path (`AppTabs.requestShow`), never a store
+    /// choice its screen does not follow (W14c of the bug audit). Returns `ids`.
+    private func showReopenedElsewhere(_ ids: [TabID]) -> [TabID] {
+        var asked: Set<WindowID> = []
+        for id in ids {
+            guard let other = store.windowID(of: id), other != window, asked.insert(other).inserted,
+                  let shown = store.selectedTabID(in: other), ids.contains(shown) else { continue }
+            app.requestShow(shown)
+        }
+        return ids
     }
 
     /// A regular tab of a profile other than the window's: only an explicit pick in the switcher
@@ -641,17 +667,21 @@ final class EngineTabs {
             checkProfile()
             refreshArchiveState()
         }
-        return tab(store.restoreArchived(archived.entry, in: window))
+        let tab = tab(store.restoreArchived(archived.entry, in: window))
+        app.didChange(from: self)
+        return tab
     }
 
     func deleteArchived(_ ids: [TabID]) {
         store.deleteArchived(ids)
         refreshArchiveState()
+        app.didChange(from: self)
     }
 
     /// Reads whether the window's profile's archive holds anything, off the main thread (one
     /// count, after the pending tab writes), so Archived Tabs shows only when it leads somewhere.
     func refreshArchiveState() {
+        countedArchiveRevision = store.archiveRevision
         let profile = activeProfile
         if let watchedArchive, watchedArchive != profile { refreshArchiveState(of: watchedArchive) }
         Task { [weak self, database] in

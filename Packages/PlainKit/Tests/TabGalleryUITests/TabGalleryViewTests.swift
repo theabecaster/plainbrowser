@@ -63,6 +63,23 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertLessThan(screenX(left, in: gallery) - leftBefore, 20)
     }
 
+    /// M2 (bug audit): Search Tabs needs a second card; one split card is one card, so the wide
+    /// grid offers none for it (docs/state-rules.md, "More -> Search Tabs").
+    func testOneSplitCardOffersNoSearch() {
+        let data = SplitPairData()
+        let gallery = show(data, size: CGSize(width: 951, height: 669))
+        gallery.traitOverrides.horizontalSizeClass = .regular
+        gallery.view.setNeedsLayout()
+        gallery.view.layoutIfNeeded()
+        XCTAssertEqual(gallery.metrics.style, .grid)
+        XCTAssertFalse(gallery.canSearchTabs, "one split card is one card")
+        // A third tab is a second card.
+        data.tabs.append(TabGalleryItem(id: UUID(), title: "C", url: URL(string: "https://c.example")))
+        gallery.reloadTabs(animated: false)
+        gallery.view.layoutIfNeeded()
+        XCTAssertTrue(gallery.canSearchTabs)
+    }
+
     func testRegularWidthIsAGrid() {
         let data = TabGalleryDemoData(count: 30)
         let gallery = show(data, size: CGSize(width: 951, height: 669))
@@ -1075,6 +1092,30 @@ private final class LateIconData: TabGalleryDataSource {
         faviconRequests += 1
         return iconReady ? UIImage(systemName: "star") : nil
     }
+    func selectTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func closeAllTabs() {}
+    func moveTab(_ id: UUID, to index: Int) {}
+    func newTab() -> UUID { UUID() }
+    func reopenClosedTab() -> UUID? { nil }
+}
+/// Two tabs as one split, with Search Tabs available.
+@MainActor
+private final class SplitPairData: TabGalleryDataSource {
+    var tabs = [
+        TabGalleryItem(id: UUID(), title: "A", url: URL(string: "https://a.example")),
+        TabGalleryItem(id: UUID(), title: "B", url: URL(string: "https://b.example")),
+    ]
+    let splitID = UUID()
+    var selectedTabID: UUID? { tabs.first?.id }
+    var canReopenClosedTab: Bool { false }
+    var canSearchTabs: Bool { true }
+    var splits: [TabListSplit] {
+        [TabListSplit(id: splitID, left: tabs[0].id, right: tabs[1].id, focused: 0, isOnScreen: true)]
+    }
+
+    func thumbnail(for id: UUID) async -> UIImage? { nil }
+    func favicon(for id: UUID) async -> UIImage? { nil }
     func selectTab(_ id: UUID) {}
     func closeTab(_ id: UUID) {}
     func closeAllTabs() {}

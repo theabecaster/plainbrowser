@@ -29,6 +29,10 @@ public final class LaunchMemory {
     private var generation = 0
     /// Picture writes and deletes, one after another in the order issued.
     private var fileWork: Task<Void, Never>?
+    /// The hint data decoded last and what it decoded to: a read of the same bytes (each leave
+    /// reads the hint, `keep`) never runs the JSON decoder again on the main thread; a hint this
+    /// memory wrote is known without decoding (M1 of the 2026-12-20 bug audit).
+    private var decoded: (data: Data, hint: LaunchHint?)?
 
     private static let keyPrefix = "plain.launch."
 
@@ -49,14 +53,27 @@ public final class LaunchMemory {
     /// left last.
     public var hint: LaunchHint? {
         if let windowKey, let data = defaults.data(forKey: windowKey) {
-            return Self.decode(data)
+            return decode(data)
         }
-        return defaults.data(forKey: lastKey).flatMap(Self.decode)
+        return defaults.data(forKey: lastKey).flatMap(decode)
     }
 
-    private static func decode(_ data: Data) -> LaunchHint? {
-        data.isEmpty ? nil : try? JSONDecoder().decode(LaunchHint.self, from: data)
+    /// The hint `data` holds; decoded once per distinct value (another window may write the last
+    /// hint, so the bytes are compared, never assumed).
+    private func decode(_ data: Data) -> LaunchHint? {
+        if let decoded, decoded.data == data { return decoded.hint }
+        let hint = data.isEmpty ? nil : try? JSONDecoder().decode(LaunchHint.self, from: data)
+        #if DEBUG
+        decodeCount += 1
+        #endif
+        decoded = (data, hint)
+        return hint
     }
+
+    #if DEBUG
+    /// Unit tests only: how many times the JSON decoder ran.
+    private(set) var decodeCount = 0
+    #endif
 
     /// Starts decoding `hint`'s picture off the main thread now.
     public func startDecodingPicture(for hint: LaunchHint) -> LaunchPicture {
@@ -128,7 +145,7 @@ public final class LaunchMemory {
     func clear() {
         generation += 1
         if let windowKey { defaults.set(Data(), forKey: windowKey) }
-        if let last = defaults.data(forKey: lastKey).flatMap(Self.decode), last.windowID == windowID || windowID == nil {
+        if let last = defaults.data(forKey: lastKey).flatMap(decode), last.windowID == windowID || windowID == nil {
             defaults.removeObject(forKey: lastKey)
         }
         guard let windowID else { return }
@@ -146,6 +163,7 @@ public final class LaunchMemory {
         guard let data = try? JSONEncoder().encode(hint) else { return }
         if let windowKey { defaults.set(data, forKey: windowKey) }
         defaults.set(data, forKey: lastKey)
+        decoded = (data, hint)
     }
 
     /// Runs file work after the work before it, so an older picture never lands last.

@@ -62,6 +62,10 @@ public final class TabStore {
     /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
     /// second window's pass waits for the next (it covers every window's tabs anyway).
     @ObservationIgnored public var isArchivePassRunning = false
+    /// Goes up each time this store changes what the archive holds (a pass moved tabs, a tab came
+    /// back, tabs were deleted): every window compares it, so one emptied in one window is never
+    /// offered in another (W14e of the bug audit).
+    @ObservationIgnored public private(set) var archiveRevision = 0
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -321,12 +325,23 @@ public final class TabStore {
         tabs[entry.id] = entry
         windowOfTab[entry.id] = windowID
 
+        // A split's two halves sit together in the list (one entry, one switcher card): a tab is
+        // never put between them.
+        let splits = windows[index].splits
+        func isSplitPair(_ a: TabID, _ b: TabID) -> Bool {
+            splits.contains { $0.tabs.contains(a) && $0.tabs.contains(b) }
+        }
         func insert(into list: inout [TabID]) {
             var position = list.count
             if FixedChoices.childTabsOpenNextToOpener, let opener = openerEntry?.id,
                let openerIndex = list.firstIndex(of: opener) {
                 position = openerIndex + 1
+                // A child of a split's left half goes after the whole split.
+                if position < list.count, isSplitPair(opener, list[position]) { position += 1 }
                 while position < list.count, tabs[list[position]]?.openerID == opener {
+                    position += 1
+                }
+                if position > 0, position < list.count, isSplitPair(list[position - 1], list[position]) {
                     position += 1
                 }
             }
@@ -673,9 +688,10 @@ public final class TabStore {
         return removed
     }
 
-    /// The newest recently closed batch of `profile`: what Reopen Closed Tab brings back there.
+    /// The newest recently closed batch of `profile`: what Reopen Closed Tab brings back there. A
+    /// closed window's batch may hold several profiles' tabs: it counts for each of them.
     public func lastClosedBatch(in profile: ProfileID) -> ClosedTabBatch? {
-        recentlyClosed.last { $0.tabs.first?.entry.profileID == profile }
+        recentlyClosed.last { $0.tabs.contains { $0.entry.profileID == profile } }
     }
 
     /// Personal first, then the others once each, in their saved order.
@@ -1078,10 +1094,12 @@ public final class TabStore {
     /// batch closed in the window comes first; tabs whose window is gone come back in `window`.
     @discardableResult
     public func reopenLastClosed(in profile: ProfileID? = nil, window: WindowID? = nil) -> [TabID] {
-        let candidates = profile.map { id in recentlyClosed.filter { $0.tabs.first?.entry.profileID == id } } ?? recentlyClosed
+        // A closed window's batch may hold several profiles' tabs: it is a batch of each of them.
+        let candidates = profile.map { id in recentlyClosed.filter { $0.tabs.contains { $0.entry.profileID == id } } }
+            ?? recentlyClosed
         let mine = window.flatMap { id in candidates.last { $0.tabs.contains { $0.windowID == id } } }
         guard let batch = mine ?? candidates.last else { return [] }
-        return reopenClosed(batch.id, fallbackWindow: window)
+        return reopenClosed(batch.id, fallbackWindow: window, profile: profile)
     }
 
     /// Whether a closed batch holds a tab of `profile` (a closed window's batch may hold several
@@ -1220,6 +1238,7 @@ public final class TabStore {
         for entry in archived { unannouncedArchived[entry.profileID, default: 0] += 1 }
         clearOpeners(of: Set(archived.map(\.id)))
         persistence?.enqueue(.archive(archived, at: date))
+        archiveRevision += 1
         saveSession()
         return archived.map(\.id)
     }
@@ -1291,6 +1310,7 @@ public final class TabStore {
         windows[index].tabIDs.append(entry.id)
         if !inBackground { show(entry.id, inPane: nil, windowIndex: index) }
         persistence?.enqueue(.unarchive([entry.id]))
+        archiveRevision += 1
         saveSession()
         return entry.id
     }
@@ -1299,6 +1319,7 @@ public final class TabStore {
     public func deleteArchived(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
         persistence?.enqueue(.deleteArchived(ids))
+        archiveRevision += 1
     }
 
     /// Archived tabs clear themselves `FixedChoices.archivedTabLifetime` after they moved there,

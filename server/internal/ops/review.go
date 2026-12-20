@@ -10,10 +10,14 @@ package ops
 //
 // setup makes sure both exist and are friends, and is safe to run again:
 //   - the reviewer's account: PLAIN_REVIEW_EMAIL, handle plain.review;
-//   - the Plain Team account the bot (tools/plain-friends -review) signs in
-//     to: PLAIN_REVIEW_TEAM_EMAIL, handle plain.team;
+//   - the Plain Team account: PLAIN_REVIEW_TEAM_EMAIL, handle plain.team.
+//     Production's PLAIN_TEAM_ACCOUNT is this account (the help bot,
+//     tools/plain-friends team mode, signs in with its secret; the address
+//     then takes no code);
 //   - accepted both ways (wire §8), so the bot's DM is a conversation, not
-//     a request.
+//     a request. The reviewer's first identity then queues Plain Team's
+//     greeting, as any account's does (owner, 2026-12-20: App Review tests
+//     Messages in Plain Team's chat); status prints its state.
 //
 // The accounts get no keys here: the reviewer's phone publishes the first
 // identity when it signs in, as for any new account, and the bot publishes
@@ -136,6 +140,25 @@ func (e *Env) reviewStatus(ctx context.Context) error {
 			return err
 		}
 		e.printf("friends  %v\n", n == 2)
+	}
+	// Plain Team (PLAIN_TEAM_ACCOUNT) greets the reviewer like any account
+	// (owner, 2026-12-20: App Review tests Messages in Plain Team's chat).
+	// It must be the team account setup made, or the reviewer's friend
+	// @plain.team is not the bot that answers.
+	if team := e.teamAccount(); team != ids.Nil && ti.found && ti.id != team {
+		e.printf("plain team  PLAIN_TEAM_ACCOUNT is not @%s's account: the reviewer's friend is not the bot\n", ReviewTeamHandle)
+	}
+	if ri.found && ri.marked {
+		state := "none yet (made at the reviewer's first sign-in on a phone)"
+		var st string
+		err := e.Pool.QueryRow(ctx, `SELECT state FROM team_greetings WHERE account_id = $1`, ri.id).Scan(&st)
+		switch {
+		case err == nil:
+			state = st
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		e.printf("greeting %s\n", state)
 	}
 	return nil
 }

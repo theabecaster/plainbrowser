@@ -63,7 +63,8 @@ struct TeamChatStatesTests {
     }
 
     private func yes() -> TeamConsent {
-        TeamConsent(provider: "fixture", yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
+        // The person allowed Plain's AI on the card (team-ai-consent).
+        TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
     }
 
     private func until(_ what: String, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async {

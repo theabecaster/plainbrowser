@@ -133,10 +133,13 @@ import Testing
 
     nonisolated static func data() -> Data? { try? JSONEncoder().encode(help) }
 
-    func make(_ recorder: Recorder) async -> TeamChat {
+    /// The person allowed Plain's AI on the card (team-ai-consent): the chat these tests start with.
+    nonisolated static let allowed = TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
+
+    func make(_ recorder: Recorder, consent: TeamConsent? = Self.allowed) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, helpData: { Self.data() }
+            logURL: nil, consent: consent, helpData: { Self.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
@@ -555,7 +558,7 @@ import Testing
         await until("the question sent") { recorder.sent.count == 1 }
         #expect(recorder.kinds() == ["team_q"])
         let question = recorder.sent[0]
-        #expect(question["provider"] as? String == "auto" && question["epoch"] as? Int == 0)
+        #expect(question["provider"] as? String == "auto" && question["epoch"] as? Int == 1)
         #expect(chat.answersWithAI)
         #expect(chat.isWriting)
         // An answer to some other question is dropped.
@@ -845,7 +848,7 @@ import Testing
         let chat = await makeWithAI(recorder)
         let entry = try #require(await deviceAsk(chat, recorder))
         // This build says it can show the card.
-        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability])
+        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability, TeamAnswer.consentCardCapability])
         let card = try #require(entry.device)
         #expect(entry.text == TeamWording.deviceAsk(.version, lang: "en"))
         #expect(entry.ai == nil, "a fixed line: never the AI byline")

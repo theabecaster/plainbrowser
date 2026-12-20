@@ -341,8 +341,9 @@ type fakeAI struct {
 	implied    []string
 	// noYes: the account has no current yes (ImplyConsent says errNoConsent),
 	// and state is what ConsentState says ("none" when empty).
-	noYes bool
-	state string
+	noYes   bool
+	records map[string]fakeRecord // noYes: each account's consent after SetConsent
+	state   string
 }
 
 func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, error) {
@@ -370,6 +371,9 @@ func (a *fakeAI) ConsentState(_ context.Context, account string) (string, int64,
 	if !a.noYes {
 		return "yes", 7, nil
 	}
+	if r, ok := a.records[account]; ok {
+		return r.state, r.epoch, nil
+	}
 	if a.state == "" {
 		return "none", 0, nil
 	}
@@ -386,7 +390,21 @@ func (a *fakeAI) SetConsent(_ context.Context, account string, c AssistConsent) 
 		return a.consentErr
 	}
 	a.consents = append(a.consents, c)
+	if a.records == nil {
+		a.records = map[string]fakeRecord{}
+	}
+	state := "no"
+	if c.State == "yes" {
+		state = "yes"
+	}
+	a.records[account] = fakeRecord{state, c.Epoch}
 	return nil
+}
+
+// fakeRecord is an account's consent as the fake keeps it (noYes only).
+type fakeRecord struct {
+	state string
+	epoch int64
 }
 
 func (a *fakeAI) ForgetAccount(_ context.Context, account string) error {

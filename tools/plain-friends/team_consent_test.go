@@ -176,31 +176,51 @@ func TestTheBackfillSnapshotsEarlyWriters(t *testing.T) {
 	}
 }
 
-// Every early writer gets a yes on the current card, a no on the old card
-// included; one with a yes keeps it; one deleted since is skipped; a second
+// Every early writer with a message behind it gets a yes on the current card,
+// a no on the old card included; one with a yes keeps it; one deleted since,
+// or whose only word was a control (a deleted chat), gets nothing; a second
 // run does nothing.
 func TestAllowEarlyWritersIsIdempotent(t *testing.T) {
 	fx := newTeamFixture(t)
 	fx.ai.noYes = true
-	for _, a := range []string{"a-none", "a-gone"} {
-		if _, err := fx.team.db.Exec(`INSERT INTO allow_backfill (account) VALUES (?)`, a); err != nil {
+	db := fx.team.db
+	for _, a := range []string{"a-asked", "a-declined", "a-control", "a-gone"} {
+		if _, err := db.Exec(`INSERT INTO allow_backfill (account) VALUES (?)`, a); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := fx.team.db.Exec(`INSERT INTO wrote (account, at) VALUES ('a-none', 1)`); err != nil {
+	for _, a := range []string{"a-asked", "a-declined", "a-control"} {
+		if _, err := db.Exec(`INSERT INTO wrote (account, at) VALUES (?, 1)`, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO chat_log (account, qid, role, text, at, created) VALUES ('a-asked', 'q1', 'person', 'hi', 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
+	// The old card's no, at a clock ahead of the bot's.
+	fx.ai.records = map[string]fakeRecord{"a-declined": {"no", 1 << 50}}
 	n, err := fx.team.allowEarlyWriters(fx.ctx)
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("allowed %d, %v", n, err)
 	}
-	if len(fx.ai.consents) != 1 || fx.ai.consents[0].State != "yes" || fx.ai.consents[0].Provider != "openai" || fx.ai.consents[0].CardV != 3 {
+	if len(fx.ai.consents) != 2 {
 		t.Fatalf("consents %+v", fx.ai.consents)
+	}
+	for _, c := range fx.ai.consents {
+		if c.State != "yes" || c.Provider != "openai" || c.CardV != 3 {
+			t.Fatalf("consent %+v", c)
+		}
+	}
+	if fx.ai.consents[1].Epoch <= 1<<50 {
+		t.Fatalf("the yes is not above the no: %d", fx.ai.consents[1].Epoch)
+	}
+	if _, ok := fx.ai.records["a-control"]; ok {
+		t.Fatal("a control alone counted as a message")
 	}
 	if fx.count(`SELECT count(*) FROM allow_backfill`) != 0 {
 		t.Fatal("rows left")
 	}
-	if n, err := fx.team.allowEarlyWriters(fx.ctx); err != nil || n != 0 || len(fx.ai.consents) != 1 {
+	if n, err := fx.team.allowEarlyWriters(fx.ctx); err != nil || n != 0 || len(fx.ai.consents) != 2 {
 		t.Fatalf("second run: %d %v %+v", n, err, fx.ai.consents)
 	}
 	// An account with a yes already is left as it is.
@@ -209,6 +229,51 @@ func TestAllowEarlyWritersIsIdempotent(t *testing.T) {
 	fx2.team.db.Exec(`INSERT INTO wrote (account, at) VALUES ('a-yes', 1)`)
 	if n, err := fx2.team.allowEarlyWriters(fx2.ctx); err != nil || n != 0 || len(fx2.ai.consents) != 0 {
 		t.Fatalf("a yes was written again: %d %v %+v", n, err, fx2.ai.consents)
+	}
+}
+
+// A yes that comes after a newer no (two devices, clocks apart) still wins:
+// it is recorded above the no.
+func TestAYesAfterANewerNoWins(t *testing.T) {
+	fx := newTeamFixture(t)
+	fx.ai.noYes = true
+	p := fx.fs.person()
+	if err := fx.deliver(p, consentBody("no", 200)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.deliver(p, consentBody("yes", 199)); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.ai.consents) != 2 || fx.ai.consents[1].State != "yes" || fx.ai.consents[1].Epoch <= 200 {
+		t.Fatalf("consents %+v", fx.ai.consents)
+	}
+}
+
+// An older build's off after a yes changes nothing either (provider named).
+func TestAnOlderBuildsOffAfterAYesChangesNothing(t *testing.T) {
+	fx := newTeamFixture(t) // the account has a yes
+	p := fx.fs.person()
+	body := `{"t":"team_consent","v":1,"provider":"openai","card_v":2,"state":"off","epoch":300}`
+	if err := fx.deliver(p, body); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.ai.consents) != 0 {
+		t.Fatalf("an off after a yes was recorded: %+v", fx.ai.consents)
+	}
+}
+
+// Deleting the account takes its backfill row too.
+func TestDeletingAnAccountTakesItsBackfillRow(t *testing.T) {
+	fx := newTeamFixture(t)
+	p := fx.fs.person()
+	if _, err := fx.team.db.Exec(`INSERT INTO allow_backfill (account) VALUES (?)`, p.id.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.team.purge(fx.ctx, fx.f, p.id); err != nil {
+		t.Fatal(err)
+	}
+	if fx.count(`SELECT count(*) FROM allow_backfill`) != 0 {
+		t.Fatal("the row stayed")
 	}
 }
 

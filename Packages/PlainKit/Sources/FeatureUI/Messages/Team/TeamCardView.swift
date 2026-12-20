@@ -335,6 +335,14 @@ protocol TeamCardPlaces: AnyObject {
 }
 
 final class TeamCardView: UIView {
+    /// A control's reach past this view's edge counts (the folded line's 44 pt target; Codex r1).
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        return subviews.contains {
+            !$0.isHidden && $0.isUserInteractionEnabled && $0.alpha > 0.01 && $0.point(inside: convert(point, to: $0), with: event)
+        }
+    }
+
     var onAction: ((TeamCardAction) -> Void)?
 
     private var placeRows: [TeamPlaceRow] = []
@@ -726,6 +734,14 @@ final class TeamReportCard: UIView {
 /// no button look. After Not Now a tap on "Automatic answers" opens the card again in place;
 /// after Allow, "Answers from Plain's AI" is plain text: a yes is for good (owner, 2026-12-20).
 final class TeamAICardView: UIView {
+    /// A control's reach past this view's edge counts (the folded line's 44 pt target; Codex r1).
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        return subviews.contains {
+            !$0.isHidden && $0.isUserInteractionEnabled && $0.alpha > 0.01 && $0.point(inside: convert(point, to: $0), with: event)
+        }
+    }
+
     var onAction: ((TeamCardAction) -> Void)?
     /// The open card, on the card's paper.
     private let box = UIView()

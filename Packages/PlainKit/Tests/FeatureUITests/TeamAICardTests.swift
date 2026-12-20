@@ -29,7 +29,7 @@ import Testing
 
     @Test func theFirstQuestionWaitsOnTheCard() async throws {
         let recorder = recorder("none")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }
         #expect(openCard(chat)?.aiCard?.held.count == 1)
@@ -45,7 +45,7 @@ import Testing
 
     @Test func allowSendsTheWaitingQuestions() async throws {
         let recorder = recorder("none")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }
         let card = try #require(openCard(chat))
@@ -60,14 +60,14 @@ import Testing
 
     @Test func notNowGivesTheAutomaticAnswer() async throws {
         let recorder = recorder("none")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }
         chat.answerAICard(false, entry: try #require(openCard(chat)).id)
         await tests.until("the automatic answer") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
         #expect(questions(recorder).isEmpty, "nothing went to Plain's AI")
         #expect(chat.aiChoice == false)
-        #expect(recorder.consents.last?["state"] as? String == "no")
+        await tests.until("the no sent") { recorder.consents.last?["state"] as? String == "no" }
 
         // Later questions are answered automatically too, with no card.
         chat.ask("Where is my history?")
@@ -78,7 +78,7 @@ import Testing
 
     @Test func declinedThenAllowLater() async throws {
         let recorder = recorder("none")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }
         let card = try #require(openCard(chat))
@@ -91,7 +91,7 @@ import Testing
         #expect(reopened.id == card.id && reopened.aiCard?.held.isEmpty == true)
         chat.answerAICard(true, entry: card.id)
         #expect(chat.aiChoice == true)
-        #expect(recorder.consents.last?["state"] as? String == "yes")
+        await tests.until("the yes sent") { recorder.consents.last?["state"] as? String == "yes" }
         #expect(questions(recorder).isEmpty, "the earlier question kept its automatic answer")
 
         chat.ask("Where is my history?")
@@ -105,7 +105,7 @@ import Testing
 
     @Test func anAccountThatAllowedSeesNoCard() async throws {
         let recorder = recorder("yes")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the question goes to Plain's AI") { questions(recorder).count == 1 }
         #expect(!chat.entries.contains { $0.aiCard != nil })
@@ -115,18 +115,50 @@ import Testing
 
     @Test func anAccountThatDeclinedGetsAutomaticAnswersWithNoCard() async throws {
         let recorder = recorder("no")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the automatic answer") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
-        #expect(!chat.entries.contains { $0.aiCard != nil })
+        #expect(openCard(chat) == nil, "no card to answer")
+        // The folded "Automatic answers" line comes first, so Allow stays one tap away.
+        let line = try #require(chat.entries.first { $0.aiCard?.answer == .no })
         #expect(questions(recorder).isEmpty)
+        chat.reopenAICard(entry: line.id)
+        #expect(openCard(chat)?.id == line.id)
+    }
+
+    /// Allowed on another device after Not Now here: the declined line says so too, and opens
+    /// nothing.
+    @Test func aYesElsewhereTurnsTheDeclinedLine() async throws {
+        let recorder = recorder("none")
+        let chat = await tests.make(recorder, consent: nil)
+        chat.ask("Can it save my credit card?")
+        await tests.until("the card") { openCard(chat) != nil }
+        let card = try #require(openCard(chat))
+        chat.answerAICard(false, entry: card.id)
+        recorder.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: "yes", epoch: 99))
+        #expect(chat.aiChoice == true)
+        #expect(chat.entries.first { $0.id == card.id }?.aiCard?.answer == .yes)
+    }
+
+    /// Plain Team has no record of this phone's yes (its send failed): the yes goes again, and the
+    /// question it turned back goes once more.
+    @Test func aYesPlainTeamMissedGoesAgain() async throws {
+        let recorder = recorder("none")
+        let chat = await tests.make(recorder, consent: TeamChatTests.allowed)
+        chat.ask("Can it save my credit card?")
+        await tests.until("the question") { questions(recorder).count == 1 }
+        let id = try #require(questions(recorder)[0]["id"] as? String)
+        recorder.onAnswer?(TeamAnswer(inReplyTo: id, kind: TeamAnswer.consentKind, text: "none", epoch: 0))
+        await tests.until("the yes again") { recorder.consents.contains { $0["state"] as? String == "yes" } }
+        await tests.until("the question again") { questions(recorder).count == 2 }
+        #expect(chat.aiChoice == true)
     }
 
     /// Two devices: the other one allowed while this card was open. Its card folds to the yes and
     /// its question goes.
     @Test func aYesFromAnotherDeviceFoldsTheOpenCard() async throws {
         let recorder = recorder("none")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }
         let card = try #require(openCard(chat))
@@ -139,7 +171,7 @@ import Testing
     /// A yes is for good: a no that arrives after it (the other device's late Not Now) changes nothing.
     @Test func aNoAfterAYesChangesNothing() async throws {
         let recorder = recorder("yes")
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         await tests.until("the account's yes") { chat.aiChoice == true }
         // The word is handled as it arrives (on the main actor, no hop).
         recorder.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: "no", epoch: 99))
@@ -150,7 +182,7 @@ import Testing
     @Test func offlineTheCardShowsAtOnce() async throws {
         let recorder = recorder("none")
         recorder.offline = true
-        let chat = await tests.make(recorder)
+        let chat = await tests.make(recorder, consent: nil)
         let start = ContinuousClock.now
         chat.ask("Can it save my credit card?")
         await tests.until("the card") { openCard(chat) != nil }

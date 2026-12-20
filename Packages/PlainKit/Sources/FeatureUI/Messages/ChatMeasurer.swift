@@ -898,7 +898,8 @@ nonisolated enum ChatMeasurer {
                 message.mentions.first { $0.range.location == range.start }?.name
             }
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
-        words: if !text.isEmpty || message.quote != nil {
+        // Plain Team's AI card has no words of its own: its bubble is the card (team-ai-consent).
+        words: if !text.isEmpty || message.quote != nil || message.team?.hasCard == true {
             if layout.card != nil || layout.media != nil { y += 3 }
             // A Plain Team answer with a card is a bubble with its card, whatever its words.
             let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && message.team?.hasCard != true

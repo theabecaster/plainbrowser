@@ -943,22 +943,29 @@ func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 			return nil
 		}
 		provider = own.OwnProvider()
+	}
+	epoch := *c.Epoch
+	if implied != nil {
+		state, at, err := implied.ConsentState(ctx, account)
+		if err != nil {
+			return later(fmt.Errorf("team_consent: %w", err))
+		}
 		// A yes is for good (owner, 2026-12-20: "if they allowed then it
-		// stays at that and can't be turned off"): a no from the card after
-		// a yes (two devices answering at once, or a phone that had not heard)
-		// changes nothing; every device hears the yes below.
-		if c.State != "yes" && implied != nil {
-			state, _, err := implied.ConsentState(ctx, account)
-			if err != nil {
-				return later(fmt.Errorf("team_consent: %w", err))
-			}
-			if state == "yes" {
-				return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
-			}
+		// stays at that and can't be turned off"): a no or an off after a
+		// yes, from any build (two devices answering at once, a phone that
+		// had not heard, an older build's switch), changes nothing; every
+		// device hears the yes.
+		if c.State != "yes" && state == "yes" {
+			return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
+		}
+		// And a yes wins over a no whatever the phones' clocks say: one
+		// that comes after a newer no is recorded just above it (Codex r1).
+		if c.State == "yes" && state == "no" && epoch <= at {
+			epoch = at + 1
 		}
 	}
 	if err := t.ai.SetConsent(ctx, account,
-		AssistConsent{Provider: provider, State: c.State, CardV: *c.CardV, Epoch: *c.Epoch}); err != nil {
+		AssistConsent{Provider: provider, State: c.State, CardV: *c.CardV, Epoch: epoch}); err != nil {
 		// The assistant's own table could not be written: take the row again.
 		return later(fmt.Errorf("team_consent: %w", err))
 	}

@@ -822,8 +822,9 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		payload.APS.Alert = pushAlert{Title: "Plain", Body: *j.Body}
 		n.CollapseID = "report"
 		if j.Seq > 0 {
-			// Several reminders in one run: each its own alert on the device.
-			n.CollapseID = fmt.Sprintf("report.%d", j.Seq)
+			// A reminder (seq 1 and up) is its own alert on the device: never
+			// collapsed into the new-report alert or another report's reminder.
+			n.CollapseID = fmt.Sprintf("report.%d", j.ID)
 		}
 		n.Expiration = now.Add(alertLife)
 		if j.Attempts == 0 {

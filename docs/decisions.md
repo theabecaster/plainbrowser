@@ -19440,8 +19440,8 @@ that the state is being transitioned."
 - **A job that has failed a send is never folded into.** Coalescing only takes jobs with
   `attempts = 0`; a later message gets its own job, so it is not given up with the old one.
 - **Owner pushes retry silently** (the same rule as messages: the sound is only on attempt 0), and
-  the hourly reminder makes one job per overdue report (`seq` 0..n-1 sets the collapse id, so the
-  alerts stay apart on the phone).
+  the hourly reminder makes one job per overdue report (`seq` 1 and the job id make its collapse id, so
+  reminders never replace the new-report alert or each other on the phone).
 - **The digest reads counts from the database**, and loads at most 100 rows per section.
 - **A stuck Plain Team mail does not stop the health check.** The check still runs and keeps the
   problems current; it stores no second mail until the stored one is sent, and the send's error is

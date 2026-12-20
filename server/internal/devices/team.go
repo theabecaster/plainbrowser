@@ -193,7 +193,16 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 			}
 		}
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO team_dms (conversation_id, first_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, conv, now)
+	// A DM whose other member deleted the account is never recorded again
+	// (audit A12): a reply the bot had on its way after the delete would
+	// otherwise bring back the row Delete Account removed. The member's
+	// identity is held FOR SHARE by this bundle, so the delete either
+	// committed (deleted_at set) or waits.
+	tag, err := tx.Exec(ctx, `INSERT INTO team_dms (conversation_id, first_at)
+		SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM conversation_members m
+			WHERE m.conversation_id = $1 AND m.account_id <> $3
+			  AND NOT EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = m.account_id AND i.deleted_at IS NULL))
+		ON CONFLICT DO NOTHING`, conv, now, team)
 	if err != nil {
 		return false, err
 	}

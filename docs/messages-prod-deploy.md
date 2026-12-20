@@ -687,6 +687,10 @@ falls back to the phone's own help, with no error line.
    `plain-server check-config` prints `plain team: provider <id>, processor name set` when
    `PLAIN_TEAM_ACCOUNT` is set, and exits 2 naming the variable when either is missing.
 
+   The bot's `PLAIN_TEAM_AI_PROVIDER` must be the server's: `plain-team check-config` reads the
+   server's from `GET /v1/team/provider` and exits 2 when they differ (audit B3, 2026-12-20).
+   Change both together, server first.
+
    Leave unset: `PLAIN_TEAM_SERVER` (`https://api.plainbrowser.com`), `PLAIN_TEAM_DB`
    (`/data/plain-team.db`), `PLAIN_TEAM_HELP_DIR` (the image's help bundles,
    `/usr/local/share/plain-team/help`: every `tools/plain-friends/help/help-<build>.json` committed

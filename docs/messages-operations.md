@@ -94,8 +94,10 @@ it:
    - Delete: its devices, prekeys, push tokens, `device_queues` rows and every queue row
      addressed to its devices; its dedup and idempotency keys; its per-device read positions,
      its `account_read` rows and its `unread_items`; its mutes, `visible`, `push_rows`,
-     `push_jobs`; blocks and `accepted` pairs in both directions; its requests; its
-     `rate_counters` and upload counters; its `account_guard` row.
+     `push_jobs`; blocks and `accepted` pairs in both directions; its requests (with their
+     `request_messages` and `request_controls` rows); Plain Team's `team_dms` row for its DM with
+     the account (App Review 5.1.1(v), audit A12, 2026-12-20); its `rate_counters` and upload
+     counters; its `account_guard` row.
    - Site Comments, after those locks: lock, top-level rows then replies, each in ascending id,
      the comments it wrote, the roots of its replies and the comments it liked. Delete its
      likes and its replies (each count follows). A root it wrote goes when it has no replies;

@@ -32,6 +32,9 @@ func (s *Service) ExpireHistory(ctx context.Context) error {
 	if err := s.expireConversations(ctx); err != nil {
 		return err
 	}
+	if err := s.sweepDeletedRows(ctx); err != nil {
+		return err
+	}
 	return s.expireIdentities(ctx)
 }
 
@@ -62,6 +65,8 @@ func (s *Service) expireConversations(ctx context.Context) error {
 			for _, q := range []string{
 				`DELETE FROM commits WHERE conversation_id = $1`,
 				`DELETE FROM request_messages WHERE conversation_id = $1`,
+				`DELETE FROM request_controls WHERE conversation_id = $1`,
+				`DELETE FROM team_dms WHERE conversation_id = $1`,
 				`DELETE FROM conversation_members WHERE conversation_id = $1`,
 				`DELETE FROM former_members WHERE conversation_id = $1`,
 				`DELETE FROM sent_bundles WHERE conversation_id = $1`,
@@ -191,4 +196,23 @@ func (s *Service) signedACommit(ctx context.Context, account ids.ID) (bool, erro
 		}
 	}
 	return false, rows.Err()
+}
+
+// sweepDeletedRows removes what Delete Account removes in its own
+// transaction but a build before 2026-12-20 left (audit A12): Plain Team's
+// team_dms rows for a DM whose other member is gone, and request_controls
+// rows of a sender or conversation that is gone (written by this build,
+// left by the previous one's delete during a deploy's overlap). Idempotent.
+func (s *Service) sweepDeletedRows(ctx context.Context) error {
+	for _, q := range []string{
+		`DELETE FROM team_dms d WHERE (SELECT count(*) FROM conversation_members m JOIN accounts a ON a.id = m.account_id
+			WHERE m.conversation_id = d.conversation_id) < 2`,
+		`DELETE FROM request_controls r WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = r.sender)
+			OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = r.conversation_id)`,
+	} {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }

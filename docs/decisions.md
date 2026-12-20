@@ -19430,3 +19430,31 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Downloads, tab state, translation and reader: audit fixes (2026-12-20, fix-downloads-engine)
+
+From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
+
+- **A download never takes a name a row holds.** Before a name is picked, rows of that name whose
+  file was deleted in Files (or replaced there) go, and the names the other rows hold are not free.
+  Each finished row records its file's number (inode); Delete File deletes only that file, and a
+  different file at that path keeps its place (the row goes). The number is kept in memory: a
+  kept row reads it again at launch. Persisting it needs `DownloadEntry` (Storage), a follow-up.
+- **A tab state file that can't be read is never overwritten by what stands in for it.** A read
+  that fails with an I/O error (not a missing file, not one that doesn't decode) leaves the tab
+  on its address with its saves off. They start again only after a navigation the user asked
+  for commits (a load from Plain's chrome, a tapped link or form); a reload, a redirect or the
+  page's own script does not count. A later restore of the tab reads the file again.
+- **Translating always ends.** A start script that throws goes to the failed path (and stops what
+  it started); the first pass ends after its first visibility check when nothing near the screen
+  has text to translate. No timeout yet: it needs a `FixedChoices` value, outside this lane.
+- **A navigation that becomes a download gives the page its own content rules back** (also one
+  refused at its response, and Post View over a page). Blocked pages keep the destination's rules
+  until Go Back, as before.
+- **Reader's kept article lasts while the page is as it was.** Each read watches the page with one
+  MutationObserver in the reader world (text, nodes, `hidden`, `aria-hidden`), disconnected at its
+  first callback: no cost on busy pages after that.
+- **Summary text reads every text in document order**, each in its nearest block (`div` included),
+  never script, style or template text.
+- **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
+  never used twice and an entry can go when its tab closes.

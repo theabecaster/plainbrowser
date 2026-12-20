@@ -12,7 +12,7 @@ extension Signposts {
     public static let packageSaveCard: StaticString = "package.saveCard"
     /// Interval: a save written and the list read again.
     public static let packageSave: StaticString = "package.save"
-    /// Copy Code (event; where).
+    /// Copy Tracking Number (event; where).
     public static let packageCopy: StaticString = "package.copy"
     /// A package renamed, marked received or not, deleted (events).
     public static let packageRename: StaticString = "package.rename"

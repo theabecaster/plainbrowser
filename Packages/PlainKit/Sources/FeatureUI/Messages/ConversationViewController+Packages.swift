@@ -7,7 +7,7 @@ import UIKit
 
 // Package tracking codes in a conversation (docs/research/tracking-codes.md §7.2, §7.3): a code's
 // tap tracks it in a new tab, the strip's glyph saves it with a name, and the long-press menu has
-// Track Package, Save Package… (Show Package once saved) and Copy Code.
+// Track Package, Save Package… (Show Package once saved) and Copy Tracking Number.
 
 extension ConversationViewController {
     /// Whether `key` is saved, and its name.

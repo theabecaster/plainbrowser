@@ -133,7 +133,7 @@ struct PackageAddView: View {
         .onArrival { focus = seed == nil ? .code : .name }
     }
 
-    /// The line under the code: its carrier, "Carrier unknown", "Not a tracking code", or the
+    /// The line under the code: its carrier, "Carrier unknown", "Not a tracking number", or the
     /// package it is saved as already (a tap opens it).
     @ViewBuilder
     private func status(_ code: PackageCode?) -> some View {
@@ -193,7 +193,7 @@ struct PackageAddView: View {
     }
 
     /// The system Paste button's text: the code in it fills the field (a pasted message's other
-    /// words stay out), else what was pasted, which then reads "Not a tracking code".
+    /// words stay out), else what was pasted, which then reads "Not a tracking number".
     private func paste(_ text: String) async {
         let before = entered
         let code = await Self.recognize(text)
@@ -221,7 +221,7 @@ struct PackageAddView: View {
             return
         }
         // A number too: Apple's tracking detector knows few carriers outside the US, and a
-        // number that is no code reads "Not a tracking code" once pasted.
+        // number that is no code reads "Not a tracking number" once pasted.
         let found = try? await board.detectedPatterns(for: [\.shipmentTrackingNumbers, \.number])
         // The clipboard changed while it was looked at: the later look decides.
         guard board.changeCount == change else { return }

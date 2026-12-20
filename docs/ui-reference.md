@@ -460,6 +460,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Wording
 
 - Short and plain, with Title Case for labels and sentence case for footers and messages.
+- Packages says "tracking number" (Spanish "número de rastreo"), never "code" (owner, 2026-12-20): "Tracking Number", "Copy Tracking Number", "Not a tracking number". "Code" stays for the Plain code a friend scans.
 - Error messages are written by Plain from known error cases, never raw WebKit or server text.
   A page that can't load says why in one sentence, with Try Again (`LoadFailure`): "You're
   offline.", "Plain can't find this site.", "The site refused the connection.", "The site isn't answering.", "The site took too

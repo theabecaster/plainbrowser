@@ -4,7 +4,7 @@ import XCTest
 /// Package tracking codes in a chat (docs/research/tracking-codes.md §7.2, §7.3; packages-polish),
 /// on the made-up data (`-PlainMessagesDesign packages`): Leo's UPS code is a chip inside his
 /// words; its glyph saves the package with a name and fills; the long-press menu offers Track
-/// Package, Save Package… or Show Package, and Copy Code; the user's own message with three codes
+/// Package, Save Package… or Show Package, and Copy Tracking Number; the user's own message with three codes
 /// shows three chips; a number with no cue word stays plain text; Leo's message that is only a
 /// Royal Mail code is the strip alone, with no text bubble, and tracks, saves and has its menu.
 ///
@@ -121,7 +121,7 @@ final class PackageStripTests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(saved.waitFor(timeout: 5), "the glyph fills, by name")
 
-        // Its menu: Track Package, Show Package (saved), Copy Code.
+        // Its menu: Track Package, Show Package (saved), Copy Tracking Number.
         holdMessage(saying: "RR123456785GB", in: app)
         for item in ["chat.menu.trackPackage", "chat.menu.showPackage", "chat.menu.copyCode"] {
             XCTAssertTrue(app.descendants(matching: .any)[item].firstMatch.waitFor(timeout: 3), item)

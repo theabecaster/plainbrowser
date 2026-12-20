@@ -218,6 +218,7 @@ final class CountdownHoldTests: XCTestCase {
         let menu = item.map { app.descendants(matching: .any)[$0].firstMatch }
             ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
         let frame = row.frame
+        let label = row.label
         let height = frame.height
         let x = own ? frame.width - 44 : 16 + 28 + 6 + 24
         // Only points the user sees: a press on the part of a row under the header or the
@@ -235,7 +236,7 @@ final class CountdownHoldTests: XCTestCase {
         if !menu.exists {
             // What was pressed and what the screen showed then: the tree and a shot, so a press
             // that brings no menu tells the app's fault from the test's.
-            print("hold-miss row \(frame) seen \(seen) x \(x) ys \(pressed) label \(row.label)")
+            print("hold-miss row \(frame) seen \(seen) x \(x) ys \(pressed) label \(label)")
             let tree = XCTAttachment(string: app.debugDescription)
             tree.name = "hold-miss-tree"
             tree.lifetime = .keepAlways
@@ -435,7 +436,10 @@ final class CountdownHoldTests: XCTestCase {
                 // (iPhone 17, 2026-12-19; MessageHoldTests' row search does the same). A row
                 // taller than the room is brought to fill it from its top.
                 let lack = tall || frame.minY < room.minY ? room.minY - frame.minY : -(frame.maxY - room.maxY)
-                let move = max(-room.height * 0.8, min(room.height * 0.8, lack + (tall ? 0 : lack > 0 ? 12 : -12)))
+                // A margin past the edge, at most half the room's spare height: a full 12 pt on a
+                // row nearly the room's height carried it past the other edge, step after step.
+                let margin = tall ? 0 : min(12, (room.height - frame.height) / 2)
+                let move = max(-room.height * 0.8, min(room.height * 0.8, lack + (lack > 0 ? margin : -margin)))
                 // From inside the room: a drag that starts on the header or the composer moves
                 // nothing (the Duo's side pane, 2026-12-20).
                 let start = CGPoint(x: room.midX, y: move > 0 ? room.minY + 4 : room.maxY - 4)

@@ -287,6 +287,8 @@ control Messages: the interface | Card preview - a chat works as in any messagin
 control Messages: the interface | Jump to latest - a chat works as in any messaging app; no question of its own
 control Messages: the interface | A hold on a message: the message lifts, its menu opens - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: reactions, Reply - a chat works as in any messaging app; no question of its own
+control Messages: the interface | The quick reactions = reactions
+control Messages: the interface | The emoji button = reactions
 control Messages: the interface | Message menu: Open, Open in <platform>, Copy Link - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: Copy - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: Save - a chat works as in any messaging app; no question of its own

@@ -9,4 +9,9 @@ extension Signposts {
     /// A filter of the reactions' card was picked: All or one emoji (event, with the count it
     /// shows; reaction-details).
     public static let messagesReactionsFilter: StaticString = "messages.reactions.filter"
+    /// From a tap on the quick reactions' emoji button to the emoji keyboard on screen (interval;
+    /// any-emoji-reactions).
+    public static let messagesReactPicker: StaticString = "messages.react.picker"
+    /// A reaction picked on the emoji keyboard (event; `messages.react` follows it).
+    public static let messagesReactAny: StaticString = "messages.react.any"
 }

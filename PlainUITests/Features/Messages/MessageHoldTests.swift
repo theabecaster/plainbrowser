@@ -258,14 +258,31 @@ final class MessageHoldTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
+        // The composer can take the keyboard back after a menu (on the Duo's inner screen the
+        // simulator's keys were up at the press): the history is then a sliver and the search
+        // scrolls past the message (testCaptureHolds on dev too, 2026-12-19). Drag the keys away.
+        let composer = app.textViews["chat.composer.field"].firstMatch
+        let keys = app.keyboards.firstMatch
+        if composer.exists, composer.hasKeyboardFocus, keys.exists {
+            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+                .press(forDuration: 0.05, thenDragTo: keys.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            _ = keys.waitForNonExistence(timeout: 3)
+            pause(0.8)
+        }
         // Further up: a row out of view is not in the list yet.
         for _ in 0..<5 where !row.waitFor(timeout: 2) {
             history.swipeDown(velocity: .slow)
             pause(0.8)
         }
         guard row.exists else { return nil }
-        for _ in 0..<3 where !history.frame.insetBy(dx: 0, dy: 8).contains(row.frame) {
-            if row.frame.minY < history.frame.minY + 8 { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+        // Into full view by the distance it lacks, held at the end: a swipe's fling carried a
+        // message past the view on the Duo's short inner pane, and its frame went with it.
+        for _ in 0..<3 where row.exists && !history.frame.insetBy(dx: 0, dy: 8).contains(row.frame) {
+            let room = history.frame.insetBy(dx: 0, dy: 8)
+            let lack = row.frame.minY < room.minY ? room.minY - row.frame.minY + 12 : -(row.frame.maxY - room.maxY + 12)
+            let move = max(-room.height * 0.8, min(room.height * 0.8, lack))
+            let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: move > 0 ? 0.1 : 0.9))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0.3)
             pause(0.8)
         }
         return row.exists ? row : nil
@@ -311,7 +328,10 @@ final class MessageHoldTests: XCTestCase {
         guard let row = row(saying: text, in: app) else { return print("hold-capture skipped \(name): no message saying \(text)") }
         let menu = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
         let first = point(in: row, own: own, low: low)
-        for dy in [first.dy, row.frame.height * 0.85, row.frame.height * 0.5] where !menu.exists {
+        let height = row.frame.height
+        // A press that brought no menu can move the history (the Duo's short inner pane): a
+        // message gone from view is left out, not read.
+        for dy in [first.dy, height * 0.85, height * 0.5] where !menu.exists && row.exists {
             row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.dx, dy: dy)).press(forDuration: 0.9)
             _ = menu.waitFor(timeout: 3)
         }

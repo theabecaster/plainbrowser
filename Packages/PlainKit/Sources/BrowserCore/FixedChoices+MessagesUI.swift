@@ -97,12 +97,55 @@ extension FixedChoices {
     /// share's title and picture from the other app fill a card the page did not give in time.
     public static let messagesShareCardWait: Double = 4
     /// The quick reactions in a message's menu (`messages.md` §5: "six quick ones").
+    /// They are the row's defaults: a new account starts with them, and they give way, one slot
+    /// at a time from the right, to the emoji the person reacts with (`ReactionUses.quickRow`).
     public static let messagesQuickReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓"]
-    /// The conversation's width below which a message menu's reactions go in two rows of three:
-    /// UIKit's menu is about 250 pt wide and holds the six small reactions in one row; in a
-    /// narrower conversation (the side pane at its narrowest, about 250 pt) the menu shrinks with
-    /// it and the sixth was cut off. Same six, same order, everywhere (lead, 2026-12-16).
-    public static let messagesReactionsOneRowMinWidth: Double = 300
+    /// The quick row's rule (any-emoji-reactions, owner 2026-12-19: "a default few ... and replace
+    /// as users get usages"). The row always holds `messagesQuickReactions.count` emoji, then the
+    /// emoji button. Each emoji scores the sum of its recent uses, each worth 1 when new and half
+    /// that every `messagesReactionHalfLife` (frecency: what the person uses often and lately,
+    /// as the system keyboard's Frequently Used and Firefox's address bar rank). A default also
+    /// scores `messagesReactionDefaultWeight`, less `messagesReactionDefaultStep` for each place
+    /// to its right, so the rightmost default (❓) gives way first and one fresh use is enough to
+    /// take its slot. The six best stay; a default that stays keeps its own slot and a newcomer
+    /// takes the slot of the default it beat, the best newcomer the leftmost free slot. So the
+    /// row changes only between opens, a slot at a time, and never reorders what stays.
+    /// 14 days: one use stays 16 days (0.5^(17/14) = 0.43, below ❓'s 0.45, on the 17th); daily use
+    /// keeps an emoji for good; a phase of a week fades within a month.
+    public static let messagesReactionHalfLife: Double = 14 * 24 * 3600
+    /// The message menu's quick reactions at most: five, then the emoji button, in the six slots the menu
+    /// held before (UIKit's menu is about 250 pt wide; a seventh was cut off, first capture
+    /// 2026-12-19). The same rule as the six, with the six's lowest-ranked left out (❓ at first).
+    public static let messagesMenuQuickReactions = 5
+    /// A default's head start: under one fresh use (1), so a single reaction with a new emoji
+    /// enters the row, as iMessage's suggestions take the emoji used last.
+    public static let messagesReactionDefaultWeight: Double = 0.5
+    /// How much less each default to the right starts with: below any one use's decay between
+    /// two reactions, so it only breaks ties among unused defaults.
+    public static let messagesReactionDefaultStep: Double = 0.01
+    /// The uses kept per emoji (the newest): eight recent uses rank daily favourites above a
+    /// one-off, and an emoji used more often than that scores the same as one used eight times
+    /// lately. Kept in the account's settings record (`reaction_uses`, protocol §9B).
+    public static let messagesReactionUsesPerEmoji = 8
+    /// The emoji kept in the record, those used last: four rows' worth, more than any row
+    /// needs, and about 2.5 KB of the record's 64 KB at most.
+    public static let messagesReactionEmojiKept = 24
+    /// A message menu's quick reactions stay in one row, the emoji button always last (lead,
+    /// any-emoji-reactions 2026-12-19; they wrapped into two rows of three in the Duo's side pane):
+    /// as many as fit the menu's width, up to `messagesMenuQuickReactions`. UIKit's menu is at
+    /// most `messagesMenuMaxWidth` wide and narrower in a narrow pane (its side margins,
+    /// `messagesMenuSideMargin`), and a small palette element takes `messagesMenuPaletteSlot`
+    /// inside the palette's insets (`messagesMenuPaletteInset`), measured on the iPhone 17 and the
+    /// Duo's side pane.
+    public static func messagesMenuReactionCount(width: Double) -> Int {
+        let menu = min(messagesMenuMaxWidth, width - 2 * messagesMenuSideMargin)
+        let slots = Int(((menu - 2 * messagesMenuPaletteInset) / messagesMenuPaletteSlot).rounded(.down))
+        return max(1, min(messagesMenuQuickReactions, slots - 1))
+    }
+    public static let messagesMenuMaxWidth: Double = 250
+    public static let messagesMenuSideMargin: Double = 16
+    public static let messagesMenuPaletteInset: Double = 8
+    public static let messagesMenuPaletteSlot: Double = 38
     /// How often the Messages list looks again at an order that waits for the person's hands
     /// (a finger resting on the list ends with no scroll callback): a third of a second, soon
     /// enough that the move reads as an answer to letting go, rare enough to cost nothing.

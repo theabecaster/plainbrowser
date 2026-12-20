@@ -228,7 +228,12 @@ public actor HistoryRecorder {
 
     /// Writes the buffer, then runs `operation` after it and every write already started, in the
     /// same chain. Maintenance prunes through this, so a buffered visit is never pruned around.
-    func afterBufferedWrites(_ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Void) async throws {
+    /// `clearing`: `operation` deletes history (another device's delete or clear), so an import
+    /// under way stops as it does for one made here.
+    func afterBufferedWrites(
+        clearing: Bool = false, _ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Void
+    ) async throws {
+        if clearing { generation += 1 }
         startBatchWrite()
         try await afterPendingWrites(operation)
     }

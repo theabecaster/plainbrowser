@@ -445,7 +445,11 @@ public actor SyncCoordinator {
                     if let name = known {
                         let id = CKRecord.ID(recordName: name, zoneID: zone)
                         // The same value as last sent or applied: nothing to send (an echo of a fetched change).
-                        if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !(entity.kind == .device && deviceRefreshDue) {
+                        // Not while a send of another value (or a delete) is on its way: that one
+                        // lands after, so this change still goes (an edit undone mid-send).
+                        let landing = inflight[id].map { $0.hash != payload.fingerprint } ?? false
+                        if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !landing,
+                           !(entity.kind == .device && deviceRefreshDue) {
                             toMarkSent.append((entity, change.revision))
                             loserWinners.append((name, zone))
                             continue
@@ -622,6 +626,9 @@ public actor SyncCoordinator {
             for group in groups {
                 do {
                     let result = try await group.database.recordSyncSaves(group.items.map(\.record))
+                    // Changed again while on its way: the engine may have dropped the save queued
+                    // meanwhile with the one it just finished, so the change goes on its own push.
+                    if result.changedSince { schedulePush() }
                     if !result.losers.isEmpty {
                         var loserIDs: [CKRecord.ID] = []
                         for item in group.items {
@@ -697,7 +704,8 @@ public actor SyncCoordinator {
         }
         for group in groups {
             do {
-                try await group.database.forgetSyncDeleted(group.items)
+                // Added back while the delete was on its way: it goes again as a new record.
+                if try await group.database.forgetSyncDeleted(group.items) { schedulePush() }
                 if !group.plainNames.isEmpty {
                     retiredDeviceIDs.subtract(group.plainNames)
                 }
@@ -1102,7 +1110,8 @@ public actor SyncCoordinator {
     /// copy is never left without the data this device holds.
     private func markEverything(_ database: AppDatabase, zone: CKRecordZone.ID) async {
         do {
-            try await database.markEverythingForSync(now: now())
+            // Only what that zone held: a delete waiting for the other zone keeps its record name.
+            try await database.markEverythingForSync(now: now(), kinds: SyncZone.kinds(in: zone))
         } catch {
             WriteFailures.note("sync.markEverything", error)
             // The engine's state is not saved past this, so a quit before the retry lands

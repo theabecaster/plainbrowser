@@ -76,8 +76,12 @@ enum SyncSchema {
     /// Set when the user deleted Plain's iCloud data; the daily refresh sends nothing until a tab
     /// change sends this device's record again.
     static let devicePurgedKey = "devicePurged"
+    /// History deletes made here and not yet sent when sync stopped, by the account they were made
+    /// for (JSON), so they go when that account comes back and iCloud's copy of the cleared
+    /// visits never returns to this device.
+    static let heldHistoryClearsKey = "heldHistoryClears"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey]
+    static let keptKeys = [deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, accountsSeenKey, heldHistoryClearsKey]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"
@@ -150,6 +154,24 @@ enum SyncSchema {
             CREATE TRIGGER sync_package_au AFTER UPDATE OF code, carrier, name, savedAt, receivedAt, sourceURL, sourceTitle \
             ON \(package) WHEN plain_sync_tracking() BEGIN \(mark("new.key")) END
             """)
+    }
+}
+
+extension SyncSchema {
+    /// A favorite, reading list page or saved package deleted here stops being excluded from the
+    /// current account (migration "v18.syncExcludedRelease"): added again later, it is a new
+    /// thing and syncs. Whether or not this database syncs at the time of the delete.
+    static func createExcludedRelease(in db: Database) throws {
+        for (name, table, kind, column) in [
+            ("sync_excluded_favorite_ad", Schema.favorite, SyncKind.favorite, "url"),
+            ("sync_excluded_reading_ad", Schema.readingListItem, .readingItem, "url"),
+            ("sync_excluded_package_ad", Schema.package, .package, "key"),
+        ] {
+            try db.execute(sql: """
+                CREATE TRIGGER \(name) AFTER DELETE ON \(table.quotedDatabaseIdentifier) BEGIN \
+                DELETE FROM \(Schema.syncExcluded) WHERE kind = '\(kind.rawValue)' AND key = old.\(column); END
+                """)
+        }
     }
 }
 

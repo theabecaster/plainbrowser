@@ -489,11 +489,12 @@ extension AppDatabase {
     /// Stops tracking and forgets everything sync kept (the iCloud account signed out or
     /// changed): the outbox, the record names, the history deletes, other devices' tabs and the
     /// engine's state. The data itself (favorites, history, reading list) stays: it is the user's.
-    /// This device's id stays too.
-    public func stopSyncTracking() async throws {
+    /// This device's id stays too. History deletes not sent yet are held for the account
+    /// (`holdingClears`); after a purge (false) they, and any held before, are dropped.
+    public func stopSyncTracking(holdingClears: Bool = true) async throws {
         let flags = syncFlags
         try await writer.write { db in
-            try Self.stopTracking(flags: flags, markDevicePurged: false, in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: false, holdingClears: holdingClears, in: db)
         }
     }
 
@@ -503,7 +504,7 @@ extension AppDatabase {
     public func stopSyncTrackingAfterPurge() async throws {
         let flags = syncFlags
         try await writer.write { db in
-            try Self.stopTracking(flags: flags, markDevicePurged: true, in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: true, holdingClears: false, in: db)
         }
     }
 
@@ -518,12 +519,19 @@ extension AppDatabase {
             try db.execute(
                 sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
                 arguments: [device.kind.rawValue, device.key])
+            // The account's iCloud data is gone: nothing a held history delete would clear.
+            try Self.dropHeldHistoryClears(in: db)
         }
     }
 
-    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, in db: Database) throws {
-        // After a purge iCloud holds nothing a held delete would clear.
-        try Self.forgetAccountState(holdingClears: !markDevicePurged, in: db)
+    /// Forgets the history deletes held for the account this database last synced with (the user
+    /// deleted Plain's iCloud data while sync was not running).
+    public func dropHeldHistoryClears() async throws {
+        try await writer.write { db in try Self.dropHeldHistoryClears(in: db) }
+    }
+
+    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, holdingClears: Bool, in db: Database) throws {
+        try Self.forgetAccountState(holdingClears: holdingClears, in: db)
         if markDevicePurged {
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
@@ -537,7 +545,7 @@ extension AppDatabase {
     /// synced with. History deletes not sent yet are held for that account (`holdingClears`):
     /// forgotten, iCloud's copy of the visits they removed would come back with the next fetch.
     private static func forgetAccountState(holdingClears: Bool = true, in db: Database) throws {
-        if holdingClears { try holdUnsentHistoryClears(in: db) }
+        if holdingClears { try holdUnsentHistoryClears(in: db) } else { try dropHeldHistoryClears(in: db) }
         for table in [Schema.syncOutbox, Schema.syncRecord, Schema.syncLoser, Schema.syncHistoryClear, Schema.syncDevice] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
@@ -573,11 +581,23 @@ extension AppDatabase {
         }
     }
 
+    private static func storedAccount(in db: Database) throws -> String? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.accountKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Forgets the history deletes held for the account this database last synced with.
+    private static func dropHeldHistoryClears(in db: Database) throws {
+        guard let account = try storedAccount(in: db) else { return }
+        var held = try heldHistoryClears(in: db)
+        guard held.removeValue(forKey: account) != nil else { return }
+        try storeHeldHistoryClears(held, in: db)
+    }
+
     /// Keeps the history deletes still waiting in the outbox under the account they were made for.
     private static func holdUnsentHistoryClears(in db: Database) throws {
-        guard let account = try Data.fetchOne(
-            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.accountKey]
-        ).flatMap({ String(data: $0, encoding: .utf8) }) else { return }
+        guard let account = try storedAccount(in: db) else { return }
         let rows = try Row.fetchAll(
             db,
             sql: """

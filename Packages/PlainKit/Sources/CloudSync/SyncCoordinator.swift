@@ -64,7 +64,7 @@ public actor SyncCoordinator {
     /// What each record carried when it was built for sending (or queued for deletion): the
     /// change's revision (acknowledged exactly, never a newer one), when it was written, and the
     /// value's fingerprint.
-    private struct Sent {
+    private struct Sent: Equatable {
         var revision: Int64?
         var modifiedAt: Date?
         var hash: String?
@@ -604,10 +604,17 @@ public actor SyncCoordinator {
             }
             var groups: [SavedGroup] = []
             var groupIndex: [ObjectIdentifier: Int] = [:]
+            // Each record stays in flight until its acknowledgment is stored: a push meanwhile
+            // must not take the old `lastHash` for what iCloud holds.
+            var acknowledged: [(CKRecord.ID, Sent?)] = []
             for record in saved {
                 let id = record.recordID
-                guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
-                let sent = inflight.removeValue(forKey: id)
+                guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else {
+                    inflight[id] = nil
+                    continue
+                }
+                let sent = inflight[id]
+                acknowledged.append((id, sent))
                 let savedRecord = SyncSavedRecord(
                     recordName: id.recordName,
                     systemFields: SyncRecordCodec.encodeSystemFields(record),
@@ -653,6 +660,7 @@ public actor SyncCoordinator {
                     WriteFailures.note("sync.markSent", error)
                 }
             }
+            landed(acknowledged)
         }
         if !deleted.isEmpty {
             await forgetDeletedBatch(deleted, zoneCache: &zoneCache)
@@ -666,6 +674,11 @@ public actor SyncCoordinator {
         if !missingDeletes.isEmpty {
             await forgetDeletedBatch(missingDeletes, zoneCache: &zoneCache)
         }
+    }
+
+    /// Acknowledged sends leave `inflight`, unless a newer send of the record replaced them.
+    private func landed(_ acknowledged: [(CKRecord.ID, Sent?)]) {
+        for (id, sent) in acknowledged where inflight[id] == sent { inflight[id] = nil }
     }
 
     private func resolveDatabase(
@@ -687,9 +700,15 @@ public actor SyncCoordinator {
         }
         var groups: [DeletedGroup] = []
         var groupIndex: [ObjectIdentifier: Int] = [:]
+        var acknowledged: [(CKRecord.ID, Sent?)] = []
+        defer { landed(acknowledged) }
         for id in ids {
-            guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
-            let sent = inflight.removeValue(forKey: id)
+            guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else {
+                inflight[id] = nil
+                continue
+            }
+            let sent = inflight[id]
+            acknowledged.append((id, sent))
             let isPlain = id.zoneID == SyncZone.plain
             let item = SyncDeletedRecord(recordName: id.recordName, revision: sent?.revision, isPlainZone: isPlain)
             let key = ObjectIdentifier(database)
@@ -1158,6 +1177,10 @@ public actor SyncCoordinator {
                 WriteFailures.note("sync.devicePurged", error)
                 if isSameRun(generation: generation) { mustRefetch = true }
             }
+            // iCloud holds nothing a history delete held in a profile's database would clear.
+            for (profile, database) in await databases() where profile != Profile.defaultID {
+                do { try await database.dropHeldHistoryClears() } catch { WriteFailures.note("sync.heldClears", error) }
+            }
             return
         }
         do {
@@ -1167,14 +1190,15 @@ public actor SyncCoordinator {
             guard isRunning, isSameRun(generation: generation) else { return }
             mustRefetch = true
             do {
-                try await main.stopSyncTracking()
+                try await main.stopSyncTracking(holdingClears: false)
             } catch {
                 WriteFailures.note("sync.stopTracking", error)
             }
         }
         guard isRunning, isSameRun(generation: generation) else { return }
         for (profile, database) in await databases() where profile != Profile.defaultID {
-            do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
+            // iCloud holds nothing a held history delete would clear.
+            do { try await database.stopSyncTracking(holdingClears: false) } catch { WriteFailures.note("sync.stopTracking", error) }
         }
         guard isRunning, isSameRun(generation: generation) else { return }
         for task in observers.values { task.cancel() }

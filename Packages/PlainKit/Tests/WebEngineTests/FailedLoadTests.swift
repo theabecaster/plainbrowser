@@ -56,5 +56,22 @@ import WebKit
         #expect(tab.url == harness.server.url("/a"))
         #expect(rules.applied.last == harness.server.url("/a"))
     }
+
+    /// W8: a link to a file becomes a download, so the page stays on screen: it gets its own
+    /// content rules back, not the file's site's (set when the navigation started).
+    @Test func aNavigationThatBecomesADownloadGivesThePageItsRulesBack() async throws {
+        let rules = RecordingRules()
+        let harness = try await Harness(contentRules: rules)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let file = harness.server.url("/raw")
+        tab.load(file)
+        try await waitUntil("the download") { !harness.host.endedDownloads.isEmpty }
+        #expect(rules.applied.contains { $0.url == file }, "the rules were set for the file when it started")
+        #expect(rules.applied.last?.url == harness.server.url("/a"), "the page shown gets its own rules back")
+        #expect(tab.url == harness.server.url("/a"))
+    }
 }
 #endif

@@ -29,9 +29,17 @@ import WebKit
     private struct Kept {
         weak var webView: WKWebView?
         let url: URL?
-        /// The document the article came from (`ReaderExtractor.documentToken`).
-        let document: String
+        /// The document the article came from (`ReaderExtractor.documentToken`), with how many
+        /// times its page had changed by then.
+        let document: DocumentToken
         let article: ReaderArticle?
+    }
+
+    /// Names the document a web view shows (a new document, a reload too, gets a new `id`) and
+    /// how many times its page changed in place since the reader first read it (`changes`).
+    private struct DocumentToken: Equatable {
+        let id: String
+        let changes: String
     }
 
     private static let messageName = "plainReaderAvailability"
@@ -126,6 +134,8 @@ import WebKit
 
         let key = ObjectIdentifier(webView)
         let url = webView.url
+        // Kept only while the page is as it was: one that changed in place (a feed, an app that
+        // swaps its article without a navigation) is read again.
         if let entry = kept[key], entry.webView === webView, entry.url == url,
            try await documentToken(in: webView) == entry.document {
             return entry.article
@@ -134,8 +144,9 @@ import WebKit
         extractions += 1
         #endif
         let (document, article) = try await extract(in: webView)
-        // The page navigated or reloaded while extracting: the result belongs to a page no longer shown.
-        guard webView.url == url, try await documentToken(in: webView) == document else {
+        // The page navigated or reloaded while extracting: the result belongs to a page no longer
+        // shown. A change in place meanwhile does not count: the next read finds it.
+        guard webView.url == url, try await documentToken(in: webView)?.id == document.id else {
             throw CancellationError()
         }
         prune()
@@ -144,9 +155,17 @@ import WebKit
     }
 
     /// The token of the document `webView` shows now, or `nil` if extraction never ran in it.
-    private func documentToken(in webView: WKWebView) async throws -> String? {
-        try await webView.callAsyncJavaScript(
-            "return globalThis.\(Self.tokenName) ?? null", in: nil, contentWorld: world) as? String
+    private func documentToken(in webView: WKWebView) async throws -> DocumentToken? {
+        let value = try await webView.callAsyncJavaScript(
+            "return globalThis.\(Self.tokenName) ? globalThis.\(Self.tokenName) + '\\n' + (globalThis.\(Self.changesName) ?? 0) : null",
+            in: nil, contentWorld: world) as? String
+        return value.flatMap(Self.token(from:))
+    }
+
+    /// "<id>\n<changes>" as the page gives it.
+    private static func token(from text: some StringProtocol) -> DocumentToken? {
+        guard let newline = text.firstIndex(of: "\n") else { return nil }
+        return DocumentToken(id: String(text[..<newline]), changes: String(text[text.index(after: newline)...]))
     }
 
     /// Forgets what was kept for `webView`, for example when its tab closes.
@@ -158,7 +177,7 @@ import WebKit
     /// Runs the check and the parse in the reader world, installing Readability first when this
     /// document's reader world doesn't have it yet.
     /// Returns the token of the document it ran in, with the article.
-    private func extract(in webView: WKWebView) async throws -> (String, ReaderArticle?) {
+    private func extract(in webView: WKWebView) async throws -> (DocumentToken, ReaderArticle?) {
         var result = try await callExtract(in: webView)
         if result == Self.missing {
             let script = try await ReaderResources.readabilityScript()
@@ -166,10 +185,12 @@ import WebKit
             _ = try await webView.evaluateJavaScript(script, in: nil, contentWorld: world)
             result = try await callExtract(in: webView)
         }
-        // "<token>\n<payload>": the payload is a status or the article JSON.
-        guard let newline = result.firstIndex(of: "\n") else { throw CancellationError() }
-        let token = String(result[..<newline])
-        let payload = result[result.index(after: newline)...]
+        // "<token>\n<changes>\n<payload>": the payload is a status or the article JSON.
+        guard let first = result.firstIndex(of: "\n"),
+              let second = result[result.index(after: first)...].firstIndex(of: "\n"),
+              let token = Self.token(from: result[..<second])
+        else { throw CancellationError() }
+        let payload = result[result.index(after: second)...]
         guard payload != Self.notReaderable else { return (token, nil) }
         return (token, try await Self.decode(String(payload)))
     }
@@ -195,6 +216,9 @@ import WebKit
     private static let missing = "missing"
     /// The reader-world global that names the current document.
     private static let tokenName = "__plainReaderDocument"
+    /// The reader-world global that counts the page's changes in place, watched from each read
+    /// until the first change after it (one observer callback, then none).
+    private static let changesName = "__plainReaderChanges"
     private static let notReaderable = "none"
 
     /// The body of an async function run in the reader world. It returns one string: a status,
@@ -207,12 +231,33 @@ import WebKit
     /// configuration are the second layer.
     private static let extractBody = """
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
-        const token = globalThis.\(tokenName) ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const id = globalThis.\(tokenName) ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
+        globalThis.\(changesName) ??= 0;
+        let token = id + "\\n" + globalThis.\(changesName);
         try {
           if (!document.body) return token + "\\nnone";
+          // An earlier read's watch stops before the copy: a change it saw still counts, the
+          // translation's swap around the copy (below) is no change.
+          const earlier = globalThis.__plainReaderWatch;
+          if (earlier) {
+            if (earlier.takeRecords().length) globalThis.\(changesName) += 1;
+            earlier.disconnect();
+            globalThis.__plainReaderWatch = null;
+          }
           // The check and the parse both read the site's words (a translation can shorten
           // paragraphs under the check's threshold).
           const copy = \(originalCopy);
+          // From the copy on, the page's first change in place makes what is read now stale:
+          // one observer callback, then none.
+          const watch = new MutationObserver(() => {
+            watch.disconnect();
+            if (globalThis.__plainReaderWatch === watch) globalThis.__plainReaderWatch = null;
+            globalThis.\(changesName) += 1;
+          });
+          watch.observe(document, { subtree: true, childList: true, characterData: true,
+                                    attributeFilter: ["hidden", "aria-hidden"] });
+          globalThis.__plainReaderWatch = watch;
+          token = id + "\\n" + globalThis.\(changesName);
           if (!isProbablyReaderable(copy)) return token + "\\nnone";
           const a = new Readability(copy).parse();
           if (!a || !a.content || !(a.textContent || "").trim()) return token + "\\nnone";

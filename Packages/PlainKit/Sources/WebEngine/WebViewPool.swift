@@ -1224,6 +1224,8 @@ public final class WebViewPool {
 
     func load(_ url: URL, in tab: Tab) {
         userNavigated(in: tab)
+        // The user's own load in a tab whose saved file could not be read (D7).
+        if let slot = slots[tab.id], slot.savedStateUnreadable { slot.savedStateUserLoad = true }
         performAskedLoad(url, in: tab) { $0.load(URLRequest(url: url)) }
     }
 
@@ -1347,6 +1349,8 @@ public final class WebViewPool {
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
+            // The user's own load in a tab whose saved file could not be read (D7).
+            if slot?.savedStateUnreadable == true { slot?.savedStateUserLoad = true }
             let held = slot?.holdsForm == true
             // Past the deadline with the page's own load still to come, no OK can be given.
             let granted = held && slot?.settlesHeldPage != true
@@ -1737,11 +1741,21 @@ public final class WebViewPool {
             if let file, let id {
                 // A close that just wrote this tab's latest state (Reopen right after) lands first.
                 await self?.stateWrites?.value
-                if let saved = await Self.readSavedState(id, from: file) { state = saved }
+                let read = await Self.readSavedState(id, from: file)
+                if case .found(let saved) = read { state = saved }
                 guard let slot, slot.pendingRestore != nil else { return }
                 slot.pendingRestore = state
                 slot.lastSessionStorage = state.sessionStorage
-                slot.tab?.readsSavedState = false
+                if case .unreadable = read {
+                    // The file is there but could not be read (an I/O error, not a missing file):
+                    // it still holds the tab's history, scroll and sessionStorage. The tab shows
+                    // its address, and saves stay off (`readsSavedState`) so nothing overwrites
+                    // the file, until the user goes to another page (`savedStateNavigationCommitted`)
+                    // or a later restore reads it.
+                    slot.savedStateUnreadable = true
+                } else {
+                    slot.tab?.readsSavedState = false
+                }
                 if state.isFormResult { slot.tab?.isFormResult = true }
             }
             if let session = state.sessionStorage {
@@ -1896,6 +1910,11 @@ public final class WebViewPool {
         }
     }
 
+    /// Tests: returns once every state file write queued so far has run.
+    func stateWritesSettled() async {
+        await stateWrites?.value
+    }
+
     private func enqueueStateWork(_ work: @escaping @Sendable () async -> Void) {
         let previous = stateWrites
         stateWrites = Task {
@@ -1909,10 +1928,44 @@ public final class WebViewPool {
         try state.encoded()
     }
 
+    /// A saved tab's file, as read: its state, no file (or one that does not decode: nothing in
+    /// it to keep), or a file that is there but could not be read.
+    enum SavedStateRead {
+        case found(TabRestorationState)
+        case none
+        case unreadable
+    }
+
     @concurrent
-    private nonisolated static func readSavedState(_ id: UUID, from store: TabStateStore) async -> TabRestorationState? {
-        guard let data = try? await store.read(for: id) else { return nil }
-        return try? TabRestorationState(encoded: data)
+    nonisolated static func readSavedState(_ id: UUID, from store: TabStateStore) async -> SavedStateRead {
+        let data: Data?
+        do { data = try await store.read(for: id) } catch { return .unreadable }
+        guard let data, let state = try? TabRestorationState(encoded: data) else { return .none }
+        return .found(state)
+    }
+
+    /// A main-frame navigation is being decided in a tab whose saved file could not be read: one
+    /// the user asked for (a load from Plain's chrome, a tapped link or form) gives the file way
+    /// when it commits. A reload, a redirect or a page's own script does not: the page the user
+    /// sees is still the one that stood in for the file.
+    func savedStateNavigationDecided(_ slot: Slot, _ action: WKNavigationAction) {
+        guard slot.savedStateUnreadable, let tab = slot.tab else { return }
+        let userLoad = slot.savedStateUserLoad
+        slot.savedStateUserLoad = false
+        guard action.navigationType != .reload else { return }
+        let tapped = (action.navigationType == .linkActivated || action.navigationType == .formSubmitted)
+            && isTapped(tab, isLinkActivation: true)
+        if userLoad || tapped { slot.savedStateGivesWay = true }
+    }
+
+    /// A page committed in a tab whose saved file could not be read: after a navigation the user
+    /// asked for, it is the tab's page now, so its saves start again (the file's history is no
+    /// longer what the tab shows).
+    func savedStateNavigationCommitted(_ slot: Slot) {
+        guard slot.savedStateUnreadable, slot.savedStateGivesWay, let tab = slot.tab else { return }
+        slot.savedStateUnreadable = false
+        slot.savedStateGivesWay = false
+        tab.readsSavedState = false
     }
 
     /// The per-site stores a tab reads and writes: the persistent ones, or for a private tab
@@ -2491,6 +2544,13 @@ extension WebViewPool {
         var media = MediaState.idle
         /// Set when the current main-frame navigation is a form submission (POST).
         var pendingNavigationIsFormSubmission = false
+        /// The tab's saved file could not be read at its restore: its saves stay off until the
+        /// user goes to another page (`savedStateNavigationCommitted`).
+        var savedStateUnreadable = false
+        /// A load from Plain's chrome (`performUserLoad`) is about to start in such a tab.
+        var savedStateUserLoad = false
+        /// The user asked for the navigation under way: its commit lets saves start again.
+        var savedStateGivesWay = false
         /// Set from the main-frame response: the page being loaded is a PDF.
         var pendingNavigationIsPDF = false
         /// Desktop or mobile: the mode in flight and a switch in progress.

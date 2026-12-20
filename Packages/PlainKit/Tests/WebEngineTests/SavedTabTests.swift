@@ -34,6 +34,45 @@ struct SavedTabTests {
         try await waitUntil("deleted on a plain close") { !FileManager.default.fileExists(atPath: states.fileURL(for: id).path) }
     }
 
+    /// D7: a state file that is there but can't be read (an I/O error, not a missing file) is
+    /// never overwritten by the address the tab shows in its place: its history waits for a
+    /// later read. Saves start again once the user goes to another page.
+    @Test func anUnreadableStateFileIsKeptUntilTheUserNavigates() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let states = TabStateStore(directory: harness.directory.appending(path: "TabStates"))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        try await harness.load("/b", in: tab)
+        let id = tab.id
+        harness.pool.close(tab, keepingSavedState: true)
+        let path = states.fileURL(for: id).path
+        try await waitUntil("state written on close") { FileManager.default.fileExists(atPath: path) }
+        await harness.pool.stateWritesSettled()
+        let saved = try Data(contentsOf: URL(filePath: path))
+        // Unreadable from here on: the read fails with a permission error.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+
+        let reopened = harness.pool.makeSavedTab(id: id, url: harness.server.url("/b"), title: "B")
+        harness.pool.attach(reopened, to: harness.container)
+        try await harness.waitForLoad(of: harness.server.url("/b"), in: reopened)
+        #expect(!reopened.canGoBack, "the address alone stands in")
+        // The save that follows the load has run (and written nothing).
+        await harness.pool.slot(for: reopened)?.pendingSave?.value
+        await harness.pool.stateWritesSettled()
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        #expect(try Data(contentsOf: URL(filePath: path)) == saved, "the file keeps the tab's history")
+
+        // The user goes to another page: that page is the tab's now, and it is saved. (The file
+        // stays readable from here: an atomic write keeps the old file's permissions.)
+        try await harness.load("/a", in: reopened)
+        try await waitUntil("saved again", timeout: .seconds(10)) {
+            (try? Data(contentsOf: URL(filePath: path))).map { $0 != saved } ?? false
+        }
+    }
+
     @Test func aSavedTabWithoutAFileLoadsItsAddress() async throws {
         let harness = try await Harness(tabStates: true)
         defer { harness.cleanUp() }

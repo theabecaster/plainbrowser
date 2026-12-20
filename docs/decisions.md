@@ -19444,7 +19444,12 @@ that the state is being transitioned."
   someone else's current reaction's envelope 30 days, as it keeps a message's (`reaction.evidence`,
   `keep_until`; migration `m28.reaction-evidence`). The sheet lists it as a line of its own, its
   emoji the words, chosen, with the messages around it as context. The id the sheet chooses it by
-  is `ReportedReactionID` ("reaction:<message>:<reactor>"), which only the engine reads back.
+  is `ReportedReactionID` ("reaction:<message>:<author>:<reactor>:<emoji>"), which only the
+  engine reads back: the message by its client id and author (client ids are unique per sender),
+  and the emoji the card showed, so a reaction changed since is never sent in its place. Only an
+  envelope whose emoji is exactly the one shown is kept, and the server refuses a reaction item
+  with words in it (`emojiOnly`): the moderator sees what the reporter saw. The envelope is cleared
+  at its 30 days.
   Reactions that came before the update have no envelope: their Report… shows "No messages to
   report." with Block. The server takes `reaction` items (class `message`) and prints
   "Reaction: <emoji>".

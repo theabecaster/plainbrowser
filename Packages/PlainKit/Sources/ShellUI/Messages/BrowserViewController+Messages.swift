@@ -578,11 +578,12 @@ extension BrowserViewController {
                 let person = adapter.enginePerson(member.person, in: conversation)
                 return [safety.reportAction(for: .person(person), presenter: presenter), safety.blockAction(for: person, presenter: presenter)]
             }
-            controller.reactionMenuItems = { [weak adapter] conversation, message, reactor, emoji in
+            controller.reactionMenuItems = { [weak adapter] conversation, message, author, reactor, emoji in
                 guard let adapter else { return [] }
                 let person = adapter.enginePerson(reactor, in: conversation)
                 let target = ReportTarget.reaction(
-                    conversationID: MessagesServiceModel.string(conversation), messageID: MessagesServiceModel.string(message), reactor: person, emoji: emoji
+                    conversationID: MessagesServiceModel.string(conversation), messageID: MessagesServiceModel.string(message),
+                    authorID: MessagesServiceModel.string(author), reactor: person, emoji: emoji
                 )
                 return [safety.reportAction(for: target, presenter: presenter), safety.blockAction(for: person, presenter: presenter)]
             }

@@ -1409,6 +1409,11 @@ extension MessagesEngine {
                 sql: "DELETE FROM pending_effect WHERE (parked_at > 0 AND parked_at < ?) OR (parked_at = 0 AND sent_at < ?)", arguments: [cutoff, cutoff]
             )
         }
+        // A reaction's envelope, kept for a report, goes at its 30 days (as a message's is kept, D6).
+        let now = Int64(nowMs)
+        await store?.attempt("messages.expireReactionEvidence") { db -> Void in
+            try db.execute(sql: "UPDATE reaction SET evidence = NULL, keep_until = NULL WHERE keep_until <= ?", arguments: [now])
+        }
     }
 
     /// Records whose conversation was not here when they came: applied once it is.

@@ -92,13 +92,15 @@ public final class ReportModel {
         // A reaction is reported by its own envelope: the sheet lists it as a line of its own,
         // its emoji the words, at the time it was sent, among the messages around it.
         var reaction: MessageItem?
-        if case .reaction(let conversation, let message, let reactor, let emoji) = target,
-           let sentAt = await engine.reportableReaction(conversationID: conversation, messageID: message, reactorID: reactor.id) {
-            guard !Task.isCancelled else { return }
-            reaction = MessageItem(
-                id: ReportedReactionID.make(messageID: message, reactorID: reactor.id), conversationID: conversation,
-                sender: .init(accountID: reactor.id, handle: reactor.handle, name: reactor.name, isMe: false), sentAt: sentAt, content: .text(emoji)
-            )
+        if case .reaction(let conversation, let message, let author, let reactor, let emoji) = target {
+            let id = ReportedReactionID.make(messageID: message, authorID: author, reactorID: reactor.id, emoji: emoji)
+            if let parts = ReportedReactionID.parse(id), let sentAt = await engine.reportableReaction(parts, conversationID: conversation) {
+                guard !Task.isCancelled else { return }
+                reaction = MessageItem(
+                    id: id, conversationID: conversation,
+                    sender: .init(accountID: reactor.id, handle: reactor.handle, name: reactor.name, isMe: false), sentAt: sentAt, content: .text(emoji)
+                )
+            }
         }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.

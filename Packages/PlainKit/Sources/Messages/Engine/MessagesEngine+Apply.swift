@@ -599,7 +599,9 @@ extension MessagesEngine {
                 try Self.keepLegacyAnswer(messageRow: id, reactor: author, in: db)
                 // Someone else's reaction keeps its signed envelope for 30 days, as a message
                 // does: a report of the reaction sends it (docs/messages-moderation.md §5.1).
-                let keepsEvidence = !fromMe && !remove
+                // Only one whose emoji was sent whole: a report shows the moderator what the
+                // reporter saw, never words after the emoji that the chat drops.
+                let keepsEvidence = !fromMe && !remove && Self.reactionSentWhole(opened.plaintext.body, emoji: emoji)
                 try db.execute(
                     sql: """
                         INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer, evidence, keep_until)
@@ -1439,6 +1441,13 @@ extension MessagesEngine {
     }
 
     /// Unsend: the text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
+    /// The reaction's `emoji` as sent is exactly the one shown (one emoji grapheme, nothing the
+    /// parse dropped): only then can a report of it show what the reporter saw.
+    nonisolated static func reactionSentWhole(_ body: Data, emoji: String) -> Bool {
+        guard let json = try? StrictJSON.parse(body), let object = try? JSONObjectReader(json), let raw = try? object.string("emoji") else { return false }
+        return raw == emoji
+    }
+
     nonisolated static func eraseMessage(_ id: Int64, in db: Database) throws {
         try db.execute(
             sql: """

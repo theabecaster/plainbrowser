@@ -701,9 +701,7 @@ actor PreviewBackend: MessagesBackend {
         contextMessageIDs: [String], seenThroughSeq: Int64?
     ) throws -> Bool {
         guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in
-            if let reaction = ReportedReactionID.parse(id) {
-                return reportableReaction(conversationID: conversationID, messageID: reaction.messageID, reactorID: reaction.reactorID) != nil
-            }
+            if let reaction = ReportedReactionID.parse(id) { return reportableReaction(reaction, conversationID: conversationID) != nil }
             return c.messages.contains { $0.id == id }
         }) else {
             throw MessagesError.notFound
@@ -711,10 +709,12 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    func reportableReaction(conversationID: String, messageID: String, reactorID: String) -> Date? {
-        guard let message = byID[conversationID]?.messages.first(where: { $0.id == messageID }),
-              message.reactions.contains(where: { $0.senders.contains { $0.lowercased() == reactorID.lowercased() } }),
-              reactorID.lowercased() != Self.me.id.lowercased()
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) -> Date? {
+        let reactor = reaction.reactorID.lowercased()
+        guard let message = byID[conversationID]?.messages.first(where: { $0.id.lowercased() == reaction.messageID.lowercased() }),
+              message.sender.accountID.lowercased() == reaction.authorID.lowercased(),
+              message.reactions.contains(where: { $0.emoji == reaction.emoji && $0.senders.contains { $0.lowercased() == reactor } }),
+              reactor != Self.me.id.lowercased()
         else { return nil }
         return message.sentAt
     }

@@ -70,20 +70,23 @@ import Testing
         try await eventually("Ana has it") { await pair.ana.texts(in: pair.conversation) == ["my message"] }
         let onAna = try #require(await pair.ana.item("my message", in: pair.conversation))
         try await pair.ana.engine.react(emoji: "🖕", messageID: onAna.id, conversationID: pair.conversation)
-        let ana = await pair.ana.accountID
+        let ana = await pair.ana.accountID, ben = await pair.ben.accountID
         let mine = try #require(await pair.ben.item("my message", in: pair.conversation))
+        let id = ReportedReactionID.make(messageID: mine.id, authorID: ben, reactorID: ana, emoji: "🖕")
+        let parts = try #require(ReportedReactionID.parse(id))
         try await eventually("Ben keeps Ana's reaction for a report") {
-            await pair.ben.engine.reportableReaction(conversationID: pair.conversation, messageID: mine.id, reactorID: ana) != nil
+            await pair.ben.engine.reportableReaction(parts, conversationID: pair.conversation) != nil
         }
-        // Ben's own reaction keeps nothing to report.
-        #expect(await pair.ben.engine.reportableReaction(
-            conversationID: pair.conversation, messageID: mine.id, reactorID: await pair.ben.accountID
-        ) == nil)
+        // Another emoji than the one shown, or Ben's own reaction: nothing to report.
+        let other = try #require(ReportedReactionID.parse(ReportedReactionID.make(messageID: mine.id, authorID: ben, reactorID: ana, emoji: "👍")))
+        #expect(await pair.ben.engine.reportableReaction(other, conversationID: pair.conversation) == nil)
+        let own = try #require(ReportedReactionID.parse(ReportedReactionID.make(messageID: mine.id, authorID: ben, reactorID: ben, emoji: "🖕")))
+        #expect(await pair.ben.engine.reportableReaction(own, conversationID: pair.conversation) == nil)
         // Held on the device first (the network fails once), so its items can be read.
         await pair.server.fail("/v1/reports", times: 1)
         let sent = try await pair.ben.engine.report(
             conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [ana],
-            chosenMessageIDs: [ReportedReactionID.make(messageID: mine.id, reactorID: ana)], contextMessageIDs: [], seenThroughSeq: nil
+            chosenMessageIDs: [id], contextMessageIDs: [], seenThroughSeq: nil
         )
         #expect(sent == false)
         let store = try #require(await pair.ben.engine.store)

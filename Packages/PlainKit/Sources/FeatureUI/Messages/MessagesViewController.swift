@@ -91,7 +91,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// someone else's reaction (the who-reacted card): safety's, added by the shell (App Review
     /// 1.2). Nil: the rows offer none.
     public var memberMenuItems: ((_ conversation: UUID, _ member: ChatMember) -> [UIMenuElement])?
-    public var reactionMenuItems: ((_ conversation: UUID, _ message: UUID, _ person: ChatPerson, _ emoji: String) -> [UIMenuElement])?
+    public var reactionMenuItems: ((_ conversation: UUID, _ message: UUID, _ author: UUID, _ person: ChatPerson, _ emoji: String) -> [UIMenuElement])?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
@@ -398,7 +398,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func conversation(
         _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
     ) -> [UIMenuElement] {
-        reactionMenuItems?(conversation.conversationID, message.id, person, emoji) ?? []
+        reactionMenuItems?(conversation.conversationID, message.id, message.sender.id, person, emoji) ?? []
     }
 
     func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }

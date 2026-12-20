@@ -535,10 +535,11 @@ public final class MessagesService {
         )
     }
 
-    /// When `reactorID`'s current reaction on `messageID` was sent, if a report can send it: this
-    /// device keeps its signed envelope (someone else's, under 30 days). Nil otherwise.
-    public func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date? {
-        await backend.reportableReaction(conversationID: conversationID, messageID: messageID, reactorID: reactorID)
+    /// When someone's current reaction on a message was sent, if a report can send it: it is
+    /// still the emoji shown, and this device keeps its signed envelope (someone else's, under 30
+    /// days). Nil otherwise.
+    public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await backend.reportableReaction(reaction, conversationID: conversationID)
     }
 
     /// The read-receipts switch (plan §5): on by default, off both ways.

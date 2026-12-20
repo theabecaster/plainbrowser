@@ -261,7 +261,7 @@ func validBody(body map[string]any) bool {
 		if !isID(body["target"]) || !isID(body["target_author"]) {
 			return false
 		}
-		if emoji := c.str("emoji", true, 1, 32); len(emoji) > 32 {
+		if emoji := c.str("emoji", true, 1, 32); len(emoji) > 32 || !emojiOnly(emoji) {
 			return false
 		}
 		if remove, isBool := body["remove"].(bool); !isBool || remove {
@@ -290,4 +290,28 @@ func validBody(body map[string]any) bool {
 		return false
 	}
 	return c.ok
+}
+
+// emojiOnly reports whether s carries no words: no letter, space or control,
+// and a digit, # or * only as a keycap's base. The app shows a reaction's
+// first emoji only, so a report must not carry words its reporter never saw.
+func emojiOnly(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		switch {
+		case r == 0x200D || r == 0xFE0F || r == 0xFE0E || (r >= 0xE0020 && r <= 0xE007F):
+			// Joiner, variation selectors and tags: parts of an emoji.
+		case unicode.IsLetter(r) || unicode.IsSpace(r) || unicode.IsControl(r):
+			return false
+		case unicode.IsDigit(r) || r == '#' || r == '*':
+			rest := runes[i+1:]
+			if len(rest) > 0 && rest[0] == 0xFE0F {
+				rest = rest[1:]
+			}
+			if len(rest) == 0 || rest[0] != 0x20E3 {
+				return false
+			}
+		}
+	}
+	return true
 }

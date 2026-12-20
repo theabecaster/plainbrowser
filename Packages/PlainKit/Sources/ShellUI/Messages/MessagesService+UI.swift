@@ -1289,11 +1289,10 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     /// Someone met in `conversation` (a group's member, a reactor) as safety's sheets take them: a
-    /// report of them reads that conversation; Block or Unblock follows what this phone knows.
+    /// report of them reads that conversation; Block or Unblock follows the block list now.
     func enginePerson(_ person: ChatPerson, in conversation: UUID) -> Friend {
         let id = Self.string(person.id)
-        let blocked = memberLists[conversation]?.first { $0.id == person.id }?.isBlocked
-            ?? (enginePeer(of: conversation).flatMap { $0.id.lowercased() == id ? $0.isBlocked : nil } ?? false)
+        let blocked = service.blockedAccountIDs.contains { $0.lowercased() == id }
         return Friend(id: id, handle: person.handle, name: person.name, conversationID: Self.string(conversation), isBlocked: blocked)
     }
 

@@ -285,7 +285,8 @@ struct AddFriendsView: View {
             // ••• (App Review 1.2). A report reads the conversation with them, if there is one.
             let friend = Friend(
                 id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name,
-                conversationID: relation.conversationID
+                conversationID: relation.conversationID,
+                isBlocked: model.service.blockedAccountIDs.contains { $0.lowercased() == person.accountID.lowercased() }
             )
             PersonRow(
                 friend: friend, relation: relation, isSlow: true,
@@ -562,9 +563,9 @@ struct PersonRow: View {
         }
     }
 
-    /// Report… and Block, as a request's ••• has them. Gone once blocked: the row says Unblock.
+    /// Report… and Block, as a request's ••• has them. Gone once blocked.
     @ViewBuilder private var safetyMenu: some View {
-        if report != nil || block != nil, relation != .blocked {
+        if report != nil || block != nil, relation != .blocked, !friend.isBlocked {
             Menu {
                 if let report {
                     Button { report() } label: { Label(AddFriendsWording.report, glyph: .report) }

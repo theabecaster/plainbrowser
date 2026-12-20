@@ -380,9 +380,8 @@ extension MessagesEngine {
             func evidence(_ id: String) throws -> (Int64, [Evidence])? {
                 // Someone's reaction: its own envelope, at its message's place.
                 if let reaction = ReportedReactionID.parse(id) {
-                    guard let found = try Self.reactionForReport(
-                        reaction.messageID, reactor: reaction.reactorID, conversation: conversation, through: limit, nowMs: Int64(now), in: db
-                    ), !marked.contains(found.messageClient),
+                    guard let found = try Self.reactionForReport(reaction, conversation: conversation, through: limit, nowMs: Int64(now), in: db),
+                          !marked.contains(found.messageClient),
                           let (h, rest) = SignedBlob.decode(found.evidence), let (body, sig) = SignedBlob.decode(rest)
                     else { return nil }
                     return (found.position, [Evidence(header: h, body: body, sig: sig)])
@@ -537,14 +536,15 @@ extension MessagesEngine {
         }
     }
 
-    /// When someone's current reaction on a message was sent, if a report could send it (its
-    /// envelope kept, under 30 days, the message not hidden by Hide). Nil otherwise.
-    func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date? {
+    /// When someone's current reaction on a message was sent, if a report could send it (still
+    /// the emoji shown, its envelope kept, under 30 days, the message not hidden by Hide). Nil
+    /// otherwise.
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
         await withSession(orElse: nil) {
             guard let store, let conversation = ID16(uuidString: conversationID) else { return nil }
             let now = Int64(nowMs)
             let found = try? await store.read { db -> (sentAt: Int64, hidden: Bool)? in
-                guard let found = try Self.reactionForReport(messageID, reactor: reactorID, conversation: conversation, through: .max, nowMs: now, in: db)
+                guard let found = try Self.reactionForReport(reaction, conversation: conversation, through: .max, nowMs: now, in: db)
                 else { return nil }
                 let hidden = try db.int(
                     "SELECT 1 FROM hidden_mark WHERE conversation = ? AND message = ?", [conversation.uuidString, found.messageClient]
@@ -557,22 +557,24 @@ extension MessagesEngine {
     }
 
     /// Someone's current reaction on a message of `conversation`, with the envelope kept for a
-    /// report: not removed, not this account's own (it keeps none), inside 30 days, at or below
-    /// `through` (the sheet's snapshot).
+    /// report: still the emoji the sheet showed, not removed, not this account's own (it keeps
+    /// none), inside 30 days, at or below `through` (the sheet's snapshot). The message is named
+    /// by its client id and its author (client ids are unique per sender).
     nonisolated static func reactionForReport(
-        _ messageID: String, reactor: String, conversation: ID16, through: Int64, nowMs: Int64, in db: Database
+        _ reaction: ReportedReactionID.Parts, conversation: ID16, through: Int64, nowMs: Int64, in db: Database
     ) throws -> (evidence: Data, position: Int64, sentAt: Int64, messageClient: String)? {
-        guard let client = ID16(uuidString: messageID), let account = ID16(uuidString: reactor), let row = try db.conversationRowID(conversation),
+        guard let client = ID16(uuidString: reaction.messageID), let author = ID16(uuidString: reaction.authorID),
+              let account = ID16(uuidString: reaction.reactorID), let row = try db.conversationRowID(conversation),
               let r = try Row.fetchOne(
                 db,
                 sql: """
                     SELECT r.evidence, r.sent_at, m.sort_key FROM reaction r
                     JOIN message m ON m.id = r.message_id JOIN contact c ON c.id = r.reactor_id
-                    WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND r.emoji IS NOT NULL
+                    JOIN contact a ON a.id = m.author_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND a.account_id = ? AND c.account_id = ? AND r.emoji = ?
                       AND r.evidence IS NOT NULL AND r.keep_until > ? AND r.seq <= ?
-                    ORDER BY m.id LIMIT 1
                     """,
-                arguments: [row, client.bytes, account.uuidString, nowMs, through]
+                arguments: [row, client.bytes, author.uuidString, account.uuidString, reaction.emoji, nowMs, through]
               )
         else { return nil }
         return (r["evidence"], r["sort_key"], r["sent_at"], client.uuidString)

@@ -23,9 +23,10 @@ public protocol MessagesSafetyEngine: AnyObject {
     /// (`MessagesService.hiddenAhead`): Report leaves them out at once. Ids lowercased.
     func mediaHiddenAhead(in conversationID: String) -> Bool?
     func hiddenAheadIDs(in conversationID: String) -> Set<String>
-    /// When someone's current reaction on a message was sent, if a report can send it (its
-    /// envelope kept on this device); nil otherwise (`MessagesService.reportableReaction`).
-    func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date?
+    /// When someone's current reaction on a message was sent, if a report can send it (still the
+    /// emoji shown, its envelope kept on this device); nil otherwise
+    /// (`MessagesService.reportableReaction`).
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date?
 }
 
 extension MessagesService: MessagesSafetyEngine {
@@ -39,7 +40,7 @@ extension MessagesService: MessagesSafetyEngine {
 extension MessagesSafetyEngine {
     public func mediaHiddenAhead(in conversationID: String) -> Bool? { nil }
     public func hiddenAheadIDs(in conversationID: String) -> Set<String> { [] }
-    public func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date? { nil }
+    public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? { nil }
 
     /// Which of `messages` are hidden on this account now: marked, a photo, video, file or link in
     /// a Hide Media chat, or a Hide set on this device that is not published yet. Ids lowercased.
@@ -73,14 +74,14 @@ public enum ReportTarget: Hashable, Sendable {
     /// Someone's reaction on a message (the who-reacted card): the reaction itself starts chosen,
     /// its emoji the reported content (`ReportedReactionID`). One this device keeps no envelope
     /// for (older, or from before reactions kept one) offers Block alone.
-    case reaction(conversationID: String, messageID: String, reactor: Friend, emoji: String)
+    case reaction(conversationID: String, messageID: String, authorID: String, reactor: Friend, emoji: String)
 
     var conversationID: String? {
         switch self {
         case .message(let m): m.conversationID
         case .conversation(let id): id
         case .person(let f): f.conversationID
-        case .reaction(let id, _, _, _): id
+        case .reaction(let id, _, _, _, _): id
         }
     }
 
@@ -88,7 +89,7 @@ public enum ReportTarget: Hashable, Sendable {
     var person: Friend? {
         switch self {
         case .person(let f): f
-        case .reaction(_, _, let f, _): f
+        case .reaction(_, _, _, let f, _): f
         case .message, .conversation: nil
         }
     }

@@ -162,10 +162,13 @@ import Testing
     @Test func aReactionIsReportedAsItsEmoji() async throws {
         let engine = FakeEngine()
         let (group, message, dario) = try await hike(engine)
-        let model = ReportModel(target: .reaction(conversationID: group, messageID: message.id, reactor: dario, emoji: "❤️"), engine: engine)
+        let target = ReportTarget.reaction(
+            conversationID: group, messageID: message.id, authorID: message.sender.accountID, reactor: dario, emoji: "❤️"
+        )
+        let model = ReportModel(target: target, engine: engine)
         await model.load()
         #expect(model.phase == .ready)
-        let id = ReportedReactionID.make(messageID: message.id, reactorID: dario.id)
+        let id = ReportedReactionID.make(messageID: message.id, authorID: message.sender.accountID, reactorID: dario.id, emoji: "❤️")
         #expect(model.selection.chosen == [id])
         let reaction = try #require(model.candidates.first { $0.id == id })
         #expect(reaction.reportFullText == "❤️" && reaction.sender.accountID == dario.id)
@@ -179,14 +182,20 @@ import Testing
         #expect(engine.blockedIDs == [dario.id])
     }
 
-    /// A reaction this device keeps no envelope for: nothing to send, Block is the way.
+    /// A reaction this device keeps no envelope for, or changed since the card showed it: nothing
+    /// to send, Block is the way.
     @Test func aReactionWithoutItsEnvelopeOffersBlock() async throws {
         let engine = FakeEngine()
-        let (group, message, _) = try await hike(engine)
-        let ben = Friend(id: "00000000-0000-7000-8000-00000000ffff", handle: "nobody", conversationID: group)
-        let model = ReportModel(target: .reaction(conversationID: group, messageID: message.id, reactor: ben, emoji: "👍"), engine: engine)
-        await model.load()
-        #expect(model.phase == .empty && model.person?.id == ben.id)
+        let (group, message, dario) = try await hike(engine)
+        let nobody = Friend(id: "00000000-0000-7000-8000-00000000ffff", handle: "nobody", conversationID: group)
+        let author = message.sender.accountID
+        for (who, emoji) in [(nobody, "👍"), (dario, "👍")] {
+            let model = ReportModel(
+                target: .reaction(conversationID: group, messageID: message.id, authorID: author, reactor: who, emoji: emoji), engine: engine
+            )
+            await model.load()
+            #expect(model.phase == .empty && model.person?.id == who.id)
+        }
     }
 
     /// A group member's row: their latest message in the group starts chosen.
@@ -201,10 +210,10 @@ import Testing
     }
 
     @Test func reactionIDsRoundTrip() {
-        let id = ReportedReactionID.make(messageID: "AB-1", reactorID: "CD-2")
-        #expect(ReportedReactionID.parse(id)?.messageID == "ab-1" && ReportedReactionID.parse(id)?.reactorID == "cd-2")
+        let parts = ReportedReactionID.parse(ReportedReactionID.make(messageID: "AB-1", authorID: "EF-3", reactorID: "CD-2", emoji: "👩🏽‍🚀"))
+        #expect(parts == ReportedReactionID.Parts(messageID: "ab-1", authorID: "ef-3", reactorID: "cd-2", emoji: "👩🏽‍🚀"))
         #expect(ReportedReactionID.parse("018f2f6e-0000-7000-8000-000000000001") == nil)
-        #expect(ReportedReactionID.parse("reaction::x") == nil)
+        #expect(ReportedReactionID.parse("reaction:a::c:x") == nil)
     }
 
     @Test func hiddenMessagesAreNeverChoicesNorContext() async throws {
@@ -459,7 +468,7 @@ private final class FakeEngine: MessagesSafetyEngine {
     func banRule() async throws -> Int? { rule }
     func mediaHiddenAhead(in conversationID: String) -> Bool? { service.mediaHiddenAhead(in: conversationID) }
     func hiddenAheadIDs(in conversationID: String) -> Set<String> { service.hiddenAheadIDs(in: conversationID) }
-    func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date? {
-        await service.reportableReaction(conversationID: conversationID, messageID: messageID, reactorID: reactorID)
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await service.reportableReaction(reaction, conversationID: conversationID)
     }
 }

@@ -75,13 +75,16 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertTrue(capsule.exists, "the answers stayed in the row")
     }
 
-    /// Every kind and state of countdown, held, for the sheets and a recording made alongside.
+    /// Every kind and state of countdown in a 1-to-1 chat, held, for the sheets and a recording
+    /// made alongside. The group's samples are `testCaptureHeldCountdownsInAGroup`: both in one
+    /// test took 538 of its 600 s on the Duo's outer screen (2026-12-20), and the inner screen's
+    /// side pane is slower.
     func testCaptureHeldCountdowns() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        // Two conversations of samples, each held 2.5 to 5 s with its shots, and the walks to
-        // reach them: over the 5 minutes a test gets by default on a loaded Mac (17, 2026-12-19).
+        // Eight samples, each held 2 to 10 s with its shots, and the walks to reach them: over
+        // the 5 minutes a test gets by default on a loaded Mac (17, 2026-12-19).
         executionTimeAllowance = 600
-        var app = launch("countdownKinds")
+        let app = launch("countdownKinds")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
         // Leo's countdown reaches zero about 25 s after the made-up world is built: it is held a
@@ -126,20 +129,29 @@ final class CountdownHoldTests: XCTestCase {
             capture(row, name, own: own, menuFor: 5, in: app)
         }
         // The hidden one: its cover lifts, nothing of the countdown shows.
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        let history = self.history(in: app)
         let cover = app.descendants(matching: .any).matching(identifier: "chat.cover").firstMatch
-        for _ in 0..<4 where !(cover.exists && cover.isHittable) {
+        // Seen when it stands in the part of the history between the header and the composer
+        // (`isHittable` on a cover half under a bar fails the test instead of answering).
+        func seen() -> Bool { cover.exists && cover.frame.intersection(band(of: history, in: app)).height >= min(44, cover.frame.height) }
+        for _ in 0..<4 where !seen() {
             history.swipeUp(velocity: .slow)
             pause(0.8)
         }
-        if cover.exists {
+        if seen() {
             capture(cover, "1to1-theirs-hidden", own: false, menuFor: 2, in: app)
         } else {
             print("hold-mark skipped 1to1-theirs-hidden: no hidden message's cover reached on this screen")
         }
-        app.terminate()
+    }
 
-        app = launch("countdownKinds")
+    /// Every kind and state of countdown in a group, held, for the sheets and a recording made
+    /// alongside (`testCaptureHeldCountdowns` has the 1-to-1 chat's).
+    func testCaptureHeldCountdownsInAGroup() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Eleven samples, each held 2.5 to 5 s with its shots, and the walks to reach them.
+        executionTimeAllowance = 600
+        let app = launch("countdownKinds")
         XCTAssertTrue(open("Game night", in: app), "Game night opens")
         XCTAssertTrue(app.descendants(matching: .any)["chat.countdown.answer.in"].firstMatch.waitFor(timeout: 10))
         for (text, name, own) in [
@@ -205,14 +217,59 @@ final class CountdownHoldTests: XCTestCase {
     ) -> Bool {
         let menu = item.map { app.descendants(matching: .any)[$0].firstMatch }
             ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
-        let height = row.frame.height
-        let x = own ? row.frame.width - 44 : 16 + 28 + 6 + 24
-        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists && row.exists {
+        let frame = row.frame
+        let height = frame.height
+        let x = own ? frame.width - 44 : 16 + 28 + 6 + 24
+        // Only points the user sees: a press on the part of a row under the header or the
+        // composer lands on the bar (a photo's top under the Duo's side-pane header, 2026-12-20).
+        let seen = band(of: history(in: app), in: app).insetBy(dx: 0, dy: 4)
+        let shown = frame.intersection(seen)
+        var ys = [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85].filter { seen.minY...seen.maxY ~= frame.minY + $0 }
+        if ys.isEmpty, !shown.isNull, !shown.isEmpty { ys = [shown.midY - frame.minY] }
+        var pressed: [CGFloat] = []
+        for y in ys where !menu.exists && row.exists {
+            pressed.append(y)
             row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.9)
             _ = menu.waitFor(timeout: 3)
         }
+        if !menu.exists {
+            // What was pressed and what the screen showed then: the tree and a shot, so a press
+            // that brings no menu tells the app's fault from the test's.
+            print("hold-miss row \(frame) seen \(seen) x \(x) ys \(pressed) label \(row.label)")
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "hold-miss-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
+            shot("hold-miss")
+        }
         if required { XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line) }
         return menu.exists
+    }
+
+    /// The conversation's history that is on screen (a pushed chat keeps the one under it).
+    private func history(in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+    }
+
+    /// The part of the history the user sees, in the screen's points: under the conversation's
+    /// header and above its composer. The history runs under both; in the Duo's side pane the
+    /// header with the pane's own bar above it takes about 145 pt of a 668 pt screen.
+    private func band(of history: XCUIElement, in app: XCUIApplication) -> CGRect {
+        var area = history.frame
+        func overHistory(_ e: XCUIElement) -> Bool { e.exists && !e.frame.isEmpty && area.minX...area.maxX ~= e.frame.midX }
+        let title = app.descendants(matching: .any).matching(identifier: "chat.title").allElementsBoundByIndex.first(where: overHistory)
+        if let title, title.frame.maxY > area.minY, title.frame.maxY < area.midY {
+            // The header's hairline sits a few points under its title's 44 pt target.
+            let top = title.frame.maxY + 8
+            area = CGRect(x: area.minX, y: top, width: area.width, height: area.maxY - top)
+        }
+        let field = app.textViews.matching(identifier: "chat.composer.field").allElementsBoundByIndex.first(where: overHistory)
+        if let field, field.frame.minY < area.maxY, field.frame.minY > area.midY {
+            // The composer's bar starts above its field.
+            area.size.height = field.frame.minY - 12 - area.minY
+        }
+        return area
     }
 
     // MARK: The probe
@@ -356,33 +413,43 @@ final class CountdownHoldTests: XCTestCase {
     /// A message's row by its words, scrolled whole into view: toward older messages first, then
     /// back toward newer ones (a row out of view is not in the tree).
     private func row(saying text: String, in app: XCUIApplication) -> XCUIElement? {
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
-            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        let history = self.history(in: app)
         let row = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", text)
         ).firstMatch
-        let room = history.frame.insetBy(dx: 0, dy: 60)
+        // The part the user sees, between the header and the composer: the history's frame runs
+        // under both, and in the Duo's side pane its top 145 pt are the bars (2026-12-20).
+        let band = self.band(of: history, in: app)
+        let room = band.insetBy(dx: 0, dy: 8)
         // Not in view: newer first (a short way: the walk goes from the newest up), then older,
         // a page at a time (a slow swipe moved too little on the Duo's outer screen).
         for step in 0..<26 {
             if row.waitFor(timeout: 1) {
                 let frame = row.frame
                 // Whole in view, or as much as there is room for (a photo in the Duo's side pane
-                // is taller than the room between its bars).
-                let whole = history.frame.insetBy(dx: 0, dy: 8)
-                if room.contains(frame) || (frame.height > room.height && whole.contains(CGPoint(x: frame.midX, y: frame.midY))) { return row }
+                // is taller than the room between its bars): the room filled with it.
+                let tall = frame.height > room.height
+                if room.contains(frame) || (tall && frame.intersection(room).height >= room.height * 0.9) { return row }
                 // Into view by the distance it lacks, held at the end: a slow swipe's fling
                 // carried it past the room and back, step after step, until the walk ran out
-                // (iPhone 17, 2026-12-19; MessageHoldTests' row search does the same).
-                let lack = frame.minY < room.minY ? room.minY - frame.minY + 12 : -(frame.maxY - room.maxY + 12)
-                let move = max(-history.frame.height * 0.8, min(history.frame.height * 0.8, lack))
-                let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: move > 0 ? 0.1 : 0.9))
+                // (iPhone 17, 2026-12-19; MessageHoldTests' row search does the same). A row
+                // taller than the room is brought to fill it from its top.
+                let lack = tall || frame.minY < room.minY ? room.minY - frame.minY : -(frame.maxY - room.maxY)
+                let move = max(-room.height * 0.8, min(room.height * 0.8, lack + (tall ? 0 : lack > 0 ? 12 : -12)))
+                // From inside the room: a drag that starts on the header or the composer moves
+                // nothing (the Duo's side pane, 2026-12-20).
+                let start = CGPoint(x: room.midX, y: move > 0 ? room.minY + 4 : room.maxY - 4)
+                let from = history.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: start.x - history.frame.minX, dy: start.y - history.frame.minY))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.8)
                 // The history would not move it (the newest message at its end, under the
-                // composer on the Duo's short panes): held where it is when a press reaches it,
-                // else left out at once rather than dragged at for the rest of the walk.
-                if row.exists, abs(row.frame.minY - frame.minY) < 2 { return row.isHittable ? row : nil }
+                // composer on the Duo's short panes): held where it is when the user sees enough
+                // of it to press, else left out at once rather than dragged at for the rest of
+                // the walk. Never `isHittable` here: on a row half under a bar it fails the test.
+                if row.exists, abs(row.frame.minY - frame.minY) < 2 {
+                    return row.frame.intersection(band).height >= min(44, row.frame.height) ? row : nil
+                }
                 continue
             } else if step < 4 {
                 history.swipeUp()

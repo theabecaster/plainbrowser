@@ -895,3 +895,43 @@ func TestRequestAndGroupLimits(t *testing.T) {
 		t.Fatalf("%d new requests counted, want 22", n)
 	}
 }
+
+// App Review audit A11 (guideline 1.2): while a DM is a request, its sender
+// has one message bundle and at most two control bundles (the profile that
+// goes with the message, and one more): an edit, a profile or a group_meta
+// is something the person asked sees. A later one is request_pending, as a
+// second message is. A retract always goes. The accept ends the gate.
+func TestRequestControlGate(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, apk, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	c := e.dmChat(ana, ad, ben)
+	seq := c.say(ana, atok, protocol.NotifyNormal)
+	e.want(c.send(ana, atok, protocol.ClassMessage, protocol.NotifyNormal), 403, "request_pending")
+	control := func() resp { return c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone) }
+	e.want(control(), 200, "")
+	e.want(control(), 200, "")
+	e.want(control(), 403, "request_pending")
+	e.want(control(), 403, "request_pending")
+	// The refusals counted nothing.
+	if n := e.count(`SELECT n FROM request_controls WHERE conversation_id = $1 AND sender = $2`, c.id, ana.account); n != 2 {
+		t.Fatalf("%d control bundles counted", n)
+	}
+	// The sender may still take its message back.
+	retract := uint64(seq)
+	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyRetract, func(d *draft) { d.retract = &retract }), 200, "")
+	// The person asked is not gated: a control bundle of theirs goes.
+	e.want(c.send(ben, btok, protocol.ClassControl, protocol.NotifyNone), 200, "")
+	e.want(e.call("POST", "/v1/conversations/"+c.id.String()+"/accept", btok, nil), 204, "")
+	e.want(control(), 200, "")
+	e.want(control(), 200, "")
+	// Delete Account takes its rows.
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM request_controls WHERE sender = $1`, ana.account); n != 0 {
+		t.Fatalf("%d request_controls rows after Delete Account", n)
+	}
+}

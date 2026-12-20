@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,9 @@ type gateFixture struct {
 	help, eval string
 	helpHash   string
 	env        map[string]string
+	// policy is the provider the fixture's server says its privacy policy
+	// names (GET /v1/team/provider); "" answers null, "-" answers 404.
+	policy string
 }
 
 func newGateFixture(t *testing.T) *gateFixture {
@@ -46,6 +51,19 @@ func newGateFixture(t *testing.T) *gateFixture {
 		"PLAIN_TEAM_AI_PROVIDER": "openai", "PLAIN_TEAM_AI_KEY": "k",
 		"PLAIN_TEAM_HELP_DIR": g.help, "PLAIN_TEAM_EVAL_DIR": g.eval,
 	}
+	g.policy = "openai"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/v1/team/provider" || r.Header.Get("Plain-Client") == "" || g.policy == "-":
+			http.NotFound(w, r)
+		case g.policy == "":
+			fmt.Fprint(w, `{"provider":null}`)
+		default:
+			fmt.Fprintf(w, `{"provider":%q}`, g.policy)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	g.env["PLAIN_TEAM_SERVER"] = srv.URL
 	return g
 }
 
@@ -250,6 +268,29 @@ func TestTeamCheckConfig(t *testing.T) {
 	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "dev, not gated") {
 		t.Fatalf("dev: %d %q", code, out)
 	}
+	// Audit B3: the bot's provider must be the one the server's privacy
+	// policy names.
+	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "provider: the one the privacy policy names") {
+		t.Fatalf("same provider: %d %q", code, out)
+	}
+	for policy, want := range map[string]string{
+		"anthropic": "PLAIN_TEAM_AI_PROVIDER differs",
+		"":          "has no Plain Team provider",
+		"-":         "answered 404",
+	} {
+		g.policy = policy
+		code, out, errs := run(g)
+		if code != 2 || out != "" || !strings.Contains(errs, want) || strings.Contains(errs, "openai") {
+			t.Fatalf("policy %q: %d %q %q", policy, code, out, errs)
+		}
+	}
+	g.policy = "anthropic"
+	g.env["PLAIN_TEAM_AI_PROVIDER"] = ""
+	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "provider: no provider") {
+		t.Fatalf("dev without a provider: %d %q", code, out)
+	}
+	g.env["PLAIN_TEAM_AI_PROVIDER"] = "openai"
+	g.policy = "openai"
 	delete(g.env, "PLAIN_TEAM_SECRET")
 	code, out, errs := run(g)
 	if code != 2 || out != "" || !strings.Contains(errs, "PLAIN_TEAM_SECRET") {

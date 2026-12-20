@@ -150,6 +150,27 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 			}
 		}
 	}
+	// The request's gate covers control bundles too (App Review 1.2, audit
+	// A11): an edit, a profile or a group_meta is something the person
+	// asked sees. A retract only takes the sender's own message back, so it
+	// always goes.
+	if b.class == protocol.ClassControl && b.retract == nil && c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
+		if st := states[others[0]]; st.State == "request" || st.State == "deleted" {
+			gen := int64(0)
+			if st.Generation != nil {
+				gen = *st.Generation
+			}
+			var n int
+			if err := tx.QueryRow(ctx, `INSERT INTO request_controls (conversation_id, sender, generation, n) VALUES ($1, $2, $3, 1)
+				ON CONFLICT (conversation_id, sender, generation) DO UPDATE SET n = request_controls.n + 1 RETURNING n`,
+				c.ID, sender, gen).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n > requestControlMax {
+				return nil, errRequestPending
+			}
+		}
+	}
 	// Each recipient account's strongest notify.
 	for _, e := range b.Envelopes {
 		acct := owner[e.Device]

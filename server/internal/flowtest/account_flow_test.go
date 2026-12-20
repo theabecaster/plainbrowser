@@ -13,6 +13,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/wordlist"
 )
 
 // V3, V8.
@@ -552,4 +553,40 @@ func TestDevAuth(t *testing.T) {
 	if r.Status != 201 || e.accountID(e.secret(r.str("session_token"))) == first {
 		t.Fatalf("second account: %d %v", r.Status, r.Body)
 	}
+}
+
+// App Review audit A6 (guideline 1.2): handles are public, so the Site
+// Comments word list refuses them by the same whole-word rule. The check and
+// the set answer as for a reserved handle, which the app shows as
+// unavailable; a handle that only contains an entry inside a word is fine.
+func TestHandleWordList(t *testing.T) {
+	e := newEnv(t)
+	e.gateOff()
+	e.restart(func(c *config.Config) {
+		c.BlockedWords = wordlist.List{Source: wordlist.SourceEnv, Entries: []string{"frobnitz", "zqxv token"}}
+	})
+	a, _ := e.appleSignIn(subA)
+	e.bind(a)
+	check := func(h string) (string, string) {
+		r := e.want(e.call("POST", "/v1/account/handle/check", a, map[string]any{"handle": h}), 200, "")
+		return r.str("status"), r.str("reason")
+	}
+	for i, h := range []string{"frobnitz", "frobnitz123", "zqxv_token", "Frobnitz", "the.frobnitz", "frobnitz_fan", "frobnitzes",
+		"zqxvtoken", "f.r.o.b.n.i.t.z"} {
+		if st, reason := check(h); st != "unavailable" || reason != "reserved" {
+			t.Errorf("check %s: %s %s", h, st, reason)
+		}
+		if i < 3 { // the set's limit is 10 an hour
+			e.want(e.call("PUT", "/v1/account/handle", a, map[string]any{"handle": h}), 409, "handle_reserved")
+		}
+	}
+	for _, h := range []string{"frobnitzer", "afrobnitz", "zqxv", "token_ana"} {
+		if st, _ := check(h); st != "available" {
+			t.Errorf("check %s: %s", h, st)
+		}
+	}
+	e.want(e.call("PUT", "/v1/account/handle", a, map[string]any{"handle": "frobnitzer"}), 200, "")
+	// A change is checked as the first handle is.
+	e.clock.Advance(8 * 24 * time.Hour)
+	e.want(e.call("PUT", "/v1/account/handle", a, map[string]any{"handle": "frobnitz_2"}), 409, "handle_reserved")
 }

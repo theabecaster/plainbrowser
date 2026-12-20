@@ -15,11 +15,15 @@ package main
 // note at this answer hash; any other note is left out of every answer.
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"plainbrowser.com/plain-friends/assist"
 	"plainbrowser.com/plain-friends/evalgate"
@@ -231,15 +235,61 @@ func aiGate(getenv func(string) string) aiGateVerdict {
 // in the variables but the gate keeps it off, 2 when a variable is wrong.
 // It prints names and reasons, never values.
 func cmdCheckConfig(asJSON bool, getenv func(string) string, stdout, stderr io.Writer) int {
-	if _, err := teamConfigFromEnv(defaultTeamDB, getenv); err != nil {
+	cfg, err := teamConfigFromEnv(defaultTeamDB, getenv)
+	if err != nil {
 		fmt.Fprintln(stderr, "plain-team:", err)
 		return 2
 	}
+	provider := strings.TrimSpace(getenv("PLAIN_TEAM_AI_PROVIDER"))
+	policy := "no provider: no question leaves the bot"
+	if provider != "" {
+		if why := checkPolicyProvider(cfg.Server, provider); why != "" {
+			fmt.Fprintln(stderr, "plain-team:", why)
+			return 2
+		}
+		policy = "the one the privacy policy names"
+	}
 	v := aiGate(getenv)
 	out := &cliOut{w: stdout, json: asJSON}
-	out.emit(map[string]any{"ok": !v.gated(), "config": "ok", "ai_gate": v}, "config ok\n"+v.line()+"\n")
+	out.emit(map[string]any{"ok": !v.gated(), "config": "ok", "ai_gate": v, "policy_provider": "same"},
+		"config ok\n"+v.line()+"\nprovider: "+policy+"\n")
 	if v.gated() {
 		return 1
 	}
 	return 0
+}
+
+// checkPolicyProvider compares the bot's PLAIN_TEAM_AI_PROVIDER with the
+// provider whose processor the server's privacy policy names (audit B3): the
+// server's PLAIN_TEAM_AI_PROVIDER, read from GET /v1/team/provider. The two
+// services keep their own copy of the variable; this is what keeps them
+// equal. It returns "" when they are equal, else why not, naming variables
+// and never a value. A server that cannot be read fails too: check-config
+// cannot say the policy is right.
+func checkPolicyProvider(server, provider string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/team/provider", nil)
+	if err != nil {
+		return "PLAIN_TEAM_SERVER is not a URL"
+	}
+	req.Header.Set("Plain-Client", "ios/1/1")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "cannot read the provider the privacy policy names from PLAIN_TEAM_SERVER (GET /v1/team/provider): " + err.Error()
+	}
+	defer res.Body.Close()
+	var body struct {
+		Provider *string `json:"provider"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&body) != nil {
+		return fmt.Sprintf("cannot read the provider the privacy policy names from PLAIN_TEAM_SERVER (GET /v1/team/provider answered %d; deploy the server first)", res.StatusCode)
+	}
+	switch {
+	case body.Provider == nil:
+		return "PLAIN_TEAM_AI_PROVIDER is set but the server at PLAIN_TEAM_SERVER has no Plain Team provider, so its privacy policy names no processor for it"
+	case *body.Provider != provider:
+		return "PLAIN_TEAM_AI_PROVIDER differs from the server's PLAIN_TEAM_AI_PROVIDER, whose processor the privacy policy names: set both to one provider"
+	}
+	return ""
 }

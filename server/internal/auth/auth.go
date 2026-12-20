@@ -146,6 +146,12 @@ type Service struct {
 	// the account's other devices with a `profile` stream event, so a
 	// rename reaches them at once (review round 2, N9).
 	ProfileStep func(ctx context.Context, tx pgx.Tx, sess *Session, revision int64) error
+	// HandleBlocked, when set, reports whether a normalized handle holds a
+	// word of the Site Comments word list (App Review 1.2, audit A6): such
+	// a handle is refused as reserved, by the check and by the set alike,
+	// so the app shows it as unavailable and nothing says why. Nil: no
+	// word check.
+	HandleBlocked func(handle string) bool
 }
 
 // Lifetimes and limits of the spec.

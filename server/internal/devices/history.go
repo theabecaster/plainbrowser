@@ -62,6 +62,8 @@ func (s *Service) expireConversations(ctx context.Context) error {
 			for _, q := range []string{
 				`DELETE FROM commits WHERE conversation_id = $1`,
 				`DELETE FROM request_messages WHERE conversation_id = $1`,
+				`DELETE FROM request_controls WHERE conversation_id = $1`,
+				`DELETE FROM team_dms WHERE conversation_id = $1`,
 				`DELETE FROM conversation_members WHERE conversation_id = $1`,
 				`DELETE FROM former_members WHERE conversation_id = $1`,
 				`DELETE FROM sent_bundles WHERE conversation_id = $1`,

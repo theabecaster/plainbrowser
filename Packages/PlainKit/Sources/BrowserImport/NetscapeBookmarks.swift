@@ -113,7 +113,9 @@ nonisolated struct NetscapeBookmarks {
 
     /// The `>` that ends the tag starting at `start` (after its `<`), skipping a `>` inside a quoted
     /// attribute value (`TITLE="a > b"`). A quote opens a value only right after `=`, as in
-    /// `forEachAttribute`. A value whose quote never closes falls back to the first `>`, as before.
+    /// `forEachAttribute`. A value whose quote does not close before the next `<` (exporters write
+    /// `&lt;` in values) falls back to the first `>`, as before, so one broken tag never takes the
+    /// next bookmark with it.
     private static func tagEnd(_ bytes: UnsafeRawBufferPointer, from start: Int) -> Int? {
         guard let firstClose = find(UInt8(ascii: ">"), in: bytes, from: start) else { return nil }
         var index = start
@@ -124,7 +126,8 @@ nonisolated struct NetscapeBookmarks {
             guard valueStart < bytes.count else { return firstClose }
             let quote = bytes[valueStart]
             if quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") {
-                guard let closing = find(quote, in: bytes, from: valueStart + 1) else { return firstClose }
+                let limit = find(UInt8(ascii: "<"), in: bytes, from: valueStart + 1) ?? bytes.count
+                guard let closing = find(quote, in: bytes, from: valueStart + 1, upTo: limit) else { return firstClose }
                 index = closing + 1
             } else {
                 index = valueStart

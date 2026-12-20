@@ -21,7 +21,7 @@ final class IntroHandoffTests: XCTestCase {
         }
         delegate.showIntro(in: scene)
         let intro = try XCTUnwrap(delegate.introWindow?.rootViewController as? IntroViewController)
-        XCTAssertNotNil(intro.onFinish)
+        let finish = try XCTUnwrap(intro.onFinish, "the intro's finish, as its dissolve task will call it")
 
         // The intro finished; its dissolve is running when a widget link arrives.
         delegate.receive([.focusSearch], in: scene)
@@ -30,8 +30,9 @@ final class IntroHandoffTests: XCTestCase {
         let browser = try XCTUnwrap(delegate.browser)
         let window = delegate.window
 
-        // The dissolve ends: its finish runs, as the intro's task calls it.
-        intro.onFinish?()
+        XCTAssertNil(intro.onFinish, "the takeover clears the intro's finish")
+        // A finish already on its way still runs (the guard in showBrowser holds then too).
+        finish()
         XCTAssertTrue(delegate.browser === browser, "the browser is built once")
         XCTAssertTrue(delegate.window === window, "in one window")
     }

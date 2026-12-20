@@ -300,6 +300,16 @@ import Testing
         #expect(parsed.links.allSatisfy(\.inToolbar))
         #expect(parsed.links[0].title == "Quoted")
         #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_003))
+
+        // A quote that never closes in its tag does not take the next bookmark with it.
+        let broken = """
+            <DL><p>
+                <DT><A TITLE="broken>Bad</A>
+                <DT><A HREF="https://good.example/">Good</A>
+            </DL>
+            """
+        let kept = try NetscapeBookmarks(Data(broken.utf8))
+        #expect(kept.links.last?.url.absoluteString == "https://good.example/")
     }
 
     @Test func netscapeBookmarksUsesLastValueForDuplicateAttributes() throws {

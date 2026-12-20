@@ -45,6 +45,8 @@ public final class AutoFillSettingsModel {
         // row shows no count until a read works.
         guard readAddresses != nil, readCards != nil else {
             if errorMessage == nil { errorMessage = Self.loadFailedLine }
+            // What was read before may be out of date: no count until a read works again.
+            isLoaded = false
             return
         }
         if errorMessage == Self.loadFailedLine { errorMessage = nil }

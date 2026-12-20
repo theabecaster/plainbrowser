@@ -182,15 +182,24 @@ public struct SearchWidgetContent: Hashable, Sendable {
 
     /// From the App Group file (empty when there is none), with the icons of the favorites shown.
     public init(file: SharedFavoritesFile?) {
-        let read = file?.readIfPresent()
+        // No file yet is an empty list (the app writes one and reloads the widget); any other
+        // failure (a file the lock keeps closed, a damaged one) is a failed read.
+        var failed = false
+        var read: [SharedFavorite]?
+        if let file {
+            do {
+                read = try JSONDecoder().decode([SharedFavorite].self, from: Data(contentsOf: file.url))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                read = nil
+            } catch {
+                failed = true
+            }
+        }
         let favorites = Array((read ?? []).prefix(Self.favoriteSlots))
         var icons: [String: Data] = [:]
         for favorite in favorites {
             if let data = file?.iconData(for: favorite) { icons[favorite.id] = data }
         }
-        // No file yet is an empty list (the app writes one and reloads the widget); a file that
-        // is there and does not read is a failure.
-        let failed = read == nil && file.map { FileManager.default.fileExists(atPath: $0.url.path) } == true
         self.init(favorites: favorites, icons: icons, readFailed: failed)
     }
 

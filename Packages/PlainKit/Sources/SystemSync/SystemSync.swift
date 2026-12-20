@@ -683,10 +683,12 @@ public actor SystemSync {
 
     private func flushPendingSharedIconsSerially() {
         guard !pendingSharedIconNames.isEmpty, let file else { return }
+        // After a failed write the file is unknown: whatever this writes, the widget reads again.
+        let afterFailure = shared == nil
         var updated = shared ?? latest.favorites
         var changed = false
         var replacedExistingIcon = false
-        var widgetChanged = false
+        var widgetChanged = afterFailure
         for index in updated.indices {
             guard let site = updated[index].iconSite,
                   let name = pendingSharedIconNames[site],

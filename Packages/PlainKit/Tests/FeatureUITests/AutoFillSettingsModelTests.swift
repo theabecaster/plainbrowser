@@ -27,6 +27,11 @@ import Testing
         #expect(model.isLoaded)
         #expect(model.cards.count == 1)
         #expect(model.errorMessage == nil)
+
+        // A later read fails: the count goes rather than stays out of date.
+        await store.setFailReads(true)
+        await model.load()
+        #expect(!model.isLoaded && model.summary.isEmpty)
     }
 
     /// Save tapped twice (or Return, then Save) made two cards.

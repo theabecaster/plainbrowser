@@ -26,28 +26,18 @@ import UIKit
         return (database, engines)
     }
 
-    private func drainMainQueue() async {
-        for _ in 0..<3 {
-            await Task.yield()
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-        }
-    }
-
     /// Waits for `engine`'s lists to report a change after which `condition` holds (an archive
     /// count lands off the main thread, then reports); the suite's time limit bounds it.
     private func wait(_ engine: EngineTabs, until condition: @escaping () -> Bool) async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            var resumed = false
-            func check() {
-                guard !resumed, condition() else { return }
-                resumed = true
-                engine.onChange = nil
-                done.resume()
-            }
-            engine.onChange = { check() }
-            check()
+        var waiter: CheckedContinuation<Void, Never>?
+        engine.onChange = {
+            guard condition(), let resume = waiter else { return }
+            waiter = nil
+            resume.resume()
+        }
+        defer { engine.onChange = nil }
+        while !condition() {
+            await withCheckedContinuation { waiter = $0 }
         }
     }
 

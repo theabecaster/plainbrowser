@@ -145,11 +145,19 @@ func (e *Env) reviewStatus(ctx context.Context) error {
 	// (owner, 2026-12-20: App Review tests Messages in Plain Team's chat).
 	// It must be the team account setup made, or the reviewer's friend
 	// @plain.team is not the bot that answers.
-	if team := e.teamAccount(); team != ids.Nil && ti.found && ti.id != team {
+	switch team := e.teamAccount(); {
+	case team == ids.Nil:
+		e.printf("plain team  PLAIN_TEAM_ACCOUNT is not set: nobody greets the reviewer\n")
+	case ti.found && ti.id != team:
 		e.printf("plain team  PLAIN_TEAM_ACCOUNT is not @%s's account: the reviewer's friend is not the bot\n", ReviewTeamHandle)
 	}
 	if ri.found && ri.marked {
+		// Only a first identity greets, so a reviewer with keys and no
+		// greeting row is never greeted: reset it.
 		state := "none yet (made at the reviewer's first sign-in on a phone)"
+		if ri.identity {
+			state = "none, and never will be (keys published before Plain Team): run scripts/review-account.sh reset, then review setup"
+		}
 		var st string
 		err := e.Pool.QueryRow(ctx, `SELECT state FROM team_greetings WHERE account_id = $1`, ri.id).Scan(&st)
 		switch {

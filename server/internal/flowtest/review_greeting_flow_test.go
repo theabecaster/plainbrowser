@@ -108,4 +108,18 @@ func TestReviewStatusWrongTeamAccount(t *testing.T) {
 		!strings.Contains(out, "greeting none yet") {
 		t.Fatalf("status:\n%s", out)
 	}
+	// Keys published with no greeting (made before Plain Team): never
+	// greeted, so status says to reset.
+	e.clock.Advance(31 * time.Second)
+	e.reviewStart(reviewEmail, "", map[string]any{"email": reviewEmail})
+	tok := e.reviewFinish(reviewEmail, code, 200, "").str("session_token")
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	e.restart(func(c *config.Config) {
+		c.Review = []config.ReviewSignIn{{Role: "reviewer", Email: reviewEmail, Code: code}, {Role: "team", Email: teamEmail, Code: teamCode}}
+	})
+	(&person{e: e, account: e.accountID(tok), accountKey: key}).first(tok)
+	if out := e.mustOps("review", "status"); !strings.Contains(out, "PLAIN_TEAM_ACCOUNT is not set") ||
+		!strings.Contains(out, "never will be") {
+		t.Fatalf("status with keys and no greeting:\n%s", out)
+	}
 }

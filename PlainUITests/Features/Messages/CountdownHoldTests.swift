@@ -64,7 +64,7 @@ final class CountdownHoldTests: XCTestCase {
         XCTAssertEqual(later.frame.minY, first.frame.minY, accuracy: 0.5, "the time stays in place: \(first.raw) then \(later.raw)")
         XCTAssertEqual(later.frame.width, first.frame.width, accuracy: 0.5, "the time keeps its width: \(first.raw) then \(later.raw)")
 
-        closeMenu(in: app)
+        app.closeMessageMenu()
         let landed = try XCTUnwrap(probe(in: app, timeout: 5, until: { !$0.menu && $0.landed > first.landed && !$0.mirror }), "the message lands")
         XCTAssertTrue(landed.inLift, "the time is part of the message in its row: \(landed.raw)")
         XCTAssertTrue(rest.insetBy(dx: -1, dy: -1).contains(landed.frame), "the time is back on the row: \(landed.raw) in \(rest)")
@@ -78,6 +78,9 @@ final class CountdownHoldTests: XCTestCase {
     /// Every kind and state of countdown, held, for the sheets and a recording made alongside.
     func testCaptureHeldCountdowns() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Two conversations of samples, each held 2.5 to 5 s with its shots, and the walks to
+        // reach them: over the 5 minutes a test gets by default on a loaded Mac (17, 2026-12-19).
+        executionTimeAllowance = 600
         var app = launch("countdownKinds")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
@@ -165,7 +168,11 @@ final class CountdownHoldTests: XCTestCase {
         _ = row.waitForStableFrame(timeout: 3)
         shot("\(name)-0-rest")
         mark(name, "press", app)
-        hold(row, own: own, in: app, showing: nil)
+        // A press that brings no menu can move the history (the Duo's short screens): a sample
+        // gone from view, or one no press opens, is left out of the sheets, and the log says so.
+        guard hold(row, own: own, in: app, showing: nil, required: false) else {
+            return print("hold-mark skipped \(name): no menu on this screen")
+        }
         mark(name, "lift", app)
         shot("\(name)-1-lift")
         pause(2)
@@ -177,7 +184,7 @@ final class CountdownHoldTests: XCTestCase {
             shot("\(name)-3-menu-end")
         }
         mark(name, "dismiss", app)
-        closeMenu(in: app)
+        app.closeMessageMenu()
         shot("\(name)-4-dismissing")
         pause(1.2)
         mark(name, "landed", app)
@@ -191,34 +198,21 @@ final class CountdownHoldTests: XCTestCase {
     }
 
     /// Presses the message's text until its menu is up (`item`, or any item of a message's menu).
-    private func hold(_ row: XCUIElement, own: Bool, in app: XCUIApplication, showing item: String?, file: StaticString = #filePath, line: UInt = #line) {
+    @discardableResult
+    private func hold(
+        _ row: XCUIElement, own: Bool, in app: XCUIApplication, showing item: String?, required: Bool = true,
+        file: StaticString = #filePath, line: UInt = #line
+    ) -> Bool {
         let menu = item.map { app.descendants(matching: .any)[$0].firstMatch }
             ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
         let height = row.frame.height
         let x = own ? row.frame.width - 44 : 16 + 28 + 6 + 24
-        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists {
+        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists && row.exists {
             row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.9)
             _ = menu.waitFor(timeout: 3)
         }
-        XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line)
-    }
-
-    /// A tap on the dimmed conversation, clear of the menu: the system places the menu above or
-    /// below the message, so the tap goes where no item is (a tap at a fixed place once fell on
-    /// Reply, which opened the keyboard and moved the row).
-    private func closeMenu(in app: XCUIApplication) {
-        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'"))
-        let any = items.firstMatch
-        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
-        let place = history.frame
-        for dy in [0.04, 0.96, 0.5, 0.2, 0.8] where any.exists {
-            let point = CGPoint(x: place.minX + place.width * 0.5, y: place.minY + place.height * dy)
-            guard menu.isNull || !menu.contains(point) else { continue }
-            history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
-            _ = any.waitForAbsence(timeout: 3)
-        }
-        XCTAssertFalse(any.exists, "the menu closes")
+        if required { XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line) }
+        return menu.exists
     }
 
     // MARK: The probe
@@ -377,7 +371,19 @@ final class CountdownHoldTests: XCTestCase {
                 // is taller than the room between its bars).
                 let whole = history.frame.insetBy(dx: 0, dy: 8)
                 if room.contains(frame) || (frame.height > room.height && whole.contains(CGPoint(x: frame.midX, y: frame.midY))) { return row }
-                if frame.minY < room.minY { history.swipeDown(velocity: .slow) } else { history.swipeUp(velocity: .slow) }
+                // Into view by the distance it lacks, held at the end: a slow swipe's fling
+                // carried it past the room and back, step after step, until the walk ran out
+                // (iPhone 17, 2026-12-19; MessageHoldTests' row search does the same).
+                let lack = frame.minY < room.minY ? room.minY - frame.minY + 12 : -(frame.maxY - room.maxY + 12)
+                let move = max(-history.frame.height * 0.8, min(history.frame.height * 0.8, lack))
+                let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: move > 0 ? 0.1 : 0.9))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                pause(0.8)
+                // The history would not move it (the newest message at its end, under the
+                // composer on the Duo's short panes): held where it is when a press reaches it,
+                // else left out at once rather than dragged at for the rest of the walk.
+                if row.exists, abs(row.frame.minY - frame.minY) < 2 { return row.isHittable ? row : nil }
+                continue
             } else if step < 4 {
                 history.swipeUp()
             } else {

@@ -19577,8 +19577,10 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
 
 ## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
 
-From the pre-submission bug audit (W2, W10, W12, M11) and fix-messages-engine's leftovers.
+From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engine's leftovers.
 
+- **Info renames a group only when its name field was changed** from the name it opened with:
+  closing Info untouched never puts the old name back over another member's rename (W1).
 - **A swipe holds its message, not its row.** The reply swipe and the swipe through a pile of
   photos keep the message's id from the finger's touch-down and find its row by id at each step,
   so rows that move under the finger (a row above deleted, the window sliding) never change what
@@ -19605,7 +19607,6 @@ From the pre-submission bug audit (W2, W10, W12, M11) and fix-messages-engine's 
   cancelled, so it is never stored or sent, and its bubble goes. They never wait for the send
   itself (that would let it go out first). An Undo that finds nothing while the service still has
   the send on its way is not an error.
-||||||| a2a437525
 
 ## Report and Block wherever someone else's content shows (App Review 1.2, 2026-12-20, ugc-report-block)
 

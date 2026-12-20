@@ -61,4 +61,42 @@ import Testing
         #expect(await pair.server.count("POST /v1/reports") == 1)
         await pair.stop()
     }
+
+    /// Someone's reaction can be reported (App Review 1.2, ugc-report-block): Ben keeps Ana's
+    /// signed reaction, and the report sends it, its emoji the content, as a chosen item.
+    @Test func aReactionIsReportedByItsOwnEnvelope() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ben.send("my message", in: pair.conversation)
+        try await eventually("Ana has it") { await pair.ana.texts(in: pair.conversation) == ["my message"] }
+        let onAna = try #require(await pair.ana.item("my message", in: pair.conversation))
+        try await pair.ana.engine.react(emoji: "🖕", messageID: onAna.id, conversationID: pair.conversation)
+        let ana = await pair.ana.accountID
+        let mine = try #require(await pair.ben.item("my message", in: pair.conversation))
+        try await eventually("Ben keeps Ana's reaction for a report") {
+            await pair.ben.engine.reportableReaction(conversationID: pair.conversation, messageID: mine.id, reactorID: ana) != nil
+        }
+        // Ben's own reaction keeps nothing to report.
+        #expect(await pair.ben.engine.reportableReaction(
+            conversationID: pair.conversation, messageID: mine.id, reactorID: await pair.ben.accountID
+        ) == nil)
+        // Held on the device first (the network fails once), so its items can be read.
+        await pair.server.fail("/v1/reports", times: 1)
+        let sent = try await pair.ben.engine.report(
+            conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [ana],
+            chosenMessageIDs: [ReportedReactionID.make(messageID: mine.id, reactorID: ana)], contextMessageIDs: [], seenThroughSeq: nil
+        )
+        #expect(sent == false)
+        let store = try #require(await pair.ben.engine.store)
+        let bytes = try #require(try await store.read { db in try Data.fetchOne(db, sql: "SELECT request FROM report_outbox") })
+        let request = try Wire.decode(Wire.ReportRequest.self, from: bytes)
+        #expect(request.items.count == 1)
+        let item = try #require(request.items.first)
+        #expect(item.role == .chosen)
+        guard case .reaction(let target, _, let emoji, let remove) = try Body.parse(item.body.data) else {
+            Issue.record("the chosen item is not a reaction")
+            return await pair.stop()
+        }
+        #expect(emoji == "🖕" && !remove && target.uuidString == mine.id.lowercased())
+        await pair.stop()
+    }
 }

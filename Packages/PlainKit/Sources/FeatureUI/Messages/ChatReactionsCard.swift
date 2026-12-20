@@ -20,6 +20,9 @@ import UIKit
 final class ChatReactionsCard: UIView {
     var onRemove: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
+    /// Someone else's row's menu (Report…, Block): a tap on the row opens it. Nil: their rows
+    /// are words only.
+    var menuItems: ((ChatReactors.Row) -> [UIMenuElement])?
     let card = UIView()
     /// The card's content, clipped to its corners (the card itself keeps its shadow).
     private let content = UIView()
@@ -214,6 +217,9 @@ final class ChatReactionsCard: UIView {
                 let view = rowViews[row.id] ?? {
                     let made = ChatReactorRowView()
                     made.onRemove = { [weak self] emoji in self?.remove(emoji) }
+                    if menuItems != nil {
+                        made.menuItems = { [weak self] row in self?.menuItems?(row) ?? [] }
+                    }
                     rowViews[row.id] = made
                     return made
                 }()
@@ -525,6 +531,8 @@ final class ChatReactionsTab: UIControl {
 /// shared avatar view keeps the picture it shows (`ChatAvatarView.show` draws only what changed).
 final class ChatReactorRowView: UIControl {
     var onRemove: (String) -> Void = { _ in }
+    /// Someone else's row: its menu, opened by a tap (Report…, Block). Nil: none.
+    var menuItems: ((ChatReactors.Row) -> [UIMenuElement])?
     private let avatar = ChatAvatarView()
     private let name = UILabel()
     private let emoji = UILabel()
@@ -606,11 +614,23 @@ final class ChatReactorRowView: UIControl {
                 return true
             }]
         } else {
-            isUserInteractionEnabled = false
-            accessibilityTraits = .staticText
+            // Someone else's, named: a tap opens Report… and Block. The counts-only row stands
+            // for people the store cannot name, so it has nobody to report.
+            let offersMenu = menuItems != nil && row.person.id != ChatReactors.unnamed
+            isUserInteractionEnabled = offersMenu
+            accessibilityTraits = offersMenu ? .button : .staticText
             accessibilityLabel = ChatReactors.spoken(row, title: title)
             accessibilityCustomActions = nil
         }
+        isContextMenuInteractionEnabled = !row.isMine && isUserInteractionEnabled
+        showsMenuAsPrimaryAction = isContextMenuInteractionEnabled
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let row, !row.isMine, row.person.id != ChatReactors.unnamed, let items = menuItems?(row), !items.isEmpty else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: items) }
     }
 }
 #endif

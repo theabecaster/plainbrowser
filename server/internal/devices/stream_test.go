@@ -14,6 +14,7 @@ import (
 
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 )
 
 func testHub() *Hub { return NewHub(nil, slog.New(slog.NewTextHandler(io.Discard, nil))) }
@@ -411,6 +412,13 @@ func TestReportBodyRules(t *testing.T) {
 		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"text","text":"new"}`:  true,
 		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"other","text":"new"}`: false,
 		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001"}`:                         false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false}`:                true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false,"answer":"in"}`: true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false,"answer":"x"}`:  false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":true}`:                 false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍"}`:                               false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"","remove":false}`:                  false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","emoji":"👍","remove":false}`:                                                                       false,
 		`{"t":"later"}`: false,
 		`{"t":7}`:       false,
 	} {
@@ -421,5 +429,17 @@ func TestReportBodyRules(t *testing.T) {
 		if got := validBody(m); got != want {
 			t.Errorf("%s: %v, want %v", body, got, want)
 		}
+	}
+}
+
+// A reported reaction prints its emoji and checks as a message-class item
+// (App Review 1.2, ugc-report-block).
+func TestReportReactionLines(t *testing.T) {
+	if got := reportClass("reaction"); got != protocol.ClassMessage {
+		t.Fatalf("reaction class %d", got)
+	}
+	view := ItemView{Verified: true, Body: map[string]any{"t": "reaction", "emoji": "👍", "remove": false}}
+	if got := view.Lines(); len(got) != 1 || got[0] != "Reaction: 👍" {
+		t.Fatalf("lines %q", got)
 	}
 }

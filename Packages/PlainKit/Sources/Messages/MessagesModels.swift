@@ -761,3 +761,23 @@ public enum HiddenLines {
     public static let file = "File"
     public static let link = "Link"
 }
+
+/// Someone's reaction as a report's item (App Review 1.2, ugc-report-block): the id the report
+/// sheet chooses it by, among message ids, and the engine reads back to send the reaction's own
+/// signed envelope (docs/messages-moderation.md §5.1). A reaction is one per person per message,
+/// so the message and the reactor name it.
+public enum ReportedReactionID {
+    private static let prefix = "reaction:"
+
+    public static func make(messageID: String, reactorID: String) -> String {
+        prefix + messageID.lowercased() + ":" + reactorID.lowercased()
+    }
+
+    /// The message and the reactor, for an id `make` made; nil for a message's id.
+    public static func parse(_ id: String) -> (messageID: String, reactorID: String)? {
+        guard id.hasPrefix(prefix) else { return nil }
+        let parts = id.dropFirst(prefix.count).split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return (String(parts[0]), String(parts[1]))
+    }
+}

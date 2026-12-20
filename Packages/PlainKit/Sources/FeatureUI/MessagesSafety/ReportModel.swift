@@ -56,7 +56,7 @@ public final class ReportModel {
     /// The person a report names when it names one, for Block.
     public var person: Friend? {
         let ids = selection.reportedAccountIDs
-        if case .person(let friend) = target, ids.isEmpty || ids == [friend.id] { return friend }
+        if let friend = target.person, ids.isEmpty || ids == [friend.id] { return friend }
         guard ids.count == 1 else { return nil }
         return candidates.first { $0.sender.accountID == ids[0] }?.sender.person
     }
@@ -89,6 +89,17 @@ public final class ReportModel {
             phase = .loadFailed
             return
         }
+        // A reaction is reported by its own envelope: the sheet lists it as a line of its own,
+        // its emoji the words, at the time it was sent, among the messages around it.
+        var reaction: MessageItem?
+        if case .reaction(let conversation, let message, let reactor, let emoji) = target,
+           let sentAt = await engine.reportableReaction(conversationID: conversation, messageID: message, reactorID: reactor.id) {
+            guard !Task.isCancelled else { return }
+            reaction = MessageItem(
+                id: ReportedReactionID.make(messageID: message, reactorID: reactor.id), conversationID: conversation,
+                sender: .init(accountID: reactor.id, handle: reactor.handle, name: reactor.name, isMe: false), sentAt: sentAt, content: .text(emoji)
+            )
+        }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
@@ -97,10 +108,15 @@ public final class ReportModel {
         // messages"). Unhide it first to report it.
         let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
         candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id.lowercased()) }
+        if let reaction {
+            candidates.append(reaction)
+            candidates.sort { ($0.sentAt, $0.id) < ($1.sentAt, $1.id) }
+        }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
         case .conversation: candidates.last?.id
         case .person(let f): candidates.last { $0.sender.accountID == f.id }?.id
+        case .reaction: reaction?.id
         }
         selection = ReportSelection(
             candidates: candidates.map {

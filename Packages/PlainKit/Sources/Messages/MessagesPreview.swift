@@ -700,10 +700,23 @@ actor PreviewBackend: MessagesBackend {
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
         contextMessageIDs: [String], seenThroughSeq: Int64?
     ) throws -> Bool {
-        guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in c.messages.contains { $0.id == id } }) else {
+        guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in
+            if let reaction = ReportedReactionID.parse(id) {
+                return reportableReaction(conversationID: conversationID, messageID: reaction.messageID, reactorID: reaction.reactorID) != nil
+            }
+            return c.messages.contains { $0.id == id }
+        }) else {
             throw MessagesError.notFound
         }
         return true
+    }
+
+    func reportableReaction(conversationID: String, messageID: String, reactorID: String) -> Date? {
+        guard let message = byID[conversationID]?.messages.first(where: { $0.id == messageID }),
+              message.reactions.contains(where: { $0.senders.contains { $0.lowercased() == reactorID.lowercased() } }),
+              reactorID.lowercased() != Self.me.id.lowercased()
+        else { return nil }
+        return message.sentAt
     }
 
     func readReceipts() -> Bool { receipts }

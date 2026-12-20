@@ -597,11 +597,18 @@ extension MessagesEngine {
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
                 try Self.keepLegacyAnswer(messageRow: id, reactor: author, in: db)
+                // Someone else's reaction keeps its signed envelope for 30 days, as a message
+                // does: a report of the reaction sends it (docs/messages-moderation.md §5.1).
+                let keepsEvidence = !fromMe && !remove
                 try db.execute(
-                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    sql: """
+                        INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer, evidence, keep_until)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
                     arguments: [
                         id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs),
                         CountdownBody.answer(inBody: opened.plaintext.body, emoji: emoji, remove: remove)?.rawValue,
+                        keepsEvidence ? evidence : nil, keepsEvidence ? Int64(now + 30 * MessagesRules.dayMs) : nil,
                     ]
                 )
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])

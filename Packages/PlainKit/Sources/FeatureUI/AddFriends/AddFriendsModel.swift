@@ -55,6 +55,15 @@ public final class AddFriendsModel {
         case blocked
         /// The row's line; the button tries again.
         case failed(String)
+
+        /// The conversation with them, where one is known: a report reads it.
+        public var conversationID: String? {
+            switch self {
+            case .requested(let id), .friends(let id): id
+            case .wantsYou(let request): request.id
+            case .none, .adding, .blocked, .failed: nil
+            }
+        }
     }
 
     /// One Add's progress, per account (lowercased id).

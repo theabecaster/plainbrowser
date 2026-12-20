@@ -378,6 +378,15 @@ extension MessagesEngine {
             let hidesMedia = (try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [conversation.uuidString]) ?? 0) == 1
             let marked = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversation.uuidString])
             func evidence(_ id: String) throws -> (Int64, [Evidence])? {
+                // Someone's reaction: its own envelope, at its message's place.
+                if let reaction = ReportedReactionID.parse(id) {
+                    guard let found = try Self.reactionForReport(
+                        reaction.messageID, reactor: reaction.reactorID, conversation: conversation, through: limit, nowMs: Int64(now), in: db
+                    ), !marked.contains(found.messageClient),
+                          let (h, rest) = SignedBlob.decode(found.evidence), let (body, sig) = SignedBlob.decode(rest)
+                    else { return nil }
+                    return (found.position, [Evidence(header: h, body: body, sig: sig)])
+                }
                 guard let ref = try Self.messageRefForReport(id, conversation: conversation, in: db) else { return nil }
                 if let client = ID16(uuidString: id), marked.contains(client.uuidString) { return nil }
                 if hidesMedia, let kind = try db.int("SELECT kind FROM message WHERE id = ?", [ref.rowID]), Self.mediaKind(kind) { return nil }
@@ -526,6 +535,47 @@ extension MessagesEngine {
             guard waiting else { continue }
             _ = try? await postReport(id, bytes, throwing: false)
         }
+    }
+
+    /// When someone's current reaction on a message was sent, if a report could send it (its
+    /// envelope kept, under 30 days, the message not hidden by Hide). Nil otherwise.
+    func reportableReaction(conversationID: String, messageID: String, reactorID: String) async -> Date? {
+        await withSession(orElse: nil) {
+            guard let store, let conversation = ID16(uuidString: conversationID) else { return nil }
+            let now = Int64(nowMs)
+            let found = try? await store.read { db -> (sentAt: Int64, hidden: Bool)? in
+                guard let found = try Self.reactionForReport(messageID, reactor: reactorID, conversation: conversation, through: .max, nowMs: now, in: db)
+                else { return nil }
+                let hidden = try db.int(
+                    "SELECT 1 FROM hidden_mark WHERE conversation = ? AND message = ?", [conversation.uuidString, found.messageClient]
+                ) != nil
+                return (found.sentAt, hidden)
+            }
+            guard let found = found ?? nil, !found.hidden else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(found.sentAt) / 1000)
+        }
+    }
+
+    /// Someone's current reaction on a message of `conversation`, with the envelope kept for a
+    /// report: not removed, not this account's own (it keeps none), inside 30 days, at or below
+    /// `through` (the sheet's snapshot).
+    nonisolated static func reactionForReport(
+        _ messageID: String, reactor: String, conversation: ID16, through: Int64, nowMs: Int64, in db: Database
+    ) throws -> (evidence: Data, position: Int64, sentAt: Int64, messageClient: String)? {
+        guard let client = ID16(uuidString: messageID), let account = ID16(uuidString: reactor), let row = try db.conversationRowID(conversation),
+              let r = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT r.evidence, r.sent_at, m.sort_key FROM reaction r
+                    JOIN message m ON m.id = r.message_id JOIN contact c ON c.id = r.reactor_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND r.emoji IS NOT NULL
+                      AND r.evidence IS NOT NULL AND r.keep_until > ? AND r.seq <= ?
+                    ORDER BY m.id LIMIT 1
+                    """,
+                arguments: [row, client.bytes, account.uuidString, nowMs, through]
+              )
+        else { return nil }
+        return (r["evidence"], r["sort_key"], r["sent_at"], client.uuidString)
     }
 
     private nonisolated static func messageRefForReport(_ messageID: String, conversation: ID16, in db: Database) throws -> (rowID: Int64, position: Int64)? {

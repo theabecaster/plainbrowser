@@ -218,8 +218,8 @@ func (c *bodyCheck) card() {
 }
 
 // validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media, file or edit that keeps every rule of its
-// kind.
+// rules, is a text, card, media, file, edit or reaction that keeps every
+// rule of its kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -255,6 +255,25 @@ func validBody(body map[string]any) bool {
 			return false
 		}
 		c.str("text", false, 0, 4000)
+	case "reaction":
+		// A reaction can be reported (App Review 1.2): one emoji, at most 32
+		// bytes (protocol §9), on a message named by its client id and author.
+		if !isID(body["target"]) || !isID(body["target_author"]) {
+			return false
+		}
+		if emoji := c.str("emoji", true, 1, 32); len(emoji) > 32 {
+			return false
+		}
+		if remove, isBool := body["remove"].(bool); !isBool || remove {
+			return false
+		}
+		if answer, has := body["answer"]; has {
+			switch answer {
+			case "in", "late", "out":
+			default:
+				return false
+			}
+		}
 	case "edit":
 		if !isID(body["target"]) {
 			return false

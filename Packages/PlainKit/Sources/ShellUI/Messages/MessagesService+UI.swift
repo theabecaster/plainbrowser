@@ -1288,6 +1288,15 @@ final class MessagesServiceModel: MessagesUIModel {
         service.conversations.first { $0.id == Self.string(conversation) }?.peer
     }
 
+    /// Someone met in `conversation` (a group's member, a reactor) as safety's sheets take them: a
+    /// report of them reads that conversation; Block or Unblock follows what this phone knows.
+    func enginePerson(_ person: ChatPerson, in conversation: UUID) -> Friend {
+        let id = Self.string(person.id)
+        let blocked = memberLists[conversation]?.first { $0.id == person.id }?.isBlocked
+            ?? (enginePeer(of: conversation).flatMap { $0.id.lowercased() == id ? $0.isBlocked : nil } ?? false)
+        return Friend(id: id, handle: person.handle, name: person.name, conversationID: Self.string(conversation), isBlocked: blocked)
+    }
+
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
         // A card carries only an https page (protocol §9 `card`): any other link stays text.
         guard url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) else { return nil }

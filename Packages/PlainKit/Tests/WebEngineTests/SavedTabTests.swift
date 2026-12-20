@@ -65,11 +65,11 @@ struct SavedTabTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         #expect(try Data(contentsOf: URL(filePath: path)) == saved, "the file keeps the tab's history")
 
-        // The user goes to another page: that page is the tab's now, and it is saved.
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        // The user goes to another page: that page is the tab's now, and it is saved. (The file
+        // stays readable from here: an atomic write keeps the old file's permissions.)
         try await harness.load("/a", in: reopened)
         try await waitUntil("saved again", timeout: .seconds(10)) {
-            (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) != 0
+            (try? Data(contentsOf: URL(filePath: path))).map { $0 != saved } ?? false
         }
     }
 

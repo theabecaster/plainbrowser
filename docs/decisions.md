@@ -7580,6 +7580,26 @@ entry's bullets).
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.
+- **Integrity rules (fix-sync-integrity, 2026-12-20, bug audit D2 D4 D5 D8 D9 W16 M3):**
+  - A history delete not yet sent when sync stops (iCloud off, sign-out, a switch) is held for its
+    account (`heldHistoryClears`, kept across stops) and goes back into the outbox, and into the
+    deletes fetched visits are checked against, when that account starts again; never for another
+    account, and not after a purge (iCloud holds nothing to clear).
+  - "Same value as last sent" skips a send only when no send of another value (or a delete) of that
+    record is on its way; an acknowledged save or delete whose thing changed meanwhile pushes again.
+  - A `HistoryClear` whose `url` field is there but unreadable is dropped: only a record with no
+    `url` field deletes every page. No `scope` field: a new field needs a CloudKit Production
+    schema deploy, and a TestFlight build never depends on a console step.
+  - A zone lost in iCloud (`zoneNotFound`, encrypted data reset) forgets and re-marks only the
+    kinds that zone holds (`SyncZone.kinds(in:)`); the other zone's record names, and its pending
+    deletes, stay.
+  - A fetched reading list note that is a `SyncLimits.excerpt`-long prefix of the longer note kept
+    here never replaces it (notes are cut to 1,000 characters on the way up).
+  - Another device's page delete takes that page's address-bar picks only up to the delete's time.
+  - Another device's history delete stops an import under way, as a local one does.
+  - Deleting a favorite, reading list page or package drops it from `syncExcluded` (triggers,
+    `v18.syncExcludedRelease`): added again after a switch of account, it syncs to that account.
+    Rows excluded before this build stay excluded.
 - **Status:** no sync UI. iCloud full is the one state that needs the user: a toast once per
   launch. Everything else (offline, signed out, rate limits) waits quietly.
 - **Test isolation:** an isolated run never makes the engine or touches iCloud

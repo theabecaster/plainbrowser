@@ -113,13 +113,6 @@
   },
   {
     "plan" : [
-      "SCAN syncDevice",
-      "USE TEMP B-TREE FOR ORDER BY"
-    ],
-    "sql" : "SELECT updatedAt FROM syncDevice ORDER BY updatedAt DESC LIMIT 1"
-  },
-  {
-    "plan" : [
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
     ],
     "sql" : "SELECT 1 FROM historyVisit WHERE url = ? AND visitedAt BETWEEN ? AND ? LIMIT 1"
@@ -220,6 +213,13 @@
       "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"
     ],
     "sql" : "SELECT c.data FROM readingListCopy c\nJOIN readingListItem r ON r.id = c.itemID\nWHERE r.url = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH o USING COVERING INDEX sqlite_autoindex_syncOutbox_1 (kind=?)",
+      "SEARCH c USING INDEX sqlite_autoindex_syncHistoryClear_1 (id=?)"
+    ],
+    "sql" : "SELECT c.id, c.url, c.fromDate, c.toDate FROM syncHistoryClear c\nJOIN syncOutbox o ON o.kind = ? AND o.key = c.id"
   },
   {
     "plan" : [
@@ -532,6 +532,13 @@
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+  },
+  {
+    "plan" : [
+      "SCAN syncDevice",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT updatedAt FROM syncDevice ORDER BY updatedAt DESC LIMIT 1"
   },
   {
     "plan" : [

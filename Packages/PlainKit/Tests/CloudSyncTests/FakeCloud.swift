@@ -123,6 +123,29 @@ final class FakeTransport: SyncTransport, Sendable {
         return failed
     }
 
+    /// The first half of a send that is still on its way: every pending save is taken and built,
+    /// as the engine builds a batch. `land` ends it.
+    func takeOff(_ coordinator: SyncCoordinator) async -> [CKRecord] {
+        let saves = state.withLock { state in
+            defer { state.saves = [] }
+            return state.saves
+        }
+        var built: [CKRecord] = []
+        for id in saves {
+            if let record = await coordinator.record(for: id) { built.append(record) }
+        }
+        return built
+    }
+
+    /// The batch `takeOff` built reaches iCloud. As the engine may, it drops every pending save of
+    /// those records (one queued while they flew included) before it reports them saved.
+    func land(_ records: [CKRecord], _ coordinator: SyncCoordinator, to server: FakeServer, as device: String) async {
+        for record in records { server.save(record, from: device) }
+        let ids = Set(records.map(\.recordID))
+        state.withLock { $0.saves.removeAll { ids.contains($0) } }
+        await coordinator.sent(saved: records, failedSaves: [], deleted: [], failedDeletes: [])
+    }
+
     /// One send, as CKSyncEngine does it: zones first, then each pending record built at send time.
     func send(_ coordinator: SyncCoordinator, to server: FakeServer, as device: String) async {
         let (saves, deletes, zoneSaves, zoneDeletes) = state.withLock { state in

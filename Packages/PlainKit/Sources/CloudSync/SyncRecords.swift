@@ -23,6 +23,13 @@ public enum SyncZone {
         return UUID(uuidString: String(zone.zoneName.dropFirst(profilePrefix.count)))
     }
 
+    /// The kinds of things `zone` holds: the profile list and devices for `plain`, the rest for a
+    /// profile's zone.
+    static func kinds(in zone: CKRecordZone.ID) -> Set<SyncKind> {
+        let plainKinds: Set<SyncKind> = [.profile, .device]
+        return zone == plain ? plainKinds : Set(SyncKind.allCases).subtracting(plainKinds)
+    }
+
     /// Where an entity of `kind` in `profile`'s database lives.
     static func zone(for kind: SyncKind, profile: ProfileID) -> CKRecordZone.ID {
         switch kind {
@@ -159,7 +166,16 @@ enum SyncRecordCodec {
             return .payload(.historyPage(url: address, title: secret["title"] as? String, visits: visits), modifiedAt: modifiedAt)
         case SyncRecordType.historyClear:
             guard let to = record["to"] as? Date else { return nil }
-            let clear = SyncedHistoryClear(id: record.recordID.recordName, url: url("url"), from: record["from"] as? Date, to: to)
+            // A page's delete whose address can't be read is dropped, never taken for a delete of
+            // every page in its range.
+            let page: URL?
+            if let raw = secret["url"] {
+                guard let address = (raw as? String).flatMap(URL.init(string:)) else { return nil }
+                page = address
+            } else {
+                page = nil
+            }
+            let clear = SyncedHistoryClear(id: record.recordID.recordName, url: page, from: record["from"] as? Date, to: to)
             return .payload(.historyClear(clear), modifiedAt: modifiedAt)
         case SyncRecordType.profile:
             guard let id = UUID(uuidString: record.recordID.recordName), let name = secret["name"] as? String else { return nil }

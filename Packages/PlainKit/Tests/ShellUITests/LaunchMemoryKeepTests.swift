@@ -36,6 +36,7 @@ import UIKit
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: kept.picture).path(percentEncoded: false)))
     }
 
+    #if DEBUG
     /// M1 (bug audit): the launch hint is decoded once on the main thread, at the first frame;
     /// later reads (each leave's `keep`) and what this memory wrote itself never decode again.
     /// Bytes another window writes are still read.
@@ -68,5 +69,6 @@ import UIKit
         elsewhere.saveHintOnly(otherHint, generation: elsewhere.beginSave())
         #expect(windowless.hint?.tabID == otherHint.tabID)
     }
+    #endif
 }
 #endif

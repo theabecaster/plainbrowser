@@ -684,10 +684,14 @@ final class EngineTabs {
         countedArchiveRevision = store.archiveRevision
         let profile = activeProfile
         if let watchedArchive, watchedArchive != profile { refreshArchiveState(of: watchedArchive) }
+        // Counts asked for in a row (another window's changes ask too) may end out of order: only
+        // the latest one counts.
+        let request = (archiveCounts[profile] ?? 0) + 1
+        archiveCounts[profile] = request
         Task { [weak self, database] in
             guard let database = await database() else { return }
             let count = (try? await database.archivedTabCount(profile: profile)) ?? 0
-            guard let self, activeProfile == profile, hasArchivedTabs != (count > 0) else { return }
+            guard let self, activeProfile == profile, archiveCounts[profile] == request, hasArchivedTabs != (count > 0) else { return }
             hasArchivedTabs = count > 0
             scheduleChange()
         }
@@ -726,8 +730,8 @@ final class EngineTabs {
         for id in archived { drop(id) }
         // The count reads after the prune and the archive are written.
         refreshArchiveState()
-        // Other windows' idle tabs went too.
-        if !archived.isEmpty { app.didChange(from: self) }
+        // Other windows' idle tabs went too, and the prune may have emptied the archive there.
+        app.didChange(from: self)
         signposter.endInterval(Signposts.tabArchive, interval, "\(archived.count)")
     }
 

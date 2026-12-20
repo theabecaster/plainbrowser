@@ -102,9 +102,17 @@ import UIKit
     /// bar is never rebuilt under a lifting menu (b100, Duo's vertical bar; investigate-flakes).
     @Test func aCancelledPressKeepsTheHoldThroughTheMenusLift() async {
         let gate = Self.gate()
-        gate.menuLiftGraceSeconds = 0.3
+        // Long enough that two main-queue turns never outlast it on a busy runner.
+        gate.menuLiftGraceSeconds = 2
         var looks = 0
         gate.menuIsVisible = { looks += 1; return false }
+        var released = false
+        var waiter: CheckedContinuation<Void, Never>?
+        gate.onRelease = {
+            released = true
+            waiter?.resume()
+            waiter = nil
+        }
         var runs = 0
         gate.touchBegan()
         gate.apply(.menu(.tabs)) { runs += 1 }
@@ -112,7 +120,7 @@ import UIKit
         await nextTurn()
         #expect(runs == 0 && gate.isHeld, "held while the menu may still be lifting")
         #expect(looks == 0, "no look for a menu before its lift could end")
-        await withCheckedContinuation { done in gate.onRelease = { done.resume() } }
+        if !released { await withCheckedContinuation { waiter = $0 } }
         #expect(runs == 1 && !gate.isHeld, "past the grace with no menu: released")
         #expect(looks == 1)
     }

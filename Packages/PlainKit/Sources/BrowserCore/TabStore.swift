@@ -1328,11 +1328,13 @@ public final class TabStore {
     /// the main thread, after every change before it.
     public func pruneArchive() {
         persistence?.enqueue(.pruneArchive(archivedBefore: now().addingTimeInterval(-FixedChoices.archivedTabLifetime)))
+        archiveRevision += 1
     }
 
     /// Deletes the whole archive (Clear History and Data).
     public func clearArchive() {
         persistence?.enqueue(.deleteArchived(nil))
+        archiveRevision += 1
     }
 
     // MARK: Persistence

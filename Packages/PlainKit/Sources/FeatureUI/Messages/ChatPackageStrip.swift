@@ -21,11 +21,10 @@ nonisolated extension ChatRowLayout {
     /// A chip in a line of text: never taller than the words' own line, so the line it sits on
     /// does not grow and the label lays the lines out where the chips' frames say.
     static func packageChipHeight(_ fonts: ChatFonts) -> CGFloat {
-        min(ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6, floor(fonts.body.lineHeight))
+        min(ceil(max(fonts.packageCarrier.lineHeight, fonts.packageCode.lineHeight)) + 6, floor(fonts.body.lineHeight) - packageChipLineGap)
     }
 
-    /// Room between the lines of a message with chips, so chips on lines one above the other
-    /// never touch.
+    /// Room a chip leaves in its line, so chips on lines one above the other never touch.
     static let packageChipLineGap: CGFloat = 3
 
     /// A strip's width for `code` at `height`: the carrier, the code whole and the glyph's slot,
@@ -82,14 +81,6 @@ nonisolated extension ChatMeasurer {
             chip.addAttributes(attrs, range: NSRange(location: 0, length: chip.length))
             string.replaceCharacters(in: code.range, with: chip)
         }
-        let whole = NSRange(location: 0, length: string.length)
-        var styles: [(NSRange, NSParagraphStyle?)] = []
-        string.enumerateAttribute(.paragraphStyle, in: whole) { value, range, _ in styles.append((range, value as? NSParagraphStyle)) }
-        for (range, style) in styles {
-            let spaced = (style?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-            spaced.lineSpacing = max(spaced.lineSpacing, ChatRowLayout.packageChipLineGap)
-            string.addAttribute(.paragraphStyle, value: spaced, range: range)
-        }
         // Where each range now starts: every replaced code before it is one character long.
         func moved(_ range: NSRange) -> NSRange {
             var shift = 0
@@ -132,8 +123,7 @@ nonisolated extension ChatMeasurer {
             let bounds = attachment.bounds
             // Centered in its line, which the chip never makes taller (`packageChipHeight`): the
             // placeholder is clear, so the chip view only has to sit in the room it keeps.
-            let spacing = (string.attribute(.paragraphStyle, at: chip.index, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
-            let y = (line.minY + (line.height - spacing - bounds.height) / 2).rounded()
+            let y = (line.minY + (line.height - bounds.height) / 2).rounded()
             return CGRect(x: line.minX + manager.location(forGlyphAt: glyph).x, y: y, width: bounds.width, height: bounds.height)
         }
     }

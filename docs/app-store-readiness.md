@@ -64,11 +64,13 @@ change.
   the recipient, the sender has one message bundle, as before, and now at most two control bundles
   per request (the profile the app sends with the message, and one more). A third (an edit, a
   profile, any other control) is 403 `request_pending`, which the app already holds until the
-  accept, as it holds a second message: no retry loop. A retract (unsend) always goes. Migration
-  0050 adds the counter table. A reaction sent as the request's one message is still possible: the
+  accept, as it holds a second message: no retry loop. A retract (unsend) always goes. If the sender
+  edits twice before the profile is queued, the profile waits for the accept. Migration 0050 adds
+  the counter table. A reaction sent as the request's one message is still possible: the
   server cannot see a message's kind (end-to-end encrypted).
 - **A12 (5.1.1(v)), `team_dms`. Fixed.** Delete Account removes Plain Team's record of its DM with
-  the account; the history purge removes it with the conversation.
+  the account, a late bot reply does not record it again, and the daily `expire_history` job
+  sweeps the rows production already holds for deleted accounts (within a day of the deploy).
 - **B3 (5.1.2), one provider. Fixed.** The server answers `GET /v1/team/provider` (no session)
   with its `PLAIN_TEAM_AI_PROVIDER`, the provider whose processor the policy names.
   `plain-team check-config` reads it and exits 2 when the bot's own `PLAIN_TEAM_AI_PROVIDER`

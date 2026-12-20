@@ -858,6 +858,19 @@ func TestTeamDMsGoWithDeleteAccount(t *testing.T) {
 	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, cb.id) != 1 {
 		t.Fatal("another person's Plain Team DM was deleted")
 	}
+	// A reply the bot had on its way does not bring the row back (review r1).
+	late := &chat{e: e, id: ca.id, version: ca.version, hash: ca.hash, people: []*person{team}}
+	if r := late.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal); r.Status == 200 &&
+		e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 {
+		t.Fatal("a late reply recorded the deleted account's DM again")
+	}
+	// A row an older build left is swept by the daily job; a live one stays.
+	e.exec(`INSERT INTO team_dms (conversation_id, first_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ca.id, e.clock.Now())
+	e.run("expire_history")
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 ||
+		e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, cb.id) != 1 {
+		t.Fatal("the sweep kept the deleted account's row or took a live one")
+	}
 }
 
 // Audit B3: GET /v1/team/provider, with no session, names the provider whose

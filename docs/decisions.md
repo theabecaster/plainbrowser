@@ -19449,15 +19449,23 @@ The 2026-12-20 App Store audit's server items A6, A11, A12 and B3 (`docs/app-sto
   the person asked sees. Now at most two per request generation (`requestControlMax`): the app
   sends exactly one, the profile that goes with the message, and one more is room for a resend.
   A third is 403 `request_pending`, the answer the app already gives every outbox item a hold
-  until the accept, so an older app neither crashes nor retries in a loop. A retract always goes:
-  it only takes the sender's own message back. A deleted request counts the same way. Groups are
+  until the accept, so an older app neither crashes nor retries in a loop. The server cannot tell
+  a profile from an edit (both are encrypted control bundles), so a sender who edits twice before
+  the profile is queued has the profile wait for the accept: the request then shows the handle
+  without the name, an accepted cost. A retract always goes when it is one (every envelope to
+  another device says retract, not just a `retract_seq`): it only takes the sender's own message
+  back. A deleted request counts the same way. Groups are
   unchanged: they have no one-message gate, so a control bundle there is no worse than a message.
   The server cannot see a message's kind, so the one message may still be a reaction.
   - **Why a table (migration 0050) and not `rate_counters`:** those windows end after a day, which
     would give two more every day; the gate is per request. No foreign key, so the previous
     build's history purge cannot fail on it during the overlap.
 - **`team_dms` goes with the account (A12, 5.1.1(v)).** Delete Account deletes the row of Plain
-  Team's DM with the account, and the history purge deletes it with the conversation.
+  Team's DM with the account, and the history purge deletes it with the conversation. A reply the
+  bot had on its way never records a DM whose other member's identity is deleted. The daily
+  `expire_history` job also sweeps rows an older build left (production's existing ones, and any
+  a previous build's Delete Account leaves during a deploy's overlap), with the `request_controls`
+  rows of a gone sender or conversation.
 - **One provider for the policy and the bot (B3, 5.1.2).** The bot and the server are two services
   with their own copy of `PLAIN_TEAM_AI_PROVIDER`. The server is the source (its value fills the
   policy's processor), so it answers `GET /v1/team/provider` with no session, and `plain-team

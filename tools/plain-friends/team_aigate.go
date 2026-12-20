@@ -276,7 +276,8 @@ func checkPolicyProvider(server, provider string) string {
 	req.Header.Set("Plain-Client", "ios/1/1")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "cannot read the provider the privacy policy names from PLAIN_TEAM_SERVER (GET /v1/team/provider): " + err.Error()
+		// The error would name the address: only that it failed.
+		return "cannot reach PLAIN_TEAM_SERVER to read the provider the privacy policy names (GET /v1/team/provider)"
 	}
 	defer res.Body.Close()
 	var body struct {

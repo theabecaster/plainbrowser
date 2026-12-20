@@ -920,8 +920,10 @@ func TestRequestControlGate(t *testing.T) {
 	if n := e.count(`SELECT n FROM request_controls WHERE conversation_id = $1 AND sender = $2`, c.id, ana.account); n != 2 {
 		t.Fatalf("%d control bundles counted", n)
 	}
-	// The sender may still take its message back.
+	// retract_seq on a bundle that does not say retract is no unsend (review r1).
 	retract := uint64(seq)
+	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone, func(d *draft) { d.retract = &retract }), 403, "request_pending")
+	// The sender may still take its message back.
 	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyRetract, func(d *draft) { d.retract = &retract }), 200, "")
 	// The person asked is not gated: a control bundle of theirs goes.
 	e.want(c.send(ben, btok, protocol.ClassControl, protocol.NotifyNone), 200, "")

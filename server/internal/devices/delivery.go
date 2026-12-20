@@ -153,8 +153,9 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 	// The request's gate covers control bundles too (App Review 1.2, audit
 	// A11): an edit, a profile or a group_meta is something the person
 	// asked sees. A retract only takes the sender's own message back, so it
-	// always goes.
-	if b.class == protocol.ClassControl && b.retract == nil && c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
+	// always goes; only a real one, where every envelope to another device
+	// says retract (retract_seq alone may ride on any control bundle).
+	if b.class == protocol.ClassControl && !b.onlyRetracts() && c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
 		if st := states[others[0]]; st.State == "request" || st.State == "deleted" {
 			gen := int64(0)
 			if st.Generation != nil {
@@ -311,4 +312,18 @@ func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added 
 		}
 	}
 	return requests, nil
+}
+
+// onlyRetracts reports whether the bundle is an unsend: it names a seq and
+// every envelope that is not the sender's own copy says retract.
+func (b *bundle) onlyRetracts() bool {
+	if b.retract == nil {
+		return false
+	}
+	for _, e := range b.Envelopes {
+		if e.Class != protocol.ClassSelf && e.Notify != protocol.NotifyRetract {
+			return false
+		}
+	}
+	return true
 }

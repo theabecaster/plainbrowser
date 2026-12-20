@@ -284,6 +284,13 @@ func TestTeamCheckConfig(t *testing.T) {
 			t.Fatalf("policy %q: %d %q %q", policy, code, out, errs)
 		}
 	}
+	g.policy = "openai"
+	server := g.env["PLAIN_TEAM_SERVER"]
+	g.env["PLAIN_TEAM_SERVER"] = "http://127.0.0.1:1/?k=v"
+	if code, _, errs := run(g); code != 2 || !strings.Contains(errs, "cannot reach PLAIN_TEAM_SERVER") || strings.Contains(errs, "127.0.0.1") {
+		t.Fatalf("server down: %d %q", code, errs)
+	}
+	g.env["PLAIN_TEAM_SERVER"] = server
 	g.policy = "anthropic"
 	g.env["PLAIN_TEAM_AI_PROVIDER"] = ""
 	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "provider: no provider") {

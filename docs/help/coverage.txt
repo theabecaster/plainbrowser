@@ -24,7 +24,7 @@ control Every bar control | Page appearance control = page-appearance
 control Every bar control | Pill long press = more-menu
 control Every bar control | Messages glyph in the pill - gone from the app (history only)
 control Every bar control | Site Comments glyph in the pill = site-comments
-control Every bar control | Package glyph in the pill - no article yet, as Packages (4. The page sheet): the glyph opens Add Package, which explains itself
+control Every bar control | Package glyph in the pill = packages
 control Every bar control | Listen glyph in the pill = listen
 control Every bar control | Reload in the pill - Reload needs no help article
 control Every bar control | Progress bar - how it looks or moves, not something a person asks about
@@ -83,7 +83,7 @@ control 4. The page sheet | Leave Private = private-tabs
 control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
 control 4. The page sheet | Downloads = downloads
 control 4. The page sheet | Reading List = reading-list
-control 4. The page sheet | Packages - no article yet: More › Packages explains itself (empty state and Add Package); the release note covers it
+control 4. The page sheet | Packages = packages
 control 4. The page sheet | History, Favorites, Settings = add-favorite
 control 5. The tabs menu | New Tab = new-tab
 control 5. The tabs menu | New Private Tab = private-tabs

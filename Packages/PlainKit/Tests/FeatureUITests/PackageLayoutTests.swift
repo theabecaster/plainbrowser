@@ -88,6 +88,66 @@ import UIKit
         #expect(shown.substring(with: link.range) == "https://example.com/y")
     }
 
+    /// The text's lines as the label lays them out: each line's characters and its height.
+    private func lines(of row: ChatRowLayout) throws -> [(text: String, height: CGFloat)] {
+        let text = try #require(row.attributedText)
+        let frame = try #require(row.text)
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        var lines: [(String, CGFloat)] = []
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { rect, _, _, glyphs, _ in
+            let characters = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            lines.append(((text.string as NSString).substring(with: characters), rect.height))
+        }
+        return lines
+    }
+
+    /// Punctuation that touches a chip stays on the chip's line, as it does after a word
+    /// (fix-chip-punctuation-wrap: the iPad mini's side pane put the "," after a chip on a line of
+    /// its own). No line starts with it, at any narrow width, and the lines keep their height.
+    @Test func punctuationAfterAChipNeverStartsALine() throws {
+        let texts = [
+            "Mine: USPS RB123456785US, Amazon TBA123456789012 and PQ4F6P0703673180128001A.",
+            "Both (RB123456785US) and TBA123456789012; then 1Z999AA10123456784!",
+        ]
+        let starters: Set<Character> = [",", ".", ";", ":", "!", "?", ")", "]", "}"]
+        let plain = try lines(of: try layout("Mine: USPS and Amazon")).first?.height
+        for text in texts {
+            for width in stride(from: CGFloat(240), through: 420, by: 4) {
+                let row = try layout(text, width: width)
+                #expect(row.packageStrips.count == 3, "\(width)")
+                let shown = try lines(of: row)
+                for line in shown {
+                    let first = line.text.first { $0 != "\u{2060}" && $0 != " " }
+                    #expect(first.map { !starters.contains($0) } ?? true, "\(width): a line starts with \(line.text.debugDescription)")
+                    #expect(!line.text.hasSuffix("("), "\(width): a line ends with an opening bracket")
+                    #expect(line.height == plain, "\(width): line height \(line.height), words alone \(String(describing: plain))")
+                }
+                // The chips are drawn where their characters are: on the lines that hold them.
+                for strip in row.packageStrips {
+                    let bubble = try #require(row.bubble)
+                    #expect(bubble.contains(strip.frame), "\(width) \(strip.code.key)")
+                }
+            }
+        }
+    }
+
+    /// The glue is never spoken and never moves what comes after it: a link after glued
+    /// punctuation still names its words, and the chips' indexes are their attachments.
+    @Test func glueKeepsRangesAndSpeech() throws {
+        let row = try layout("(RB123456785US), TBA123456789012. See https://example.com/z")
+        let shown = try #require(row.attributedText?.string as NSString?)
+        let link = try #require(row.links.first)
+        #expect(shown.substring(with: link.range) == "https://example.com/z")
+        for code in row.packageCodes { #expect(shown.character(at: code.range.location) == 0xFFFC, "\(code.key)") }
+        #expect(ChatMessageCell.spokenWithCodes(shown as String, strips: row.packageStrips) == "(RB123456785US), TBA123456789012. See https://example.com/z")
+    }
+
     @Test func aCodeWithOtherWordsOrAQuoteKeepsItsBubble() throws {
         #expect(!(try layout("1Z999AA10123456784 thanks").packageOnly))
         #expect(!(try layout("Call me on 986578788855").packageOnly), "no code at all")

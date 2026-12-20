@@ -693,6 +693,10 @@ final class ChatMessageCell: UICollectionViewCell {
                 bubbleView.backgroundColor = Palette.paperCard
                 bubbleView.layer.borderWidth = 0.5
                 bubbleView.layer.cornerRadius = frame.height / 2
+            } else if layout.teamCardOnly {
+                // Only the AI card: the card draws its own frame; the bubble holds it unseen.
+                bubbleView.backgroundColor = .clear
+                bubbleView.layer.borderWidth = 0
             } else {
                 bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
                 bubbleView.layer.borderWidth = own ? 0 : 0.5

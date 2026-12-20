@@ -82,6 +82,8 @@ final class FixtureTeamTransport: TeamChatTransport {
         }
         if object?["t"] as? String == "team_q", let question = object?["id"] as? String {
             let device = asksDevice
+            // A question about history gets its own answer, so a second question's shot is honest.
+            let aboutHistory = (object?["text"] as? String)?.localizedCaseInsensitiveContains("history") == true
             Task {
                 try? await Task.sleep(for: .milliseconds(1200))
                 if device {
@@ -90,7 +92,7 @@ final class FixtureTeamTransport: TeamChatTransport {
                     ))
                     return
                 }
-                onAnswer?(Self.autofill(question, ai: true))
+                onAnswer?(aboutHistory ? Self.history(question) : Self.autofill(question, ai: true))
             }
         }
         if object?["t"] as? String == "team_device", let question = object?["in_reply_to"] as? String {
@@ -108,6 +110,10 @@ final class FixtureTeamTransport: TeamChatTransport {
             text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID, Touch ID or your passcode each time it fills one.",
             place: "settings.autofill", ai: ai
         )
+    }
+
+    private static func history(_ question: String) -> TeamAnswer {
+        TeamAnswer(inReplyTo: question, kind: "answer", text: "Open More and tap History. Type in Search History at the top to find a page.", ai: true)
     }
 
     func states(_ ids: [String]) async -> [String: TeamSendState] {

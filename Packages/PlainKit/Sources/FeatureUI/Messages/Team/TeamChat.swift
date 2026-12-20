@@ -329,9 +329,18 @@ public final class TeamChat {
     public private(set) var provider: String?
     public private(set) var consent: TeamConsent?
 
-    /// "Answers with AI" once the person allowed Plain's AI and Plain Team can be reached safely;
-    /// "Automatic answers" otherwise (team-ai-consent).
-    public var label: String { isTrusted && aiChoice == true ? TeamWording.answersWithAI : TeamWording.automaticAnswers }
+    /// The line under Plain Team's name: "Answers with AI" once the person allowed Plain's AI and
+    /// Plain Team can be reached safely; "Automatic answers" after Not Now, or while it cannot be
+    /// reached safely; nothing before a choice, so it never contradicts the welcome (design lead,
+    /// team-ai-consent).
+    public var label: String? {
+        guard isTrusted else { return TeamWording.automaticAnswers }
+        switch aiChoice {
+        case true?: return TeamWording.answersWithAI
+        case false?: return TeamWording.automaticAnswers
+        case nil: return nil
+        }
+    }
 
     /// The person's choice about Plain's AI on this account, as this phone knows it: true (Allow),
     /// false (Not Now, or Off in Info), nil (not answered on the current card).

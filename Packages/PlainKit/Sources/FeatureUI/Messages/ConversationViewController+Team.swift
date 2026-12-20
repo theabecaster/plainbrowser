@@ -66,6 +66,19 @@ extension ConversationViewController {
         }
     }
 
+    /// The AI card asks before anything is answered, so it needs to be read whole: when it opens
+    /// (a first question, or "Automatic answers" tapped) taller than what the keyboard leaves of
+    /// the chat (landscape, the Duo's side pane), the keyboard goes down. Elsewhere the keyboard
+    /// stays for the next question.
+    func teamAICardMayNeedTheRoom(_ id: UUID) {
+        guard team != nil, composer.textView.isFirstResponder, let index = indexByMessage[id], index < rows.count,
+              case .bubble(_, let bubble) = rows[index].row, let card = bubble.message.team?.aiCard, card.answer == nil
+        else { return }
+        let room = collectionView.bounds.inset(by: collectionView.adjustedContentInset).height
+        guard rows[index].height > room else { return }
+        view.endEditing(true)
+    }
+
     func teamAction(_ action: TeamCardAction, on message: ChatMessage) {
         #if DEBUG
         DebugTouchLog.note("team action \(String(describing: action).prefix(40)) chat=\(team != nil) report=\(message.team?.report != nil)")
@@ -116,6 +129,8 @@ extension ConversationViewController {
             animateNextLayout = true
             teamFolds = true
             team.reopenAICard(entry: message.id)
+            let entry = message.id
+            DispatchQueue.main.async { [weak self] in self?.teamAICardMayNeedTheRoom(entry) }
         }
     }
 

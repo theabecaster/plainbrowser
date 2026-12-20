@@ -314,6 +314,8 @@ final class PlainTeamTests: XCTestCase {
         let sideBySide = abs(notNow.frame.midY - allow.frame.midY) < 4
         XCTAssertTrue(sideBySide ? notNow.frame.minX < allow.frame.minX : allow.frame.minY < notNow.frame.minY, "the buttons' order")
         XCTAssertFalse(answer(app).waitFor(timeout: 2), "nothing answered before a choice")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Automatic answers'")).firstMatch.exists,
+                       "no line under the name before a choice")
         shot("team-ai-card")
     }
 
@@ -333,7 +335,9 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
         // The card is not shown again.
         ask("and where is my history", in: app)
-        XCTAssertFalse(element("team.ai.title", in: app).waitFor(timeout: 3), "no second card")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Search History")).firstMatch
+            .waitFor(timeout: 8), "the second answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no second card")
         shot("team-ai-allowed")
     }
 

@@ -35,6 +35,7 @@ import Testing
         #expect(openCard(chat)?.aiCard?.held.count == 1)
         #expect(questions(recorder).isEmpty, "nothing went to Plain's AI")
         #expect(chat.aiChoice == nil)
+        #expect(chat.label == nil, "no line under the name before a choice")
         #expect(chat.entries.contains { $0.role == .me && $0.owed == true })
 
         // A second question joins the open card: never two cards.
@@ -52,6 +53,7 @@ import Testing
         chat.answerAICard(true, entry: card.id)
         await tests.until("the question goes to Plain's AI") { questions(recorder).count == 1 }
         #expect(chat.aiChoice == true)
+        #expect(chat.label == "Answers with AI")
         #expect(chat.entries.first { $0.id == card.id }?.aiCard?.answer == .yes)
         let choice = try #require(recorder.consents.last)
         #expect(choice["state"] as? String == "yes" && choice["provider"] as? String == "auto" && choice["card_v"] as? Int == 3)
@@ -67,6 +69,7 @@ import Testing
         await tests.until("the automatic answer") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
         #expect(questions(recorder).isEmpty, "nothing went to Plain's AI")
         #expect(chat.aiChoice == false)
+        #expect(chat.label == "Automatic answers")
         await tests.until("the no sent") { recorder.consents.last?["state"] as? String == "no" }
 
         // Later questions are answered automatically too, with no card.

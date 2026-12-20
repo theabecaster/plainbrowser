@@ -1,6 +1,6 @@
 ---
-title: AI Answers in this chat
-title_es: AI Answers: respuestas con IA en este chat
+title: Plain's AI in this chat
+title_es: La IA de Plain en este chat
 keys: { en: [ai answers, turn off ai, ai, artificial intelligence, answers with ai, stop sending to ai, consent, not now, allow], es: [respuestas con ia, apagar ia, inteligencia artificial, desactivar ia] }
 context: { en: "Chat with Plain Team: the first question asks once whether Plain's AI may answer; Not Now gives automatic answers.", es: "Chat con Plain Team: la primera pregunta pide una vez permiso para la IA de Plain; Ahora no da respuestas automáticas." }
 asks: { en: ["stop sending my questions to an ai", "turn off ai in this chat", "what gets sent along with my question", "what is that card asking about ai", "how do i turn ai answers back on", "i tapped not now and want ai answers", "keep my questions on my phone"], es: ["como apago la ia en este chat", "no quiero que mis preguntas vayan a una ia", "que es esa tarjeta sobre ia", "como vuelvo a prender la ia", "como dejo mis preguntas solo en mi iphone"] }
@@ -13,7 +13,7 @@ The first time you ask here, a card asks "Answer with Plain's AI?". Allow sends 
 
 Changed your mind after Not Now? Tap "Automatic answers" in the chat and choose Allow. Once you allow it, it stays on for your account on every device. If you wrote to Plain Team before the card came back, it's already allowed.
 
-You can mute, delete or block this chat like any other.
+There is no switch to turn it off. You can mute, delete or block this chat like any other.
 <!-- es -->
 La primera vez que preguntas aquí, una tarjeta dice "¿Responder con la IA de Plain?". Permitir manda tu pregunta y el chat de hoy a la IA de Plain; sus respuestas llevan la etiqueta AI. Con Ahora no, las respuestas son automáticas, de la ayuda de Plain en tu iPhone, y más generales.
 

@@ -15107,7 +15107,7 @@
     {
      "kind": "Changed",
      "article": "messages",
-     "text": "Packages now says \"tracking number\", not \"code\": Add Package, Copy Tracking Number, the empty Packages list and the address-bar hint."
+     "text": "Packages uses the words tracking number: Add Package, Copy Tracking Number, the empty Packages list and the address-bar hint."
     }
    ]
   }

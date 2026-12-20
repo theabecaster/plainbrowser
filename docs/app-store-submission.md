@@ -230,7 +230,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3923 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3916 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
@@ -243,15 +243,15 @@ Sign-in code: <paste at submission>
 The account is @plain.review. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
 
 MESSAGES
-About 15 seconds after sign-in, Plain Team (@plain.team), an automatic test account, says hello. Reply, send a photo or link, or touch and hold a message. Add Friends (person+ button): by username or code. Nearby needs two devices with different accounts on one Wi-Fi.
+About 15 seconds after sign-in, Plain Team (@plain.team), Plain's help chat, says hello. Write to it: a card asks "Answer with Plain's AI?". Allow: Plain's AI answers. Not Now: automatic answers from our help pages. Send a photo or link, or touch and hold a message. Add Friends (person+): by username or code. Nearby needs two devices on one Wi-Fi.
 
 SITE COMMENTS
-Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. A site's owner can ask us to turn its comments off. Tap @plain.team on its comment: its card opens, and Message opens your chat. A stranger's card shows Add (a friend request).
+Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Tap @plain.team on its comment: its card shows Message. A stranger's card shows Add (a friend request).
 
 USER CONTENT (1.2)
 - Terms (plainbrowser.com/terms), agreed at sign-in: no tolerance for objectionable content or abusive users.
 - Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
-- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick. Or tap a comment's username, then ••• on its card.
+- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick.
 - Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
 - We review every report within 24 hours, remove content that breaks the rules and end abusive accounts.
 - Contact: Settings > About > Support.
@@ -260,7 +260,7 @@ DELETE ACCOUNT
 Messages, your picture (top right), Delete Account (last row). It may ask for the same code. If you delete the demo account, write to us and we restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to their page. Links an installed app claims still open in that app.
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain. Links an installed app claims still open in that app.
 Links to plainbrowser.com/@name and plainbrowser.com/c open a profile or Site Comments inside Plain, not a web page.
 
 BACKGROUND AUDIO
@@ -270,7 +270,7 @@ NOTIFICATIONS
 Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state.
 
 AI
-Summarize Page and Browse for Me are written on the device by Apple Intelligence (Foundation Models), and show only where it is on. No page text or personal data goes to any AI service. Browse for Me sends the search to DuckDuckGo or Bing, as any search does.
+Summarize Page and Browse for Me run on the device with Apple Intelligence, only where it is on; page text stays on the device. Browse for Me sends the search to DuckDuckGo or Bing, as any search does. Only messages you write to Plain Team go to Plain's AI, and only after you tap Allow. The Privacy Policy names the company.
 
 PERMISSIONS
 Asked only on use: camera, microphone or location when a website asks; the camera for a friend's code, a card or a chat photo; the microphone to dictate a search; Face ID for private tabs, hidden messages and saved cards; Local Network for Nearby.

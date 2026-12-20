@@ -14,9 +14,14 @@ import UIKit
 /// tracking number or a number there (patterns only, never the text), so iOS shows no paste alert.
 struct PackageAddView: View {
     @Bindable var model: PackagesModel
+    /// A page's code (the pill's package glyph): filled in with its carrier, the name focused,
+    /// the page kept as its source.
+    let seed: PackageAddSeed?
+    /// Saved from a page: the whole sheet closes (the page's glyph fills) instead of going back.
+    let onSaved: (() -> Void)?
     /// A code saved already, tapped: its detail in place of this screen.
     let showPackage: (String) -> Void
-    @State private var entered = ""
+    @State private var entered: String
     @State private var name = ""
     /// What Plain read in `entered`, for that text (nil while it reads, or for nothing typed).
     @State private var read: (text: String, code: PackageCode?)?
@@ -26,6 +31,17 @@ struct PackageAddView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum Field { case code, name }
+
+    init(model: PackagesModel, seed: PackageAddSeed? = nil, onSaved: (() -> Void)? = nil, showPackage: @escaping (String) -> Void) {
+        self.model = model
+        self.seed = seed
+        self.onSaved = onSaved
+        self.showPackage = showPackage
+        // The page's code as the carrier's page has it, read already: its carrier is the page's.
+        let text = seed?.code.key ?? ""
+        _entered = State(initialValue: text)
+        _read = State(initialValue: seed.map { (text, $0.code) })
+    }
 
     /// The code read from what is typed now; nil while it is read again or when it is no code.
     private var code: PackageCode? {
@@ -95,6 +111,11 @@ struct PackageAddView: View {
                 read = nil
                 return
             }
+            // The page's code (typed away and back too): its carrier stays the page's.
+            if let seed, PackageCodes.key(text) == seed.code.key {
+                read = (text, seed.code)
+                return
+            }
             let code = await Self.recognize(text)
             guard !Task.isCancelled, text == entered else { return }
             read = (text, code)
@@ -108,7 +129,8 @@ struct PackageAddView: View {
         }
         // The keyboard comes up once the screen has arrived, never during the push: rising
         // mid-push drops frames, and left XCUITest waiting on animations already ended (2026-12-19).
-        .onArrival { focus = .code }
+        // From a page the code is filled in, so the name is the field to type.
+        .onArrival { focus = seed == nil ? .code : .name }
     }
 
     /// The line under the code: its carrier, "Carrier unknown", "Not a tracking code", or the
@@ -157,13 +179,16 @@ struct PackageAddView: View {
         let chosen = !typed.isEmpty ? typed : code.carrier == .other ? code.carrier.name : namePrompt
         Signposts.signposter.emitEvent(Signposts.packageAddSave, "\(code.carrier.rawValue, privacy: .public)")
         Task {
-            let stored = await model.save(code, name: chosen)
+            // The page is the source of its own code only, never of another one typed over it.
+            let fromPage = seed.flatMap { $0.code.key == code.key ? $0 : nil }
+            let stored = await model.save(code, name: chosen, sourceURL: fromPage?.sourceURL, sourceTitle: fromPage?.sourceTitle)
             saving = false
             guard stored != nil else { return }
             // The glyph a strip fills with says "saved" in the chat; here the list's new row and
-            // the success tap say it (Haptic's table: a save that landed).
+            // the success tap say it (Haptic's table: a save that landed). From a page, the
+            // sheet closes onto the page, whose glyph has filled.
             Haptic.success.play()
-            dismiss()
+            if let onSaved { onSaved() } else { dismiss() }
         }
     }
 

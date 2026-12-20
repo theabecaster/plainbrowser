@@ -1394,11 +1394,25 @@ final class AddressPill: UIView {
     private var commentsPlaced: Bool { commentsWanted && !isEditing && !commentsYields }
     private var commentsShown: Bool { commentsPlaced && reloadFade == 1 }
 
-    /// The room Messages and Site Comments keep at the leading end beside the 2 pt inset: a 44 pt
-    /// target each.
+    /// The package glyph on a carrier's tracking page (`ControlRules.pillPackage`, packages-from-page):
+    /// `shippingbox` while the page's code is not in Packages (a tap opens Add Package with it),
+    /// `shippingbox.fill` once it is (a tap opens that package). Right after Site Comments, toward
+    /// the host: both are about the page on screen.
+    var onPackage: () -> Void = {}
+    private(set) var packageFace = PagePackageFace.hidden
+    private(set) var packageButton: UIButton?
+    private var packageLeading: NSLayoutConstraint?
+    private var packageYields = false
+    private var packagePlaced: Bool { packageFace != .hidden && !isEditing && !packageYields }
+    private var packageShown: Bool { packagePlaced && reloadFade == 1 }
+    /// What VoiceOver says the page's package is: its carrier, or its saved name.
+    private var packageValue: String?
+
+    /// The room Messages, Listen, Site Comments and the package keep at the leading end beside the
+    /// 2 pt inset: a 44 pt target each.
     private var leadingReserve: CGFloat {
         (messagesPlaced && messagesButton != nil ? Metrics.tapTarget : 0) + (commentsPlaced && commentsButton != nil ? Metrics.tapTarget : 0)
-            + (listenPlaced && listenButton != nil ? Metrics.tapTarget : 0)
+            + (listenPlaced && listenButton != nil ? Metrics.tapTarget : 0) + (packagePlaced && packageButton != nil ? Metrics.tapTarget : 0)
     }
 
     /// Which of the two give the host their room, by measured width: the host's shortest form (cut
@@ -1406,10 +1420,13 @@ final class AddressPill: UIView {
     /// With room for one only, Site Comments keeps it (the owner's "always there"): a bubble that
     /// turned into another bubble in the same spot read as "this site has new comments", the very
     /// confusion the owner raised (design review). The unread shows on More's dot meanwhile.
-    private var leadingYields: (messages: Bool, comments: Bool) {
+    /// The package glyph yields after Messages and before Site Comments (packages-from-page): More's
+    /// Save Package keeps the page's code, and Site Comments is the owner's "always there".
+    private var leadingYields: (messages: Bool, comments: Bool, package: Bool) {
         let wantsMessages = messagesFace != .hidden && !isEditing
         let wantsComments = commentsWanted && !isEditing
-        guard wantsMessages || wantsComments, yieldWidth > 0, let width = shortestWidth else { return (false, false) }
+        let wantsPackage = packageFace != .hidden && !isEditing
+        guard wantsMessages || wantsComments || wantsPackage, yieldWidth > 0, let width = shortestWidth else { return (false, false, false) }
         // Page Appearance yields first on the phone bar (`appearanceShouldYield`); elsewhere (the top
         // bar's pill beside a side pane) it never does, so its room is counted here.
         let appearance = darkPagesIndicator != .hidden && !isEditing && !fitsNarrowRow ? 1 : 0
@@ -1418,11 +1435,17 @@ final class AddressPill: UIView {
         func fits(_ glyphs: Int) -> Bool {
             width <= yieldWidth - (Spacing.xxs + CGFloat(glyphs + appearance + listen) * Metrics.tapTarget) + hostTrailing.constant
         }
-        if wantsMessages, wantsComments {
-            if fits(2) { return (false, false) }
-            return fits(1) ? (true, false) : (true, true)
+        // In the order they give way: Messages, the package, Site Comments, each only while the
+        // ones still placed do not fit.
+        let order = [wantsMessages, wantsPackage, wantsComments]
+        var placed = order.filter { $0 }.count
+        var yields = [false, false, false]
+        for index in order.indices where order[index] {
+            if fits(placed) { break }
+            yields[index] = true
+            placed -= 1
         }
-        return fits(1) ? (false, false) : (wantsMessages, wantsComments)
+        return (yields[0], yields[2], yields[1])
     }
 
     /// The glyph's face and the unread count, from the shell's rules and Messages' count. Only a
@@ -1456,10 +1479,34 @@ final class AddressPill: UIView {
         updateLeadingGlyphs(animated: true)
     }
 
+    /// The package glyph's face on this page (`ControlRules.pillPackage`) and what VoiceOver says
+    /// it holds (`value`: the carrier, or the saved name). Arriving or leaving, it fades in place
+    /// while Page Appearance after it slides by one place (`Motion.content`); unsaved to saved,
+    /// the symbol crossfades in place (`Motion.quick`). Reduce Motion: a crossfade.
+    func setPackage(_ face: PagePackageFace, value: String?) {
+        if face != .hidden, packageButton == nil { makePackageButton() }
+        packageValue = value
+        packageButton?.accessibilityValue = value
+        guard face != packageFace else { return }
+        let placeChanged = (face == .hidden) != (packageFace == .hidden)
+        packageFace = face
+        if let packageButton, face != .hidden {
+            if !placeChanged, window != nil {
+                Motion.crossfade(packageButton) { self.applyPackageLook(packageButton) }
+            } else {
+                applyPackageLook(packageButton)
+            }
+        }
+        if placeChanged { updateLeadingGlyphs(animated: true) }
+        updateAccessibilityElements()
+    }
+
     /// Messages' and Site Comments' alphas at once: the collapse fades them with Reload, the field
     /// takes them away. Touches only at rest: a tap on a collapsing pill brings the bar back.
     private func applyGlyphFades() {
-        for (button, placed) in [(messagesButton, messagesPlaced), (listenButton, listenPlaced), (commentsButton, commentsPlaced)] {
+        for (button, placed) in [
+            (messagesButton, messagesPlaced), (listenButton, listenPlaced), (commentsButton, commentsPlaced), (packageButton, packagePlaced),
+        ] {
             guard let button else { continue }
             let alpha = placed ? reloadFade : 0
             if button.alpha != alpha { button.alpha = alpha }
@@ -1549,6 +1596,45 @@ final class AddressPill: UIView {
         let color = reloadTint
         button.configuration?.baseForegroundColor = color
         button.configuration?.imageColorTransformer = isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
+    }
+
+    private func makePackageButton() {
+        var configuration = UIButton.Configuration.plain()
+        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
+        configuration.contentInsets = .zero
+        configuration.image = UIImage(systemName: Self.packageSymbol(.unsaved))
+        let button = UIButton(configuration: configuration)
+        button.configurationUpdateHandler = { [weak self] button in self.map { $0.applyPackageLook(button) } }
+        packageLeading = makeLeadingGlyph(
+            button, label: String(localized: "Add Package"), identifier: "pill.package"
+        ) { [weak self] in self?.onPackage() }
+        packageButton = button
+        applyPackageLook(button)
+    }
+
+    static func packageSymbol(_ face: PagePackageFace) -> String {
+        face == .saved ? "shippingbox.fill" : "shippingbox"
+    }
+
+    /// Outline in the ink while the code is not saved (an action, as Site Comments); filled in the
+    /// accent once saved (Horizon on Night), the state the save left, as Messages' selected glyph
+    /// and the chat strip's saved glyph are. VoiceOver names the action or the state.
+    private func applyPackageLook(_ button: UIButton) {
+        // Leaving, it keeps the face it had (a saved box fades as a saved box).
+        guard packageFace != .hidden else { return }
+        let saved = packageFace == .saved
+        let color: UIColor = saved ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
+        button.configuration?.baseForegroundColor = color
+        button.configuration?.imageColorTransformer = isPrivateTint || saved ? UIConfigurationColorTransformer { _ in color } : nil
+        let image = UIImage(systemName: Self.packageSymbol(packageFace))
+        if button.configuration?.image != image { button.configuration?.image = image }
+        let label = saved ? String(localized: "Package Saved") : String(localized: "Add Package")
+        button.accessibilityLabel = label
+        button.accessibilityHint = saved
+            ? String(localized: "Opens it in Packages.") : String(localized: "Saves this page's tracking code to Packages.")
+        button.accessibilityTraits = saved ? [.button, .selected] : .button
+        button.accessibilityValue = packageValue
+        LargeContent.set(button, title: label, image: image)
     }
 
     // MARK: Listen to Page
@@ -1676,7 +1762,9 @@ final class AddressPill: UIView {
     private func updateAppearanceYield() {
         updateReloadYield()
         let yields = leadingYields
-        guard yields.messages != messagesYields || yields.comments != commentsYields || appearanceShouldYield != appearanceYields else { return }
+        guard yields.messages != messagesYields || yields.comments != commentsYields || yields.package != packageYields
+            || appearanceShouldYield != appearanceYields
+        else { return }
         updateLeadingGlyphs(animated: false)
     }
 
@@ -1736,16 +1824,19 @@ final class AddressPill: UIView {
         let yields = leadingYields
         messagesYields = yields.messages
         commentsYields = yields.comments
+        packageYields = yields.package
         appearanceYields = appearanceShouldYield
         let shows = showsDarkPages
         let messages = messagesPlaced && messagesButton != nil
         let listen = listenPlaced && listenButton != nil
         let comments = commentsPlaced && commentsButton != nil
+        let package = packagePlaced && packageButton != nil
         let listenX = Spacing.xxs + (messages ? Metrics.tapTarget : 0)
         let commentsX = listenX + (listen ? Metrics.tapTarget : 0)
-        let appearanceX = commentsX + (comments ? Metrics.tapTarget : 0)
+        let packageX = commentsX + (comments ? Metrics.tapTarget : 0)
+        let appearanceX = packageX + (package ? Metrics.tapTarget : 0)
         let edge = appearanceX + (shows ? Metrics.tapTarget : 0)
-        let anyGlyph = messages || listen || comments || shows
+        let anyGlyph = messages || listen || comments || package || shows
         // Arriving: in place before the fade (nothing slides in from a stale spot, or grows from a
         // new button's first frame).
         var placedArrivals = false
@@ -1756,6 +1847,10 @@ final class AddressPill: UIView {
         }
         if comments, let commentsLeading, commentsButton?.alpha == 0 {
             commentsLeading.constant = commentsX
+            placedArrivals = true
+        }
+        if package, let packageLeading, packageButton?.alpha == 0 {
+            packageLeading.constant = packageX
             placedArrivals = true
         }
         if shows, darkPagesButton.alpha == 0 {
@@ -1773,6 +1868,10 @@ final class AddressPill: UIView {
             commentsLeading.constant = commentsX
             moves = true
         }
+        if package, let packageLeading, packageLeading.constant != packageX {
+            packageLeading.constant = packageX
+            moves = true
+        }
         if shows, darkPagesLeading.constant != appearanceX {
             darkPagesLeading.constant = appearanceX
             moves = true
@@ -1786,7 +1885,7 @@ final class AddressPill: UIView {
         // The host's room changed: a lead word may need its short form, or may have room again.
         fitHostText()
         updateAccessibilityElements()
-        let fades = [(messagesButton, messages), (listenButton, listen), (commentsButton, comments)].contains { button, placed in
+        let fades = [(messagesButton, messages), (listenButton, listen), (commentsButton, comments), (packageButton, package)].contains { button, placed in
             button.map { $0.alpha != (placed ? reloadFade : 0) } ?? false
         } || darkPagesButton.alpha != (shows ? reloadFade : 0)
         // Nothing to move when the glyphs and the host's room are already as wanted (every focus,
@@ -1795,7 +1894,7 @@ final class AddressPill: UIView {
         // first-frame trims"). A fade still running keeps its own completion.
         guard moves || fades else { return }
         // Touches follow the answer at once: a glyph on its way out takes none.
-        for (button, placed) in [(messagesButton, messages), (listenButton, listen), (commentsButton, comments)] {
+        for (button, placed) in [(messagesButton, messages), (listenButton, listen), (commentsButton, comments), (packageButton, package)] {
             guard let button else { continue }
             let interactive = placed && reloadFade == 1
             if button.isUserInteractionEnabled != interactive { button.isUserInteractionEnabled = interactive }
@@ -1833,14 +1932,15 @@ final class AddressPill: UIView {
             isAccessibilityElement = false
             accessibilityElements = nil
             accessibilityIdentifier = Self.identifier
-        } else if darkPagesShown || reloadShown || messagesShown || listenShown || commentsShown {
-            // Messages, Listen, Site Comments, Page Appearance, the address, then Reload or Stop:
-            // left to right.
+        } else if darkPagesShown || reloadShown || messagesShown || listenShown || commentsShown || packageShown {
+            // Messages, Listen, Site Comments, the package, Page Appearance, the address, then
+            // Reload or Stop: left to right.
             isAccessibilityElement = false
             var elements: [Any] = []
             if messagesShown, let messagesButton { elements.append(messagesButton) }
             if listenShown, let listenButton { elements.append(listenButton) }
             if commentsShown, let commentsButton { elements.append(commentsButton) }
+            if packageShown, let packageButton { elements.append(packageButton) }
             if darkPagesShown { elements.append(darkPagesButton) }
             elements.append(addressElement)
             if reloadShown, let reloadButton { elements.append(reloadButton) }
@@ -2188,6 +2288,7 @@ final class AddressPill: UIView {
         if let reloadButton { applyReloadTint(reloadButton) }
         if let messagesButton { applyMessagesLook(messagesButton) }
         if let commentsButton { applyCommentsTint(commentsButton) }
+        if let packageButton { applyPackageLook(packageButton) }
         if let listenButton { applyListenTint(listenButton) }
         if isPrivate, textField.leftView == nil { textField.leftView = makeFieldMark() }
         textField.leftViewMode = isPrivate ? .always : .never
@@ -2388,6 +2489,7 @@ final class AddressPill: UIView {
         }
         messagesButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         commentsButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
+        packageButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         listenButton?.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         privateFit = nil
         // The texts were drawn at the other size: the private mark and word, the warning's symbol.
@@ -2410,7 +2512,7 @@ final class AddressPill: UIView {
            !glass.frame.contains(point) {
             return reloadButton
         }
-        for glyph in [messagesButton, listenButton, commentsButton] {
+        for glyph in [messagesButton, listenButton, commentsButton, packageButton] {
             if isSkinny, let glyph, glyph.isUserInteractionEnabled, glyph.alpha > 0.01,
                glyph.bounds.contains(glyph.convert(point, from: self)), !glass.frame.contains(point) {
                 return glyph
@@ -2459,7 +2561,7 @@ final class AddressPill: UIView {
     /// A name `width` wide fits between the leading glyphs the page wants and Reload's slot.
     private func fitsBesideReload(_ width: CGFloat) -> Bool {
         let glyphs = (messagesFace != .hidden ? 1 : 0) + (commentsWanted ? 1 : 0) + (darkPagesIndicator != .hidden ? 1 : 0)
-            + (listenFace != .off ? 1 : 0)
+            + (listenFace != .off ? 1 : 0) + (packageFace != .hidden ? 1 : 0)
         let leading = glyphs > 0 ? Spacing.xxs + CGFloat(glyphs) * Metrics.tapTarget : hostLeading.constant
         return width <= yieldWidth - leading - Self.reloadReserve
     }
@@ -2543,11 +2645,13 @@ final class AddressPill: UIView {
         let fade = max(0, 1 - min(max(progress, 0), 1) * 3)
         guard fade != reloadFade else { return }
         let wasShown = reloadShown
-        let glyphsWereShown = (messagesShown, listenShown, commentsShown, darkPagesShown)
+        let glyphsWereShown = (messagesShown, listenShown, commentsShown, packageShown, darkPagesShown)
         reloadFade = fade
         applyReloadShown()
         applyGlyphFades()
-        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown, darkPagesShown) { updateAccessibilityElements() }
+        if wasShown != reloadShown || glyphsWereShown != (messagesShown, listenShown, commentsShown, packageShown, darkPagesShown) {
+            updateAccessibilityElements()
+        }
     }
 
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the
@@ -2694,7 +2798,8 @@ final class AddressPill: UIView {
             // Messages and Site Comments (and Page Appearance) take their resting places as the
             // close starts, in their own fade and slide.
             let yields = leadingYields
-            if yields.messages != messagesYields || yields.comments != commentsYields || appearanceShouldYield != appearanceYields {
+            if yields.messages != messagesYields || yields.comments != commentsYields || yields.package != packageYields
+                || appearanceShouldYield != appearanceYields {
                 updateLeadingGlyphs(animated: true)
             }
             // The host's text as it will rest: the warning in words or as its symbol, by the
@@ -2906,7 +3011,7 @@ final class AddressPill: UIView {
         // The Messages, Listen, Site Comments and Page Appearance glyphs' taps are their own too,
         // and so is a hold there: at the accessibility sizes it shows the glyph in the large
         // content viewer, never the page sheet under it.
-        for glyph in [messagesButton, listenButton, commentsButton, darkPagesButton] {
+        for glyph in [messagesButton, listenButton, commentsButton, packageButton, darkPagesButton] {
             if gestureRecognizer.view === self, gestureRecognizer is UITapGestureRecognizer || gestureRecognizer is UILongPressGestureRecognizer,
                let glyph, !glyph.isHidden, glyph.isUserInteractionEnabled, glyph.bounds.contains(gestureRecognizer.location(in: glyph)) {
                 return false

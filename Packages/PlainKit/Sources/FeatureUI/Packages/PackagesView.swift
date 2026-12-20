@@ -28,10 +28,27 @@ public struct PackagesActions {
     }
 }
 
-/// Where the Packages sheet's stack goes: a package's detail, or Add Package.
+/// A code to add from a carrier's tracking page (the pill's package glyph, packages-from-page):
+/// Add Package opens with it and its carrier filled in, the name focused, and saves the page as
+/// its source.
+public struct PackageAddSeed: Hashable, Sendable {
+    public var code: PackageCode
+    public var sourceURL: URL?
+    public var sourceTitle: String?
+
+    public init(code: PackageCode, sourceURL: URL?, sourceTitle: String?) {
+        self.code = code
+        self.sourceURL = sourceURL
+        self.sourceTitle = sourceTitle
+    }
+}
+
+/// Where the Packages sheet's stack goes: a package's detail, or Add Package (by hand, or with a
+/// page's code).
 enum PackagesRoute: Hashable {
     case package(String)
     case add
+    case addFrom(PackageAddSeed)
 }
 
 /// The Packages sheet: saved packages on their way first, then received ones (kept 30 days),
@@ -46,12 +63,16 @@ public struct PackagesView: View {
     /// Add Package asked for, until its field is on screen.
     @State private var addShow: OSSignpostIntervalState?
 
-    /// `opening`: a package's key to show its detail at once (a strip's saved glyph).
-    public init(model: PackagesModel, opening: String? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil) {
+    /// `opening`: a package's key to show its detail at once (a strip's saved glyph). `adding`: a
+    /// page's code, for Add Package at once; saved, the sheet closes (`onDone`) and the page's
+    /// glyph fills.
+    public init(
+        model: PackagesModel, opening: String? = nil, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil
+    ) {
         self.model = model
         self.actions = actions
         self.onDone = onDone
-        _path = State(initialValue: opening.map { [.package($0)] } ?? [])
+        _path = State(initialValue: adding.map { [.addFrom($0)] } ?? opening.map { [.package($0)] } ?? [])
     }
 
     /// Nothing saved at all (not a search that found nothing): the empty state, no search field.
@@ -103,6 +124,10 @@ public struct PackagesView: View {
                     .onAppear {
                         if let addShow { Signposts.signposter.endInterval(Signposts.packageAddShow, addShow) }
                         addShow = nil
+                    }
+                case .addFrom(let seed):
+                    PackageAddView(model: model, seed: seed, onSaved: onDone) { key in
+                        path = [.package(key)]
                     }
                 }
             }

@@ -267,9 +267,11 @@ public final class FeatureSheets {
 
     /// The Packages sheet over the window's profile's packages, at a package's detail when
     /// `opening` names one; nil while the database opens.
-    func packagesSheet(opening: String?, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
+    func packagesSheet(opening: String?, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
         guard let model = packages() else { return nil }
-        return Self.sheet(PackagesView(model: model, opening: opening, actions: actions, onDone: onDone), identifier: "packagesSheet")
+        return Self.sheet(
+            PackagesView(model: model, opening: opening, adding: adding, actions: actions, onDone: onDone), identifier: "packagesSheet"
+        )
     }
 
     /// The reading list of the window's profile. `onOpen` gets the page the user tapped (already

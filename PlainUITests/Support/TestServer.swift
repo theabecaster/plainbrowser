@@ -61,6 +61,8 @@ import UIKit
 ///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
+/// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
+///   pill's package glyph (`-PlainPackagePagesTestSite`, PillPackageTests).
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
 ///   the platforms (`-PlainPostViewTestSite`): a page linking to two posts, a post's own page and
 ///   its embed (`ABC123` shows, `GONE99` never measures).
@@ -512,6 +514,11 @@ final class TestServer: @unchecked Sendable {
         // embed. Post `ABC123` measures itself as Instagram's embed does and links to its own
         // post (the embed's picture); `GONE99` never does, as Instagram's page for a post it will
         // not show.
+        // The carriers' stand-ins (`-PlainPackagePagesTestSite`, PillPackageTests):
+        // `/carrier/<carrier host>/<path>` is that carrier's page at that address.
+        if path.hasPrefix("/carrier/") {
+            return ("200 OK", html("Carrier Tracking", "<h1>Carrier Tracking</h1><p>A carrier's page, as its address says.</p>"))
+        }
         if path.hasPrefix("/post/") {
             let id = path.split(separator: "/").last.map(String.init) ?? ""
             return ("200 OK", html("Post Website", "<h1>Post Website \(id)</h1><p>The platform's own page.</p>"))

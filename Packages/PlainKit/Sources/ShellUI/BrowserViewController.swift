@@ -110,6 +110,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
+    /// The pill's package glyph on a carrier's tracking page (`+PagePackage`).
+    let pagePackageUI = PagePackageUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()
     /// Dark Pages' suggestion and crossfades (`+DarkPages`).
@@ -336,6 +338,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
         pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill", cause: .user) }
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
+        pill.onPackage = { [weak self] in self?.pagePackageTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
             self?.bringPageForwardForItsBar()

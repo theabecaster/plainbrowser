@@ -1148,6 +1148,31 @@ extension MessagesEngine {
         )
     }
 
+    /// A reaction refused for good leaves the chain of taps on its message: the row it holds (if
+    /// it still holds it) goes back to the reaction it replaced, and a later tap still on its way
+    /// that would have put this one back puts that one back instead (bug audit W9 follow-up).
+    nonisolated static func takeBackRefusedReaction(_ client: ID16, previous: OutboxContent.PreviousReaction?, message: Int64?, in db: Database) throws {
+        if let previous {
+            try db.execute(
+                sql: "UPDATE reaction SET emoji = ?, client_id = ?, seq = ?, sent_at = ? WHERE client_id = ?",
+                arguments: [previous.emoji, previous.clientID, previous.seq, previous.sentAt, client.bytes]
+            )
+        } else {
+            try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [client.bytes])
+        }
+        guard let message else { return }
+        for row in try Row.fetchAll(
+            db, sql: "SELECT id, content FROM outbox WHERE message_id = ? AND kind = ?", arguments: [message, StoredOutboxKind.reaction.rawValue]
+        ) {
+            guard var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data),
+                  content.previousReaction?.clientID == client.bytes
+            else { continue }
+            content.previousReaction = previous
+            guard let data = try? JSONEncoder().encode(content) else { continue }
+            try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [data, row["id"] as Int64])
+        }
+    }
+
     /// "Not Delivered". False when that could not be stored: the item stays as it was.
     private func markFailed(_ item: OutboxItem, error: String) async -> Bool {
         guard let store else { return true }
@@ -1172,14 +1197,7 @@ extension MessagesEngine {
             // back (bug audit W9, feedback r39 e).
             if item.kind == .reaction, !Self.isRequeuedFailure(error) {
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-                if let previous = item.content.previousReaction {
-                    try db.execute(
-                        sql: "UPDATE reaction SET emoji = ?, client_id = ?, seq = ?, sent_at = ? WHERE client_id = ?",
-                        arguments: [previous.emoji, previous.clientID, previous.seq, previous.sentAt, item.clientID.bytes]
-                    )
-                } else {
-                    try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
-                }
+                try Self.takeBackRefusedReaction(item.clientID, previous: item.content.previousReaction, message: item.messageID, in: db)
                 return
             }
             // An edit Plain Team's chat refused (queued before this phone knew the chat as Plain

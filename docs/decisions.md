@@ -19588,13 +19588,20 @@ From the pre-submission bug audit (W2, W10, W12, M11) and fix-messages-engine's 
   after the automatic run of empty pages ends; "No comments yet." only when no page is left.
 - **Packages: a failed first read says "Couldn't load." with Try Again**, never a blank sheet; a
   later failed read keeps the list. **A rename shows at once and is kept until the store takes
-  it:** the name stays over what the store reads, and each later read writes it again.
+  it:** the name stays over what the store reads, and each later read writes it again, one write
+  run at a time, so an older name never lands after a newer one. The name lives in memory until
+  then: a store that refuses every write and a quit lose it, with no line about it (a failed
+  SQLite write is rare; no new words for it).
 - **An open menu's countdown section is built again at zero.** I'm In, Late and Can't (and +5 Min,
   Cancel) leave the open menu at the countdown's end; the watch reads the chat again at each zero
   it reaches, since +5 Min moves it.
-- **A reaction refused for good puts back the one it replaced** as the server had it (the outbox
-  item keeps it, `OutboxContent.previousReaction`; a tap still on its way passes on its own). Items
-  from earlier builds have none, and go as before.
-- **Delete and Undo Send wait for a send still on its way to the engine** (`MessagesService`, per
-  message id): they find the stored message, so the send never goes out behind them. A send the
-  store refused is dropped as its "Not Delivered" bubble.
+- **A reaction refused for good puts back the one it replaced.** Each tap's outbox item keeps the
+  row it replaced (`OutboxContent.previousReaction`). A refused tap puts that back while the row
+  still holds the tap, and hands it to a later tap still queued that would have put the refused
+  one back, so a chain of taps ends on the last one the server took. Items from earlier builds
+  have none, and go as before.
+- **Delete or Undo Send that reaches the engine before its send leaves an early cancel**
+  (`PendingAdmissions`, at most 32, for 60 s): the send registering next under that id starts
+  cancelled, so it is never stored or sent, and its bubble goes. They never wait for the send
+  itself (that would let it go out first). An Undo that finds nothing while the service still has
+  the send on its way is not an error.

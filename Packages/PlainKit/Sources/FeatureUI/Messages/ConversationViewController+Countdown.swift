@@ -288,12 +288,14 @@ extension ConversationViewController {
     func watchCountdownMenu(for message: ChatMessage) {
         countdownMenuWatch?.cancel()
         countdownMenuWatch = nil
-        guard let c = message.countdown, !message.isCovered, c.isRunning(at: Date()) else { return }
+        // Only a countdown that ran as the menu was made can have offered what zero takes away.
+        guard let c = message.countdown, !message.isCovered, c.phase == .running else { return }
         let id = message.id
         countdownMenuWatch = Task { @MainActor [weak self] in
             var end = c.end
             while true {
-                try? await Task.sleep(for: .seconds(max(0.05, end.timeIntervalSinceNow)))
+                // Zero may have come between the menu's making and its showing: built again now.
+                if end.timeIntervalSinceNow > 0 { try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow)) }
                 guard !Task.isCancelled, let self else { return }
                 let latest = self.model.messages(in: self.conversationID).last { $0.id == id }
                 if let next = latest?.countdown, next.isRunning(at: Date()) {

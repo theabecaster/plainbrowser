@@ -1133,16 +1133,11 @@ extension MessagesEngine {
             let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq, client_id, sent_at FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
             let current: String? = existing?["emoji"]
             guard current != one else { return (nil, nil, false) }
-            // What a refusal for good puts back: the row this tap replaces, when the server has
-            // it; when that row is itself a tap still on its way, what that tap would put back.
-            let previous: OutboxContent.PreviousReaction? = try existing.flatMap { row in
-                let priorClient: Data = row["client_id"]
-                if let pending = try Data.fetchOne(
-                    db, sql: "SELECT content FROM outbox WHERE client_id = ? AND kind = ?", arguments: [priorClient, StoredOutboxKind.reaction.rawValue]
-                ) {
-                    return (try? JSONDecoder().decode(OutboxContent.self, from: pending))?.previousReaction
-                }
-                return .init(emoji: row["emoji"], clientID: priorClient, seq: row["seq"], sentAt: row["sent_at"])
+            // What a refusal for good puts back: the row this tap replaces. When that row is a tap
+            // still on its way, it stands until that tap's own answer (`markFailed` takes a
+            // refused one out of the chain).
+            let previous: OutboxContent.PreviousReaction? = existing.map { row in
+                .init(emoji: row["emoji"], clientID: row["client_id"], seq: row["seq"], sentAt: row["sent_at"])
             }
             // A removal names the emoji it removes (the body needs one grapheme).
             guard let wire = one ?? current else { return (nil, nil, false) }

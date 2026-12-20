@@ -35,6 +35,8 @@ public final class PackagesModel {
     /// Names the person gave that the store has not taken yet: shown over what it reads, and
     /// written again on the next read, so a failed write never loses the name (bug audit W12).
     @ObservationIgnored private var pendingNames: [Int64: String] = [:]
+    /// The last run of `writeNames`: the next one waits for it.
+    @ObservationIgnored private var nameWrites: Task<Void, Never>?
 
     @ObservationIgnored private let store: any PackagesStoring
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -71,15 +73,11 @@ public final class PackagesModel {
         let mine = generation
         let store = store
         let cutoff = Date().addingTimeInterval(-FixedChoices.packageReceivedKeep)
-        let renames = pendingNames
-        let (read, written) = await Task.detached(priority: .userInitiated) { () -> ([SavedPackage]?, [Int64: String]) in
-            var written: [Int64: String] = [:]
-            for (id, name) in renames where (try? await store.renamePackage(id: id, name: name)) != nil { written[id] = name }
+        if !pendingNames.isEmpty { await writeNames() }
+        let read = await Task.detached(priority: .userInitiated) { () -> [SavedPackage]? in
             _ = try? await store.pruneReceivedPackages(before: cutoff)
-            return (try? await store.packages(limit: FixedChoices.packagesLimit), written)
+            return try? await store.packages(limit: FixedChoices.packagesLimit)
         }.value
-        // A name written is the store's now, unless a newer one replaced it meanwhile.
-        for (id, name) in written where pendingNames[id] == name { pendingNames[id] = nil }
         guard mine == generation else { return }
         guard let read else {
             if !isLoaded, !loadFailed { loadFailed = true }
@@ -87,6 +85,26 @@ public final class PackagesModel {
         }
         if loadFailed { loadFailed = false }
         apply(read)
+    }
+
+    /// Writes the names still waiting, one write run at a time and in order, each with the
+    /// newest names when it starts: an older name never lands after a newer one.
+    private func writeNames() async {
+        let before = nameWrites
+        let run = Task { [weak self] in
+            await before?.value
+            guard let self, !self.pendingNames.isEmpty else { return }
+            let (names, store) = (self.pendingNames, self.store)
+            let written = await Task.detached(priority: .userInitiated) { () -> [Int64: String] in
+                var written: [Int64: String] = [:]
+                for (id, name) in names where (try? await store.renamePackage(id: id, name: name)) != nil { written[id] = name }
+                return written
+            }.value
+            // A name written is the store's now, unless a newer one replaced it meanwhile.
+            for (id, name) in written where self.pendingNames[id] == name { self.pendingNames[id] = nil }
+        }
+        nameWrites = run
+        await run.value
     }
 
     /// Reads the list after something outside changed it (sync, another window).

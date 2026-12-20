@@ -202,6 +202,27 @@ import Testing
         await pair.stop()
     }
 
+    /// W9 follow-up, Codex r1: two taps queued one after the other, both refused for good. The
+    /// first one's refusal hands its own fallback to the second, so the confirmed 👍 comes back,
+    /// not the refused ❤️.
+    @Test func twoQueuedReactionsRefusedForGoodPutTheConfirmedOneBack() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
+        let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("Ben's 👍 confirmed") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        await Self.background(pair.ben)
+        try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        try await pair.ben.engine.react(emoji: "😂", messageID: id, conversationID: pair.conversation)
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 2)
+        await pair.server.refuse("/v1/bundles", times: 2, status: 400, code: "malformed")
+        _ = await pair.ben.engine.sendDueNow(within: 5)
+        try await eventually("both refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        #expect(await pair.ben.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"])
+        await pair.stop()
+    }
+
     /// Bug audit W9, an upgraded store: a reaction an earlier build kept as refused goes on the
     /// next connect, and a second connect finds nothing more to do.
     @Test func aReactionAnEarlierBuildKeptAsRefusedGoesOnConnect() async throws {

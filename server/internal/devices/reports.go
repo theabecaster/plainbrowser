@@ -296,11 +296,13 @@ func (s *Service) OwnerReportPush(ctx context.Context) error {
 // most one per 10 minutes.
 func (s *Service) ownerPush(ctx context.Context, body string, limit bool) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		return s.ownerPushTx(ctx, tx, body, limit)
+		return s.ownerPushTx(ctx, tx, body, limit, 1, 0)
 	})
 }
 
-func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit bool) error {
+// Each device gets n jobs; seq counts up from first (0 for a new report,
+// 1 for a reminder, which gets a collapse id of its own).
+func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit bool, n, first int) error {
 	now := s.now()
 	if limit {
 		tag, err := tx.Exec(ctx, `UPDATE settings SET report_push_at = $1 WHERE report_push_at IS NULL OR report_push_at <= $2 OR report_push_at > $1`,
@@ -310,8 +312,9 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 		}
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, created_at, due_at)
-		SELECT d.device_id, d.account_id, 'o', 0, $1, $2, $2 FROM moderators m JOIN devices d ON d.account_id = m.account_id
-		WHERE d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, body, now)
+		SELECT d.device_id, d.account_id, 'o', g.i + $4::int, $1, $2, $2 FROM moderators m JOIN devices d ON d.account_id = m.account_id
+		CROSS JOIN generate_series(0, $3::int - 1) AS g(i)
+		WHERE d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, body, now, n, first)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -320,8 +323,9 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 }
 
 // RemindReports is the hourly report_reminder job: one "Report waiting"
-// push for each report still open 20 hours after receipt, with reminded_at
-// set in the transaction that claims it, so it is sent at most once.
+// push for each report still open 20 hours after receipt (each its own job,
+// so several in one hour are several pushes), with reminded_at set in the
+// transaction that claims it, so it is sent at most once.
 func (s *Service) RemindReports(ctx context.Context) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
@@ -330,7 +334,7 @@ func (s *Service) RemindReports(ctx context.Context) error {
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		return s.ownerPushTx(ctx, tx, "Report waiting", false)
+		return s.ownerPushTx(ctx, tx, "Report waiting", false, int(tag.RowsAffected()), 1)
 	})
 }
 

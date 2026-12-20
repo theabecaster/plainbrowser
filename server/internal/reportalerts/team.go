@@ -38,58 +38,76 @@ var teamProblemText = map[string]string{
 // budget taken in the same transaction; then it is sent. A failed or
 // unanswered send is tried again at the next run with the same bytes and
 // the same idempotency key, and takes no second place. Only a send that
-// answered is recorded as done. A stored mail goes before anything else.
+// answered is recorded as done. A stored mail is sent first. While one is
+// unsent, the health check still runs and keeps the failure state, but it
+// stores no second mail; the send's error is returned after the check.
 func (s *Service) TeamWatch(problems func(ctx context.Context) ([]string, error)) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
-		if pending, err := s.teamSendStored(ctx); err != nil || pending {
+		pending, sendErr := s.teamSendStored(ctx)
+		if sendErr != nil && !pending {
+			return sendErr
+		}
+		if err := s.teamCheck(ctx, problems, pending); err != nil {
 			return err
 		}
-		probs, err := problems(ctx)
-		if err != nil {
-			return err
-		}
-		now := s.Clock.Now()
-		var failing, alerted *time.Time
-		if err := s.Pool.QueryRow(ctx, `SELECT failing_since, alerted_at FROM team_state`).Scan(&failing, &alerted); err != nil {
-			return err
-		}
-		if probs == nil {
-			probs = []string{}
-		}
-		if len(probs) == 0 {
-			if alerted != nil && s.To != "" {
-				since := *alerted
-				if failing != nil {
-					since = *failing
-				}
-				msg := TeamClearMessage(s.To, since)
-				msg.IdempotencyKey = teamMailKey("clear", since)
-				stored, err := s.teamStoreAndSend(ctx, "clear", msg, now)
-				if err != nil || stored {
-					return err
-				}
-				// The clear mail waits for the day's budget: the problems are
-				// gone now, the failure stays open until the mail can go.
-				_, err = s.Pool.Exec(ctx, `UPDATE team_state SET problems = '{}'`)
-				return err
-			}
-			_, err := s.Pool.Exec(ctx, `UPDATE team_state SET failing_since = NULL, problems = '{}', alerted_at = NULL`)
-			return err
-		}
-		if failing == nil {
-			failing = &now
-		}
-		if _, err := s.Pool.Exec(ctx, `UPDATE team_state SET failing_since = $1, problems = $2`, *failing, probs); err != nil {
-			return err
-		}
-		if alerted != nil || now.Sub(*failing) < TeamFailingFor || s.To == "" {
-			return nil
-		}
-		msg := TeamAlertMessage(s.To, probs)
-		msg.IdempotencyKey = teamMailKey("alert", *failing)
-		_, err = s.teamStoreAndSend(ctx, "alert", msg, now)
+		return sendErr
+	}
+}
+
+// teamCheck reads the problems and keeps the failure state. held: a stored
+// mail is still unsent, so no new mail is stored and the state a clear mail
+// would end is left as it is.
+func (s *Service) teamCheck(ctx context.Context, problems func(ctx context.Context) ([]string, error), held bool) error {
+	probs, err := problems(ctx)
+	if err != nil {
 		return err
 	}
+	now := s.Clock.Now()
+	var failing, alerted *time.Time
+	if err := s.Pool.QueryRow(ctx, `SELECT failing_since, alerted_at FROM team_state`).Scan(&failing, &alerted); err != nil {
+		return err
+	}
+	if probs == nil {
+		probs = []string{}
+	}
+	if len(probs) == 0 {
+		if held {
+			// The stored mail keeps the failure open; only what is true now moves.
+			_, err := s.Pool.Exec(ctx, `UPDATE team_state SET problems = '{}'`)
+			return err
+		}
+		if alerted != nil && s.To != "" {
+			since := *alerted
+			if failing != nil {
+				since = *failing
+			}
+			msg := TeamClearMessage(s.To, since)
+			msg.IdempotencyKey = teamMailKey("clear", since)
+			stored, err := s.teamStoreAndSend(ctx, "clear", msg, now)
+			if err != nil || stored {
+				return err
+			}
+			// The clear mail waits for the day's budget: the problems are
+			// gone now, the failure stays open until the mail can go.
+			_, err = s.Pool.Exec(ctx, `UPDATE team_state SET problems = '{}'`)
+			return err
+		}
+		_, err := s.Pool.Exec(ctx, `UPDATE team_state SET failing_since = NULL, problems = '{}', alerted_at = NULL`)
+		return err
+	}
+	if failing == nil {
+		failing = &now
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE team_state SET failing_since = $1, problems = $2`, *failing, probs); err != nil {
+		return err
+	}
+	if held || alerted != nil || now.Sub(*failing) < TeamFailingFor || s.To == "" {
+		return nil
+	}
+	msg := TeamAlertMessage(s.To, probs)
+	msg.IdempotencyKey = teamMailKey("alert", *failing)
+	_, err = s.teamStoreAndSend(ctx, "alert", msg, now)
+	return err
 }
 
 // teamStoreAndSend stores the mail with its budget place, then sends it.

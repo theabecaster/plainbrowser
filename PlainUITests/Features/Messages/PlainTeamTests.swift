@@ -309,7 +309,10 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(body.exists && privacy.exists && notNow.exists && allow.exists, "the card's parts")
         XCTAssertTrue(title.frame.minY < body.frame.minY && body.frame.minY < privacy.frame.minY && privacy.frame.minY < notNow.frame.minY,
                       "title, body, link, then the buttons")
-        XCTAssertTrue(notNow.frame.minX < allow.frame.minX || notNow.frame.minY < allow.frame.minY, "Not Now before Allow")
+        // Side by side: Not Now, then Allow. Stacked where they don't fit (a narrow pane, large
+        // text): Allow on top, the system's order for a stacked pair.
+        let sideBySide = abs(notNow.frame.midY - allow.frame.midY) < 4
+        XCTAssertTrue(sideBySide ? notNow.frame.minX < allow.frame.minX : allow.frame.minY < notNow.frame.minY, "the buttons' order")
         XCTAssertFalse(answer(app).waitFor(timeout: 2), "nothing answered before a choice")
         shot("team-ai-card")
     }
@@ -324,7 +327,7 @@ final class PlainTeamTests: XCTestCase {
         allow.tap()
         XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
         let line = element("team.ai.state", in: app)
-        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
         XCTAssertEqual(line.label, "Answers from Plain's AI")
         XCTAssertNotEqual(line.elementType, .button, "a yes is for good: its line is no button")
         XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
@@ -343,7 +346,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
         notNow.tap()
         let line = element("team.ai.state", in: app)
-        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
         XCTAssertEqual(line.label, "Automatic answers")
         let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
         XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.waitFor(timeout: 5), "an automatic answer")
@@ -361,7 +364,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
         notNow.tap()
         let line = element("team.ai.state", in: app)
-        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
         line.tap()
         let allow = app.buttons["team.ai.allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 3), "the card again")
@@ -380,6 +383,18 @@ final class PlainTeamTests: XCTestCase {
         ask("where do I keep my cards", in: app)
         XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
         XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
+    }
+
+    /// On a short chat (the Duo's side pane with the keyboard up) the line may sit above what
+    /// shows: the chat scrolls back to it.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        if element.waitFor(timeout: 3) { return true }
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        for _ in 0..<4 where !element.exists {
+            chat.swipeDown()
+            pause(0.5)
+        }
+        return element.exists
     }
 
     private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {

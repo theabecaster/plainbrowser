@@ -15057,6 +15057,18 @@
      "text": "Tap an answer on a countdown and it shows at once that it's being sent, on the Lock Screen and in the chat."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "reactions",
+     "text": "React with any emoji: tap the smiley at the end of the row. The row learns the emoji you use most."
+    }
+   ]
   }
  ]
 }

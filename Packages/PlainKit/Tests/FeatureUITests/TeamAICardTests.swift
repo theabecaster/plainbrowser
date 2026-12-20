@@ -203,7 +203,10 @@ import Testing
         #expect(words.on == "Respuestas de la IA de Plain" && words.off == "Respuestas automáticas")
         let english = TeamWording.aiCard(lang: "en")
         #expect(english.title == "Answer with Plain's AI?")
-        #expect(english.body == "Plain's AI gives full, accurate answers. It reads your question and today's chat. Without it, answers are automatic and more general.")
+        #expect(english.body == "Your messages here go to Plain's AI so it can answer.")
+        #expect(words.body == "Tus mensajes aquí van a la IA de Plain para que responda.")
+        #expect(TeamWording.deviceNote(lang: "en") == "Goes to Plain's AI for today's answers.")
+        #expect(TeamWording.deviceNote(lang: "es") == "Va a la IA de Plain para las respuestas de hoy.")
         #expect(english.notNow == "Not Now" && english.allow == "Allow" && english.link == "Privacy Policy")
         #expect(english.on == "Answers from Plain's AI" && english.off == "Automatic answers")
         for text in [english.title, english.body, english.on, english.off, words.title, words.body] {

@@ -238,6 +238,9 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH 'iOS '")).firstMatch.exists, "the iOS row")
         XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'iPhone 17 Pro'")).firstMatch.exists, "the exact model")
         XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'English'")).firstMatch.exists, "the language")
+        let note = app.descendants(matching: .any).matching(identifier: "team.device.note").firstMatch
+        XCTAssertEqual(note.label, "Goes to Plain's AI for today's answers.", "where the details go (A8)")
+        XCTAssertTrue(rows.firstMatch.frame.minY < note.frame.minY && note.frame.maxY <= share.frame.minY + 1, "under the details, above the buttons")
         shot("team-device-card")
         tapOnceStill(share, in: app)
         XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Shared'")).firstMatch.waitFor(timeout: 5), "it folds to Shared")

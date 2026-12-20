@@ -19460,13 +19460,16 @@ card of 12-17 and before confused people, so it came back redesigned
 (`build/team-ai-consent-proof/design.md`). This replaces "Plain Team: the AI answers every
 question" (2026-12-17).
 
-- **The words, approved by the owner on 2026-12-20:** "Answer with Plain's AI?"; "Plain's AI gives
-  full, accurate answers. It reads your question and today's chat. Without it, answers are
-  automatic and more general."; Privacy Policy; Not Now / Allow. The folded lines are "Answers from
-  Plain's AI" and "Automatic answers". The Spanish keeps the meaning: "¿Responder con la IA de
-  Plain?"; "La IA de Plain da respuestas completas y precisas. Lee tu pregunta y el chat de hoy. Sin
-  ella, las respuestas son automáticas y más generales."; Política de privacidad; Ahora no /
-  Permitir; "Respuestas de la IA de Plain" / "Respuestas automáticas". No provider's name.
+- **The words, approved by the owner on 2026-12-20:** "Answer with Plain's AI?"; "Your messages
+  here go to Plain's AI so it can answer." (owner, 19:35: one sentence; the person sees the AI as
+  something that answers their message, and talk of earlier messages confused); Privacy Policy;
+  Not Now / Allow. The folded lines are "Answers from Plain's AI" and "Automatic answers". Spanish:
+  "¿Responder con la IA de Plain?"; "Tus mensajes aquí van a la IA de Plain para que responda.";
+  Política de privacidad; Ahora no / Permitir; "Respuestas de la IA de Plain" / "Respuestas
+  automáticas". No provider's name.
+- **The device card says where its details go** (A8, owner-approved 2026-12-20): a quiet line
+  under the details, "Goes to Plain's AI for today's answers." ("Va a la IA de Plain para las
+  respuestas de hoy.").
 - **Not Now gives automatic answers** (owner, #35): the help on the phone answers, as before
   12-17, and the chat is never a dead end.
 - **The owner's rule: allow later, and a yes is for good.** "just give them a way to allow if they

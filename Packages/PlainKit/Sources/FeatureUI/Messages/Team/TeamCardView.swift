@@ -226,8 +226,9 @@ nonisolated enum TeamCardMetrics {
 
     struct Device {
         var height: CGFloat
-        /// The open card: one row per detail, then Not Now and Share.
+        /// The open card: one row per detail, the note on where they go, then Not Now and Share.
         var rows: [CGRect]
+        var note: CGRect
         var buttons: CGRect
         /// The open card's own height, kept while it fades out after a choice.
         var openHeight: CGFloat
@@ -252,16 +253,18 @@ nonisolated enum TeamCardMetrics {
             rows.append(CGRect(x: pad, y: y, width: inner, height: height))
             y += height + gap
         }
-        y += gap
+        let noteHeight = ChatMeasurer.height(of: TeamWording.deviceNote(lang: card.details.lang), font: fonts.cardMeta, width: inner)
+        let note = CGRect(x: pad, y: y, width: inner, height: noteHeight)
+        y += noteHeight + gap * 2
         let pair = buttons(quiet: TeamWording.notNow, filled: TeamWording.share, width: inner, fonts: fonts)
         let buttonsFrame = CGRect(x: pad, y: y, width: inner, height: pair.height)
         let openHeight = buttonsFrame.maxY + pad
         guard let choice = card.choice else {
-            return Device(height: openHeight, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: .zero, glyph: .zero, label: .zero)
+            return Device(height: openHeight, rows: rows, note: note, buttons: buttonsFrame, openHeight: openHeight, capsule: .zero, glyph: .zero, label: .zero)
         }
         let folded = capsule(deviceState(choice), check: choice == .shared, width: width, fonts: fonts)
         return Device(
-            height: folded.frame.height, rows: rows, buttons: buttonsFrame, openHeight: openHeight, capsule: folded.frame, glyph: folded.glyph,
+            height: folded.frame.height, rows: rows, note: note, buttons: buttonsFrame, openHeight: openHeight, capsule: folded.frame, glyph: folded.glyph,
             label: folded.label
         )
     }
@@ -965,6 +968,8 @@ final class TeamDeviceCardView: UIView {
     /// The open card: its rows and buttons, on the card's paper.
     private let box = UIView()
     private var rowLabels: [UILabel] = []
+    /// Where the details go (A8): quiet text under them.
+    private let note = UILabel()
     private let notNow = TeamCapsule(filled: false)
     private let share = TeamCapsule(filled: true)
     /// The folded card: a check and "Shared", or "Not shared".
@@ -980,7 +985,10 @@ final class TeamDeviceCardView: UIView {
             card.box.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
         }
         registerForTraitChanges([UITraitLayoutDirection.self]) { (card: TeamDeviceCardView, _) in card.setNeedsLayout() }
-        for view in [notNow, share] as [UIView] { box.addSubview(view) }
+        note.numberOfLines = 0
+        note.textColor = Palette.inkSecondary
+        note.accessibilityIdentifier = "team.device.note"
+        for view in [note, notNow, share] as [UIView] { box.addSubview(view) }
         addSubview(box)
         addSubview(capsule)
         notNow.addAction(UIAction { [weak self] _ in self?.onAction?(.device(false)) }, for: .touchUpInside)
@@ -1011,6 +1019,10 @@ final class TeamDeviceCardView: UIView {
             label.frame = metrics.rows[index]
             label.textAlignment = .natural
         }
+        note.font = fonts.cardMeta
+        note.text = TeamWording.deviceNote(lang: card.details.lang)
+        note.frame = metrics.note
+        note.textAlignment = .natural
         notNow.set(TeamWording.notNow, font: fonts.cardCaption)
         share.set(TeamWording.share, font: fonts.cardAuthor)
         // The open card keeps its own size, also while it fades out after a choice.
@@ -1038,7 +1050,7 @@ final class TeamDeviceCardView: UIView {
         }
         notNow.isEnabled = open
         share.isEnabled = open
-        accessibilityElements = open ? rowLabels.filter { !$0.isHidden } + [notNow, share] : [capsule]
+        accessibilityElements = open ? rowLabels.filter { !$0.isHidden } + [note, notNow, share] : [capsule]
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }

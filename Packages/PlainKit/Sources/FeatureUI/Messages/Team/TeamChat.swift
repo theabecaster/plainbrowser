@@ -1656,6 +1656,11 @@ nonisolated public enum TeamWording {
         }
     }
 
+    /// The device card's note under its details (A8; owner-approved 2026-12-20): where they go.
+    public static func deviceNote(lang: String) -> String {
+        lang == "es" ? "Va a la IA de Plain para las respuestas de hoy." : "Goes to Plain's AI for today's answers."
+    }
+
     /// The AI card's words, in the first question's language (team-ai-consent; owner's direction,
     /// 2026-12-20, #35; words approved by him the same day).
     public struct AICardWords: Sendable {
@@ -1666,13 +1671,13 @@ nonisolated public enum TeamWording {
         lang == "es"
             ? AICardWords(
                 title: "¿Responder con la IA de Plain?",
-                body: "La IA de Plain da respuestas completas y precisas. Lee tu pregunta y el chat de hoy. Sin ella, las respuestas son automáticas y más generales.",
+                body: "Tus mensajes aquí van a la IA de Plain para que responda.",
                 link: "Política de privacidad", notNow: "Ahora no", allow: "Permitir",
                 on: "Respuestas de la IA de Plain", off: "Respuestas automáticas"
             )
             : AICardWords(
                 title: "Answer with Plain's AI?",
-                body: "Plain's AI gives full, accurate answers. It reads your question and today's chat. Without it, answers are automatic and more general.",
+                body: "Your messages here go to Plain's AI so it can answer.",
                 link: "Privacy Policy", notNow: "Not Now", allow: "Allow",
                 on: "Answers from Plain's AI", off: "Automatic answers"
             )

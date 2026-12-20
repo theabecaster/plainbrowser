@@ -1008,9 +1008,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let kept = result.failed.filter(\.reason.keepsRecord)
         picks = SharePicks(result.failed.filter { $0.reason == .notSaved || $0.reason.keepsRecord }.map(\.target.id))
         // Another try can work when the cause may pass (no connection, a server that was busy,
-        // a full phone); a request not accepted or a key to check only Plain can settle.
+        // a full phone); a request not accepted or a key to check only Plain can settle. Send
+        // Later is offered only for picks whose record the sheet holds: one that failed before
+        // its record was written has nothing to hand to Plain (bug audit D6).
+        let later = !result.kept.isEmpty
         notSent = kept.isEmpty ? nil : (
-            retry: result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: true
+            retry: !later || result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: later
         )
         if picks.isEmpty, !result.sent.isEmpty {
             // Nothing left to try again: the outcome stands alone, as a full send's does.
@@ -1081,9 +1084,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         sending = true
         render()
         sendTask = Task { [weak self] in
-            await Task.detached(priority: .userInitiated) { source.sendLater() }.value
+            let handed = await Task.detached(priority: .userInitiated) { source.sendLater() }.value
             guard let self else { return }
             self.sending = false
+            // Nothing was handed to Plain: the sheet never says it was saved. Try Again stays.
+            guard handed > 0 else {
+                self.notSent = (retry: true, later: false)
+                return self.render()
+            }
             self.notSent = nil
             self.finish(symbol: Glyph.waiting.rawValue, text: "Saved. Open Plain to send it.", tinted: false, quiet: true)
         }
@@ -1414,8 +1422,8 @@ protocol ShareSource: Sendable {
     /// Seals and posts to each pick, off the main thread; a pick whose record an earlier try
     /// kept is sent from that record.
     func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) async -> ShareResult
-    /// Hands what was kept to Plain's outbox.
-    func sendLater()
+    /// Hands what was kept to Plain's outbox; returns how many records went.
+    func sendLater() -> Int
     /// Drops what was kept: it is never sent.
     func discardKept()
     func avatar(named name: String) -> Data?

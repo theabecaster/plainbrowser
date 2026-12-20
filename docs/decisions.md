@@ -19430,3 +19430,35 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Messages: refused for good means gone; the share sheet only promises what it holds (2026-12-20, fix-messages-engine)
+
+From the pre-submission bug audit (`build/bug-audit-proof/findings.md`, D3, D6, D10, D11, W9).
+
+- **An outbox item's day counts from its tap.** "Not Delivered" for want of an answer tries again
+  on the next connect within a day (`messagesOutboxAutoRetryWithin`). A message's day is its own
+  `sent_at`; an edit's, unsend's or reaction's is its client id's time (UUIDv7), never the
+  `sent_at` of the older message it names and never the `created_at` a requeue resets. A reaction
+  made offline to a week-old message still goes (D3).
+- **A reaction refused for good goes.** No Retry exists for a reaction, so one the server refuses
+  for good (`not_member`, `plain_team`, a list that does not verify, any final code) is deleted with
+  its outbox item while the reaction row still holds its tap, as a refused countdown answer
+  already was. An earlier confirmed emoji is not kept on the phone, so it is not put back; keeping
+  it would need a field in `OutboxContent`. Rows an earlier build kept as refused go on the next
+  connect (`requeueUnanswered`, idempotent) (W9, feedback r39 e).
+- **An edit Plain Team's chat refuses is taken back.** The outbox item goes and the newest
+  unconfirmed edit is undone from `message_edit` (text, count, time). Mentions are cleared with it:
+  a DM has none (r39 e).
+- **A new phone reads every page of an actor's device-list history** before it judges a chat's
+  first commit (`fetchListHistory`); one page could not link a device from past version 100 to the
+  pin, and a valid chat was dropped. A refused history is logged apart from a chain that fails (D10).
+- **Send Later only for what the sheet holds.** `ShareResult.kept` names the picks whose record the
+  sheet keeps; a pick that failed before its record was written (the session file unreadable)
+  offers Try Again alone. `sendLater()` returns how many records went; with none the sheet never
+  says "Saved. Open Plain to send it." (D6).
+- **Cancel leaves a mark when it cannot remove.** A cancelled record that can be neither renamed
+  nor removed gets a `cancelled` file; the import deletes such a record unsent. Only when the mark
+  cannot be written either does the sheet's lock alone hold it, for the life of the process (D11).
+- **Not in this lane:** Delete or Undo pressed before a new send reaches the engine (needs
+  `MessagesService.swift` or `AccountSession.swift`), and Retry still offered on a refused message
+  (`ConversationViewController.swift`, r38 a).

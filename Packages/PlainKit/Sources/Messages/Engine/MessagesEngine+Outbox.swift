@@ -1114,6 +1114,37 @@ extension MessagesEngine {
         return true
     }
 
+    /// A failure the next connect tries again by itself (`requeueUnanswered`): not final.
+    nonisolated static func isRequeuedFailure(_ error: String) -> Bool {
+        error == "no_answer" || error == "no_conversation"
+    }
+
+    /// Takes back this phone's newest unconfirmed edit of a message: its text before the edit
+    /// comes back, the edit count with it. An edit the server took (`seq` above 0) stays.
+    nonisolated static func revertLastEdit(_ message: Int64, in db: Database) throws {
+        guard let row = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT e.edit_index, e.body FROM message_edit e JOIN message m ON m.id = e.message_id
+                WHERE e.message_id = ? AND e.edit_index = m.edit_count - 1 AND e.seq = 0
+                """,
+            arguments: [message]
+        ) else { return }
+        let index: Int64 = row["edit_index"]
+        let before: String? = row["body"]
+        // The edit before it, if any, is when the text last changed.
+        let editedAt = try Int64.fetchOne(
+            db, sql: "SELECT edited_at FROM message_edit WHERE message_id = ? AND edit_index = ?", arguments: [message, index - 1]
+        )
+        try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ? AND edit_index = ?", arguments: [message, index])
+        // The edit's mentions went with its text; the text before it is shown without any (an
+        // edit is refused this way only in a DM, which has none).
+        try db.execute(
+            sql: "UPDATE message SET body = ?, edit_count = ?, edited_at = ?, mentions = NULL WHERE id = ?",
+            arguments: [before, index, editedAt, message]
+        )
+    }
+
     /// "Not Delivered". False when that could not be stored: the item stays as it was.
     private func markFailed(_ item: OutboxItem, error: String) async -> Bool {
         guard let store else { return true }
@@ -1129,6 +1160,24 @@ extension MessagesEngine {
                 )
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                return
+            }
+            // A reaction refused for good (not a member any more, Plain Team's chat, a list that
+            // does not verify) has no Retry: it would stay on screen as if sent. It goes, row
+            // and outbox item, as a refused countdown answer does. Only while the row still holds
+            // this tap: a later tap stands. An earlier confirmed emoji is not kept on this
+            // phone, so it is not put back (bug audit W9, feedback r39 e).
+            if item.kind == .reaction, !Self.isRequeuedFailure(error) {
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                return
+            }
+            // An edit Plain Team's chat refused (queued before this phone knew the chat as Plain
+            // Team's) can only fail again: it goes, and the text it changed comes back
+            // (feedback r39 e).
+            if item.kind == .edit, error == "plain_team" {
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if let message = try item.message(in: db) { try Self.revertLastEdit(message, in: db) }
                 return
             }
             // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
@@ -1383,15 +1432,28 @@ extension MessagesEngine {
         let now = nowMs
         let since = Int64(now) - Int64(FixedChoices.messagesOutboxAutoRetryWithin * 1000)
         // Lost, the next connect moves them again.
-        let moved = (await startStore.attempt("messages.requeueUnanswered") { db -> Int in
-            let ids = try Int64.fetchAll(
+        let (moved, cleared) = (await startStore.attempt("messages.requeueUnanswered") { db -> (Int, Set<String>) in
+            // The day counts from the item's own tap. A message's is its own `sent_at`; an edit,
+            // unsend or reaction names another message (`message_id` is its target), so its day
+            // is its client id's time (UUIDv7), which a requeue never moves: a reaction to a
+            // week-old message made offline still goes (bug audit D3, 2026-12-20).
+            let ids = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT o.id FROM outbox o LEFT JOIN message m ON m.id = o.message_id
-                    WHERE o.state = 3 AND o.last_error IN ('no_answer', 'no_conversation') AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
-                    """,
-                arguments: [since]
-            )
+                    SELECT o.id, o.kind, o.client_id, coalesce(m.sent_at, o.created_at) AS at FROM outbox o LEFT JOIN message m ON m.id = o.message_id
+                    WHERE o.state = 3 AND o.last_error IN ('no_answer', 'no_conversation') AND o.kind != 4
+                    """
+            ).compactMap { r -> Int64? in
+                let kind = StoredOutboxKind(rawValue: r["kind"])
+                let at: Int64
+                if [.edit, .unsend, .reaction].contains(kind), let client = ID16(blob: r["client_id"] as Data),
+                   let tapped = Identifiers.clientIDTimestamp(client) {
+                    at = Int64(clamping: tapped)
+                } else {
+                    at = r["at"]
+                }
+                return at >= since ? r["id"] : nil
+            }
             for id in ids {
                 try db.execute(
                     sql: """
@@ -1407,6 +1469,22 @@ extension MessagesEngine {
             // earlier build failed because the request was not accepted yet (`request_pending`
             // on a failed item): they wait for the accept now (`holdUpload`).
             var count = ids.count
+            // Reactions an earlier build kept as refused for good (bug audit W9): they go, as
+            // `markFailed` lets them go now. Nothing is left to find on the next connect.
+            var cleared = Set<String>()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id, o.client_id, c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                    WHERE o.state = 3 AND o.kind = ? AND o.countdown_action_lc IS NULL
+                      AND coalesce(o.last_error, '') NOT IN ('no_answer', 'no_conversation')
+                    """,
+                arguments: [StoredOutboxKind.reaction.rawValue]
+            ) {
+                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [r["client_id"] as Data])
+                cleared.insert(r["server_id"])
+            }
             for message in try Int64.fetchAll(
                 db,
                 sql: """
@@ -1454,9 +1532,10 @@ extension MessagesEngine {
                     """,
                 arguments: [Int64(now)]
             )
-            return count + db.changesCount
-        }) ?? 0
+            return (count + db.changesCount, cleared)
+        }) ?? (0, [])
         guard s.live else { return }
+        for conversation in cleared { emit(.messagesChanged(conversationID: conversation)) }
         kickTransfers()
         // Photos and files held the same way, and requests whose accept this device missed: off
         // this call, the connect does not wait for it.

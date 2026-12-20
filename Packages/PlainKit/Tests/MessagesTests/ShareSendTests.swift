@@ -462,6 +462,52 @@ import Testing
         await w.stop()
     }
 
+    /// Bug audit D11: Cancel deletes a kept record. When it can be neither renamed nor removed,
+    /// a mark inside it says it was cancelled: once the sheet's process lets the lock go,
+    /// Plain's import deletes it and never sends it.
+    @Test func aCancelledRecordThatCannotBeRemovedIsNeverSent() async throws {
+        let w = try await Self.world()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        var open: OpenHandoff? = try HandoffStore(files: w.files).open(HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation,
+            accountID: session.accountID, deviceID: session.deviceID,
+            conversationID: w.ben.id, content: .init(url: nil, text: "cancelled"), createdAt: now
+        ))
+        open?.moveAside = { _, _ in false }
+        open?.remove = { _ in false }
+        #expect(open?.discard() == true)
+        // The extension ends: the kernel frees its lock.
+        open = nil
+        #expect(await w.importRecords() == 0)
+        #expect(w.waiting == 0)
+        #expect(await w.outbox() == 0)
+        await w.stop()
+    }
+
+    /// Bug audit D6: a send that fails before its record is written (the session file cannot be
+    /// read) keeps nothing, so nothing can go with Send Later, and Send Later says so (0).
+    @Test func aFailureBeforeTheRecordKeepsNothingForSendLater() async throws {
+        let w = try await Self.world()
+        let file = w.files.session.path
+        let mode = try #require(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+        let result = await w.share.send(.init(url: nil, text: "lost?"), to: [w.ben])
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file)
+        #expect(result.failed.map(\.reason) == [.needsPlain])
+        #expect(result.kept.isEmpty)
+        #expect(w.share.sendLater() == 0)
+        #expect(w.waiting == 0)
+        // A record kept by a failed try is one Send Later hands on.
+        await w.pair.ana.engine.setActive(false)
+        await w.pair.server.fail("/devices", times: 1, by: Self.sheet)
+        let offline = await w.share.send(.init(url: nil, text: "later"), to: [w.ben])
+        #expect(offline.failed.map(\.reason) == [.offline])
+        #expect(offline.kept == [w.ben.id])
+        #expect(w.share.sendLater() == 1)
+        await w.stop()
+    }
+
     // MARK: Failures
 
     /// The server took the bundle and the answer was lost. Try Again posts the same bytes: one

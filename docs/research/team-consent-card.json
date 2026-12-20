@@ -1,5 +1,5 @@
 {
-  "current": 2,
+  "current": 3,
   "minimum": 2,
-  "why": "current: the consent card the phone shows (FixedChoices.teamConsentCardVersion). minimum: the oldest card whose yes lets a question reach the provider (assist.MinConsentCardV): version 2 is the first that names who processes the questions. Each side's tests check its constant against this file. A card change a yes must have seen raises both."
+  "why": "current: the consent card the phone shows (FixedChoices.teamConsentCardVersion). minimum: the oldest card whose yes lets a question reach the provider (assist.MinConsentCardV). Version 3 (2026-12-20, team-ai-consent) is the card that came back after the AI-only days. The minimum stays 2 (owner, 2026-12-20: people who already talked to Plain Team's AI are allowed and never asked again): the old card's yeses and the yeses implied from 2026-12-17 to 12-20 still count. Each side's tests check its constant against this file."
 }

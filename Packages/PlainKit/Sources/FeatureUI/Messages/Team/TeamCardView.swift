@@ -5,8 +5,8 @@ import MessagesCore
 import UIKit
 
 // The cards inside Plain Team's answers (docs/research/team-friend-design.md §2.1, §6.1, §9.2,
-// §10.5): a place card ("Open ›"), the Send to the Team card and the device card
-// (docs/research/team-assistant-next.md §2). Part of the bubble:
+// §10.5): a place card ("Open ›"), the Send to the Team card, the device card
+// (docs/research/team-assistant-next.md §2) and the AI card (team-ai-consent). Part of the bubble:
 // the answer's text and its card arrive together, with no second pop (§6.3). Measured off the
 // main thread by `TeamCardMetrics`; the view places its parts with the same numbers.
 
@@ -17,6 +17,12 @@ enum TeamCardAction: Hashable {
     case edit
     /// Share (true) or Not Now on a device card.
     case device(Bool)
+    /// Allow (true) or Not Now on the AI card.
+    case ai(Bool)
+    /// The Privacy Policy link in the AI card's words: the policy names who processes questions.
+    case privacy
+    /// The AI card's folded "Automatic answers" line: the card opens again to allow Plain's AI.
+    case aiReopen
 }
 
 /// The cards' sizes, from the fonts and the width alone: what is on screen (a value, an
@@ -260,6 +266,49 @@ nonisolated enum TeamCardMetrics {
         )
     }
 
+    struct AICard {
+        var height: CGFloat
+        /// The open card: its title, its words, the Privacy Policy link and the buttons.
+        var title: CGRect
+        var body: CGRect
+        var policy: CGRect
+        var buttons: CGRect
+        /// The open card's own height, kept while it fades out after a choice.
+        var openHeight: CGFloat
+        /// After a choice: the one quiet line.
+        var line: CGRect
+    }
+
+    /// The AI card (team-ai-consent): open, a one-line title, the words, a small Privacy Policy
+    /// link under them, then Not Now and Allow; after a choice, one quiet line ("Answers from
+    /// Plain's AI", "Automatic answers") with no card around it. Every text wraps at any size.
+    static func aiCard(_ card: TeamAICard, width: CGFloat, fonts: ChatFonts) -> AICard {
+        let inner = width - pad * 2
+        let words = TeamWording.aiCard(lang: card.lang)
+        let title = CGRect(x: pad, y: pad, width: inner, height: ChatMeasurer.height(of: words.title, font: fonts.cardAuthor, width: inner))
+        let body = CGRect(x: pad, y: title.maxY + gap, width: inner, height: ChatMeasurer.height(of: words.body, font: fonts.cardCaption, width: inner))
+        let policy = CGRect(x: pad, y: body.maxY + gap, width: inner, height: ChatMeasurer.height(of: words.link, font: fonts.cardMeta, width: inner))
+        let pair = buttons(quiet: words.notNow, filled: words.allow, width: inner, fonts: fonts)
+        let buttonsFrame = CGRect(x: pad, y: policy.maxY + gap * 3, width: inner, height: pair.height)
+        let openHeight = buttonsFrame.maxY + pad
+        guard let answer = card.answer else {
+            return AICard(height: openHeight, title: title, body: body, policy: policy, buttons: buttonsFrame, openHeight: openHeight, line: .zero)
+        }
+        let text = answer == .yes ? words.on : words.off
+        let lineHeight = ChatMeasurer.height(of: text, font: fonts.cardMeta, width: width)
+        let line = CGRect(x: 0, y: 0, width: width, height: lineHeight)
+        return AICard(height: lineHeight, title: title, body: body, policy: policy, buttons: buttonsFrame, openHeight: openHeight, line: line)
+    }
+
+    /// The width a bubble that holds only a folded AI card needs: its line's, so the quiet line is
+    /// a small bubble, not a full-width one. Nil for any other content (cards take the full width).
+    static func foldedAIWidth(_ mark: ChatTeamMark, maxWidth: CGFloat, fonts: ChatFonts) -> CGFloat? {
+        guard let card = mark.aiCard, let answer = card.answer, mark.places.isEmpty, mark.report == nil, mark.device == nil else { return nil }
+        let words = TeamWording.aiCard(lang: card.lang)
+        let text = answer == .yes ? words.on : words.off
+        return min(maxWidth, ceil((text as NSString).size(withAttributes: [.font: fonts.cardMeta]).width))
+    }
+
     /// The cards' total height under the text, spacing above included; 0 with no card.
     static func height(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> CGFloat {
         guard mark.hasCard else { return 0 }
@@ -271,6 +320,9 @@ nonisolated enum TeamCardMetrics {
             ).height
         }
         if let card = mark.device { h += spacing + device(card, width: width, fonts: fonts).height }
+        // The AI card is the bubble's only content: no room above it but the bubble's own inset
+        // (open, its paper starts at the top; folded, its line is the bubble's line).
+        if let card = mark.aiCard { h += (h > 0 ? spacing : 0) + aiCard(card, width: width, fonts: fonts).height }
         return h
     }
 }
@@ -288,8 +340,10 @@ final class TeamCardView: UIView {
     private var placeRows: [TeamPlaceRow] = []
     private lazy var reportCard = TeamReportCard()
     private lazy var deviceCard = TeamDeviceCardView()
+    private lazy var aiCardView = TeamAICardView()
     private var hasReport = false
     private var hasDevice = false
+    private var hasAICard = false
 
     func configure(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts, places: (any TeamCardPlaces)?) {
         var y: CGFloat = 0
@@ -345,8 +399,23 @@ final class TeamCardView: UIView {
             deviceCard.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
             deviceCard.isHidden = false
             deviceCard.show(card, metrics: metrics, fonts: fonts)
+            y += metrics.height
         } else if hasDevice {
             deviceCard.isHidden = true
+        }
+        if let card = mark.aiCard {
+            if !hasAICard {
+                hasAICard = true
+                aiCardView.onAction = { [weak self] in self?.onAction?($0) }
+                addSubview(aiCardView)
+            }
+            let metrics = TeamCardMetrics.aiCard(card, width: width, fonts: fonts)
+            if y > 0 { y += TeamCardMetrics.spacing }
+            aiCardView.frame = CGRect(x: 0, y: y, width: width, height: metrics.height)
+            aiCardView.isHidden = false
+            aiCardView.show(card, metrics: metrics, fonts: fonts)
+        } else if hasAICard {
+            aiCardView.isHidden = true
         }
     }
 
@@ -354,6 +423,7 @@ final class TeamCardView: UIView {
     var controls: [UIView] {
         placeRows.filter { !$0.isHidden } + (hasReport && !reportCard.isHidden ? reportCard.controls : [])
             + (hasDevice && !deviceCard.isHidden ? deviceCard.controls : [])
+            + (hasAICard && !aiCardView.isHidden ? aiCardView.controls : [])
     }
 }
 
@@ -647,6 +717,229 @@ final class TeamReportCard: UIView {
     }
 
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
+}
+
+/// The AI card (team-ai-consent, 2026-12-20; App Review 5.1.2(i)): the one moment the person
+/// decides whether Plain's AI answers, under their first question, inline in the chat. Open: a
+/// one-line title, the words, a small Privacy Policy link (the policy names the company), Not Now
+/// and Allow. After a choice the card folds in place to one quiet line in the secondary ink, with
+/// no button look. After Not Now a tap on "Automatic answers" opens the card again in place;
+/// after Allow, "Answers from Plain's AI" is plain text: a yes is for good (owner, 2026-12-20).
+final class TeamAICardView: UIView {
+    var onAction: ((TeamCardAction) -> Void)?
+    /// The open card, on the card's paper.
+    private let box = UIView()
+    private let title = UILabel()
+    private let body = UILabel()
+    /// Draws the link's words; `policy` over it takes the taps.
+    private let policyWords = UILabel()
+    private let policy = TeamTextLink()
+    private let notNow = TeamCapsule(filled: false)
+    private let allow = TeamCapsule(filled: true)
+    /// The folded card: one quiet line ("Automatic answers" opens the card again).
+    private let line = TeamQuietLine()
+    private var fonts: ChatFonts?
+    private var linkTitle = ""
+    /// The card last shown here and its answer: only a choice made on this card folds it with
+    /// motion, and only a card new on screen moves VoiceOver to it.
+    private var shown: (id: UUID?, answer: TeamAICard.Answer?)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        styleCard(box)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: TeamAICardView, _) in
+            card.box.layer.borderColor = Palette.paperHairline.resolvedColor(with: card.traitCollection).cgColor
+        }
+        registerForTraitChanges([UITraitLayoutDirection.self]) { (card: TeamAICardView, _) in card.setNeedsLayout() }
+        title.textColor = Palette.ink
+        title.accessibilityTraits = .header
+        body.textColor = Palette.ink
+        for label in [title, body, policyWords] { label.numberOfLines = 0 }
+        policyWords.isAccessibilityElement = false
+        for view in [title, body, policyWords, policy, notNow, allow] as [UIView] { box.addSubview(view) }
+        addSubview(box)
+        addSubview(line)
+        notNow.addAction(UIAction { [weak self] _ in self?.onAction?(.ai(false)) }, for: .touchUpInside)
+        allow.addAction(UIAction { [weak self] _ in self?.onAction?(.ai(true)) }, for: .touchUpInside)
+        policy.addAction(UIAction { [weak self] _ in self?.onAction?(.privacy) }, for: .touchUpInside)
+        line.addAction(UIAction { [weak self] _ in self?.onAction?(.aiReopen) }, for: .touchUpInside)
+        // A press dims the link's words, as a button's title dims.
+        policy.onHighlight = { [weak self] pressed in
+            guard let self, let fonts = self.fonts else { return }
+            self.policyWords.attributedText = Self.link(self.linkTitle, fonts: fonts, in: self, pressed: pressed)
+        }
+        title.accessibilityIdentifier = "team.ai.title"
+        body.accessibilityIdentifier = "team.ai.body"
+        policy.accessibilityIdentifier = "team.ai.privacy"
+        notNow.accessibilityIdentifier = "team.ai.notNow"
+        allow.accessibilityIdentifier = "team.ai.allow"
+        line.accessibilityIdentifier = "team.ai.state"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The link's words: small, in the accent, underlined. The alignment is set, not natural, so
+    /// the link's rects (`TeamTextLink.rects`) are found where the label draws them.
+    static func link(_ words: String, fonts: ChatFonts, in view: UIView, pressed: Bool = false) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.alignment = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+        return NSAttributedString(string: words, attributes: [
+            .font: fonts.cardMeta, .paragraphStyle: style, .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .foregroundColor: Palette.accentOnPaper.withAlphaComponent(pressed ? 0.5 : 1),
+        ])
+    }
+
+    func show(_ card: TeamAICard, metrics: TeamCardMetrics.AICard, fonts: ChatFonts) {
+        self.fonts = fonts
+        let words = TeamWording.aiCard(lang: card.lang)
+        title.font = fonts.cardAuthor
+        title.text = words.title
+        title.frame = metrics.title
+        body.font = fonts.cardCaption
+        body.text = words.body
+        body.frame = metrics.body
+        linkTitle = words.link
+        let link = Self.link(words.link, fonts: fonts, in: self)
+        policyWords.attributedText = link
+        policyWords.frame = metrics.policy
+        policy.place(TeamTextLink.rects(of: NSRange(location: 0, length: link.length), in: link, width: metrics.policy.width),
+                     over: policyWords, title: words.link)
+        notNow.set(words.notNow, font: fonts.cardCaption)
+        allow.set(words.allow, font: fonts.cardAuthor)
+        layoutPair(quiet: notNow, quietTitle: words.notNow, filled: allow, filledTitle: words.allow, in: metrics.buttons, fonts: fonts)
+        box.frame = CGRect(x: 0, y: 0, width: bounds.width, height: metrics.openHeight)
+        let open = card.answer == nil
+        // After Not Now the line opens the card again (VoiceOver: a button, its hint the card's
+        // question); after Allow it is text.
+        let reopens = card.answer == .no
+        line.show(card.answer == .yes ? words.on : words.off, hint: reopens ? words.title : nil, frame: metrics.line, fonts: fonts)
+        // A choice folds the card in place (docs/ui-motion.md, "a card folding to a line"): the
+        // card fades first (`stepFadeOut`), then the line fades in where the card began, while the
+        // chat closes the room on `Motion.content`. Opened again, the reverse. Reduce Motion: the
+        // chat crossfades it all. A view reused for another card never moves.
+        let changed = shown.map { $0.id == card.id && $0.answer != card.answer } ?? false
+        let isNew = shown.map { $0.id != card.id } ?? true
+        shown = (card.id, card.answer)
+        if window != nil, changed, !Motion.prefersCrossfade {
+            let (out, into): (UIView, UIView) = open ? (line, box) : (box, line)
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.beginFromCurrentState]) { out.alpha = 0 }
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: Motion.stepFadeOut, options: [.beginFromCurrentState]) { into.alpha = 1 }
+        } else {
+            box.alpha = open ? 1 : 0
+            line.alpha = open ? 0 : 1
+        }
+        box.isUserInteractionEnabled = open
+        line.isUserInteractionEnabled = reopens
+        notNow.isEnabled = open
+        allow.isEnabled = open
+        accessibilityElements = open ? [title, body, policy, notNow, allow] : [line]
+        // VoiceOver goes to the card when it first shows open, and to its line after this card's
+        // choice, so the next step is the thing it reads.
+        if UIAccessibility.isVoiceOverRunning, (open && (isNew || changed)) || (!open && changed) {
+            let target: UIView = open ? title : line
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.helpPlaceSettle) { [weak self, weak target] in
+                guard let self, let target, self.window != nil, !self.isHidden else { return }
+                UIAccessibility.post(notification: .layoutChanged, argument: target)
+            }
+        }
+    }
+
+    var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
+}
+
+/// The AI card's folded line: secondary text, no button look. "Automatic answers" takes a tap on
+/// the whole bubble and VoiceOver reads it as a button; "Answers from Plain's AI" is text.
+final class TeamQuietLine: UIControl {
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.numberOfLines = 0
+        label.textColor = Palette.inkSecondary
+        label.isUserInteractionEnabled = false
+        addSubview(label)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: String, hint: String?, frame: CGRect, fonts: ChatFonts) {
+        self.frame = frame
+        label.font = fonts.cardMeta
+        label.text = text
+        label.textAlignment = .natural
+        label.frame = bounds
+        accessibilityLabel = text
+        accessibilityHint = hint
+        accessibilityTraits = hint == nil ? .staticText : .button
+    }
+
+    /// The bubble's insets count as the line: at least the 44 pt target on a one-line bubble.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -ChatMetrics.bubbleInsets.left, dy: -ChatMetrics.bubbleInsets.top - 4).contains(point)
+    }
+
+    override var isHighlighted: Bool {
+        didSet { if isHighlighted != oldValue { label.alpha = isHighlighted ? 0.5 : 1 } }
+    }
+}
+
+/// A link inside a card's words (the AI card's Privacy Policy). It draws nothing: the label under
+/// it draws the words, and it takes the taps on them, one rect per line they take, a little larger
+/// to be easy to hit. VoiceOver reads it as a link after the words.
+final class TeamTextLink: UIControl {
+    /// Called as a press starts and ends: the label shows the words pressed.
+    var onHighlight: ((Bool) -> Void)?
+    /// The words' rects, one per line, in this control's space.
+    private var rects: [CGRect] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = true
+        accessibilityTraits = .link
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Where the characters of `range` sit when `text` wraps at `width`, one rect per line, as a
+    /// label lays it out (TextKit, no line padding: the chat finds its links' taps the same way).
+    static func rects(of range: NSRange, in text: NSAttributedString, width: CGFloat) -> [CGRect] {
+        guard range.location != NSNotFound, range.length > 0, width > 0 else { return [] }
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        var out: [CGRect] = []
+        manager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                        in: container) { rect, _ in out.append(rect) }
+        return out
+    }
+
+    /// Sits over `rects` (in `label`'s space; the label is a sibling).
+    func place(_ rects: [CGRect], over label: UILabel, title: String) {
+        let union = rects.reduce(CGRect.null) { $0.union($1) }
+        isHidden = union.isNull
+        guard !union.isNull else { return }
+        frame = union.offsetBy(dx: label.frame.minX, dy: label.frame.minY)
+        self.rects = rects.map { $0.offsetBy(dx: -union.minX, dy: -union.minY) }
+        accessibilityLabel = title
+    }
+
+    /// Only on the words (two lines' rects can leave a corner that is someone else's words).
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        rects.contains { $0.insetBy(dx: -4, dy: -12).contains(point) }
+    }
+
+    override var isHighlighted: Bool {
+        didSet { if isHighlighted != oldValue { onHighlight?(isHighlighted) } }
+    }
 }
 
 /// The device card (docs/research/team-assistant-next.md §2): the rows that would go, Not Now and

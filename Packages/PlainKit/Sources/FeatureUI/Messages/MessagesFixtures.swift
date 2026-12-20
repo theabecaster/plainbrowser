@@ -73,8 +73,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// chat, its welcome from Abe and a help log with every answer state: a place card, the
         /// one-question form with two cards, a report card ready, a report sent, Abe's reply.
         case team
-        /// Plain Team with cloud answers offered: the first question shows the consent card;
-        /// Continue answers from the "cloud" a moment later.
+        /// Plain Team, its AI not answered yet on this account: the first question shows the AI card
+        /// and waits on it; Allow answers from the "cloud" a moment later, Not Now automatically.
+        /// `-PlainFixtureTeamAccountChoice yes|no` (Debug): another device of the account answered,
+        /// so no card shows.
         case teamAI = "team-ai"
         /// Plain Team whose key is not the shipped one: its labels, no cards or places, nothing
         /// sent, and the chat ends with the changed-key notice.
@@ -2048,9 +2050,9 @@ extension MessagesFixtureModel {
         let transport = FixtureTeamTransport(
             trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice, knownAtOpen: scenario != .teamUnknown, offline: scenario == .teamOffline
         )
-        // The chats with earlier answers have the consent their first question recorded.
+        // The chats with earlier AI answers had the person's Allow.
         let consent = [.team, .teamDevice, .teamOffline].contains(scenario)
-            ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
+            ? TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }

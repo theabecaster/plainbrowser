@@ -89,11 +89,11 @@ func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 }
 
 // teamPolicySentences is docs/privacy.md's Plain Team bullet as the owner
-// approved it (2026-12-17: no consent, Plain's AI answers every question), one sentence each.
+// approved it (2026-12-20: Plain's AI once you allow it; team-ai-consent), one sentence each.
 var teamPolicySentences = []string{
-	"every account starts with Plain Team as a friend: a chat where Plain's AI answers questions about Plain, and each answer is marked as AI.",
-	"Each question you write there (as you typed it, up to 500 characters), with the version of Plain and your language, goes encrypted to Plain Team, a program Plain runs on Railway, which reads it and asks {PROVIDER} for the answer.",
-	"Writing in that chat is what sends a question; nothing else you do in Plain goes to {PROVIDER}.",
+	"every account starts with Plain Team as a friend: a chat where Plain's AI answers questions about Plain once you allow it, and each answer is marked as AI.",
+	"Each question you write there (as you typed it, up to 500 characters), with the version of Plain and your language, goes encrypted to Plain Team, a program Plain runs on Railway, which reads it and, once you allow Plain's AI, asks {PROVIDER} for the answer; with Not Now, Plain answers automatically instead and nothing goes to {PROVIDER}.",
+	"Writing in that chat after you allow Plain's AI is what sends a question to {PROVIDER}; nothing else you do in Plain goes to {PROVIDER}.",
 	"Plain Team sends {PROVIDER} the question, your earlier questions and its answers in that chat from the last day (from any of your devices), up to 3 of Plain's team's replies there from that day, and the help they need, with emails and phone numbers masked; it never sends your account, username or name.",
 	"If Plain Team asks and you tap Share, it also gets your Plain and iOS versions, your iPhone or iPad model and your language, keeps them with that day's questions and sends them to {PROVIDER} with your question.",
 	"{PROVIDER} does not train on them and deletes them within {N} days (unless it must keep them longer for abuse or legal reasons under its terms).",

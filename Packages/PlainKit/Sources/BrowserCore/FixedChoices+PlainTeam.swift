@@ -117,7 +117,14 @@ extension FixedChoices {
     /// The consent card's version (§10.5): a new wording asks again. 2 (2026-12-11): the card names
     /// who processes the questions ("Processed by <company>.", App Review 5.1.2(i)). A yes given on
     /// version 1 never saw that line, so it no longer counts: the person sees the new card once.
-    public static let teamConsentCardVersion = 2
+    /// 3 (2026-12-20, team-ai-consent): the card back after the AI-only days, when the bot implied a
+    /// yes (card 2) for every question; those and the old card's yeses no longer count.
+    public static let teamConsentCardVersion = 3
+    /// How long a question waits for the account's AI choice from Plain Team (a `team_consent`
+    /// "ask" sent when the chat opened on a device that does not know it) before the card shows:
+    /// long enough for a round trip on a slow network, short enough that the question never
+    /// seems lost. The typing dots show meanwhile.
+    public static let teamConsentAskWait: Duration = .seconds(3)
     /// How often the chat reads `team_assist` from the account status (§8.6): a new provider
     /// needs no release, and an hour is quick enough for a change nobody expects daily.
     public static let teamAssistCheckInterval: TimeInterval = 3600

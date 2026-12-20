@@ -2,8 +2,8 @@
 import XCTest
 
 /// Plain Team end to end against the DEV server and its real bot (build/plain-team-e2e/plan.md):
-/// a fresh account, the welcome without a push, an AI answer to the first question with no card
-/// to accept (owner, 2026-12-17), a place, Send to the Team and the team's reply, delete and after,
+/// a fresh account, the welcome without a push, the AI card at the first question and the AI's
+/// answer after Allow (team-ai-consent, 2026-12-20), a place, Send to the Team and the team's reply, delete and after,
 /// block, Spanish, no network (the unavailable line), a wrong anchor, the share sheet, and a
 /// Messages list already open when the thread comes. Fixtures never: the app's real engine, the dev server, the bot.
 ///
@@ -52,9 +52,13 @@ final class PlainTeamLiveTests: XCTestCase {
             .firstMatch.exists, "trusted: nothing says not verified")
         shot("02-welcome")
 
-        // 3-5. The first question goes straight to the AI: no card to accept (owner, 2026-12-17).
+        // 3-5. A fresh account has no answer: the first question shows the AI card and waits on it;
+        // Allow sends it to Plain's AI (team-ai-consent, 2026-12-20).
         ask("why does a site look different in reader view than on my laptop", in: app)
-        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 2), "no consent card")
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 10), "the AI card")
+        shot("04-ai-card")
+        allow.tap()
         let aiByline = app.descendants(matching: .any).matching(identifier: "team.byline").matching(NSPredicate(format: "label == 'AI'")).firstMatch
         let tapped = Date()
         let cameFromAI = aiByline.waitFor(timeout: 12)
@@ -191,8 +195,12 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertFalse(text(containing: "Plain's AI answers right away", in: app).exists, "not the English")
         shot("11-es-welcome")
         ask("¿cómo cambio el buscador?", in: app)
-        // The first question goes straight to the AI: no card to accept.
-        XCTAssertFalse(app.buttons["team.consent.no"].firstMatch.waitFor(timeout: 2), "no consent card")
+        // The AI card, in Spanish; Permitir sends the question to Plain's AI.
+        let title = app.descendants(matching: .any).matching(identifier: "team.ai.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 10), "the AI card")
+        XCTAssertEqual(title.label, "¿Responder con la IA de Plain?")
+        shot("11-es-card")
+        app.buttons["team.ai.allow"].firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "team.place").firstMatch.waitFor(timeout: 12), "an AI answer with its card")
         shot("11-es-answer")
         note("spanish", "done")

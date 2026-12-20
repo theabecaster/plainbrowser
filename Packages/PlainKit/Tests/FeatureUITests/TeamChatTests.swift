@@ -17,6 +17,11 @@ import Testing
         var refusedIDs: Set<String> = []
         var sentIDs: [String] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
+        /// The account's AI choice as Plain Team keeps it (team-ai-consent): an ask hears it, and a
+        /// choice sent is kept. "yes" by default, as for a person who already talked to Plain Team.
+        var accountChoice = "yes"
+        /// Every `team_consent` sent, apart from `sent` (which holds the rest, in order).
+        var consents: [[String: Any]] = []
         var failSends = false
         var blocked = false
         func isBlocked() -> Bool { blocked }
@@ -78,7 +83,18 @@ import Testing
             let kind = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["t"] as? String
             if holdsSends || (holdsQuestions && kind == "team_q") { await withCheckedContinuation { sendWaiters.append($0) } }
             if failSends || !stillWanted() { throw CancellationError() }
-            sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
+            let object = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            if kind == "team_consent" {
+                consents.append(object)
+                if object["state"] as? String == "ask" {
+                    let choice = accountChoice
+                    Task { @MainActor in self.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: choice, epoch: 1)) }
+                } else if let state = object["state"] as? String, accountChoice != "yes" {
+                    accountChoice = state
+                }
+                return clientID ?? UUID().uuidString.lowercased()
+            }
+            sent.append(object)
             let id = clientID ?? UUID().uuidString.lowercased()
             sentIDs.append(id)
             return id

@@ -134,8 +134,8 @@ final class PlainTeamCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A question straight to the AI (no consent card, owner 2026-12-17), its answer, and Info with
-    /// no AI Answers switch.
+    /// The AI card at the first question (team-ai-consent, 2026-12-20), Allow, the AI's answer under
+    /// the folded line, and Info with no AI switch.
     func testCapture2AIAnswer() throws {
         let app = launch("team-ai")
         openPlainTeam(app)
@@ -144,7 +144,11 @@ final class PlainTeamCaptureTests: XCTestCase {
         field.tap()
         field.typeText("where do I keep my cards")
         app.buttons["chat.composer.send"].firstMatch.tap()
-        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.waitFor(timeout: 1), "no consent card")
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 8), "the AI card")
+        pause(1)
+        shot("team-ai-card")
+        allow.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
             .waitFor(timeout: 8), "the AI's answer")
         pause(1)
@@ -157,7 +161,7 @@ final class PlainTeamCaptureTests: XCTestCase {
             // heading, no empty line (design lead, 2026-12-15).
             XCTAssertFalse(app.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
             XCTAssertFalse(app.descendants(matching: .any)["chat.gallery.heading"].firstMatch.exists, "no heading")
-            XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI Answers switch")
+            XCTAssertFalse(app.descendants(matching: .any)["chat.info.aiAnswers"].firstMatch.exists, "no AI switch: a yes is for good")
             shot("team-info")
         }
         app.terminate()
@@ -165,7 +169,7 @@ final class PlainTeamCaptureTests: XCTestCase {
 
     /// Info on the help chat once Plain Team sent a link: the Links heading over it, no switcher.
     func testCapture2InfoWithLinks() throws {
-        let app = launch("team-ai", extra: ["-PlainFixtureTeamLink"])
+        let app = launch("team-ai", extra: ["-PlainFixtureTeamLink", "-PlainFixtureTeamAccountChoice", "yes"])
         openPlainTeam(app)
         let title = app.descendants(matching: .any).matching(identifier: "chat.title").firstMatch
         XCTAssertTrue(title.waitFor(timeout: 5), "the chat's title")

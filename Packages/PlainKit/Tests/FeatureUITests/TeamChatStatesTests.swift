@@ -36,7 +36,15 @@ struct TeamChatStatesTests {
         func assistOffer() async -> TeamAssistOffer? { TeamAssistOffer(assist: provider == nil ? "articles" : "on", provider: provider) }
         func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
             guard stillWanted() else { throw CancellationError() }
-            sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
+            let object = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            // The account allowed Plain's AI (team-ai-consent): an ask hears yes.
+            if object["t"] as? String == "team_consent" {
+                if object["state"] as? String == "ask" {
+                    Task { @MainActor in self.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: "yes", epoch: 1)) }
+                }
+                return clientID ?? UUID().uuidString.lowercased()
+            }
+            sent.append(object)
             return clientID ?? UUID().uuidString.lowercased()
         }
         func states(_ ids: [String]) async -> [String: TeamSendState] { [:] }

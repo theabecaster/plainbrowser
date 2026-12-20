@@ -293,6 +293,103 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(linked.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
     }
 
+    // MARK: The AI card (team-ai-consent, 2026-12-20)
+
+    /// An account that never answered: the first question shows the card and waits on it. Nothing
+    /// is answered until a choice; VoiceOver reads the card top to bottom.
+    func testTheFirstQuestionShowsTheAICardAndWaits() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let title = element("team.ai.title", in: app)
+        XCTAssertTrue(title.waitFor(timeout: 8), "the card")
+        XCTAssertEqual(title.label, "Answer with Plain's AI?")
+        let body = element("team.ai.body", in: app), privacy = element("team.ai.privacy", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch, allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(body.exists && privacy.exists && notNow.exists && allow.exists, "the card's parts")
+        XCTAssertTrue(title.frame.minY < body.frame.minY && body.frame.minY < privacy.frame.minY && privacy.frame.minY < notNow.frame.minY,
+                      "title, body, link, then the buttons")
+        XCTAssertTrue(notNow.frame.minX < allow.frame.minX || notNow.frame.minY < allow.frame.minY, "Not Now before Allow")
+        XCTAssertFalse(answer(app).waitFor(timeout: 2), "nothing answered before a choice")
+        shot("team-ai-card")
+    }
+
+    /// Allow: the card folds to its line, plain text, and the question goes to Plain's AI.
+    func testAllowSendsTheQuestionToPlainsAI() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 8), "the card")
+        allow.tap()
+        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        XCTAssertEqual(line.label, "Answers from Plain's AI")
+        XCTAssertNotEqual(line.elementType, .button, "a yes is for good: its line is no button")
+        XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
+        // The card is not shown again.
+        ask("and where is my history", in: app)
+        XCTAssertFalse(element("team.ai.title", in: app).waitFor(timeout: 3), "no second card")
+        shot("team-ai-allowed")
+    }
+
+    /// Not Now: the card folds to "Automatic answers", and the question gets the automatic answer.
+    func testNotNowGivesTheAutomaticAnswers() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
+        notNow.tap()
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        XCTAssertEqual(line.label, "Automatic answers")
+        let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
+        XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.waitFor(timeout: 5), "an automatic answer")
+        XCTAssertFalse(answer(app).exists, "nothing from Plain's AI")
+        shot("team-ai-not-now")
+    }
+
+    /// Declined, then allow later (owner, 2026-12-20): a tap on "Automatic answers" opens the same
+    /// card; Allow there, and the next question goes to Plain's AI.
+    func testDeclinedThenAllowLater() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("how do I zoom", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
+        notNow.tap()
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(line.waitFor(timeout: 3), "the folded line")
+        line.tap()
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 3), "the card again")
+        shot("team-ai-reopened")
+        allow.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { line.exists && line.label == "Answers from Plain's AI" }, "allowed")
+        ask("where do I keep my cards", in: app)
+        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
+    }
+
+    /// The account answered on another device (or before a reinstall): no card.
+    func testAnAccountThatAllowedSeesNoCard() throws {
+        let app = launch("team-ai", extra: ["-PlainFixtureTeamAccountChoice", "yes"])
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
+    }
+
+    private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func answer(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
+    }
+
     // MARK: Helpers
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {

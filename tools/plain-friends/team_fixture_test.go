@@ -339,6 +339,10 @@ type fakeAI struct {
 	forgot     []string
 	forgetErr  error
 	implied    []string
+	// noYes: the account has no current yes (ImplyConsent says errNoConsent),
+	// and state is what ConsentState says ("none" when empty).
+	noYes bool
+	state string
 }
 
 func (a *fakeAI) Handle(_ context.Context, q AssistQuestion) (AssistOutcome, error) {
@@ -353,8 +357,27 @@ func (a *fakeAI) ImplyConsent(_ context.Context, account string) (string, int64,
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.implied = append(a.implied, account)
+	if a.noYes {
+		return "", 0, errNoConsent
+	}
 	return "openai", 7, nil
 }
+
+// ConsentState is AssistImplied: the account's choice for the phone.
+func (a *fakeAI) ConsentState(_ context.Context, account string) (string, int64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.noYes {
+		return "yes", 7, nil
+	}
+	if a.state == "" {
+		return "none", 0, nil
+	}
+	return a.state, 9, nil
+}
+
+// OwnProvider is the provider "auto" stands for.
+func (a *fakeAI) OwnProvider() string { return "openai" }
 
 func (a *fakeAI) SetConsent(_ context.Context, account string, c AssistConsent) error {
 	a.mu.Lock()

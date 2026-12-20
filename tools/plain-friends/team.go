@@ -39,6 +39,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,14 +89,37 @@ const (
 	// words as docs/help/lines.json's unavailable and notSure.
 	lineUnavailable   = "Can't answer right now, sorry. You can still send it to the team:"
 	lineUnavailableES = "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:"
+	// A question from a build of 2026-12-17 to 12-20 (provider "auto", no
+	// consent card) from an account with no yes (team-ai-consent): it cannot
+	// ask, so it says how to get AI answers, and Send to the Team still works.
+	// Plain text, no link: it never opens TestFlight or the App Store.
+	lineUpdateForAI   = "Update Plain to get answers from Plain's AI. You can still send this to the team:"
+	lineUpdateForAIES = "Actualiza Plain para tener respuestas de la IA de Plain. Aún puedes mandárselo al equipo:"
 	lineNotSure       = `Not sure on that one. Try asking how to do something, like "how do I reopen a closed tab?" or "where's Reader?" Or I can share it with the team.`
 	lineNotSureES     = `No lo tengo claro. Prueba a preguntarme cómo hacer algo, como "¿cómo reabro una pestaña cerrada?" o "¿dónde está Reader?" O lo comparto con el equipo.`
 )
 
-// autoProvider is a team_q's provider from a build with no consent card
-// (owner, 2026-12-17): writing to Plain Team is the choice, and the bot
-// answers with its own provider (AssistImplied).
+// autoProvider is a team_q's and a team_consent's provider from a build that
+// never knows the provider (since 2026-12-17): the bot answers with its own
+// provider, and only under the account's current yes (AssistImplied; it was
+// implied from 2026-12-17 to 12-20, never since team-ai-consent).
 const autoProvider = "auto"
+
+// ConsentCardCapability is what a team_q's "can" says when the build shows
+// the consent card (team-ai-consent): without a yes, the bot answers its
+// question with a team_a of kind "consent" (the account's state) and the
+// phone shows the card or the "goes to the team" line. An older build gets
+// lineUpdateForAI.
+const ConsentCardCapability = "consent"
+
+// consentKind is the team_a kind that carries the account's AI choice
+// ("yes", "no" or "none" as its text, the record's epoch in "epoch"): the
+// answer to a team_consent "ask" or to a question with no yes, and, sent to
+// every device of the account, the news of a change.
+const consentKind = "consent"
+
+// errNoConsent is assist.ErrNoConsent as the bot core sees it.
+var errNoConsent = errors.New("no consent")
 
 // inLang is es when the report's app was in Spanish, else en.
 func inLang(lang, en, es string) string {
@@ -125,11 +149,14 @@ type Assistant interface {
 	ForgetAccount(ctx context.Context, account string) error
 }
 
-// AssistImplied is optional: a question with provider "auto" counts as the
-// person's yes to the assistant's own provider. It returns that provider and
-// the consent epoch the question is asked under.
+// AssistImplied is optional: a question with provider "auto" is asked with
+// the assistant's own provider under the account's current yes. It returns
+// that provider and the consent epoch, or errNoConsent without a yes. It never
+// records a yes. ConsentState is the account's choice for the phone ("yes",
+// "no", "none") and its epoch.
 type AssistImplied interface {
 	ImplyConsent(ctx context.Context, account string) (provider string, epoch int64, err error)
+	ConsentState(ctx context.Context, account string) (state string, epoch int64, err error)
 }
 
 // AssistStatus is optional: the assistant's own status (spend) for
@@ -713,7 +740,28 @@ func (t *Team) onQuestion(ctx context.Context, f *Friend, in *Incoming) error {
 		return nil // an older build answers from its own help
 	}
 	if auto {
-		provider, epoch, err := implied.ImplyConsent(ctx, in.Header.SenderAccount.String())
+		account, device := in.Header.SenderAccount.String(), in.Header.SenderDevice.String()
+		provider, epoch, err := implied.ImplyConsent(ctx, account)
+		if errors.Is(err, errNoConsent) {
+			// No yes: nothing goes to the provider (App Review 5.1.2(i)). A
+			// build with the card hears the account's state and asks; an
+			// older one gets the update line with Send to the Team.
+			deadline := questionDeadline(time.Unix(*q.Expires, 0), in.Row.At, t.now())
+			if slices.Contains(q.Can, ConsentCardCapability) {
+				state, at, err := implied.ConsentState(ctx, account)
+				if err != nil {
+					return later(fmt.Errorf("team_q: %w", err))
+				}
+				if err := t.sendConsentState(t.db, "answer-"+q.ID, q.ID, account, device, state, at, deadline); err != nil {
+					return t.fail(f, "team_q", err)
+				}
+				return nil
+			}
+			if err := t.sendFixed(t.db, q.ID, account, device, inLang(q.Lang, lineUpdateForAI, lineUpdateForAIES), "report", deadline); err != nil {
+				return t.fail(f, "team_q", err)
+			}
+			return nil
+		}
 		if err != nil {
 			return later(fmt.Errorf("team_q: %w", err))
 		}
@@ -854,32 +902,95 @@ func questionDeadline(expires time.Time, rowAtMs int64, now time.Time) time.Time
 	return d
 }
 
-// onConsent passes a team_consent to the assistant (§4.5).
+// onConsent passes a team_consent to the assistant (§4.5). Provider "auto"
+// is a choice about the assistant's own provider (the phone never knows it).
+// State "ask" changes nothing: the asking device hears the account's choice
+// (a new device, a reinstall). After a change every device of the account
+// hears the new choice, so a card open on another device settles
+// (team-ai-consent, 2026-12-20).
 func (t *Team) onConsent(ctx context.Context, f *Friend, in *Incoming) error {
 	var c teamConsentBody
 	if err := json.Unmarshal(in.Raw, &c); err != nil {
 		return skip("team_consent: malformed")
 	}
 	if c.V == nil || *c.V != 1 || c.Provider == "" || !shortOK(c.Provider, 64) || c.CardV == nil || c.Epoch == nil ||
-		(c.State != "yes" && c.State != "no" && c.State != "off") {
+		(c.State != "yes" && c.State != "no" && c.State != "off" && c.State != "ask") {
 		return skip("team_consent: malformed")
 	}
 	if t.ai == nil {
 		return nil
 	}
-	if err := t.ai.SetConsent(ctx, in.Header.SenderAccount.String(),
-		AssistConsent{Provider: c.Provider, State: c.State, CardV: *c.CardV, Epoch: *c.Epoch}); err != nil {
+	account, device := in.Header.SenderAccount.String(), in.Header.SenderDevice.String()
+	implied, _ := t.ai.(AssistImplied)
+	if c.State == "ask" {
+		if implied == nil || c.Provider != autoProvider {
+			return nil
+		}
+		state, at, err := implied.ConsentState(ctx, account)
+		if err != nil {
+			return later(fmt.Errorf("team_consent: %w", err))
+		}
+		key := "consent-ask-" + in.Header.ClientID.String()
+		if err := t.sendConsentState(t.db, key, "consent", account, device, state, at, t.now().Add(consentStateTTL)); err != nil {
+			return t.fail(f, "team_consent", err)
+		}
+		return nil
+	}
+	provider := c.Provider
+	if provider == autoProvider {
+		own, ok := t.ai.(interface{ OwnProvider() string })
+		if !ok {
+			return nil
+		}
+		provider = own.OwnProvider()
+		// A yes is for good (owner, 2026-12-20: "if they allowed then it
+		// stays at that and can't be turned off"): a no from the card after
+		// a yes (two devices answering at once, or a phone that had not heard)
+		// changes nothing; every device hears the yes below.
+		if c.State != "yes" && implied != nil {
+			state, _, err := implied.ConsentState(ctx, account)
+			if err != nil {
+				return later(fmt.Errorf("team_consent: %w", err))
+			}
+			if state == "yes" {
+				return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
+			}
+		}
+	}
+	if err := t.ai.SetConsent(ctx, account,
+		AssistConsent{Provider: provider, State: c.State, CardV: *c.CardV, Epoch: *c.Epoch}); err != nil {
 		// The assistant's own table could not be written: take the row again.
 		return later(fmt.Errorf("team_consent: %w", err))
 	}
 	if c.State != "yes" {
 		// A question waiting from before the withdrawal is not asked.
-		if _, err := t.db.Exec(`DELETE FROM questions WHERE account = ? AND state != 'done'`, in.Header.SenderAccount.String()); err != nil {
+		if _, err := t.db.Exec(`DELETE FROM questions WHERE account = ? AND state != 'done'`, account); err != nil {
 			return t.fail(f, "team_consent", err)
 		}
 	}
+	if implied != nil && c.Provider == autoProvider {
+		return t.sendConsentNews(account, in.Header.ClientID.String(), implied, ctx)
+	}
 	return nil
 }
+
+// sendConsentNews tells every device of the account its AI choice as it now
+// stands, so a card open on another device folds (an older yes than the
+// record, or a no after a yes, changes nothing, and says so).
+func (t *Team) sendConsentNews(account, client string, implied AssistImplied, ctx context.Context) error {
+	state, at, err := implied.ConsentState(ctx, account)
+	if err != nil {
+		return later(fmt.Errorf("team_consent: %w", err))
+	}
+	if err := t.sendConsentState(t.db, "consent-news-"+client, "consent", account, "", state, at, t.now().Add(consentStateTTL)); err != nil {
+		return later(fmt.Errorf("team_consent: %w", err))
+	}
+	return nil
+}
+
+// consentStateTTL is how long the news of an AI choice may wait to be
+// delivered: a phone that comes back later asks again when its chat opens.
+const consentStateTTL = time.Hour
 
 func clip(s string, n int) string {
 	if scalars(s) <= n {

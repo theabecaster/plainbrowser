@@ -99,6 +99,23 @@ extension ConversationViewController {
             animateNextLayout = true
             teamFolds = true
             team.answerDevice(share, entry: message.id)
+        case .ai(let allow):
+            // The card folds to its quiet line where it is, and what is below closes up with it.
+            animateNextLayout = true
+            teamFolds = true
+            team.update(facts: deviceFacts())
+            Signposts.signposter.emitEvent(Signposts.teamAIChoice, "\(allow ? "allow" : "notNow", privacy: .public)")
+            team.answerAICard(allow, entry: message.id)
+        case .privacy:
+            // The policy names who processes the questions and what is kept (owner, 2026-12-10). It
+            // opens in a tab, like a link in any chat.
+            Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
+            host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
+        case .aiReopen:
+            // "Automatic answers" opens the card again where it is (owner, 2026-12-20).
+            animateNextLayout = true
+            teamFolds = true
+            team.reopenAICard(entry: message.id)
         }
     }
 

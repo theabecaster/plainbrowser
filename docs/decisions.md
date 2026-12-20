@@ -19468,4 +19468,7 @@ question" (2026-12-17).
   so it never opens TestFlight (audit A10).
 - **The risk left:** the backfilled yeses were not given on a card. That is the owner's call. The
   reviewer's account is fresh, so App Review sees the card.
+- **The privacy policy** (both copies, dated December 20, 2026; owner approved 2026-12-20): Plain
+  Team's bullet now says Plain's AI answers "once you allow it"; with Not Now, Plain answers
+  automatically and nothing goes to the provider.
 - **Deploy:** the bot first, then the app. No plain-server change.

@@ -797,11 +797,13 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
+        // Read before the engine is asked: the send may end (cancelled) while it answers.
+        let sending = savesInFlight[message.id] != nil
         do {
             if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
                 threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
             }
-        } catch MessagesError.notFound where savesInFlight[message.id] != nil {
+        } catch MessagesError.notFound where sending {
             // The send had not reached the engine: it is cancelled as it does, and its bubble goes.
         }
     }

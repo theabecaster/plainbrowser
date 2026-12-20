@@ -248,21 +248,13 @@ func (s *Service) Digest(ctx context.Context) error {
 	if st.DigestOn != nil && !utcDay(*st.DigestOn).Before(today) {
 		return nil
 	}
-	open, err := OpenReports(ctx, s.Pool)
+	d, err := loadDigest(ctx, s.Pool, now, s.Rules.StaleAfter)
 	if err != nil {
 		return err
 	}
-	held, err := HeldComments(ctx, s.Pool)
-	if err != nil {
-		return err
-	}
-	appeals, err := Appeals(ctx, s.Pool, false, nil)
-	if err != nil {
-		return err
-	}
-	if len(open) > 0 || len(held) > 0 || len(appeals) > 0 {
+	if d.openTotal > 0 || d.heldTotal > 0 || d.appealsTotal > 0 {
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := s.Mail.Send(sctx, DigestMessage(s.To, open, held, now, s.Rules.StaleAfter, appeals...))
+		err := s.Mail.Send(sctx, digestMessage(s.To, d, now, s.Rules.StaleAfter))
 		cancel()
 		if err != nil {
 			s.Log.Error("report digest not sent", slog.String("kind", "report_digest"))
@@ -306,7 +298,7 @@ type Item struct {
 // each kind (the rest go in the next alert): child safety first, then
 // oldest first.
 func Pending(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	list, err := reports(ctx, q, true, batchMax)
+	list, err := reports(ctx, q, true, false, batchMax)
 	sort.SliceStable(list, func(i, j int) bool {
 		ui, uj := list[i].Kind != KindAI && list[i].Category == 1, list[j].Kind != KindAI && list[j].Category == 1
 		if ui != uj {
@@ -319,7 +311,13 @@ func Pending(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
 
 // OpenReports lists every open report, oldest first.
 func OpenReports(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	list, err := reports(ctx, q, false, nil)
+	return openOldest(ctx, q, nil)
+}
+
+// openOldest lists the open reports oldest first, at most limit of each
+// kind (nil: all). The oldest limit overall are among them.
+func openOldest(ctx context.Context, q *pgxpool.Pool, limit any) ([]Item, error) {
+	list, err := reports(ctx, q, false, true, limit)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Received.Before(list[j].Received) })
 	return list, err
 }
@@ -331,14 +329,14 @@ func handleOrGone(h *string) string {
 	return "@" + *h
 }
 
-// limit nil: all of them.
-func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]Item, error) {
+// limit nil: all of them. oldestFirst: by age alone, child safety not first.
+func reports(ctx context.Context, q *pgxpool.Pool, onlyNew, oldestFirst bool, limit any) ([]Item, error) {
 	var out []Item
 	rows, err := q.Query(ctx, `SELECT r.report_id, r.received_at, r.category, r.items,
 		coalesce((SELECT array_agg(coalesce('@' || a.handle, 'deleted account') ORDER BY x.n)
 			FROM unnest(r.reported) WITH ORDINALITY AS x(id, n) LEFT JOIN accounts a ON a.id = x.id), '{}')
 		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL)
-		ORDER BY r.category = 1 DESC, r.received_at LIMIT $1`, limit, onlyNew)
+		ORDER BY (r.category = 1 AND NOT $3) DESC, r.received_at LIMIT $1`, limit, onlyNew, oldestFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +356,7 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 			ORDER BY o.at DESC, o.id DESC LIMIT 1), false)
 		FROM comment_reports r LEFT JOIN accounts a ON a.id = r.author LEFT JOIN comments c ON c.id = r.comment_id
 		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL)
-		ORDER BY r.category = 1 DESC, r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew)
+		ORDER BY (r.category = 1 AND NOT $4) DESC, r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew, oldestFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -438,8 +436,12 @@ type Held struct {
 
 // HeldComments lists the held comments, oldest first.
 func HeldComments(ctx context.Context, q *pgxpool.Pool) ([]Held, error) {
+	return heldOldest(ctx, q, nil)
+}
+
+func heldOldest(ctx context.Context, q *pgxpool.Pool, limit any) ([]Held, error) {
 	rows, err := q.Query(ctx, `SELECT c.id, c.host, (SELECT count(*) FROM comment_reports r WHERE r.comment_id = c.id AND r.state = 'open')
-		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at`)
+		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -589,28 +591,83 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 	}
 }
 
-// DigestMessage is the daily digest.
+// digestData is what the daily digest says: the first digestLines of each
+// list, and the counts, the oldest and the late ones over all of them.
+type digestData struct {
+	open         []Item
+	openTotal    int
+	openLate     int
+	openOldest   time.Time
+	held         []Held
+	heldTotal    int
+	appeals      []AppealItem
+	appealsTotal int
+	overdue      int
+}
+
+// loadDigest reads the digest's data without loading every case: counts
+// and the oldest come from the database, and each list is cut to
+// digestLines there.
+func loadDigest(ctx context.Context, q *pgxpool.Pool, now time.Time, staleAfter time.Duration) (digestData, error) {
+	var d digestData
+	var oldest *time.Time
+	if err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE t <= $1), min(t) FROM (
+			SELECT received_at AS t FROM reports WHERE state = 'open'
+			UNION ALL SELECT created_at FROM comment_reports WHERE state = 'open'
+			UNION ALL SELECT received_at FROM ai_reports WHERE state = 'open') x`, now.Add(-staleAfter)).
+		Scan(&d.openTotal, &d.openLate, &oldest); err != nil {
+		return d, err
+	}
+	if oldest != nil {
+		d.openOldest = *oldest
+	}
+	open, err := openOldest(ctx, q, digestLines)
+	if err != nil {
+		return d, err
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Received.Before(open[j].Received) })
+	d.open = open[:min(len(open), digestLines)]
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM comments WHERE state = 'held'`).Scan(&d.heldTotal); err != nil {
+		return d, err
+	}
+	if d.held, err = heldOldest(ctx, q, digestLines); err != nil {
+		return d, err
+	}
+	if err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE at <= $1) FROM mod_appeals WHERE state = 'waiting'`,
+		now.Add(-AppealOverdue)).Scan(&d.appealsTotal, &d.overdue); err != nil {
+		return d, err
+	}
+	d.appeals, err = Appeals(ctx, q, false, digestLines)
+	return d, err
+}
+
+// DigestMessage is the daily digest of the lists as given.
 func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfter time.Duration, appeals ...AppealItem) mail.Message {
-	var b strings.Builder
-	subject := "Plain: " + plural(len(open), "open report", "open reports")
-	late := 0
-	var oldest time.Time
+	d := digestData{open: open, openTotal: len(open), held: held, heldTotal: len(held), appeals: appeals, appealsTotal: len(appeals)}
 	for _, it := range open {
 		if now.Sub(it.Received) >= staleAfter {
-			late++
+			d.openLate++
 		}
-		if oldest.IsZero() || it.Received.Before(oldest) {
-			oldest = it.Received
+		if d.openOldest.IsZero() || it.Received.Before(d.openOldest) {
+			d.openOldest = it.Received
 		}
 	}
-	overdue := 0
 	for _, a := range appeals {
 		if now.Sub(a.At) >= AppealOverdue {
-			overdue++
+			d.overdue++
 		}
 	}
+	d.open, d.held, d.appeals = open[:min(len(open), digestLines)], held[:min(len(held), digestLines)], appeals[:min(len(appeals), digestLines)]
+	return digestMessage(to, d, now, staleAfter)
+}
+
+func digestMessage(to string, d digestData, now time.Time, staleAfter time.Duration) mail.Message {
+	var b strings.Builder
+	open, held, appeals := d.open, d.held, d.appeals
+	late, oldest, overdue := d.openLate, d.openOldest, d.overdue
+	subject := "Plain: " + plural(d.openTotal, "open report", "open reports")
 	if len(appeals) > 0 {
-		subject += ", " + plural(len(appeals), "appeal waiting", "appeals waiting")
+		subject += ", " + plural(d.appealsTotal, "appeal waiting", "appeals waiting")
 	}
 	if overdue > 0 {
 		subject += fmt.Sprintf(", %d overdue", overdue)
@@ -620,40 +677,37 @@ func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfte
 		fmt.Fprintf(&b, "LATE: %s past %d hours. The 24-hour promise breaks soon; act on them first.\n\n",
 			plural(late, "report is", "reports are"), int(staleAfter/time.Hour))
 	}
-	if len(open) > 0 {
-		fmt.Fprintf(&b, "%s, oldest %d hours.\n", plural(len(open), "open report", "open reports"), int(now.Sub(oldest)/time.Hour))
-		for i, it := range open {
-			if i == digestLines {
-				fmt.Fprintf(&b, "  and %d more: plain-server reports list\n", len(open)-digestLines)
-				break
-			}
+	if d.openTotal > 0 {
+		fmt.Fprintf(&b, "%s, oldest %d hours.\n", plural(d.openTotal, "open report", "open reports"), int(now.Sub(oldest)/time.Hour))
+		for _, it := range open {
 			mark := ""
 			if now.Sub(it.Received) >= staleAfter {
 				mark = "  LATE"
 			}
 			fmt.Fprintf(&b, "  %s  %-7s  %s%s\n", it.ID, it.Kind, Age(now, it.Received), mark)
 		}
+		if d.openTotal > len(open) {
+			fmt.Fprintf(&b, "  and %d more: plain-server reports list\n", d.openTotal-len(open))
+		}
 	} else {
 		b.WriteString("No open reports.\n")
 	}
-	if len(held) > 0 {
-		fmt.Fprintf(&b, "\n%s on hold, hidden until you restore or remove:\n", plural(len(held), "comment", "comments"))
-		for i, h := range held {
-			if i == digestLines {
-				fmt.Fprintf(&b, "  and %d more: plain-server comments held\n", len(held)-digestLines)
-				break
-			}
+	if d.heldTotal > 0 {
+		fmt.Fprintf(&b, "\n%s on hold, hidden until you restore or remove:\n", plural(d.heldTotal, "comment", "comments"))
+		for _, h := range held {
 			fmt.Fprintf(&b, "  %s  %s  %s\n", h.ID, devices.Safe(h.Host), plural(h.OpenReports, "open report", "open reports"))
+		}
+		if d.heldTotal > len(held) {
+			fmt.Fprintf(&b, "  and %d more: plain-server comments held\n", d.heldTotal-len(held))
 		}
 	}
 	if len(appeals) > 0 {
-		fmt.Fprintf(&b, "\n%s, oldest %s (answer within 14 days):\n", plural(len(appeals), "appeal waiting", "appeals waiting"), Age(now, appeals[0].At))
-		for i, a := range appeals {
-			if i == digestLines {
-				fmt.Fprintf(&b, "  and %d more: plain-server appeals list\n", len(appeals)-digestLines)
-				break
-			}
+		fmt.Fprintf(&b, "\n%s, oldest %s (answer within 14 days):\n", plural(d.appealsTotal, "appeal waiting", "appeals waiting"), Age(now, appeals[0].At))
+		for _, a := range appeals {
 			b.WriteString(appealLine(a, now))
+		}
+		if d.appealsTotal > len(appeals) {
+			fmt.Fprintf(&b, "  and %d more: plain-server appeals list\n", d.appealsTotal-len(appeals))
 		}
 	}
 	b.WriteString("\nplain-server reports summary, then reports list and reports show <id>. Run inside the service: railway ssh -- <command>\n")

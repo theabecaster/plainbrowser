@@ -187,6 +187,9 @@ func (s *Service) HandleHandleCheck(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	h, reason := handles.Normalize(req.Handle)
+	if reason == "" && s.handleBlocked(h) {
+		reason = handles.Reserved
+	}
 	if reason == "" {
 		taken, err := handleTaken(ctx, s.Pool, h, sess.Account, s.now())
 		if err != nil {
@@ -224,6 +227,9 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	h, reason := handles.Normalize(req.Handle)
+	if reason == "" && s.handleBlocked(h) {
+		reason = handles.Reserved
+	}
 	switch reason {
 	case "":
 	case handles.Reserved:
@@ -444,4 +450,9 @@ func (s *Service) dropAppleIdentity(ctx context.Context, tx pgx.Tx, account ids.
 	// Tickets and held tokens of this subject die with the identity.
 	_, err = tx.Exec(ctx, `DELETE FROM signup_tickets WHERE sub = $1`, sub)
 	return err
+}
+
+// handleBlocked reports whether the word list refuses the handle (audit A6).
+func (s *Service) handleBlocked(h string) bool {
+	return s.HandleBlocked != nil && s.HandleBlocked(h)
 }

@@ -55,6 +55,33 @@ emoji images bundled (4.5.6); Night Shift is not in the iOS app.
 Support (linked), Browsing History and Search History (not linked), all App Functionality, then
 Publish.
 
+**Server fixes (lane `server-review-fixes`, 2026-12-20): Fixed, the lead deploys.** All four take
+effect with the next production server deploy (and, for B3, the next bot deploy). The app needs no
+change.
+
+- **A6 (1.2), handles and the word list. Fixed.** Setting or changing a handle runs the Site
+  Comments word list by the same whole-word rule (`.` and `_` end a word; spaced letters and plurals
+  count; trailing digits are also dropped and checked). A hit is refused as reserved: the check
+  answers `unavailable`/`reserved` and the set 409 `handle_reserved`, which the app already shows
+  as "unavailable". Handles taken before the deploy are not checked again.
+- **A11 (1.2), the request gate. Fixed.** In a DM that is a request (or a deleted request) for
+  the recipient, the sender has one message bundle, as before, and now at most two control bundles
+  per request (the profile the app sends with the message, and one more). A third (an edit, a
+  profile, any other control) is 403 `request_pending`, which the app already holds until the
+  accept, as it holds a second message: no retry loop. A retract (unsend) always goes. If the sender
+  edits twice before the profile is queued, the profile waits for the accept. Migration 0050 adds
+  the counter table. A reaction sent as the request's one message is still possible: the
+  server cannot see a message's kind (end-to-end encrypted).
+- **A12 (5.1.1(v)), `team_dms`. Fixed.** Delete Account removes Plain Team's record of its DM with
+  the account, a late bot reply does not record it again, and the daily `expire_history` job
+  sweeps the rows production already holds for deleted accounts (within a day of the deploy).
+- **B3 (5.1.2), one provider. Fixed.** The server answers `GET /v1/team/provider` (no session)
+  with its `PLAIN_TEAM_AI_PROVIDER`, the provider whose processor the policy names.
+  `plain-team check-config` reads it and exits 2 when the bot's own `PLAIN_TEAM_AI_PROVIDER`
+  differs, when the server has no provider, or when it cannot read it. At run time a mismatch
+  already fails closed: the app's consent carries the server's provider and the bot answers no
+  question whose provider is not its own.
+
 The full list, with file and line for each fix, is in the lane's audit
 (`build/app-store-audit-proof/audit.md` on the lead's Mac; not in the repo).
 

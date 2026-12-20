@@ -7580,6 +7580,26 @@ entry's bullets).
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.
+- **Integrity rules (fix-sync-integrity, 2026-12-20, bug audit D2 D4 D5 D8 D9 W16 M3):**
+  - A history delete not yet sent when sync stops (iCloud off, sign-out, a switch) is held for its
+    account (`heldHistoryClears`, kept across stops) and goes back into the outbox, and into the
+    deletes fetched visits are checked against, when that account starts again; never for another
+    account, and not after a purge (iCloud holds nothing to clear).
+  - "Same value as last sent" skips a send only when no send of another value (or a delete) of that
+    record is on its way; an acknowledged save or delete whose thing changed meanwhile pushes again.
+  - A `HistoryClear` whose `url` field is there but unreadable is dropped: only a record with no
+    `url` field deletes every page. No `scope` field: a new field needs a CloudKit Production
+    schema deploy, and a TestFlight build never depends on a console step.
+  - A zone lost in iCloud (`zoneNotFound`, encrypted data reset) forgets and re-marks only the
+    kinds that zone holds (`SyncZone.kinds(in:)`); the other zone's record names, and its pending
+    deletes, stay.
+  - A fetched reading list note that is a `SyncLimits.excerpt`-long prefix of the longer note kept
+    here never replaces it (notes are cut to 1,000 characters on the way up).
+  - Another device's page delete takes that page's address-bar picks only up to the delete's time.
+  - Another device's history delete stops an import under way, as a local one does.
+  - Deleting a favorite, reading list page or package drops it from `syncExcluded` (triggers,
+    `v18.syncExcludedRelease`): added again after a switch of account, it syncs to that account.
+    Rows excluded before this build stay excluded.
 - **Status:** no sync UI. iCloud full is the one state that needs the user: a toast once per
   launch. Everything else (offline, signed out, rate limits) waits quietly.
 - **Test isolation:** an isolated run never makes the engine or touches iCloud
@@ -19472,3 +19492,127 @@ question" (2026-12-17).
   Team's bullet now says Plain's AI answers "once you allow it"; with Not Now, Plain answers
   automatically and nothing goes to the provider.
 - **Deploy:** the bot first, then the app. No plain-server change.
+
+## App Review server fixes: handles, the request gate, team_dms, one provider (2026-12-20, server-review-fixes)
+
+The 2026-12-20 App Store audit's server items A6, A11, A12 and B3 (`docs/app-store-readiness.md`,
+"Audit of 2026-12-20").
+
+- **Handles pass the word list (A6, 1.2).** A handle is public (Site Comments, `/@handle`), so the
+  Site Comments word list now refuses it, with the comment filter's own whole-word rule: no new
+  list, no second matcher. A handle's `.` and `_` end a word, so `bad_word` is two words; and the
+  handle is checked again without its trailing digits, since `word123` is one word to the filter
+  and handles often end in a number. The refusal is the reserved list's (`reserved`,
+  `handle_reserved`), which the app already shows as "unavailable": no new reason code, no new
+  string, and nothing says which word. Handles taken before are not checked again: a sweep would
+  take a name from someone with no notice, and moderation already handles a reported handle.
+- **The request gate counts control bundles (A11, 1.2).** A request's sender had one message
+  bundle but unlimited control bundles, so edits, profiles and the rest could keep changing what
+  the person asked sees. Now at most two per request generation (`requestControlMax`): the app
+  sends exactly one, the profile that goes with the message, and one more is room for a resend.
+  A third is 403 `request_pending`, the answer the app already gives every outbox item a hold
+  until the accept, so an older app neither crashes nor retries in a loop. The server cannot tell
+  a profile from an edit (both are encrypted control bundles), so a sender who edits twice before
+  the profile is queued has the profile wait for the accept: the request then shows the handle
+  without the name, an accepted cost. A retract always goes when it is one (every envelope to
+  another device says retract, not just a `retract_seq`): it only takes the sender's own message
+  back. A deleted request counts the same way. Groups are
+  unchanged: they have no one-message gate, so a control bundle there is no worse than a message.
+  The server cannot see a message's kind, so the one message may still be a reaction.
+  - **Why a table (migration 0050) and not `rate_counters`:** those windows end after a day, which
+    would give two more every day; the gate is per request. No foreign key, so the previous
+    build's history purge cannot fail on it during the overlap.
+- **`team_dms` goes with the account (A12, 5.1.1(v)).** Delete Account deletes the row of Plain
+  Team's DM with the account, and the history purge deletes it with the conversation. A reply the
+  bot had on its way never records a DM whose other member's identity is deleted. The daily
+  `expire_history` job also sweeps rows an older build left (production's existing ones, and any
+  a previous build's Delete Account leaves during a deploy's overlap), with the `request_controls`
+  rows of a gone sender or conversation.
+- **One provider for the policy and the bot (B3, 5.1.2).** The bot and the server are two services
+  with their own copy of `PLAIN_TEAM_AI_PROVIDER`. The server is the source (its value fills the
+  policy's processor), so it answers `GET /v1/team/provider` with no session, and `plain-team
+  check-config` exits 2 when the bot's own value differs, when the server has none, or when it
+  cannot be read. The route tells nothing new: the policy page names the company already, and the
+  route names no company. At run time a mismatch was already safe: the app's consent carries the
+  server's provider and the bot answers no question whose provider is not its own.
+  - **Considered:** the bot reading the provider from the server at start instead of its own
+    variable. Rejected: the bot needs its provider's key and model anyway, and a start that
+    depends on the server's answer would keep the bot down whenever the server is.
+
+## Server push and alert fixes (fix-server-push, 2026-12-20)
+
+- **An unsend rebuilds a busy group's job.** A busy group's one job per device shows the newest
+  message; the earlier ones were folded into it. When that message is unsent, the job is deleted
+  and a new one is made for the newest remaining unread message that has no job of its own, with
+  the same due time. Messages that already had a job are not touched.
+- **A job that has failed a send is never folded into.** Coalescing only takes jobs with
+  `attempts = 0`; a later message gets its own job, so it is not given up with the old one.
+- **Owner pushes retry silently** (the same rule as messages: the sound is only on attempt 0), and
+  the hourly reminder makes one job per overdue report (`seq` 1 and the job id make its collapse id, so
+  reminders never replace the new-report alert or each other on the phone).
+- **The digest reads counts from the database**, and loads at most 100 rows per section.
+- **A stuck Plain Team mail does not stop the health check.** The check still runs and keeps the
+  problems current; it stores no second mail until the stored one is sent, and the send's error is
+  still returned.
+## Messages: refused for good means gone; the share sheet only promises what it holds (2026-12-20, fix-messages-engine)
+
+From the pre-submission bug audit (`build/bug-audit-proof/findings.md`, D3, D6, D10, D11, W9).
+
+- **An outbox item's day counts from its tap.** "Not Delivered" for want of an answer tries again
+  on the next connect within a day (`messagesOutboxAutoRetryWithin`). A message's day is its own
+  `sent_at`; an edit's, unsend's or reaction's is its client id's time (UUIDv7), never the
+  `sent_at` of the older message it names and never the `created_at` a requeue resets. A reaction
+  made offline to a week-old message still goes (D3). A reaction a later tap replaced is never
+  requeued: it leaves the outbox, so it cannot win over that tap at the server.
+- **A reaction refused for good goes.** No Retry exists for a reaction, so one the server refuses
+  for good (`not_member`, `plain_team`, a list that does not verify, any final code) is deleted with
+  its outbox item while the reaction row still holds its tap, as a refused countdown answer
+  already was. An earlier confirmed emoji is not kept on the phone, so it is not put back; keeping
+  it would need a field in `OutboxContent`. Rows an earlier build kept as refused go on the next
+  connect (`requeueUnanswered`, idempotent) (W9, feedback r39 e).
+- **An edit Plain Team's chat refuses is taken back.** The edit is found by its tap (its client id's
+  time is its `message_edit.edited_at`), and it and every later edit of the message go, history
+  rows and outbox items: each goes to the same chat and would be refused too. The text, count and
+  time before it come back; mentions are cleared (a DM has none). Edits an earlier build only
+  marked refused are taken back on the next connect (r39 e).
+- **A new phone reads every page of an actor's device-list history** before it judges a chat's
+  first commit (`fetchListHistory`); one page could not link a device from past version 100 to the
+  pin, and a valid chat was dropped. A refused history is logged apart from a chain that fails (D10).
+- **Send Later only for what the sheet holds.** `ShareResult.kept` names the picks whose record the
+  sheet keeps. Send Later is offered only when every pick still waiting has one; a pick that failed
+  before its record was written (the session file unreadable) leaves Try Again alone. `sendLater()` returns how many records went; with none the sheet never
+  says "Saved. Open Plain to send it." (D6).
+- **Cancel leaves a mark when it cannot remove.** A cancelled record that can be neither renamed
+  nor removed gets a `cancelled` file; the import deletes such a record unsent. Only when the mark
+  cannot be written either does the sheet keep holding the record and its lock, for the life of
+  the extension's process (D11).
+- **Not in this lane:** Delete or Undo pressed before a new send reaches the engine (needs
+  `MessagesService.swift` or `AccountSession.swift`), and Retry still offered on a refused message
+  (`ConversationViewController.swift`, r38 a).
+## Downloads, tab state, translation and reader: audit fixes (2026-12-20, fix-downloads-engine)
+
+From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
+
+- **A download never takes a name a row holds.** Before a name is picked, rows of that name whose
+  file was deleted in Files (or replaced there) go, and the names the other rows hold are not free.
+  Each finished row records its file's number (inode); Delete File deletes only that file, and a
+  different file at that path keeps its place (the row goes). The number is kept in memory: a
+  kept row reads it again at launch. Persisting it needs `DownloadEntry` (Storage), a follow-up.
+- **A tab state file that can't be read is never overwritten by what stands in for it.** A read
+  that fails with an I/O error (not a missing file, not one that doesn't decode) leaves the tab
+  on its address with its saves off. They start again only after a navigation the user asked
+  for commits (a load from Plain's chrome, a tapped link or form); a reload, a redirect or the
+  page's own script does not count. A later restore of the tab reads the file again.
+- **Translating always ends.** A start script that throws goes to the failed path (and stops what
+  it started); the first pass ends after its first visibility check when nothing near the screen
+  has text to translate. No timeout yet: it needs a `FixedChoices` value, outside this lane.
+- **A navigation that becomes a download gives the page its own content rules back** (also one
+  refused at its response, and Post View over a page). Blocked pages keep the destination's rules
+  until Go Back, as before.
+- **Reader's kept article lasts while the page is as it was.** Each read watches the page with one
+  MutationObserver in the reader world (text, nodes, `hidden`, `aria-hidden`), disconnected at its
+  first callback: no cost on busy pages after that.
+- **Summary text reads every text in document order**, each in its nearest block (`div` included),
+  never script, style or template text.
+- **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
+  never used twice and an entry can go when its tab closes.

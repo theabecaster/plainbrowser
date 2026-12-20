@@ -26,7 +26,8 @@
     "v16.historyImport",
     "v16.sync",
     "v17.packages",
-    "v17.packagesSync"
+    "v17.packagesSync",
+    "v18.syncExcludedRelease"
   ],
   "objects" : [
     [
@@ -664,6 +665,24 @@
       "historyRanked_text",
       "historyPlace",
       "CREATE TRIGGER historyRanked_text AFTER UPDATE OF title, address ON historyPlace\nWHEN new.frecency IS old.frecency AND old.searchOrder IS NOT NULL BEGIN\n    INSERT INTO historyRanked(historyRanked, rowid, title, address)\n    SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL;\nINSERT INTO historyLead(historyLead, rowid, lead)\n    SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL;\n    INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id;\nINSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id;\nEND"
+    ],
+    [
+      "trigger",
+      "sync_excluded_favorite_ad",
+      "favorite",
+      "CREATE TRIGGER sync_excluded_favorite_ad AFTER DELETE ON \"favorite\" BEGIN DELETE FROM syncExcluded WHERE kind = 'favorite' AND key = old.url; END"
+    ],
+    [
+      "trigger",
+      "sync_excluded_package_ad",
+      "package",
+      "CREATE TRIGGER sync_excluded_package_ad AFTER DELETE ON \"package\" BEGIN DELETE FROM syncExcluded WHERE kind = 'package' AND key = old.key; END"
+    ],
+    [
+      "trigger",
+      "sync_excluded_reading_ad",
+      "readingListItem",
+      "CREATE TRIGGER sync_excluded_reading_ad AFTER DELETE ON \"readingListItem\" BEGIN DELETE FROM syncExcluded WHERE kind = 'readingItem' AND key = old.url; END"
     ],
     [
       "trigger",

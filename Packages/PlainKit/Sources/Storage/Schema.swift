@@ -274,6 +274,13 @@ extension Schema {
         migrator.registerMigration("v17.packagesSync") { db in
             try SyncSchema.createPackages(in: db)
         }
+
+        // A favorite, reading list page or package deleted here leaves `syncExcluded`, so one
+        // added again after a switch of iCloud account syncs (`SyncSchema.createExcludedRelease`).
+        // Triggers only: rows excluded now stay as they are.
+        migrator.registerMigration("v18.syncExcludedRelease") { db in
+            try SyncSchema.createExcludedRelease(in: db)
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

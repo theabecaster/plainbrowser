@@ -382,7 +382,10 @@ public struct SummaryBudgets: Sendable {
                 signposter.emitEvent(Signposts.summaryRecovery, "\(reason, privacy: .public)")
             } catch {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                // Only this run's own cancel ends it without a word. A `CancellationError` the
+                // model threw by itself (the run goes on) is a failure like any other: the sheet
+                // must not stay on "writing".
+                guard !Task.isCancelled else { return }
                 let failure = Self.failure(for: error)
                 // A summary cut short (the answer's room or the model's time ran out) is still
                 // worth reading when it has a point; one the model declined is not shown at all.

@@ -241,7 +241,7 @@ enum PageTranslation {
           // Translations by original text (a unit's runs), for this document: a repeated label or
           // a second Translate after Show Original costs nothing.
           const cache = new Map();
-          let active = false, reported = false, failed = false;
+          let active = false, reported = false, failed = false, firstCheck = false;
           // Each start is a new run; answers from an earlier run are dropped.
           let run = 0;
           // A target is a text node, or { el, name } for an attribute (one object per pair).
@@ -428,6 +428,13 @@ enum PageTranslation {
               visible.unobserve(entry.target);
               for (const unit of units) queue.push(unit);
             }
+            // The first check found nothing near the screen to translate (the text is hidden or
+            // far below): the first pass is done, so the tab leaves Translating. What comes
+            // into view later is translated as it does.
+            if (firstCheck) {
+              firstCheck = false;
+              if (!reported && queue.length === 0 && inFlight === 0) { reported = true; report('translated'); }
+            }
             scheduleFlush();
           };
 
@@ -525,7 +532,8 @@ enum PageTranslation {
                 }
                 chars += size;
               }
-              if (batch.length === 0) { if (!reported && originals.size > 0) { reported = true; report('translated'); } continue; }
+              // Nothing left to send: the first pass is done, also when none of it had letters.
+              if (batch.length === 0) { if (!reported && (originals.size > 0 || inFlight === 0)) { reported = true; report('translated'); } continue; }
               inFlight++;
               const mine = run;
               h.postMessage({ type: 'translate', units }).then((answer) => {
@@ -621,7 +629,7 @@ enum PageTranslation {
 
           const start = () => {
             if (active) return;
-            active = true; reported = false; failed = false; run++; inFlight = 0;
+            active = true; reported = false; failed = false; firstCheck = true; run++; inFlight = 0;
             visible = new IntersectionObserver(nearScreen, { rootMargin: '\(FixedChoices.translateLookahead) 0px' });
             mutations = new MutationObserver(onMutations);
             watched = new WeakSet();

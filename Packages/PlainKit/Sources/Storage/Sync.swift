@@ -308,6 +308,9 @@ public struct SyncSavedBatchResult: Sendable {
     public var losers: [String: [String]]
     /// Record names whose entity was `.device` (main database).
     public var savedDeviceRecordNames: [String]
+    /// Whether a saved record's thing changed again while it was on its way (a newer change
+    /// waits in the outbox): it needs another push.
+    public var changedSince = false
 }
 
 /// One record whose deletion iCloud acknowledged (or reported missing), applied in a batched write.
@@ -389,6 +392,7 @@ extension AppDatabase {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                     arguments: [SyncSchema.accountKey, Data(account.utf8)])
+                try Self.replayHeldHistoryClears(for: account, in: db)
             }
             flags.setTracking(true)
             guard markingExisting else {
@@ -411,51 +415,73 @@ extension AppDatabase {
     }
 
     /// Marks every synced thing again (iCloud lost the data: a zone deleted, encryption keys reset).
-    /// Record names are forgotten, so each is saved as a new record.
+    /// Record names are forgotten, so each is saved as a new record. `kinds`: only the things kept
+    /// in the zone iCloud lost (nil: all). The other zone's record names stay, so a delete waiting
+    /// there still goes (this device's own record name always stays: `.unknownItem` renews it).
     @discardableResult
-    public func markEverythingForSync(now: Date = Date()) async throws -> Int {
+    public func markEverythingForSync(now: Date = Date(), kinds: Set<SyncKind>? = nil) async throws -> Int {
         try await writer.write { db in
-            try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE kind != ?", arguments: [SyncKind.device.rawValue])
-            try db.execute(sql: "DELETE FROM \(Schema.syncLoser)")
-            return try Self.markEverything(now: now, in: db)
+            guard let kinds else {
+                try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE kind != ?", arguments: [SyncKind.device.rawValue])
+                try db.execute(sql: "DELETE FROM \(Schema.syncLoser)")
+                return try Self.markEverything(now: now, in: db)
+            }
+            let forgotten = kinds.subtracting([.device]).map(\.rawValue).sorted()
+            if !forgotten.isEmpty {
+                let list = forgotten.map { _ in "?" }.joined(separator: ",")
+                try db.execute(
+                    sql: """
+                    DELETE FROM \(Schema.syncLoser) WHERE winnerName IN
+                    (SELECT recordName FROM \(Schema.syncRecord) WHERE kind IN (\(list)))
+                    """,
+                    arguments: StatementArguments(forgotten))
+                try db.execute(
+                    sql: "DELETE FROM \(Schema.syncRecord) WHERE kind IN (\(list))", arguments: StatementArguments(forgotten))
+            }
+            return try Self.markEverything(now: now, kinds: kinds, in: db)
         }
     }
 
-    private static func markEverything(now: Date, in db: Database) throws -> Int {
+    private static func markEverything(now: Date, kinds: Set<SyncKind>? = nil, in db: Database) throws -> Int {
         let outbox = Schema.syncOutbox
         // Existing data is stamped at the epoch: any real edit on another device wins over it.
         let stamp = Date(timeIntervalSince1970: 0)
         var count = 0
-        func run(_ sql: String, _ arguments: StatementArguments) throws {
+        func run(_ kind: SyncKind, _ sql: String, _ arguments: StatementArguments) throws {
+            guard kinds?.contains(kind) ?? true else { return }
             try db.execute(sql: sql, arguments: arguments)
             count += db.changesCount
         }
+        func wanted(_ kind: SyncKind) -> Bool { kinds?.contains(kind) ?? true }
         try run(
-            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.favorite)",
+            .favorite, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.favorite)",
             [SyncKind.favorite.rawValue, stamp])
-        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\"") ?? 0 > 0 {
-            try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.favoritesOrder.rawValue, stamp])
+        if wanted(.favoritesOrder), try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\"") ?? 0 > 0 {
+            try run(
+                .favoritesOrder, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)",
+                [SyncKind.favoritesOrder.rawValue, stamp])
         }
         try run(
-            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.readingListItem)",
+            .readingItem, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.readingListItem)",
             [SyncKind.readingItem.rawValue, stamp])
         try run(
-            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, key, ? FROM \"\(Schema.package)\"",
+            .package, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, key, ? FROM \"\(Schema.package)\"",
             [SyncKind.package.rawValue, stamp])
         try run(
+            .historyPage,
             """
             INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt)
             SELECT ?, url, ? FROM \(Schema.historyPlace) WHERE lastVisitedAt >= ?
             """,
             [SyncKind.historyPage.rawValue, stamp, now.addingTimeInterval(-FixedChoices.historySyncWindow)])
         try run(
-            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.profile)",
+            .profile, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.profile)",
             [SyncKind.profile.rawValue, stamp])
         try run(
-            "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.syncHistoryClear)",
+            .historyClear, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.syncHistoryClear)",
             [SyncKind.historyClear.rawValue, stamp])
-        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.tab)\" WHERE NOT \"isArchived\"") ?? 0 > 0 {
-            try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.device.rawValue, stamp])
+        if wanted(.device), try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.tab)\" WHERE NOT \"isArchived\"") ?? 0 > 0 {
+            try run(.device, "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.device.rawValue, stamp])
         }
         return count
     }
@@ -463,11 +489,12 @@ extension AppDatabase {
     /// Stops tracking and forgets everything sync kept (the iCloud account signed out or
     /// changed): the outbox, the record names, the history deletes, other devices' tabs and the
     /// engine's state. The data itself (favorites, history, reading list) stays: it is the user's.
-    /// This device's id stays too.
-    public func stopSyncTracking() async throws {
+    /// This device's id stays too. History deletes not sent yet are held for the account
+    /// (`holdingClears`); after a purge (false) they, and any held before, are dropped.
+    public func stopSyncTracking(holdingClears: Bool = true) async throws {
         let flags = syncFlags
         try await writer.write { db in
-            try Self.stopTracking(flags: flags, markDevicePurged: false, in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: false, holdingClears: holdingClears, in: db)
         }
     }
 
@@ -477,7 +504,7 @@ extension AppDatabase {
     public func stopSyncTrackingAfterPurge() async throws {
         let flags = syncFlags
         try await writer.write { db in
-            try Self.stopTracking(flags: flags, markDevicePurged: true, in: db)
+            try Self.stopTracking(flags: flags, markDevicePurged: true, holdingClears: false, in: db)
         }
     }
 
@@ -492,11 +519,19 @@ extension AppDatabase {
             try db.execute(
                 sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
                 arguments: [device.kind.rawValue, device.key])
+            // The account's iCloud data is gone: nothing a held history delete would clear.
+            try Self.dropHeldHistoryClears(in: db)
         }
     }
 
-    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, in db: Database) throws {
-        try Self.forgetAccountState(in: db)
+    /// Forgets the history deletes held for the account this database last synced with (the user
+    /// deleted Plain's iCloud data while sync was not running).
+    public func dropHeldHistoryClears() async throws {
+        try await writer.write { db in try Self.dropHeldHistoryClears(in: db) }
+    }
+
+    private static func stopTracking(flags: SyncFlags, markDevicePurged: Bool, holdingClears: Bool, in db: Database) throws {
+        try Self.forgetAccountState(holdingClears: holdingClears, in: db)
         if markDevicePurged {
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
@@ -507,8 +542,10 @@ extension AppDatabase {
 
     /// What sync kept for one account: the outbox, record names, merges, history deletes, other
     /// devices' tabs and the engine's state. Never the data, this device's id or which accounts it
-    /// synced with.
-    private static func forgetAccountState(in db: Database) throws {
+    /// synced with. History deletes not sent yet are held for that account (`holdingClears`):
+    /// forgotten, iCloud's copy of the visits they removed would come back with the next fetch.
+    private static func forgetAccountState(holdingClears: Bool = true, in db: Database) throws {
+        if holdingClears { try holdUnsentHistoryClears(in: db) } else { try dropHeldHistoryClears(in: db) }
         for table in [Schema.syncOutbox, Schema.syncRecord, Schema.syncLoser, Schema.syncHistoryClear, Schema.syncDevice] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
@@ -516,6 +553,89 @@ extension AppDatabase {
         try db.execute(
             sql: "DELETE FROM \(Schema.syncState) WHERE key NOT IN (\(kept.map { _ in "?" }.joined(separator: ",")))",
             arguments: StatementArguments(kept))
+    }
+
+    /// One held history delete (`SyncSchema.heldHistoryClearsKey`), dates as seconds since 1970.
+    private struct HeldHistoryClear: Codable {
+        var id: String
+        var url: String?
+        var from: Double?
+        var to: Double
+    }
+
+    private static func heldHistoryClears(in db: Database) throws -> [String: [HeldHistoryClear]] {
+        guard let data = try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.heldHistoryClearsKey])
+        else { return [:] }
+        return (try? JSONDecoder().decode([String: [HeldHistoryClear]].self, from: data)) ?? [:]
+    }
+
+    private static func storeHeldHistoryClears(_ held: [String: [HeldHistoryClear]], in db: Database) throws {
+        let kept = held.filter { !$0.value.isEmpty }
+        if kept.isEmpty {
+            try db.execute(sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.heldHistoryClearsKey])
+        } else {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                arguments: [SyncSchema.heldHistoryClearsKey, try JSONEncoder().encode(kept)])
+        }
+    }
+
+    private static func storedAccount(in db: Database) throws -> String? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.accountKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Forgets the history deletes held for the account this database last synced with.
+    private static func dropHeldHistoryClears(in db: Database) throws {
+        guard let account = try storedAccount(in: db) else { return }
+        var held = try heldHistoryClears(in: db)
+        guard held.removeValue(forKey: account) != nil else { return }
+        try storeHeldHistoryClears(held, in: db)
+    }
+
+    /// Keeps the history deletes still waiting in the outbox under the account they were made for.
+    private static func holdUnsentHistoryClears(in db: Database) throws {
+        guard let account = try storedAccount(in: db) else { return }
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+            SELECT c.id, c.url, c.fromDate, c.toDate FROM \(Schema.syncHistoryClear) c
+            JOIN \(Schema.syncOutbox) o ON o.kind = ? AND o.key = c.id
+            """,
+            arguments: [SyncKind.historyClear.rawValue])
+        guard !rows.isEmpty else { return }
+        var held = try heldHistoryClears(in: db)
+        var clears = held[account] ?? []
+        let known = Set(clears.map(\.id))
+        for row in rows {
+            // By index: id, url, fromDate, toDate.
+            let id: String = row[0]
+            guard !known.contains(id) else { continue }
+            let from: Date? = row[2]
+            let to: Date = row[3]
+            clears.append(HeldHistoryClear(id: id, url: row[1], from: from?.timeIntervalSince1970, to: to.timeIntervalSince1970))
+        }
+        held[account] = clears
+        try storeHeldHistoryClears(held, in: db)
+    }
+
+    /// The history deletes held for `account` go back into the outbox, and into the deletes every
+    /// fetched visit is checked against, before anything is fetched for it.
+    private static func replayHeldHistoryClears(for account: String, in db: Database) throws {
+        var held = try heldHistoryClears(in: db)
+        guard let clears = held.removeValue(forKey: account) else { return }
+        for clear in clears {
+            let to = Date(timeIntervalSince1970: clear.to)
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO \(Schema.syncHistoryClear) (id, url, fromDate, toDate) VALUES (?, ?, ?, ?)",
+                arguments: [clear.id, clear.url, clear.from.map(Date.init(timeIntervalSince1970:)), to])
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
+                arguments: [SyncKind.historyClear.rawValue, clear.id, to])
+        }
+        try storeHeldHistoryClears(held, in: db)
     }
 
     // MARK: State
@@ -956,6 +1076,9 @@ extension AppDatabase {
             var losersByWinner: [String: [String]] = [:]
             var savedDeviceRecordNames: [String] = []
             var savedFavoritesOrder = false
+            var changedSince = false
+            let pendingStatement = try db.cachedStatement(
+                sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?)")
             for save in saves {
                 try updateRecord.execute(arguments: [save.systemFields, save.hash, save.modifiedAt, save.recordName])
                 let entity: SyncEntity?
@@ -976,6 +1099,9 @@ extension AppDatabase {
                 if let entity {
                     if let revision = save.revision {
                         try deleteOutbox.execute(arguments: [entity.kind.rawValue, entity.key, revision])
+                        if try Bool.fetchOne(pendingStatement, arguments: [entity.kind.rawValue, entity.key]) == true {
+                            changedSince = true
+                        }
                     }
                     if entity.kind == .device {
                         savedDeviceRecordNames.append(save.recordName)
@@ -990,14 +1116,17 @@ extension AppDatabase {
                     sql: "DELETE FROM \(Schema.syncState) WHERE key = ?",
                     arguments: [SyncSchema.devicePurgedKey])
             }
-            return SyncSavedBatchResult(losers: losersByWinner, savedDeviceRecordNames: savedDeviceRecordNames)
+            return SyncSavedBatchResult(
+                losers: losersByWinner, savedDeviceRecordNames: savedDeviceRecordNames, changedSince: changedSince)
         }
     }
 
-    /// Forgets a batch of deleted (or already-missing) records in one write transaction.
-    public func forgetSyncDeleted(_ deletions: [SyncDeletedRecord]) async throws {
-        guard !deletions.isEmpty else { return }
-        try await writer.write { db in
+    /// Forgets a batch of deleted (or already-missing) records in one write transaction. Returns
+    /// whether a deleted thing changed again meanwhile (added back: it needs another push).
+    @discardableResult
+    public func forgetSyncDeleted(_ deletions: [SyncDeletedRecord]) async throws -> Bool {
+        guard !deletions.isEmpty else { return false }
+        return try await writer.write { db in
             let selectEntity = try db.cachedStatement(
                 sql: "SELECT kind, key FROM \(Schema.syncRecord) WHERE recordName = ?"
             )
@@ -1008,6 +1137,9 @@ extension AppDatabase {
                 sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?"
             )
             var plainNames: Set<String> = []
+            var changedSince = false
+            let pendingStatement = try db.cachedStatement(
+                sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?)")
             for item in deletions {
                 let found: (SyncKind, String)?
                 if let row = try Row.fetchCursor(selectEntity, arguments: [item.recordName]).next(),
@@ -1020,6 +1152,7 @@ extension AppDatabase {
                     try deleteRecord.execute(arguments: [item.recordName])
                     if let revision = item.revision {
                         try deleteOutbox.execute(arguments: [kind.rawValue, key, revision])
+                        if try Bool.fetchOne(pendingStatement, arguments: [kind.rawValue, key]) == true { changedSince = true }
                     }
                 }
                 if item.isPlainZone {
@@ -1029,6 +1162,7 @@ extension AppDatabase {
             if !plainNames.isEmpty {
                 try Self.removeSyncStateNames(plainNames, from: SyncSchema.retiredDeviceIDsKey, in: db)
             }
+            return changedSince
         }
     }
 
@@ -1319,7 +1453,8 @@ extension AppDatabase {
         case .historyPage, .historyClear:
             // In the history writer's chain, after the visits it holds, so a cleared range is never
             // refilled by a late batch.
-            try await historyRecorder.afterBufferedWrites(apply)
+            let clearing = if case .historyClear = payload { true } else { false }
+            try await historyRecorder.afterBufferedWrites(clearing: clearing, apply)
         default:
             try await apply(writer)
         }
@@ -1349,7 +1484,7 @@ extension AppDatabase {
         }
         if hasHistory {
             let applied = Mutex<[SyncAppliedProfile]>([])
-            try await historyRecorder.afterBufferedWrites { writer in
+            try await historyRecorder.afterBufferedWrites(clearing: Self.holdsHistoryClear(records)) { writer in
                 let result = try await run(writer)
                 applied.withLock { $0 = result }
             }
@@ -1363,13 +1498,19 @@ extension AppDatabase {
     public func applySyncHistoryRecords(_ records: [SyncIncomingRecord], now: Date = Date()) async throws {
         guard !records.isEmpty else { return }
         let flags = syncFlags
-        try await historyRecorder.afterBufferedWrites { writer in
+        try await historyRecorder.afterBufferedWrites(clearing: Self.holdsHistoryClear(records)) { writer in
             try await writer.write { db in
                 try flags.whileApplying {
                     _ = try Self.applyBatch(records, now: now, in: db)
                 }
             }
         }
+    }
+
+    /// Whether a fetched batch holds a history delete: an import under way stops, as for one
+    /// made here (`HistoryRecorder.generation`).
+    private static func holdsHistoryClear(_ records: [SyncIncomingRecord]) -> Bool {
+        records.contains { if case .historyClear = $0.payload { true } else { false } }
     }
 
     private struct ApplyOutcome {
@@ -1565,7 +1706,14 @@ extension AppDatabase {
             if var item = try Self.readingListItem(url: synced.url, in: db) {
                 item.title = synced.title ?? item.title
                 item.siteName = synced.siteName ?? item.siteName
-                item.excerpt = synced.excerpt ?? item.excerpt
+                // Notes go cut to `SyncLimits.excerpt`: a cut copy of the longer note kept here
+                // never replaces it.
+                if let incoming = synced.excerpt, let local = item.excerpt, incoming.count == SyncLimits.excerpt,
+                   local.count > incoming.count, local.hasPrefix(incoming) {
+                    // Kept.
+                } else {
+                    item.excerpt = synced.excerpt ?? item.excerpt
+                }
                 item.addedAt = synced.addedAt
                 item.readAt = synced.readAt
                 try item.update(db)
@@ -1692,16 +1840,13 @@ extension AppDatabase {
         let filter = conditions.joined(separator: " AND ")
         let urls = try String.fetchAll(db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
         try db.execute(sql: "DELETE FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
-        // Picks made in the cleared time (of the page, or of any) go with it.
+        // Picks made in the cleared time (of the page, or of any) go with it; a pick made here
+        // after the delete stays.
         let earliest = max(clear.from ?? .distantPast, since ?? .distantPast)
-        if let url = clear.url, since == nil {
-            try InputHistory.delete(url: url.absoluteString, in: db)
-        } else {
-            try db.execute(
-                sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt <= ? AND lastUsedAt >= ? AND (? IS NULL OR url = ?)",
-                arguments: [clear.to, earliest, clear.url?.absoluteString, clear.url?.absoluteString]
-            )
-        }
+        try db.execute(
+            sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt <= ? AND lastUsedAt >= ? AND (? IS NULL OR url = ?)",
+            arguments: [clear.to, earliest, clear.url?.absoluteString, clear.url?.absoluteString]
+        )
         try rebuildPlaces(urls, in: db)
     }
 

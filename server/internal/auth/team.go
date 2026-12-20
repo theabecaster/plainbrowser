@@ -124,6 +124,22 @@ func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider string) {
 	return "on", s.Cfg.TeamProvider
 }
 
+// HandleTeamProvider is GET /v1/team/provider, with no session (audit B3):
+// {"provider": id} with the provider whose processor this server's privacy
+// policy names (TeamAssistFor), or {"provider": null} where the server has
+// no Plain Team. The bot's check-config compares it with its own
+// PLAIN_TEAM_AI_PROVIDER, so the bot never sends questions to a provider
+// the policy does not name. The policy page names the company already, so
+// this tells nobody anything new; no company name goes out here.
+func (s *Service) HandleTeamProvider(w http.ResponseWriter, r *http.Request) error {
+	var provider any
+	if assist, p := s.TeamAssistFor(r.Context()); assist == "on" {
+		provider = p
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"provider": provider})
+	return nil
+}
+
 var errTeamSecretWrong = httpx.E(http.StatusUnauthorized, "team_secret_wrong", "the team sign-in was refused")
 
 type teamSignInRequest struct {

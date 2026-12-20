@@ -225,6 +225,73 @@ import Testing
         }
     }
 
+    /// Feedback r39 e: an edit and a reaction queued in Plain Team's DM before the phone knew it
+    /// as Plain Team's are refused (`plain_team`); each goes from the outbox, the reaction from
+    /// the message, and the edited text goes back to what was sent.
+    @Test func anEditOrReactionPlainTeamRefusesIsTakenBack() async throws {
+        let server = FakeServer()
+        let clock = TestClock()
+        // The phones' clock stands still (their waits move another one): the edit stays inside
+        // its 15 minutes whatever the engines wait.
+        let sleep = Self.clockPause(TestClock())
+        let team = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        try await team.signUp(name: "team", handle: "team")
+        let teamID = await team.accountID
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-forget-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let first = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        try await first.signUp(name: "ana", handle: "ana")
+        let chat = try await first.engine.openConversation(withAccount: teamID)
+        let id = await first.send("hello", in: chat)
+        try await eventually("sent") { await first.item("hello", in: chat)?.delivery ?? .sending >= .sent }
+        let teamAccount = try #require(ID16(uuidString: teamID))
+        let key = try #require(await first.engine.trust[teamAccount]?.pinnedKey.raw)
+        try await first.engine.closeForTest()
+        await first.probe.stop()
+        let ana = try await launch(server, secrets, directory, sleep, clock) { config in
+            config.plainTeam = ID16(uuidString: teamID)
+            config.plainTeamKey = key
+        }
+        try await ana.engine.edit(messageID: id, conversationID: chat, text: "hello again")
+        try await eventually("the edit is refused and taken back") {
+            let queued = await count(ana, "SELECT count(*) FROM outbox WHERE kind = 1")
+            let back = await ana.item("hello", in: chat) != nil
+            return queued == 0 && back
+        }
+        try await ana.engine.react(emoji: "👍", messageID: id, conversationID: chat)
+        try await eventually("the reaction is refused and goes") {
+            let queued = await count(ana, "SELECT count(*) FROM outbox WHERE kind = 3")
+            let shown = await count(ana, "SELECT count(*) FROM reaction")
+            return queued == 0 && shown == 0
+        }
+        #expect(await count(ana, "SELECT edit_count FROM message WHERE body = 'hello'") == 0)
+        #expect(await count(ana, "SELECT count(*) FROM message_edit") == 0)
+        #expect(await ana.item("hello", in: chat)?.reactions.isEmpty == true)
+
+        // Two edits an earlier build kept as refused (marked only): the next connect takes both
+        // back, and the text is the one that was sent.
+        await ana.engine.setActive(false)
+        await ana.engine.stopLoops()
+        try await ana.engine.edit(messageID: id, conversationID: chat, text: "hello twice")
+        try await ana.engine.edit(messageID: id, conversationID: chat, text: "hello thrice")
+        _ = try await ana.engine.store?.write { db in
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = 'plain_team' WHERE kind = 1")
+        }
+        #expect(await ana.item("hello thrice", in: chat) != nil)
+        await ana.engine.didConnect()
+        #expect(await ana.item("hello", in: chat) != nil)
+        #expect(await count(ana, "SELECT count(*) FROM outbox WHERE kind = 1") == 0)
+        #expect(await count(ana, "SELECT count(*) FROM message_edit") == 0)
+        #expect(await count(ana, "SELECT max(edit_count) FROM message") == 0)
+        for d in [team, ana] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
     /// Ana's second phone deletes the chat: that phone tells Plain Team. Her first phone learns of
     /// the delete from its sync and sends nothing.
     @Test func theDeletingPhoneTellsAndHerOtherPhoneDoesNot() async throws {

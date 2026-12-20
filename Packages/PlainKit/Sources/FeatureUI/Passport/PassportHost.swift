@@ -419,6 +419,14 @@ public final class PassportHost {
                 guard let top = self?.topOfPassport() else { return }
                 safety.confirmBlock(Self.person(of: request), from: top)
             }
+            coordinator.onReportPerson = { [weak self] person in
+                guard let top = self?.topOfPassport() else { return }
+                top.present(safety.reportSheet(for: .person(person)), animated: true)
+            }
+            coordinator.onBlockPerson = { [weak self] person in
+                guard let top = self?.topOfPassport() else { return }
+                safety.confirmBlock(person, from: top)
+            }
         }
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
@@ -641,6 +649,8 @@ public final class PassportHost {
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
         coordinator.onBlockRequest = { _ in }
+        coordinator.onReportPerson = { _ in }
+        coordinator.onBlockPerson = { _ in }
         let flow = coordinator.flow
         Task {
             if await Self.scriptSignIn(name, flow: flow, service: service) { return }

@@ -17,7 +17,13 @@ public enum HardwareProbe {
     public static let cameraFrames = Atomic<Int>(0)
 
     /// `-PlainHardwareProbe` (Debug builds read it; Release never shows the counts).
-    public static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainHardwareProbe")
+    public static let isOn: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-PlainHardwareProbe")
+        #else
+        false
+        #endif
+    }()
 
     /// One line of the counts, as the probe's label reads.
     public static var line: String {

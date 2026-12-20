@@ -30,6 +30,13 @@ extension ConversationViewController {
             guard let self, let current = self.model.messages(in: conversation).first(where: { $0.id == id }) else { return }
             self.removeReaction(emoji, from: current)
         }
+        // Someone else's row: Report… and Block, from whoever shows Messages (App Review 1.2).
+        if host?.conversationOffersReactionMenu == true {
+            card.menuItems = { [weak self] row in
+                guard let self, let current = self.model.messages(in: conversation).first(where: { $0.id == id }) else { return [] }
+                return self.host?.conversation(self, menuItemsForReaction: row.emoji, by: row.person, on: current) ?? []
+            }
+        }
         card.onDismiss = { [weak self, weak card] in
             guard let self, self.reactionsCard === card else { return }
             self.reactionsCard = nil

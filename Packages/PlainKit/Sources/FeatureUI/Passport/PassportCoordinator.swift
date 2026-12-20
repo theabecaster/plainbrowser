@@ -264,6 +264,10 @@ public final class PassportCoordinator {
     /// safety's sheet or confirmation over the Passport. Nil: the request's menu leaves it out.
     @ObservationIgnored public var onReportRequest: ((FriendRequest) -> Void)?
     @ObservationIgnored public var onBlockRequest: ((FriendRequest) -> Void)?
+    /// Report… and Block on someone listed under People Nearby (App Review 1.2): a stranger's
+    /// name, picture and handle show there. Nil: the row's ••• leaves it out.
+    @ObservationIgnored public var onReportPerson: ((Friend) -> Void)?
+    @ObservationIgnored public var onBlockPerson: ((Friend) -> Void)?
 
     @ObservationIgnored private var pendingAdd: PassportCode?
     /// A route asked for while signed out: shown once the sign-in finishes.

@@ -772,6 +772,13 @@ final class MessagesStore: Sendable {
             // digits waits to be read once.
             try db.execute(sql: MessagesEngine.packageMentionSchema)
         }
+        m.registerMigration("m28.reaction-evidence") { db in
+            // Someone else's reaction keeps its signed envelope, as a message does
+            // (`message_evidence`), so Report sends it (App Review 1.2, ugc-report-block). Kept
+            // 30 days; a reaction that came before this migration has none and is not reportable.
+            try db.execute(sql: "ALTER TABLE reaction ADD COLUMN evidence BLOB")
+            try db.execute(sql: "ALTER TABLE reaction ADD COLUMN keep_until INTEGER")
+        }
         return m
     }
 

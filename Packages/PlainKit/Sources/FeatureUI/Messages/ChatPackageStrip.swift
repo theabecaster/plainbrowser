@@ -221,7 +221,9 @@ final class ChatPackageStripView: UIView {
         carrierLabel.sizeToFit()
         // The code is what matters: at the largest text sizes in a narrow strip the carrier gives
         // way (truncated) so at least half the room is the code's.
-        let room = max(0, bounds.width - side - inset - 6)
+        // 4 pt between the code and the glyph's slot (`packageStripWidth` leaves it), so a code
+        // cut in its middle never runs into the glyph.
+        let room = max(0, bounds.width - side - inset - 6 - 4)
         let carrierWidth = min(carrierLabel.bounds.width, max(room / 2, room - codeLabel.intrinsicContentSize.width))
         let codeWidth = max(0, room - carrierWidth)
         if rtl {

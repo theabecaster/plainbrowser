@@ -15079,6 +15079,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A message that is only a tracking code shows as the package alone. More › Packages is always there; Add Package saves a code by hand."
+    },
+    {
+     "kind": "New",
+     "article": "site-comments",
+     "text": "On a carrier's tracking page, a package icon in the address bar saves the code to Packages, or opens it once saved."
     }
    ]
   }

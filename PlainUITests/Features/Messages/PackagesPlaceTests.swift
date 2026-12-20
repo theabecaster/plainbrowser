@@ -264,14 +264,29 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(saved.waitFor(timeout: 5), "saved")
     }
 
+    /// Messages closed, on any screen. A wide window (an iPad, the open Duo) shows Messages in the
+    /// side pane, which has no Done: its own close button hides it. Left open, the bar's Messages
+    /// button would close the pane instead of opening the list.
     private func closeMessages(_ app: XCUIApplication) {
-        // From a chat on a phone: back to the list first, where Done is.
+        let paneClose = app.buttons["sidePane.close"].firstMatch
+        let done = app.buttons["messages.done"].firstMatch
         let back = app.buttons["chat.back"].firstMatch
+        // Messages may still be on its way in after the launch: wait for the pane or the list.
+        let deadline = Date().addingTimeInterval(5)
+        func ready(_ element: XCUIElement) -> Bool { element.exists && element.isHittable }
+        while Date() < deadline, !ready(paneClose), !ready(done), !ready(back) {
+            pause(0.2)
+        }
+        if paneClose.exists, paneClose.isHittable {
+            paneClose.tap()
+            XCTAssertTrue(paneClose.waitForAbsence(timeout: 3), "the side pane closes")
+            return
+        }
+        // From a chat on a phone: back to the list first, where Done is.
         if back.exists, back.isHittable {
             back.tap()
             pause(0.6)
         }
-        let done = app.buttons["messages.done"].firstMatch
         if done.waitFor(timeout: 3), done.isHittable { done.tap() }
         pause(1)
     }

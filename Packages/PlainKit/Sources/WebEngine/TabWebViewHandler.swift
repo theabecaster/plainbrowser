@@ -104,6 +104,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.navigationCount &+= 1
         pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
+        if let slot { pool.savedStateNavigationDecided(slot, action) }
         if action.navigationType == .backForward, let slot, !slot.isRestoring, pool.isAttached(tab) {
             pool.historyNavigations &+= 1
         }
@@ -161,6 +162,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             let post = pool.postViewAnswer(final: response.response.url, in: slot)
             if decision == .allow, response.canShowMIMEType, let post {
                 restorePageStyle(webView)
+                restorePageRules()
                 decisionHandler(.cancel)
                 pool.showPostView(post, in: tab)
                 return
@@ -298,6 +300,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            // A form sent that never committed (failed, or a download) marks no later document.
+            slot.pendingNavigationIsFormSubmission = false
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)

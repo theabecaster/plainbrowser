@@ -254,7 +254,8 @@ import WebKit
             if (globalThis.__plainReaderWatch === watch) globalThis.__plainReaderWatch = null;
             globalThis.\(changesName) += 1;
           });
-          watch.observe(document, { subtree: true, childList: true, characterData: true });
+          watch.observe(document, { subtree: true, childList: true, characterData: true,
+                                    attributeFilter: ["hidden", "aria-hidden"] });
           globalThis.__plainReaderWatch = watch;
           token = id + "\\n" + globalThis.\(changesName);
           if (!isProbablyReaderable(copy)) return token + "\\nnone";

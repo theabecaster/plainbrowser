@@ -183,9 +183,12 @@ public final class ThumbnailService {
         cache.removeObject(forKey: id as NSUUID)
         let url = fileURL(for: id)
         enqueue {
-            await Self.delete(url)
-            // The file is gone: nothing is left to hold back, unless a capture came since.
-            guard self.generations[id] == generation else { return }
+            // A file that could not be deleted is still held back (`removed`): a read would bring
+            // it back.
+            guard await Self.delete(url) else { return }
+            // The file is gone: nothing is left to hold back, unless a capture came since (a
+            // forget since leaves no number, and nothing to hold back either).
+            guard self.generations[id] == generation || self.generations[id] == nil else { return }
             self.generations[id] = nil
             self.removed.remove(id)
         }
@@ -265,9 +268,16 @@ public final class ThumbnailService {
         return await image.byPreparingForDisplay()
     }
 
+    /// Deletes `url`; true when it is gone (already missing counts).
     @concurrent
-    private nonisolated static func delete(_ url: URL) async {
-        try? FileManager.default.removeItem(at: url)
+    @discardableResult
+    private nonisolated static func delete(_ url: URL) async -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return !FileManager.default.fileExists(atPath: url.path)
+        }
     }
 }
 #endif

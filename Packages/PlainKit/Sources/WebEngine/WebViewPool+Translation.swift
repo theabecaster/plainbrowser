@@ -134,6 +134,9 @@ extension WebViewPool {
                       let self, let slot, slot.translation.page == page,
                       slot.translation.attempt == attempt, slot.tab?.translation == .translating
                 else { return }
+                // A start that threw part way may have left the translator running: it stops and
+                // puts the page back, so a later Translate Page starts afresh.
+                slot.webView.evaluateJavaScript(PageTranslation.restoreSource, in: nil, in: PageTranslation.world) { _ in }
                 self.translationFailed(in: slot, fromReader: false)
             }
             self.startReaderTranslation(slot)
@@ -192,9 +195,17 @@ extension WebViewPool {
               slot.translation.readerDocument != url
         else { return }
         slot.translation.readerDocument = url
+        let page = slot.translation.page
         reader.evaluateJavaScript(
-            PageTranslation.translatorSource + PageTranslation.startSource, in: nil, in: PageTranslation.world
-        ) { _ in }
+            PageTranslation.translatorSource + PageTranslation.startSource + "\ntrue;", in: nil, in: PageTranslation.world
+        ) { [weak self, weak slot, weak reader] result in
+            // A start in the reader that threw: half a translation is worse than none.
+            guard case .failure(let error) = result, (error as? WKError)?.code != .javaScriptResultTypeIsUnsupported,
+                  let self, let slot, let reader, slot.translation.page == page, slot.translation.reader === reader
+            else { return }
+            reader.evaluateJavaScript(PageTranslation.restoreSource, in: nil, in: PageTranslation.world) { _ in }
+            self.translationFailed(in: slot, fromReader: true)
+        }
     }
 
     /// The reader's page scheme (`ReaderRenderer.scheme`; WebEngine doesn't import Reader).

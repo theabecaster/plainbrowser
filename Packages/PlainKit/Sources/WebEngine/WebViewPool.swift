@@ -1347,6 +1347,8 @@ public final class WebViewPool {
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
+            // The user's own load in a tab whose saved file could not be read (D7).
+            if slot?.savedStateUnreadable == true { slot?.savedStateUserLoad = true }
             let held = slot?.holdsForm == true
             // Past the deadline with the page's own load still to come, no OK can be given.
             let granted = held && slot?.settlesHeldPage != true
@@ -1749,7 +1751,6 @@ public final class WebViewPool {
                     // the file, until the user goes to another page (`savedStateNavigationCommitted`)
                     // or a later restore reads it.
                     slot.savedStateUnreadable = true
-                    slot.commitsBeforeSavedStateGivesWay = state.url != nil && state.interactionState == nil ? 1 : 0
                 } else {
                     slot.tab?.readsSavedState = false
                 }
@@ -1941,16 +1942,27 @@ public final class WebViewPool {
         return .found(state)
     }
 
-    /// A page committed in a tab whose saved file could not be read: past the restore's own load
-    /// of its address, it is a page the user went to, so the tab's saves start again (the file's
-    /// history is no longer what the tab shows).
-    func savedStateNavigationCommitted(_ slot: Slot) {
+    /// A main-frame navigation is being decided in a tab whose saved file could not be read: one
+    /// the user asked for (a load from Plain's chrome, a tapped link or form) gives the file way
+    /// when it commits. A reload, a redirect or a page's own script does not: the page the user
+    /// sees is still the one that stood in for the file.
+    func savedStateNavigationDecided(_ slot: Slot, _ action: WKNavigationAction) {
         guard slot.savedStateUnreadable, let tab = slot.tab else { return }
-        if slot.commitsBeforeSavedStateGivesWay > 0 {
-            slot.commitsBeforeSavedStateGivesWay -= 1
-            return
-        }
+        let userLoad = slot.savedStateUserLoad
+        slot.savedStateUserLoad = false
+        guard action.navigationType != .reload else { return }
+        let tapped = (action.navigationType == .linkActivated || action.navigationType == .formSubmitted)
+            && isTapped(tab, isLinkActivation: true)
+        if userLoad || tapped { slot.savedStateGivesWay = true }
+    }
+
+    /// A page committed in a tab whose saved file could not be read: after a navigation the user
+    /// asked for, it is the tab's page now, so its saves start again (the file's history is no
+    /// longer what the tab shows).
+    func savedStateNavigationCommitted(_ slot: Slot) {
+        guard slot.savedStateUnreadable, slot.savedStateGivesWay, let tab = slot.tab else { return }
         slot.savedStateUnreadable = false
+        slot.savedStateGivesWay = false
         tab.readsSavedState = false
     }
 
@@ -2533,8 +2545,10 @@ extension WebViewPool {
         /// The tab's saved file could not be read at its restore: its saves stay off until the
         /// user goes to another page (`savedStateNavigationCommitted`).
         var savedStateUnreadable = false
-        /// Commits still to come from the restore itself (its load of the tab's address).
-        var commitsBeforeSavedStateGivesWay = 0
+        /// A load from Plain's chrome (`performUserLoad`) is about to start in such a tab.
+        var savedStateUserLoad = false
+        /// The user asked for the navigation under way: its commit lets saves start again.
+        var savedStateGivesWay = false
         /// Set from the main-frame response: the page being loaded is a PDF.
         var pendingNavigationIsPDF = false
         /// Desktop or mobile: the mode in flight and a switch in progress.

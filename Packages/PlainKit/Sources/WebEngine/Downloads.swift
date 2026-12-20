@@ -247,6 +247,16 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 gone.append(entry.id)
             }
         }
+        // A download that finished before this read may have taken the name of a kept row whose
+        // file was gone: that file is the new row's, and the kept row goes.
+        // (A row of this launch that is also in the store is the same row, not another.)
+        let ids = Set(downloads.map(\.id))
+        let held = Set(downloads.compactMap(\.fileURL))
+        kept.removeAll { item in
+            guard !ids.contains(item.id), let file = item.fileURL, held.contains(file) else { return false }
+            gone.append(item.id)
+            return true
+        }
         persist { [gone] in await store.remove(gone) }
         // Cleared while reading: what was read is gone.
         guard clears == clearsAtStart else { return }
@@ -256,12 +266,23 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         downloads.insert(contentsOf: kept, at: 0)
     }
 
-    /// The list opened: rows whose file was deleted in Files go. Off the main thread.
+    /// The list opened: rows whose file was deleted in Files go, and rows whose path now holds
+    /// another file (replaced in Files). Off the main thread.
     public func refreshFiles() async {
-        let finished = downloads.compactMap { item in item.fileURL.map { (item, $0) } }
+        await refreshFiles(where: { _ in true })
+    }
+
+    /// `refreshFiles` for the rows `include` picks.
+    private func refreshFiles(where include: (Download) -> Bool) async {
+        let finished = downloads.compactMap { item in include(item) ? item.fileURL.map { (item, $0) } : nil }
         guard !finished.isEmpty else { return }
-        let existing = await Self.existing(finished.map(\.1))
-        let gone = finished.filter { !existing.contains($0.1) }.map(\.0)
+        let found = await Self.fileNumbers(finished.map(\.1))
+        let gone = finished.filter { item, file in
+            guard let number = found[file] else { return true }
+            // A number that could not be read keeps the row; a different one is another file.
+            guard let number, let recorded = item.fileNumber else { return false }
+            return number != recorded
+        }.map(\.0)
         guard !gone.isEmpty else { return }
         remove(gone)
     }
@@ -659,7 +680,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// row would open, and Delete File would delete, the new file. Rows whose file is gone are
     /// dropped first (`refreshFiles`), so their name is free again.
     private func reserveDestination(for name: String) async -> URL? {
-        await refreshFiles()
+        // Only rows that may hold this name or a numbered one (`name 2.ext`): no disk check of
+        // every row on every download.
+        let base = (name as NSString).deletingPathExtension
+        await refreshFiles(where: { $0.filename.hasPrefix(base) })
         while true {
             let taken = reserved.union(downloads.compactMap(\.fileURL))
             guard let candidate = try? await Self.uniqueDestination(in: directory, filename: name, excluding: taken) else {
@@ -739,13 +763,17 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Set(files.filter { FileManager.default.fileExists(atPath: $0.path) })
     }
 
-    /// The file number of each of `files` that exists.
+    /// The file number of each of `files` that exists: nil for one that exists but whose number
+    /// could not be read. A file that is missing has no entry.
     @concurrent
-    nonisolated static func fileNumbers(_ files: [URL]) async -> [URL: UInt64] {
-        var numbers: [URL: UInt64] = [:]
+    nonisolated static func fileNumbers(_ files: [URL]) async -> [URL: UInt64?] {
+        var numbers: [URL: UInt64?] = [:]
         for file in files {
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { continue }
-            numbers[file] = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+            if let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) {
+                numbers[file] = .some((attributes[.systemFileNumber] as? NSNumber)?.uint64Value)
+            } else if FileManager.default.fileExists(atPath: file.path) {
+                numbers[file] = .some(nil)
+            }
         }
         return numbers
     }

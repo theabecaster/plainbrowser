@@ -101,8 +101,10 @@ extension ReaderExtractor {
           used += s.length + 2;
         };
         const doc = root.ownerDocument || root;
-        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n && used < limit; n = walker.nextNode()) {
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let n = walker.nextNode(); n && used + run.length < limit; n = walker.nextNode()) {
+          // A line break keeps the words on its two sides apart.
+          if (n.nodeType === Node.ELEMENT_NODE) { if (n.tagName === "BR") run += "\\n"; continue; }
           const el = n.parentElement;
           if (!el || el.closest(never)) continue;
           if (!isArticle && el.closest(skip)) continue;

@@ -661,7 +661,7 @@ public final class MessagesService {
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
     /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
-        Task {
+        let saving = Task {
             switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
             case .stored:
                 break
@@ -671,6 +671,26 @@ public final class MessagesService {
                 threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
             }
         }
+        savesInFlight[id] = saving
+        Task {
+            await saving.value
+            if savesInFlight[id] == saving { savesInFlight[id] = nil }
+        }
+    }
+
+    /// Sends on their way to the engine, by message id: a Delete or Undo Send pressed before the
+    /// engine has the send waits for it, so it finds the message and the send never goes out
+    /// behind it (feedback: "Delete or Undo pressed before a new send reaches the engine").
+    @ObservationIgnored private var savesInFlight: [String: Task<Void, Never>] = [:]
+
+    /// Waits for `id`'s send to reach the engine. True when the store did not take it and its
+    /// "Not Delivered" bubble was dropped here: nothing is left to delete or undo.
+    private func settleSave(of id: String, in conversationID: String) async -> Bool {
+        guard let saving = savesInFlight[id] else { return false }
+        await saving.value
+        guard let thread = threads[conversationID]?.thread, thread.takeUnsaved(id) != nil else { return false }
+        thread.dropOptimistic(id)
+        return true
     }
 
     /// Sends what the outbox holds now, while Plain is in the background (an inline reply from a
@@ -772,6 +792,7 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
+        if await settleSave(of: message.id, in: message.conversationID) { return }
         if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
             threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
         }
@@ -779,6 +800,7 @@ public final class MessagesService {
 
     /// Undo Send by ids, for a message no thread has loaded (the gallery's).
     public func unsend(messageID: String, conversationID: String) async throws {
+        if await settleSave(of: messageID, in: conversationID) { return }
         try await backend.unsend(messageID: messageID, conversationID: conversationID)
     }
 
@@ -876,6 +898,7 @@ public final class MessagesService {
             return
         }
         Task {
+            if await settleSave(of: message.id, in: message.conversationID) { return }
             if await backend.deleteLocallyOutcome(messageID: message.id, conversationID: message.conversationID) {
                 threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
             }
@@ -886,6 +909,7 @@ public final class MessagesService {
     /// account, by its ids, so a gallery item older than the loaded thread goes too. `account`
     /// is the tap's: nothing happens once another account is signed in. True when it committed.
     public func deleteForMe(messageID: String, conversationID: String, account: String) async -> Bool {
+        if await settleSave(of: messageID, in: conversationID) { return true }
         let done = await backend.deleteForMe(messageID: messageID, conversationID: conversationID, account: account)
         if done { threads[conversationID]?.thread?.dropOptimisticIfPending(messageID) }
         return done

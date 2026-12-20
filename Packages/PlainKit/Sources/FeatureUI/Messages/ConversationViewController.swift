@@ -134,6 +134,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Answers tapped on a countdown that the bubble has not shown yet (countdown-answer-pending):
     /// the answer, its signpost interval, and the limit after which it goes back.
     var countdownAnswersWaiting: [UUID: CountdownAnswerWait] = [:]
+    /// The open menu's countdown, waiting for its zero to take the answers out (`watchCountdownMenu`).
+    var countdownMenuWatch: Task<Void, Never>?
     /// Answers that went back while their row was off screen: its Coral edge shows at its next draw.
     var countdownAnswersRefused: [UUID: CountdownAnswer] = [:]
     var countdownIntroMessage: UUID?
@@ -477,9 +479,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Counts the bubble's arrivals and leaves: a finished one never undoes a newer one.
     private var typingMoves = 0
 
-    // The swipe in progress.
-    private enum Swipe { case reply(IndexPath), times, stack(IndexPath) }
-    private var swipe: Swipe?
+    // The swipe in progress. A reply or a pile holds its message's id, not its row: a row above
+    // deleted, or the window sliding as a message arrives, moves the rows under a held swipe, and
+    // the row it started on may then hold another message (bug audit W2).
+    enum Swipe: Equatable { case reply(UUID), times, stack(UUID) }
+    private(set) var swipe: Swipe?
     /// Key changes accepted here, waiting for the engine to settle them: their `success` plays
     /// then, not on the tap.
     private var keyAccepts = KeyChangeAccepts<UUID>()
@@ -4672,6 +4676,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         menuLeftConversation = false
         menuPhase = .shown
         showMenuBackdrop(animator)
+        if let id = configuration.identifier as? UUID, let held = self.message(id) { watchCountdownMenu(for: held) }
         #if DEBUG
         publishHoldProbe()
         #endif
@@ -4699,6 +4704,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ) {
         hideMenuBackdrop(animator)
         menuMessage = nil
+        countdownMenuWatch?.cancel()
+        countdownMenuWatch = nil
         endMenuLift()
         endMenuDrop()
         menuDropInterval = Signposts.signposter.beginInterval(Signposts.messagesMenuDrop)
@@ -5203,11 +5210,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var panStart = ChatSwipeStart.Touch(onMessage: false, onPile: false, at: nil)
     /// What the pan was let begin as (`gestureRecognizerShouldBegin`).
     private var panKind: ChatSwipeStart?
+    /// The message under the pan's finger as it came down (`panStart.at` is only its row then).
+    private var panStartMessage: UUID?
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // A card's own control (Open, Send to Abe, Continue) takes its tap.
         if touch.view is UIControl, gestureRecognizer !== pan { return false }
-        if gestureRecognizer === pan { panStart = swipeTouch(at: touch.location(in: collectionView)) }
+        if gestureRecognizer === pan {
+            panStart = swipeTouch(at: touch.location(in: collectionView))
+            // The message itself, as the finger came down: the pan begins some way into the move.
+            panStartMessage = panStart.at.flatMap { (collectionView.cellForItem(at: $0) as? ChatMessageCell)?.message?.id }
+        }
         return true
     }
 
@@ -5255,24 +5268,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         switch pan.state {
         case .began:
             // As `gestureRecognizerShouldBegin` decided, from where the finger came down.
-            switch (panKind, panStart.at) {
-            case (.stack, let indexPath?):
-                // On a pile of photos: through the pile, either way (Messages' stack).
-                swipe = .stack(indexPath)
-            case (.reply, let indexPath?):
-                swipe = .reply(indexPath)
-                replyLatch.reset()
-                Haptic.threshold.prepare(in: view)
-            case (.times, _):
-                swipe = .times
-                Signposts.signposter.emitEvent(Signposts.messagesTimestamps)
-            default:
-                pan.state = .cancelled
-            }
+            if !beginSwipe(panKind, on: panStartMessage) { pan.state = .cancelled }
         case .changed:
             switch swipe {
-            case .reply(let indexPath):
-                guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell else { return }
+            case .reply(let id):
+                guard let cell = swipeCell(id) else { return }
                 let arm = CGFloat(FixedChoices.messagesReplySwipeArm)
                 let pulled = max(0, travel)
                 // Past the arm point the row follows at a fraction: it has said what it will do.
@@ -5286,16 +5286,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 for case let cell as ChatMessageCell in collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: timesReveal)
                 }
-            case .stack(let indexPath):
-                guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell else { return }
+            case .stack(let id):
+                guard let cell = swipeCell(id) else { return }
                 cell.mediaViewIfLoaded?.setStackDrag(pan.translation(in: collectionView).x)
             case nil:
                 break
             }
         case .ended, .cancelled, .failed:
-            if case .stack(let indexPath) = swipe {
+            if case .stack(let id) = swipe {
                 swipe = nil
-                guard let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell, let message = cell.message else { return }
+                guard let cell = swipeCell(id), let message = cell.message else { return }
                 let dx = pan.translation(in: collectionView).x
                 let vx = pan.velocity(in: collectionView).x
                 let commits = pan.state == .ended
@@ -5311,14 +5311,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
                 return
             }
-            let ended = swipe
-            swipe = nil
-            timesReveal = 0
-            var replyTo: ChatMessage?
-            if case .reply(let indexPath) = ended, pan.state == .ended, replyLatch.isArmed,
-               let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell {
-                replyTo = cell.message
-            }
+            let replyTo = endSwipe(committed: pan.state == .ended && replyLatch.isArmed)
             // The finger let go: a swipe that did not commit springs back with its slight give.
             Motion.animate(Motion.zoomReturn, crossfading: collectionView) {
                 for case let cell as ChatMessageCell in self.collectionView.visibleCells {
@@ -5329,6 +5322,43 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         default:
             break
         }
+    }
+
+    /// Starts the swipe the pan was let begin as, on the message under the finger as it came
+    /// down. False when it cannot begin (a reply or a pile with no message there).
+    @discardableResult
+    func beginSwipe(_ kind: ChatSwipeStart?, on message: UUID?) -> Bool {
+        switch (kind, message) {
+        case (.stack, let id?):
+            // On a pile of photos: through the pile, either way (Messages' stack).
+            swipe = .stack(id)
+        case (.reply, let id?):
+            swipe = .reply(id)
+            replyLatch.reset()
+            Haptic.threshold.prepare(in: view)
+        case (.times, _):
+            swipe = .times
+            Signposts.signposter.emitEvent(Signposts.messagesTimestamps)
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// Ends a swipe that is not a pile's: the message a reply swipe that `committed` quotes, if it
+    /// is still on screen. Found by its id, so rows that moved under the swipe never change it.
+    func endSwipe(committed: Bool) -> ChatMessage? {
+        let ended = swipe
+        swipe = nil
+        timesReveal = 0
+        guard case .reply(let id) = ended, committed, let message = swipeCell(id)?.message, message.id == id else { return nil }
+        return message
+    }
+
+    /// The row of the swiped message, if it is still in the window and on screen.
+    private func swipeCell(_ id: UUID) -> ChatMessageCell? {
+        guard let index = indexByMessage[id], rows.indices.contains(index) else { return nil }
+        return collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell
     }
 
     // MARK: The post zoom (the shell's `CardZoomSource` reads these)

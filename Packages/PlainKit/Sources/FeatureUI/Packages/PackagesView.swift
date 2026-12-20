@@ -94,7 +94,9 @@ public struct PackagesView: View {
             .paperSheet()
             .animation(.snappy(duration: 0.25), value: model.packages)
             .overlay {
-                if isEmpty {
+                if model.loadFailed {
+                    ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "shippingbox") { await model.reload() }
+                } else if isEmpty {
                     PaperEmptyState(
                         message: PackagesWording.empty, systemImage: "shippingbox",
                         action: PaperEmptyAction(title: PackagesWording.addPackage, systemImage: "plus", identifier: "packages.add", perform: add)

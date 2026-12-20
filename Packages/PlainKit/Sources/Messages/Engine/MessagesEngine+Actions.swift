@@ -1130,9 +1130,20 @@ extension MessagesEngine {
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return (.notFound, nil, false) }
             guard ref.state != .unsent, ref.kind != .undecryptable else { return (.notAllowed, nil, false) }
             let me = try db.contactID(own.account, nowMs: now)
-            let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
+            let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq, client_id, sent_at FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
             let current: String? = existing?["emoji"]
             guard current != one else { return (nil, nil, false) }
+            // What a refusal for good puts back: the row this tap replaces, when the server has
+            // it; when that row is itself a tap still on its way, what that tap would put back.
+            let previous: OutboxContent.PreviousReaction? = try existing.flatMap { row in
+                let priorClient: Data = row["client_id"]
+                if let pending = try Data.fetchOne(
+                    db, sql: "SELECT content FROM outbox WHERE client_id = ? AND kind = ?", arguments: [priorClient, StoredOutboxKind.reaction.rawValue]
+                ) {
+                    return (try? JSONDecoder().decode(OutboxContent.self, from: pending))?.previousReaction
+                }
+                return .init(emoji: row["emoji"], clientID: priorClient, seq: row["seq"], sentAt: row["sent_at"])
+            }
             // A removal names the emoji it removes (the body needs one grapheme).
             guard let wire = one ?? current else { return (nil, nil, false) }
             try Self.keepLegacyAnswer(messageRow: ref.rowID, reactor: me, in: db)
@@ -1140,7 +1151,7 @@ extension MessagesEngine {
                 sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
                 arguments: [ref.rowID, me, one, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now)]
             )
-            let content = OutboxContent(
+            var content = OutboxContent(
                 body: BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: wire, remove: one == nil),
                 envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
                 // Only a reaction that adds tells the author (`quiet`); a removal pushes nothing
@@ -1148,6 +1159,7 @@ extension MessagesEngine {
                 // entitlement the extension could only show "New message" for it).
                 quietAccount: ref.author == own.account || one == nil ? nil : ref.author.uuidString
             )
+            content.previousReaction = previous
             let reactedCountdownKey: String? = try Row.fetchOne(
                 db,
                 sql: "SELECT sender_account, client_id FROM countdown WHERE message_id = ? AND void = 0",

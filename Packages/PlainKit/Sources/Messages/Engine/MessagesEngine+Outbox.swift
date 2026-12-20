@@ -1168,11 +1168,18 @@ extension MessagesEngine {
             // A reaction refused for good (not a member any more, Plain Team's chat, a list that
             // does not verify) has no Retry: it would stay on screen as if sent. It goes, row
             // and outbox item, as a refused countdown answer does. Only while the row still holds
-            // this tap: a later tap stands. An earlier confirmed emoji is not kept on this
-            // phone, so it is not put back (bug audit W9, feedback r39 e).
+            // this tap: a later tap stands. The reaction it replaced, as the server had it, comes
+            // back (bug audit W9, feedback r39 e).
             if item.kind == .reaction, !Self.isRequeuedFailure(error) {
                 try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-                try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                if let previous = item.content.previousReaction {
+                    try db.execute(
+                        sql: "UPDATE reaction SET emoji = ?, client_id = ?, seq = ?, sent_at = ? WHERE client_id = ?",
+                        arguments: [previous.emoji, previous.clientID, previous.seq, previous.sentAt, item.clientID.bytes]
+                    )
+                } else {
+                    try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [item.clientID.bytes])
+                }
                 return
             }
             // An edit Plain Team's chat refused (queued before this phone knew the chat as Plain

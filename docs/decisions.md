@@ -19574,3 +19574,27 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
   never script, style or template text.
 - **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
   never used twice and an entry can go when its tab closes.
+
+## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
+
+From the pre-submission bug audit (W2, W10, W12, M11) and fix-messages-engine's leftovers.
+
+- **A swipe holds its message, not its row.** The reply swipe and the swipe through a pile of
+  photos keep the message's id from the finger's touch-down and find its row by id at each step,
+  so rows that move under the finger (a row above deleted, the window sliding) never change what
+  is quoted.
+- **An empty Site Comments list with pages left says so.** While a cursor remains and nothing has
+  shown, the empty list's foot shows the page on its way, the failure with Try Again, or Load More
+  after the automatic run of empty pages ends; "No comments yet." only when no page is left.
+- **Packages: a failed first read says "Couldn't load." with Try Again**, never a blank sheet; a
+  later failed read keeps the list. **A rename shows at once and is kept until the store takes
+  it:** the name stays over what the store reads, and each later read writes it again.
+- **An open menu's countdown section is built again at zero.** I'm In, Late and Can't (and +5 Min,
+  Cancel) leave the open menu at the countdown's end; the watch reads the chat again at each zero
+  it reaches, since +5 Min moves it.
+- **A reaction refused for good puts back the one it replaced** as the server had it (the outbox
+  item keeps it, `OutboxContent.previousReaction`; a tap still on its way passes on its own). Items
+  from earlier builds have none, and go as before.
+- **Delete and Undo Send wait for a send still on its way to the engine** (`MessagesService`, per
+  message id): they find the stored message, so the send never goes out behind them. A send the
+  store refused is dropped as its "Not Delivered" bubble.

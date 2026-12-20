@@ -29,6 +29,12 @@ public final class PackagesModel {
     public private(set) var savedKeys: Set<String> = []
     /// Read at least once (the places chip waits for it).
     public private(set) var isLoaded = false
+    /// The newest read failed before any read succeeded: the sheet says so with Try Again, never a
+    /// blank list (bug audit W12).
+    public private(set) var loadFailed = false
+    /// Names the person gave that the store has not taken yet: shown over what it reads, and
+    /// written again on the next read, so a failed write never loses the name (bug audit W12).
+    @ObservationIgnored private var pendingNames: [Int64: String] = [:]
 
     @ObservationIgnored private let store: any PackagesStoring
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -65,11 +71,21 @@ public final class PackagesModel {
         let mine = generation
         let store = store
         let cutoff = Date().addingTimeInterval(-FixedChoices.packageReceivedKeep)
-        let read = await Task.detached(priority: .userInitiated) { () -> [SavedPackage]? in
+        let renames = pendingNames
+        let (read, written) = await Task.detached(priority: .userInitiated) { () -> ([SavedPackage]?, [Int64: String]) in
+            var written: [Int64: String] = [:]
+            for (id, name) in renames where (try? await store.renamePackage(id: id, name: name)) != nil { written[id] = name }
             _ = try? await store.pruneReceivedPackages(before: cutoff)
-            return try? await store.packages(limit: FixedChoices.packagesLimit)
+            return (try? await store.packages(limit: FixedChoices.packagesLimit), written)
         }.value
-        guard let read, mine == generation else { return }
+        // A name written is the store's now, unless a newer one replaced it meanwhile.
+        for (id, name) in written where pendingNames[id] == name { pendingNames[id] = nil }
+        guard mine == generation else { return }
+        guard let read else {
+            if !isLoaded, !loadFailed { loadFailed = true }
+            return
+        }
+        if loadFailed { loadFailed = false }
         apply(read)
     }
 
@@ -80,6 +96,10 @@ public final class PackagesModel {
     }
 
     private func apply(_ read: [SavedPackage]) {
+        var read = read
+        if !pendingNames.isEmpty {
+            for index in read.indices { if let name = pendingNames[read[index].id] { read[index].name = name } }
+        }
         if read != packages { packages = read }
         let keys = Set(read.map(\.key))
         if keys != savedKeys { savedKeys = keys }
@@ -98,13 +118,17 @@ public final class PackagesModel {
             key: code.key, code: code.written, carrier: code.carrier, name: name, sourceURL: sourceURL, sourceTitle: sourceTitle, at: Date()
         )
         if saved == nil { savedKeys.remove(code.key) }
+        // Saving it again named it: an older name still waiting is not put back over it.
+        if let saved { pendingNames[saved.id] = nil }
         await reload()
         return saved
     }
 
     public func rename(_ package: SavedPackage, to name: String) async {
         Signposts.signposter.emitEvent(Signposts.packageRename)
-        try? await store.renamePackage(id: package.id, name: name)
+        // Shown at once, and kept until the store takes it (`reload` writes it again).
+        pendingNames[package.id] = name
+        if let index = packages.firstIndex(where: { $0.id == package.id }) { packages[index].name = name }
         await reload()
     }
 
@@ -119,6 +143,7 @@ public final class PackagesModel {
         // Gone from the list at once; the write follows.
         packages.removeAll { $0.id == package.id }
         savedKeys.remove(package.key)
+        pendingNames[package.id] = nil
         try? await store.removePackage(id: package.id)
         await reload()
     }

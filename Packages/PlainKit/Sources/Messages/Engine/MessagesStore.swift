@@ -929,6 +929,18 @@ struct OutboxContent: Codable, Sendable, Equatable {
     /// An edit's: the membership version its ranges were checked at, kept for its acknowledgement
     /// (whatever the message's row holds by then).
     var mentionVersion: UInt64?
+    /// A reaction's: the own reaction row it replaced on this phone, as last confirmed (a tap
+    /// still on its way passes on the one it replaced). A reaction refused for good puts it back
+    /// (bug audit W9 follow-up). Nil: there was none, or the item is from an earlier build.
+    var previousReaction: PreviousReaction?
+
+    struct PreviousReaction: Codable, Sendable, Equatable {
+        /// Nil: a confirmed removal.
+        var emoji: String?
+        var clientID: Data
+        var seq: Int64
+        var sentAt: Int64
+    }
 }
 
 /// The card members a message row keeps beside its indexed text columns (`message.card_data`).

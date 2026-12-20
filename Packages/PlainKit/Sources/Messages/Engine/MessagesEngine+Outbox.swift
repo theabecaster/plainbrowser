@@ -1119,26 +1119,29 @@ extension MessagesEngine {
         error == "no_answer" || error == "no_conversation"
     }
 
-    /// Takes back this phone's newest unconfirmed edit of a message: its text before the edit
-    /// comes back, the edit count with it. An edit the server took (`seq` above 0) stays.
-    nonisolated static func revertLastEdit(_ message: Int64, in db: Database) throws {
-        guard let row = try Row.fetchOne(
+    /// Takes back an edit Plain Team's chat refused, and every later edit of the same message:
+    /// each goes to the same chat and would be refused the same way. The edit is found by its tap
+    /// (its client id's time is the `edited_at` its history row was written with,
+    /// `performEdit`), so a refusal never undoes another edit. The text before it comes back,
+    /// with the count and the time of the edit before; the later edits' outbox items go too.
+    nonisolated static func takeBackRefusedEdit(row: Int64, client: ID16, message: Int64?, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM outbox WHERE id = ? AND client_id = ?", arguments: [row, client.bytes])
+        guard let message, let tapped = Identifiers.clientIDTimestamp(client) else { return }
+        guard let edit = try Row.fetchOne(
             db,
-            sql: """
-                SELECT e.edit_index, e.body FROM message_edit e JOIN message m ON m.id = e.message_id
-                WHERE e.message_id = ? AND e.edit_index = m.edit_count - 1 AND e.seq = 0
-                """,
-            arguments: [message]
+            sql: "SELECT edit_index, body FROM message_edit WHERE message_id = ? AND edited_at = ? AND seq = 0 ORDER BY edit_index LIMIT 1",
+            arguments: [message, Int64(clamping: tapped)]
         ) else { return }
-        let index: Int64 = row["edit_index"]
-        let before: String? = row["body"]
+        let index: Int64 = edit["edit_index"]
+        let before: String? = edit["body"]
         // The edit before it, if any, is when the text last changed.
         let editedAt = try Int64.fetchOne(
             db, sql: "SELECT edited_at FROM message_edit WHERE message_id = ? AND edit_index = ?", arguments: [message, index - 1]
         )
-        try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ? AND edit_index = ?", arguments: [message, index])
-        // The edit's mentions went with its text; the text before it is shown without any (an
-        // edit is refused this way only in a DM, which has none).
+        try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ? AND edit_index >= ?", arguments: [message, index])
+        try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = ?", arguments: [message, StoredOutboxKind.edit.rawValue])
+        // The edit's mentions went with its text; the text before it shows without any (an edit
+        // is refused this way only in a DM, which has none).
         try db.execute(
             sql: "UPDATE message SET body = ?, edit_count = ?, edited_at = ?, mentions = NULL WHERE id = ?",
             arguments: [before, index, editedAt, message]
@@ -1176,8 +1179,7 @@ extension MessagesEngine {
             // Team's) can only fail again: it goes, and the text it changed comes back
             // (feedback r39 e).
             if item.kind == .edit, error == "plain_team" {
-                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-                if let message = try item.message(in: db) { try Self.revertLastEdit(message, in: db) }
+                try Self.takeBackRefusedEdit(row: item.id, client: item.clientID, message: item.message(in: db), in: db)
                 return
             }
             // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
@@ -1440,11 +1442,18 @@ extension MessagesEngine {
             let ids = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT o.id, o.kind, o.client_id, coalesce(m.sent_at, o.created_at) AS at FROM outbox o LEFT JOIN message m ON m.id = o.message_id
+                    SELECT o.id, o.kind, o.client_id, o.countdown_action_lc, coalesce(m.sent_at, o.created_at) AS at FROM outbox o LEFT JOIN message m ON m.id = o.message_id
                     WHERE o.state = 3 AND o.last_error IN ('no_answer', 'no_conversation') AND o.kind != 4
                     """
             ).compactMap { r -> Int64? in
                 let kind = StoredOutboxKind(rawValue: r["kind"])
+                // A reaction a later tap replaced never goes again: it could win over that tap at
+                // the server. The later tap holds the row; this one only leaves the outbox.
+                if kind == .reaction, (r["countdown_action_lc"] as Int64?) == nil,
+                   try db.int("SELECT 1 FROM reaction WHERE client_id = ?", [r["client_id"] as Data]) == nil {
+                    try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+                    return nil
+                }
                 let at: Int64
                 if [.edit, .unsend, .reaction].contains(kind), let client = ID16(blob: r["client_id"] as Data),
                    let tapped = Identifiers.clientIDTimestamp(client) {
@@ -1483,6 +1492,20 @@ extension MessagesEngine {
             ) {
                 try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
                 try db.execute(sql: "DELETE FROM reaction WHERE client_id = ?", arguments: [r["client_id"] as Data])
+                cleared.insert(r["server_id"])
+            }
+            // Edits Plain Team's chat refused while an earlier build only marked them: taken back
+            // now, as `markFailed` takes them back.
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id, o.client_id, o.message_id, c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                    WHERE o.state = 3 AND o.kind = ? AND o.last_error = 'plain_team' ORDER BY o.id
+                    """,
+                arguments: [StoredOutboxKind.edit.rawValue]
+            ) {
+                guard let client = ID16(blob: r["client_id"] as Data) else { continue }
+                try Self.takeBackRefusedEdit(row: r["id"], client: client, message: r["message_id"], in: db)
                 cleared.insert(r["server_id"])
             }
             for message in try Int64.fetchAll(

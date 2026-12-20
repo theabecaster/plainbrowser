@@ -1345,7 +1345,15 @@ final class KeptRecords: @unchecked Sendable {
         return all.count
     }
 
-    func discardAll() { takeAll().forEach { $0.discard() } }
+    /// Deletes every kept record. One that could be neither removed nor marked stays held, so
+    /// its lock is never let go while this process lives (an `OpenHandoff` let go frees it).
+    /// False when any stayed.
+    @discardableResult
+    func discardAll() -> Bool {
+        let stuck = takeAll().filter { !$0.discard() }
+        lock.withLock { for record in stuck { records[record.record.conversationID] = record } }
+        return stuck.isEmpty
+    }
 }
 
 /// Darwin notifications cross processes and carry nothing: "look again".

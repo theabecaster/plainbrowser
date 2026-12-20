@@ -340,6 +340,20 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(source.sent.count, 2, "Try Again sends again")
     }
 
+    /// Bug audit D6, Codex r1: one pick kept (no connection) and one with no record. Send Later
+    /// would hand on only the first and say "Saved": it is not offered.
+    func testSendLaterIsNotOfferedWhenAPickHasNoRecord() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .offline, "Leo": .needsPlain]
+        source.unkept = ["Leo"]
+        sheet.pick(0)
+        sheet.pick(2)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Try Again")
+        XCTAssertTrue(sheet.laterButton.isHidden)
+    }
+
     /// Bug audit D6: Send Later that hands nothing to Plain never says "Saved"; Try Again stays.
     func testSendLaterThatHandsNothingNeverSaysSaved() async throws {
         let (sheet, source) = try await sheet(.ready(Self.targets))

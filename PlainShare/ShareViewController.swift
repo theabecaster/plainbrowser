@@ -1009,9 +1009,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         picks = SharePicks(result.failed.filter { $0.reason == .notSaved || $0.reason.keepsRecord }.map(\.target.id))
         // Another try can work when the cause may pass (no connection, a server that was busy,
         // a full phone); a request not accepted or a key to check only Plain can settle. Send
-        // Later is offered only for picks whose record the sheet holds: one that failed before
-        // its record was written has nothing to hand to Plain (bug audit D6).
-        let later = !result.kept.isEmpty
+        // Later is offered only when every pick still waiting has its record in the sheet: one
+        // that failed before its record was written has nothing to hand to Plain, and Send
+        // Later would leave it behind with "Saved" (bug audit D6).
+        let later = !picks.isEmpty && picks.ids.allSatisfy(result.kept.contains)
         notSent = kept.isEmpty ? nil : (
             retry: !later || result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: later
         )

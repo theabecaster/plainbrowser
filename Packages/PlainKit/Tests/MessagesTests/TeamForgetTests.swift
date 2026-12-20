@@ -270,6 +270,22 @@ import Testing
         #expect(await count(ana, "SELECT edit_count FROM message WHERE body = 'hello'") == 0)
         #expect(await count(ana, "SELECT count(*) FROM message_edit") == 0)
         #expect(await ana.item("hello", in: chat)?.reactions.isEmpty == true)
+
+        // Two edits an earlier build kept as refused (marked only): the next connect takes both
+        // back, and the text is the one that was sent.
+        await ana.engine.setActive(false)
+        await ana.engine.stopLoops()
+        try await ana.engine.edit(messageID: id, conversationID: chat, text: "hello twice")
+        try await ana.engine.edit(messageID: id, conversationID: chat, text: "hello thrice")
+        _ = try await ana.engine.store?.write { db in
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = 'plain_team' WHERE kind = 1")
+        }
+        #expect(await ana.item("hello thrice", in: chat) != nil)
+        await ana.engine.didConnect()
+        #expect(await ana.item("hello", in: chat) != nil)
+        #expect(await count(ana, "SELECT count(*) FROM outbox WHERE kind = 1") == 0)
+        #expect(await count(ana, "SELECT count(*) FROM message_edit") == 0)
+        #expect(await count(ana, "SELECT max(edit_count) FROM message") == 0)
         for d in [team, ana] {
             await d.engine.setActive(false)
             await d.probe.stop()

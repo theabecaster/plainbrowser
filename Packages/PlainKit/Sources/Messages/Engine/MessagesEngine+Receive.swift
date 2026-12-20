@@ -1318,7 +1318,7 @@ extension MessagesEngine {
         try await requirePins(actors)
         guard s.live else { return nil }
         // An actor's old device may be in a list before the first one this device saw.
-        var historyRefused = false
+        var historyIncomplete = false
         for account in Set(actors) {
             guard s.live else { return nil }
             guard let t = s.trust[account], fetched.contains(where: { $0.commit.commit.actorAccount == account && t.historicalDeviceKey($0.commit.commit.actorDevice) == nil }) else { continue }
@@ -1330,7 +1330,7 @@ extension MessagesEngine {
                 lists = try await fetchListHistory(account, after: 0)
             } catch {
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
-                historyRefused = true
+                historyIncomplete = true
                 continue
             }
             guard s.live else { return nil }
@@ -1338,7 +1338,8 @@ extension MessagesEngine {
             // reinstalled phone could not send into a DM its old phone had made).
             // The pin as it is after the fetch: it may have moved meanwhile.
             var current = s.trust[account] ?? t
-            if current.addHistory(lists) { await saveTrust(current) }
+            // A history that does not link to the pin (out of order, a gap) adds nothing.
+            if current.addHistory(lists) { await saveTrust(current) } else { historyIncomplete = true }
         }
         guard s.live else { return nil }
         var chainToBuild = fetched
@@ -1348,11 +1349,11 @@ extension MessagesEngine {
             bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
         ) else {
             guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { return nil }
-            // Everything it needed answered: the chain itself does not verify. Or the server
-            // refused an actor's earlier lists for good (a deleted account): told apart in the
-            // log, dropped the same way, as nothing can verify it.
-            if historyRefused {
-                Self.log.error("conversation chain incomplete: device history refused; row dropped")
+            // Everything it needed answered: the chain itself does not verify. Or an actor's
+            // earlier lists were refused for good (a deleted account) or do not link to the pin:
+            // told apart in the log, dropped the same way, as nothing here can verify it.
+            if historyIncomplete {
+                Self.log.error("conversation chain incomplete: device history refused or unlinked; row dropped")
             } else {
                 Self.log.error("conversation chain did not verify; row dropped")
             }

@@ -135,6 +135,34 @@ import Testing
         await pair.stop()
     }
 
+    /// Codex r1 on D3: a reaction that gave up for want of an answer, then replaced by a later
+    /// tap that went, is never sent again on connect: it could win over the later one.
+    @Test func aReactionALaterTapReplacedIsNotSentAgain() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("pick one", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["pick one"] }
+        let id = try #require(await pair.ben.item("pick one", in: pair.conversation)?.id)
+        await pair.server.fail("/v1/bundles", times: 100)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("gave up", seconds: 20) {
+            pair.clock.advance(60)
+            await pair.ben.engine.wakeOutbox()
+            return await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3 AND state = 3 AND last_error = 'no_answer'") == 1
+        }
+        await pair.server.fail("/v1/bundles", times: 0)
+        try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        try await eventually("Ana sees the later tap") {
+            await pair.ana.item("pick one", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"]
+        }
+        // Anything Ben sends from here waits at the server, so a resent tap would still be queued.
+        await pair.server.holdBundles(of: "ben", true)
+        await pair.ben.engine.didConnect()
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0)
+        await pair.server.holdBundles(of: "ben", false)
+        #expect(await pair.ana.item("pick one", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"])
+        await pair.stop()
+    }
+
     /// Bug audit W9: a reaction the server refuses for good has no Retry. It goes from the
     /// message and from the outbox, never shown as sent.
     @Test func aReactionRefusedForGoodGoesFromTheMessage() async throws {

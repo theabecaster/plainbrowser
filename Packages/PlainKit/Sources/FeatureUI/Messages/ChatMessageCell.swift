@@ -1680,7 +1680,11 @@ final class ChatMessageCell: UICollectionViewCell {
         var codes = strips.map(\.code.written).makeIterator()
         var spoken = ""
         for character in text {
-            if character == "\u{FFFC}", let code = codes.next() { spoken += code } else { spoken.append(character) }
+            if character == "\u{FFFC}", let code = codes.next() {
+                spoken += code
+            } else if character != "\u{2060}" { // A chip's glue (`chipGlue`): not spoken.
+                spoken.append(character)
+            }
         }
         return spoken
     }

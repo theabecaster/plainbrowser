@@ -55,9 +55,21 @@ nonisolated extension ChatMeasurer {
     /// in the line; the chip itself is a view over it (`ChatPackageStripView`), so its glyph can fill.
     private static let chipPlaceholder = UIImage()
 
+    /// Glue between a chip and the punctuation that touches it (U+2060 WORD JOINER: no width, no
+    /// break on either side). A chip's attachment character may break before and after it, so a
+    /// "," after a chip wrapped onto a line of its own (fix-chip-punctuation-wrap, 2026-12-20).
+    static let chipGlue: unichar = 0x2060
+
+    /// Punctuation that never starts a line, glued to the chip before it.
+    private static let glueAfterChip = CharacterSet(charactersIn: ",.;:!?)]}…»”’%、。，．：；！？）」』")
+    /// Punctuation that never ends a line, glued to the chip after it.
+    private static let glueBeforeChip = CharacterSet(charactersIn: "([{«“‘¿¡（「『")
+
     /// Puts a chip's room in place of each of the first `packageChipsPerMessage` codes in
     /// `string` (an attachment as wide as the chip), and moves every range after a replaced code
-    /// to where its text now is: the links', the mentions' and the codes'. Returns each chip's
+    /// to where its text now is: the links', the mentions' and the codes'. Punctuation that touches
+    /// a chip is glued to it (`chipGlue`), so it wraps with the chip, as it does with a word; the
+    /// glue has no width and the body's font, so the line keeps its height. Returns each chip's
     /// code with its attachment's index.
     static func packageChips(
         in string: NSMutableAttributedString, codes: inout [PackageCode], links: inout [(range: NSRange, url: URL)],
@@ -69,28 +81,53 @@ nonisolated extension ChatMeasurer {
         let body = baseAttrs[.font] as? UIFont ?? fonts.body
         // Inside the line's own ascender and descender, centered: the line keeps its height.
         let lift = (body.descender + (body.lineHeight - height) / 2).rounded(.down)
+        var attrs = baseAttrs
+        attrs.removeValue(forKey: .underlineStyle)
+        let source = string.string as NSString
+        func touches(_ index: Int, _ set: CharacterSet) -> Bool {
+            guard index >= 0, index < source.length, let scalar = Unicode.Scalar(source.character(at: index)) else { return false }
+            return set.contains(scalar)
+        }
+        func punctuationWidth(_ index: Int) -> CGFloat {
+            ceil((source.substring(with: NSRange(location: index, length: 1)) as NSString).size(withAttributes: attrs).width)
+        }
+        // Per chipped code: the length of what replaces it, and where its attachment sits in that.
+        let replaced: [(length: Int, lead: Int)] = chipped.map { code in
+            let lead = touches(code.range.location - 1, glueBeforeChip) ? 1 : 0
+            let trail = touches(NSMaxRange(code.range), glueAfterChip) ? 1 : 0
+            return (1 + lead + trail, lead)
+        }
         // Last to first, so each range still names its text when it is replaced.
-        for code in chipped.reversed() {
+        for (offset, code) in chipped.enumerated().reversed() {
             let attachment = NSTextAttachment()
             attachment.image = chipPlaceholder
-            let width = ChatRowLayout.packageStripWidth(code, height: height, fonts: fonts, maxWidth: maxWidth)
+            // A chip as wide as the line leaves room for the punctuation glued to it, or the
+            // line would break between them after all.
+            var glued = 0 as CGFloat
+            if replaced[offset].lead > 0 { glued += punctuationWidth(code.range.location - 1) }
+            if replaced[offset].length > 1 + replaced[offset].lead { glued += punctuationWidth(NSMaxRange(code.range)) }
+            let width = ChatRowLayout.packageStripWidth(code, height: height, fonts: fonts, maxWidth: max(height, maxWidth - glued))
             attachment.bounds = CGRect(x: 0, y: lift, width: width, height: height)
             let chip = NSMutableAttributedString(attachment: attachment)
-            var attrs = baseAttrs
-            attrs.removeValue(forKey: .underlineStyle)
             chip.addAttributes(attrs, range: NSRange(location: 0, length: chip.length))
+            let glue = NSAttributedString(string: String(utf16CodeUnits: [chipGlue], count: 1), attributes: attrs)
+            if replaced[offset].lead > 0 { chip.insert(glue, at: 0) }
+            if chip.length < replaced[offset].length { chip.append(glue) }
             string.replaceCharacters(in: code.range, with: chip)
         }
-        // Where each range now starts: every replaced code before it is one character long.
+        // Where each range now starts: every replaced code before it changed the length by what
+        // replaced it (the chip's one character, and its glue).
         func moved(_ range: NSRange) -> NSRange {
             var shift = 0
-            for code in chipped where NSMaxRange(code.range) <= range.location { shift += code.range.length - 1 }
+            for (offset, code) in chipped.enumerated() where NSMaxRange(code.range) <= range.location {
+                shift += code.range.length - replaced[offset].length
+            }
             return NSRange(location: range.location - shift, length: range.length)
         }
         var chips: [(code: PackageCode, index: Int)] = []
         for (index, code) in codes.enumerated() {
             if index < chipped.count {
-                codes[index].range = NSRange(location: moved(code.range).location, length: 1)
+                codes[index].range = NSRange(location: moved(code.range).location + replaced[index].lead, length: 1)
                 chips.append((codes[index], codes[index].range.location))
             } else {
                 codes[index].range = moved(code.range)

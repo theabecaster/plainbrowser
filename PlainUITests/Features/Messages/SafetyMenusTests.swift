@@ -24,9 +24,9 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(members.waitFor(timeout: 10), "Info lists the members as one row")
         members.tap()
         // His row in the member list (the chat behind the sheet names him too).
-        let list = app.descendants(matching: .any)["chat.info.memberList"].firstMatch
-        XCTAssertTrue(list.waitFor(timeout: 10), "the member list")
-        let dario = list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Dario")).firstMatch
+        // Only his row has his handle with his name; the bubbles name him alone.
+        let dario = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Dario", "@dario")).firstMatch
         XCTAssertTrue(dario.waitFor(timeout: 10), "Dario is a member")
 
         dario.press(forDuration: 1)
@@ -97,10 +97,16 @@ final class SafetyMenusTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "nearby-found"]
         app.launch()
         let person = app.descendants(matching: .any).matching(identifier: "addFriends.nearbyPerson").firstMatch
-        let list = app.collectionViews.firstMatch
+        // The sheet's list is lazy: People Nearby sits under the requests, so drag the sheet's own
+        // list up from below its field (the browser behind has lists of its own).
+        let field = app.descendants(matching: .any)["addFriends.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 15), "Add Friends is open")
         for _ in 0..<6 where !(person.exists && person.isHittable) {
             _ = person.waitFor(timeout: 3)
-            if !(person.exists && person.isHittable), list.exists { list.swipeUp(velocity: .slow) }
+            if !(person.exists && person.isHittable) {
+                let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 260))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)))
+            }
         }
         XCTAssertTrue(person.waitFor(timeout: 15), "someone is listed nearby")
         let more = person.descendants(matching: .any)["addFriends.personMore"].firstMatch

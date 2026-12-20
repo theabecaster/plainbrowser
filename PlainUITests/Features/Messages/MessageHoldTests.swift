@@ -487,17 +487,21 @@ extension XCUIApplication {
         let history = descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
         let menu = items.allElementsBoundByIndex.map(\.frame).reduce(CGRect.null) { $0.union($1) }.insetBy(dx: -40, dy: -40)
         // Clear of the keys and of the lifted message: it rides beside its menu, so the menu's
-        // frame is widened to the pane's whole width around it.
+        // frame is widened to the history's whole width around it.
         let place = history.frame
         let keys = keyboards.firstMatch.exists ? keyboards.firstMatch.frame : .null
         let lifted = menu.isNull ? CGRect.null : CGRect(x: place.minX, y: menu.minY - 80, width: place.width, height: menu.height + 160)
         let spots = [0.04, 0.96, 0.5, 0.2, 0.8].flatMap { dy in [0.5, 0.15, 0.85].map { CGVector(dx: $0, dy: dy) } }
-        // A pane too short for that (the Duo's inner pane with keys up): clear of the items alone.
-        for clear in [lifted, menu] {
+        // A history the menu and the keys fill (the Duo's short panes): anywhere else in the
+        // window. While a menu is up the system takes any tap outside it to close the menu, and
+        // nothing under it is touched.
+        let window = windows.firstMatch
+        for (area, clear) in [(history, lifted), (window, lifted), (window, menu)] {
+            let frame = area.frame
             for spot in spots where any.exists {
-                let point = CGPoint(x: place.minX + place.width * spot.dx, y: place.minY + place.height * spot.dy)
+                let point = CGPoint(x: frame.minX + frame.width * spot.dx, y: frame.minY + frame.height * spot.dy)
                 guard clear.isNull || !clear.contains(point), keys.isNull || !keys.contains(point) else { continue }
-                history.coordinate(withNormalizedOffset: spot).tap()
+                area.coordinate(withNormalizedOffset: spot).tap()
                 _ = any.waitForAbsence(timeout: 3)
             }
         }

@@ -88,6 +88,9 @@ nonisolated extension ChatMeasurer {
             guard index >= 0, index < source.length, let scalar = Unicode.Scalar(source.character(at: index)) else { return false }
             return set.contains(scalar)
         }
+        func punctuationWidth(_ index: Int) -> CGFloat {
+            ceil((source.substring(with: NSRange(location: index, length: 1)) as NSString).size(withAttributes: attrs).width)
+        }
         // Per chipped code: the length of what replaces it, and where its attachment sits in that.
         let replaced: [(length: Int, lead: Int)] = chipped.map { code in
             let lead = touches(code.range.location - 1, glueBeforeChip) ? 1 : 0
@@ -98,7 +101,12 @@ nonisolated extension ChatMeasurer {
         for (offset, code) in chipped.enumerated().reversed() {
             let attachment = NSTextAttachment()
             attachment.image = chipPlaceholder
-            let width = ChatRowLayout.packageStripWidth(code, height: height, fonts: fonts, maxWidth: maxWidth)
+            // A chip as wide as the line leaves room for the punctuation glued to it, or the
+            // line would break between them after all.
+            var glued = 0 as CGFloat
+            if replaced[offset].lead > 0 { glued += punctuationWidth(code.range.location - 1) }
+            if replaced[offset].length > 1 + replaced[offset].lead { glued += punctuationWidth(NSMaxRange(code.range)) }
+            let width = ChatRowLayout.packageStripWidth(code, height: height, fonts: fonts, maxWidth: max(height, maxWidth - glued))
             attachment.bounds = CGRect(x: 0, y: lift, width: width, height: height)
             let chip = NSMutableAttributedString(attachment: attachment)
             chip.addAttributes(attrs, range: NSRange(location: 0, length: chip.length))

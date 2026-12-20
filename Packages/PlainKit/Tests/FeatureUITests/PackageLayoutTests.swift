@@ -118,7 +118,7 @@ import UIKit
         let starters: Set<Character> = [",", ".", ";", ":", "!", "?", ")", "]", "}"]
         let plain = try lines(of: try layout("Mine: USPS and Amazon")).first?.height
         for text in texts {
-            for width in stride(from: CGFloat(240), through: 420, by: 4) {
+            for width in stride(from: CGFloat(160), through: 420, by: 4) {
                 let row = try layout(text, width: width)
                 #expect(row.packageStrips.count == 3, "\(width)")
                 let shown = try lines(of: row)

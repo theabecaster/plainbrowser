@@ -78,6 +78,9 @@ final class CountdownHoldTests: XCTestCase {
     /// Every kind and state of countdown, held, for the sheets and a recording made alongside.
     func testCaptureHeldCountdowns() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Two conversations of samples, each held 2.5 to 5 s with its shots, and the walks to
+        // reach them: over the 5 minutes a test gets by default on a loaded Mac (17, 2026-12-19).
+        executionTimeAllowance = 600
         var app = launch("countdownKinds")
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         XCTAssertTrue(list.waitFor(timeout: 30))
@@ -165,7 +168,11 @@ final class CountdownHoldTests: XCTestCase {
         _ = row.waitForStableFrame(timeout: 3)
         shot("\(name)-0-rest")
         mark(name, "press", app)
-        hold(row, own: own, in: app, showing: nil)
+        // A press that brings no menu can move the history (the Duo's short screens): a sample
+        // gone from view, or one no press opens, is left out of the sheets, and the log says so.
+        guard hold(row, own: own, in: app, showing: nil, required: false) else {
+            return print("hold-mark skipped \(name): no menu on this screen")
+        }
         mark(name, "lift", app)
         shot("\(name)-1-lift")
         pause(2)
@@ -191,16 +198,21 @@ final class CountdownHoldTests: XCTestCase {
     }
 
     /// Presses the message's text until its menu is up (`item`, or any item of a message's menu).
-    private func hold(_ row: XCUIElement, own: Bool, in app: XCUIApplication, showing item: String?, file: StaticString = #filePath, line: UInt = #line) {
+    @discardableResult
+    private func hold(
+        _ row: XCUIElement, own: Bool, in app: XCUIApplication, showing item: String?, required: Bool = true,
+        file: StaticString = #filePath, line: UInt = #line
+    ) -> Bool {
         let menu = item.map { app.descendants(matching: .any)[$0].firstMatch }
             ?? app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.' OR identifier BEGINSWITH 'chat.react.'")).firstMatch
         let height = row.frame.height
         let x = own ? row.frame.width - 44 : 16 + 28 + 6 + 24
-        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists {
+        for y in [min(20, height / 2), min(40, height / 2), height * 0.5, height * 0.85] where !menu.exists && row.exists {
             row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).press(forDuration: 0.9)
             _ = menu.waitFor(timeout: 3)
         }
-        XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line)
+        if required { XCTAssertTrue(menu.exists, "the message's menu opens", file: file, line: line) }
+        return menu.exists
     }
 
     // MARK: The probe

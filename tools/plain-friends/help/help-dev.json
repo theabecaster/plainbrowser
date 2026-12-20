@@ -15086,6 +15086,18 @@
      "text": "On a carrier's tracking page, a package icon in the address bar saves the code to Packages, or opens it once saved."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "In a narrow chat, a comma after a tracking code stays on the code's line."
+    }
+   ]
   }
  ]
 }

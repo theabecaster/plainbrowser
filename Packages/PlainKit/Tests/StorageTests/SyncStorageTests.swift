@@ -258,16 +258,18 @@ import Testing
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "a")
         let deletedAt = Date()
+        // Visited again after the delete (a page with no visits left goes with all its picks).
         try await database.apply([
             .visit(HistoryVisit(url: page, title: "A", visitedAt: deletedAt.addingTimeInterval(-120))),
             .pick(input: "old", url: page, at: deletedAt.addingTimeInterval(-60)),
+            .visit(HistoryVisit(url: page, title: "A", visitedAt: deletedAt.addingTimeInterval(30))),
             .pick(input: "new", url: page, at: deletedAt.addingTimeInterval(60)),
         ])
         let clear = SyncedHistoryClear(id: "clear-page", url: page, from: nil, to: deletedAt)
         try await database.applySyncRecord(
             recordName: "clear-page", payload: .historyClear(clear), modifiedAt: deletedAt, systemFields: nil,
             now: deletedAt.addingTimeInterval(120))
-        #expect(try await database.recentVisits(limit: 10).isEmpty)
+        #expect(try await database.recentVisits(limit: 10).map(\.visitedAt) == [deletedAt.addingTimeInterval(30)])
         let picks = try await database.writer.read { try String.fetchAll($0, sql: "SELECT input FROM inputHistory") }
         #expect(picks == ["new"])
     }

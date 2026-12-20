@@ -736,6 +736,8 @@ public actor SyncCoordinator {
 
     private func failedSave(_ record: CKRecord, _ error: CKError) async {
         let id = record.recordID
+        // Refused, it is no longer on its way (a retry builds it again, `record(for:)`).
+        let sent = inflight.removeValue(forKey: id)
         switch error.code {
         case .serverRecordChanged:
             if let server = error.serverRecord, server.recordType == SyncRecordType.device {
@@ -761,7 +763,6 @@ public actor SyncCoordinator {
             if let profile = SyncZone.profileID(of: id.zoneID), profile != Profile.defaultID {
                 // Deleted with its profile on another device, or lost (a reset): the next fetch
                 // tells which. Nothing here is deleted for it; only the profile's record does that.
-                inflight[id] = nil
                 missingZones.insert(id.zoneID)
                 transport?.fetchSoon()
             } else {
@@ -776,7 +777,6 @@ public actor SyncCoordinator {
             guard let (_, database) = await database(for: id.zoneID),
                   let entity = try? await database.syncEntity(forRecordName: id.recordName)
             else { return }
-            inflight[id] = nil
             transport?.removePending(saves: [id])
             do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
             if !(entity.kind == .device && devicePurged) {
@@ -796,7 +796,7 @@ public actor SyncCoordinator {
                   let entity = try? await database.syncEntity(forRecordName: id.recordName)
             else { return }
             // Only the change this request carried; a newer one (a fix) still goes.
-            if let revision = inflight.removeValue(forKey: id)?.revision {
+            if let revision = sent?.revision {
                 do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) }
             }
         }

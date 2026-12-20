@@ -273,13 +273,13 @@ final class PackagesPlaceTests: XCTestCase {
         let back = app.buttons["chat.back"].firstMatch
         // Messages may still be on its way in after the launch: wait for the pane or the list.
         let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline, !(paneClose.exists && paneClose.isHittable), !done.exists, !back.exists {
+        func ready(_ element: XCUIElement) -> Bool { element.exists && element.isHittable }
+        while Date() < deadline, !ready(paneClose), !ready(done), !ready(back) {
             pause(0.2)
         }
         if paneClose.exists, paneClose.isHittable {
             paneClose.tap()
             XCTAssertTrue(paneClose.waitForAbsence(timeout: 3), "the side pane closes")
-            pause(0.5)
             return
         }
         // From a chat on a phone: back to the list first, where Done is.

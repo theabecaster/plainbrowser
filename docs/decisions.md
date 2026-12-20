@@ -19064,7 +19064,7 @@ owner's decisions below override it where they differ.
 - **The carrier's own page, never Apple's.** `trackingURL` from DataDetector goes through
   Apple's redirect; Plain builds the carrier's address itself (`PackageCarrier.trackingURL`).
   Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
-  the code, say "Code copied" and open their tracking page.
+  the code, say "Tracking number copied" and open their tracking page.
 - **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
   two, then "+N more". Replaced on 2026-12-19 by "Packages, polished" below: a message that is
   only a code is the strip alone, and a code among other words is a chip where it is written.
@@ -19114,7 +19114,7 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Music and haptics:** nothing new (update-intro.md §7). One slide plays the update ladder's
   rung 4; the step has no cues or haptics of its own, as the other informational steps.
 - **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
-  rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
+  rows): `shippingbox.fill`, "Packages, Tracked", "Tracking numbers in chats open the carrier's page." The
   step already scrolls, so it still fits the Duo's outer screen.
 
 ## Packages, polished (owner, 2026-12-19, packages-polish)
@@ -19145,7 +19145,7 @@ experience should just be improved over all".
 - **Packages is always in More**, after Reading List, dimmed only while the database opens. With
   New Tab that makes six chips on the phone bar's row, which the SE cannot fit: New Tab then
   takes a row of its own above the places, as a lone chip does (`placesChipsPerRow`).
-- **Empty, Packages is designed, not blank:** its glyph, one sentence ("Codes you save from chats
+- **Empty, Packages is designed, not blank:** its glyph, one sentence ("Tracking numbers you save from chats
   and pages show here.") and one main button, Add Package; no search field over nothing. With
   packages, "+" in the sheet's header adds one (the header's leading side, where Favorites' Edit
   and Downloads' Clear sit; Done keeps the trailing side).

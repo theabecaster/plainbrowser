@@ -1631,7 +1631,7 @@ final class AddressPill: UIView {
         let label = saved ? String(localized: "Package Saved") : String(localized: "Add Package")
         button.accessibilityLabel = label
         button.accessibilityHint = saved
-            ? String(localized: "Opens it in Packages.") : String(localized: "Saves this page's tracking code to Packages.")
+            ? String(localized: "Opens it in Packages.") : String(localized: "Saves this page's tracking number to Packages.")
         button.accessibilityTraits = saved ? [.button, .selected] : .button
         button.accessibilityValue = packageValue
         LargeContent.set(button, title: label, image: image)

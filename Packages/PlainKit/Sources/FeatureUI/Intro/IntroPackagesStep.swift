@@ -13,10 +13,10 @@ import SwiftUI
 
 /// The words the slide shows (EN here; Spanish in the instance doc's table).
 enum PackagesIntroWording {
-    static let line = String(localized: "Tap a code to open the carrier's page, or save it with a name.")
+    static let line = String(localized: "Tap a tracking number to open the carrier's page, or save it with a name.")
     static let message = String(localized: "Your shoes shipped!")
     static let name = String(localized: "Shoes")
-    static let example = String(localized: "Example: a tracking code in a chat, saved with a name.")
+    static let example = String(localized: "Example: a tracking number in a chat, saved with a name.")
     /// A real UPS test code (its check digit is right): carriers' own examples use it.
     static let code = "1Z999AA10123456784"
     static let carrier = "UPS"

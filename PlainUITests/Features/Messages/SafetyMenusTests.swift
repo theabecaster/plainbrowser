@@ -23,7 +23,10 @@ final class SafetyMenusTests: XCTestCase {
         let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
         XCTAssertTrue(members.waitFor(timeout: 10), "Info lists the members as one row")
         members.tap()
-        let dario = app.staticTexts["Dario"].firstMatch
+        // His row in the member list (the chat behind the sheet names him too).
+        let list = app.descendants(matching: .any)["chat.info.memberList"].firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 10), "the member list")
+        let dario = list.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Dario")).firstMatch
         XCTAssertTrue(dario.waitFor(timeout: 10), "Dario is a member")
 
         dario.press(forDuration: 1)

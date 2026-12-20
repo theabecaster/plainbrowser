@@ -150,9 +150,11 @@ import Testing
     private func hike(_ engine: FakeEngine) async throws -> (group: String, message: MessageItem, dario: Friend) {
         _ = try await ana(engine) // the conversations are in
         let group = try #require(engine.conversations.first { $0.title == "Saturday hike" })
-        // A report's load waits for the group's first window.
-        await ReportModel(target: .conversation(id: group.id), engine: engine).load()
+        // A report's load waits for the group's first window; the thread lives while the model holds it.
+        let loader = ReportModel(target: .conversation(id: group.id), engine: engine)
+        await loader.load()
         let thread = engine.thread(for: group.id)
+        defer { withExtendedLifetime(loader) {} }
         let message = try #require(thread.messages.first { $0.text == "Count me in" })
         let map = try #require(thread.messages.first { $0.text == "Who has the map?" })
         let dario = Friend(id: map.sender.accountID, handle: map.sender.handle ?? "", name: map.sender.name, conversationID: group.id)

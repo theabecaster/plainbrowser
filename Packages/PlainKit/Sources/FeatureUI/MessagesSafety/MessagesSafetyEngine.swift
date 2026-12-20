@@ -23,6 +23,10 @@ public protocol MessagesSafetyEngine: AnyObject {
     /// (`MessagesService.hiddenAhead`): Report leaves them out at once. Ids lowercased.
     func mediaHiddenAhead(in conversationID: String) -> Bool?
     func hiddenAheadIDs(in conversationID: String) -> Set<String>
+    /// When someone's current reaction on a message was sent, if a report can send it (still the
+    /// emoji shown, its envelope kept on this device); nil otherwise
+    /// (`MessagesService.reportableReaction`).
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date?
 }
 
 extension MessagesService: MessagesSafetyEngine {
@@ -36,6 +40,7 @@ extension MessagesService: MessagesSafetyEngine {
 extension MessagesSafetyEngine {
     public func mediaHiddenAhead(in conversationID: String) -> Bool? { nil }
     public func hiddenAheadIDs(in conversationID: String) -> Set<String> { [] }
+    public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? { nil }
 
     /// Which of `messages` are hidden on this account now: marked, a photo, video, file or link in
     /// a Hide Media chat, or a Hide set on this device that is not published yet. Ids lowercased.
@@ -62,15 +67,30 @@ public enum ReportTarget: Hashable, Sendable {
     case message(MessageItem)
     /// A whole conversation: its latest message from someone else starts chosen.
     case conversation(id: String)
-    /// A person: their latest message in your DM starts chosen. Phase 1 reports messages, not
+    /// A person: their latest message in `conversationID` starts chosen (your DM with them, or
+    /// the group whose member list they were picked from). Phase 1 reports messages, not
     /// profiles (moderation §14), so a person with no message to send offers Block alone.
     case person(Friend)
+    /// Someone's reaction on a message (the who-reacted card): the reaction itself starts chosen,
+    /// its emoji the reported content (`ReportedReactionID`). One this device keeps no envelope
+    /// for (older, or from before reactions kept one) offers Block alone.
+    case reaction(conversationID: String, messageID: String, authorID: String, reactor: Friend, emoji: String)
 
     var conversationID: String? {
         switch self {
         case .message(let m): m.conversationID
         case .conversation(let id): id
         case .person(let f): f.conversationID
+        case .reaction(let id, _, _, _, _): id
+        }
+    }
+
+    /// The person the report is about from the start, when it names one.
+    var person: Friend? {
+        switch self {
+        case .person(let f): f
+        case .reaction(_, _, _, let f, _): f
+        case .message, .conversation: nil
         }
     }
 }

@@ -736,6 +736,7 @@
         "MessageHoldTests",
         "AnyEmojiReactionsTests",
         "ReactionsCardCaptureTests",
+        "SafetyMenusTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
         "PostViewerCaptureTests",

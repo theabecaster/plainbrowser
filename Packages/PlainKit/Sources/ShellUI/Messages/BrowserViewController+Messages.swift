@@ -48,9 +48,12 @@ public enum MessagesEntry {
 
     /// `-PlainMessagesDesign [state]`: the interface on its own made-up data, every state in it
     /// (captures, UI tests and the design's review). States: `standard`, `empty`, `offline`.
+    /// Isolated runs only (`TestIsolation`): the Release perf run scrolls a long chat on it, and
+    /// nothing else reads it (App Store audit A13).
     static let designArgument = "-PlainMessagesDesign"
 
     static var designScenario: MessagesFixtureModel.Scenario? {
+        guard TestIsolation.isActive else { return nil }
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: designArgument) else { return nil }
         let name = index + 1 < arguments.count ? arguments[index + 1] : ""
@@ -60,6 +63,7 @@ public enum MessagesEntry {
     /// `-PlainMessagesOpen <what>`: what shows once launch has settled, for captures:
     /// `list`, `conversation:<n>` (the n-th conversation of the list), `new`, `info:<n>`, `send`.
     static var openRequest: String? {
+        guard TestIsolation.isActive else { return nil }
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-PlainMessagesOpen"), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]
@@ -565,6 +569,23 @@ extension BrowserViewController {
                     items.append(safety.blockAction(for: peer, presenter: presenter))
                 }
                 return items
+            }
+            // A group member's row and someone else's reaction: Report… and Block, the DM's own
+            // items (App Review 1.2). A member's report reads the group; a reaction's sends the
+            // reaction itself, its emoji the content.
+            controller.memberMenuItems = { [weak adapter] conversation, member in
+                guard let adapter, !member.isMe else { return [] }
+                let person = adapter.enginePerson(member.person, in: conversation)
+                return [safety.reportAction(for: .person(person), presenter: presenter), safety.blockAction(for: person, presenter: presenter)]
+            }
+            controller.reactionMenuItems = { [weak adapter] conversation, message, author, reactor, emoji in
+                guard let adapter else { return [] }
+                let person = adapter.enginePerson(reactor, in: conversation)
+                let target = ReportTarget.reaction(
+                    conversationID: MessagesServiceModel.string(conversation), messageID: MessagesServiceModel.string(message),
+                    authorID: MessagesServiceModel.string(author), reactor: person, emoji: emoji
+                )
+                return [safety.reportAction(for: target, presenter: presenter), safety.blockAction(for: person, presenter: presenter)]
             }
         }
         controller.onShowRequests = { [weak controller] in

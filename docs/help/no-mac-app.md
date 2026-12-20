@@ -9,8 +9,6 @@ kind: absent
 since: 2612091530
 changed: {}
 ---
-Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.
+Plain is for iPhone and iPad. With iCloud on, your favorites and reading list follow you to your iPad.
 <!-- es -->
-Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.
-
-Con iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad.
+Plain es para iPhone y iPad. Con iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad.

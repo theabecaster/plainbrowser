@@ -230,7 +230,7 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3901 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3923 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
@@ -261,6 +261,7 @@ Messages, your picture (top right), Delete Account (last row). It may ask for th
 
 DEFAULT BROWSER
 Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to their page. Links an installed app claims still open in that app.
+Links to plainbrowser.com/@name and plainbrowser.com/c open a profile or Site Comments inside Plain, not a web page.
 
 BACKGROUND AUDIO
 Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture or on AirPlay.

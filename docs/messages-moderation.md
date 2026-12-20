@@ -161,7 +161,7 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
-| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12) |
+| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -325,6 +325,7 @@ Only what the reporter's device sent, plus facts the server already holds.
   history, `recipient_account` is the reporter, and `conversation_id` is the report's.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
+- A reaction prints "Reaction: " and its emoji (ugc-report-block, 2026-12-20).
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
   prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
   with its type, then its name and caption as text (audit 2026-12-08: a file once never

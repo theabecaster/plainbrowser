@@ -1737,11 +1737,22 @@ public final class WebViewPool {
             if let file, let id {
                 // A close that just wrote this tab's latest state (Reopen right after) lands first.
                 await self?.stateWrites?.value
-                if let saved = await Self.readSavedState(id, from: file) { state = saved }
+                let read = await Self.readSavedState(id, from: file)
+                if case .found(let saved) = read { state = saved }
                 guard let slot, slot.pendingRestore != nil else { return }
                 slot.pendingRestore = state
                 slot.lastSessionStorage = state.sessionStorage
-                slot.tab?.readsSavedState = false
+                if case .unreadable = read {
+                    // The file is there but could not be read (an I/O error, not a missing file):
+                    // it still holds the tab's history, scroll and sessionStorage. The tab shows
+                    // its address, and saves stay off (`readsSavedState`) so nothing overwrites
+                    // the file, until the user goes to another page (`savedStateNavigationCommitted`)
+                    // or a later restore reads it.
+                    slot.savedStateUnreadable = true
+                    slot.commitsBeforeSavedStateGivesWay = state.url != nil && state.interactionState == nil ? 1 : 0
+                } else {
+                    slot.tab?.readsSavedState = false
+                }
                 if state.isFormResult { slot.tab?.isFormResult = true }
             }
             if let session = state.sessionStorage {
@@ -1896,6 +1907,11 @@ public final class WebViewPool {
         }
     }
 
+    /// Tests: returns once every state file write queued so far has run.
+    func stateWritesSettled() async {
+        await stateWrites?.value
+    }
+
     private func enqueueStateWork(_ work: @escaping @Sendable () async -> Void) {
         let previous = stateWrites
         stateWrites = Task {
@@ -1909,10 +1925,33 @@ public final class WebViewPool {
         try state.encoded()
     }
 
+    /// A saved tab's file, as read: its state, no file (or one that does not decode: nothing in
+    /// it to keep), or a file that is there but could not be read.
+    enum SavedStateRead {
+        case found(TabRestorationState)
+        case none
+        case unreadable
+    }
+
     @concurrent
-    private nonisolated static func readSavedState(_ id: UUID, from store: TabStateStore) async -> TabRestorationState? {
-        guard let data = try? await store.read(for: id) else { return nil }
-        return try? TabRestorationState(encoded: data)
+    nonisolated static func readSavedState(_ id: UUID, from store: TabStateStore) async -> SavedStateRead {
+        let data: Data?
+        do { data = try await store.read(for: id) } catch { return .unreadable }
+        guard let data, let state = try? TabRestorationState(encoded: data) else { return .none }
+        return .found(state)
+    }
+
+    /// A page committed in a tab whose saved file could not be read: past the restore's own load
+    /// of its address, it is a page the user went to, so the tab's saves start again (the file's
+    /// history is no longer what the tab shows).
+    func savedStateNavigationCommitted(_ slot: Slot) {
+        guard slot.savedStateUnreadable, let tab = slot.tab else { return }
+        if slot.commitsBeforeSavedStateGivesWay > 0 {
+            slot.commitsBeforeSavedStateGivesWay -= 1
+            return
+        }
+        slot.savedStateUnreadable = false
+        tab.readsSavedState = false
     }
 
     /// The per-site stores a tab reads and writes: the persistent ones, or for a private tab
@@ -2491,6 +2530,11 @@ extension WebViewPool {
         var media = MediaState.idle
         /// Set when the current main-frame navigation is a form submission (POST).
         var pendingNavigationIsFormSubmission = false
+        /// The tab's saved file could not be read at its restore: its saves stay off until the
+        /// user goes to another page (`savedStateNavigationCommitted`).
+        var savedStateUnreadable = false
+        /// Commits still to come from the restore itself (its load of the tab's address).
+        var commitsBeforeSavedStateGivesWay = 0
         /// Set from the main-frame response: the page being loaded is a PDF.
         var pendingNavigationIsPDF = false
         /// Desktop or mobile: the mode in flight and a switch in progress.

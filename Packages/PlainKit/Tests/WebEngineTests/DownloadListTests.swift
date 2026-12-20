@@ -271,6 +271,62 @@ import UIKit
         #expect(second.filename == "notes 2.txt", "the row and the toast say the saved name")
     }
 
+    /// D1: a file deleted in Files whose name a new download takes again. The old row goes
+    /// before the name is picked, so it can neither open nor delete the new file; and a row
+    /// whose path now holds another file deletes only its row.
+    @Test func aNameFreedInFilesNeverLeavesAnOldRowOnTheNewFile() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let old = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let oldFile = try #require(old.fileURL)
+        // Deleted in Files, and Downloads not opened since.
+        try FileManager.default.removeItem(at: oldFile)
+
+        let new = try await download("/notes.txt", in: harness, tab: tab, count: 2)
+        let newFile = try #require(new.fileURL)
+        let rows = harness.pool.downloads.downloads
+        #expect(!rows.contains { $0 === old }, "the row whose file was deleted is gone")
+        #expect(rows.filter { $0.fileURL == newFile }.count == 1, "one row holds the new file")
+        #expect(newFile.lastPathComponent == "notes.txt", "the freed name is used again")
+        try await waitUntil("the old row is forgotten") { !store.all.contains { $0.id == old.id } }
+    }
+
+    /// D1: a name a row still holds is not reused, even when its file is gone and the row is
+    /// still listed: the new file gets a number.
+    @Test func aRowsNameIsNotReusedWhileTheRowHoldsIt() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let first = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let firstFile = try #require(first.fileURL)
+        // Replaced in Files by another file of that name: the row is still listed.
+        try FileManager.default.removeItem(at: firstFile)
+        try Data("theirs".utf8).write(to: firstFile)
+        let second = try await download("/notes.txt", in: harness, tab: tab, count: 2)
+        #expect(second.fileURL?.lastPathComponent == "notes 2.txt")
+        // Delete File on the row: the file in its place is not the one it saved.
+        first.deleteFile()
+        try await waitUntil("row gone") { !harness.pool.downloads.downloads.contains { $0 === first } }
+        #expect(try String(contentsOf: firstFile, encoding: .utf8) == "theirs", "the other file stays")
+    }
+
+    /// W17(b): emptying the staging folder at launch keeps a folder made after it began (a
+    /// download that started meanwhile).
+    @Test func launchCleanupKeepsAStagingFolderMadeAfterItBegan() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-st-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appending(path: UUID().uuidString), new = folder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: old.path)
+        let began = Date(timeIntervalSinceNow: -1)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        await DownloadCoordinator.removeStaging(in: folder, keeping: [], madeBefore: began)
+        #expect(!FileManager.default.fileExists(atPath: old.path), "an earlier launch's folder goes")
+        #expect(FileManager.default.fileExists(atPath: new.path), "a download that just started keeps its folder")
+    }
+
     @Test func failureLeavesNoFileAndRetryDownloadsAgain() async throws {
         let harness = try await Harness(route: Self.route(flaky: Flaky()))
         defer { harness.cleanUp() }

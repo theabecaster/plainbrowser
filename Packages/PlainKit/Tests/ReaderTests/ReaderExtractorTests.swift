@@ -147,6 +147,56 @@ import WebKit
         #expect(reloaded?.title != first.title)
     }
 
+    /// W17(c): a page that changes its article in place (no navigation, same address) is read
+    /// again; one that does not change keeps being served from what was kept.
+    @Test func aPageChangedInPlaceIsReadAgain() async throws {
+        let extractor = ReaderExtractor()
+        let webView = try await load("v8-blog")
+        let first = try #require(try await extractor.article(in: webView))
+        #expect(try await extractor.article(in: webView) == first, "unchanged: the kept article")
+        let added = "This paragraph was added by the page itself after the reader first read the article."
+        _ = try await webView.evaluateJavaScript("""
+            (() => { const p = document.createElement('p'); p.textContent = '\(added)';
+              const ps = document.querySelectorAll('p'); ps[Math.floor(ps.length / 2)].parentElement.appendChild(p); return true; })()
+            """)
+        let changed = try #require(try await extractor.article(in: webView))
+        #expect(changed.contentHTML.contains(added), "the article as the page shows it now")
+        #if DEBUG
+        #expect(extractor.extractions == 2)
+        #endif
+        #expect(try await extractor.article(in: webView) == changed, "unchanged again: kept")
+        #if DEBUG
+        #expect(extractor.extractions == 2)
+        #endif
+    }
+
+    /// W17(d): a summary's text keeps prose held in `div`s, and never reads script text.
+    @Test func summaryTextKeepsDivProseAndSkipsScripts() async throws {
+        // With the readerable check in the page, as in the app's web views.
+        let webView = try await server.makeWebView(extractor: ReaderExtractor())
+        let html = """
+            <html lang=en><head><title>Notes</title></head><body>
+            <nav>Home About</nav>
+            <div>Prose the page keeps in a div, with no paragraph around it.</div>
+            <p>A paragraph after it.</p>
+            <script>var leaked = "SCRIPT TEXT";</script>
+            </body></html>
+            """
+        try await waiter.run(in: webView) { webView.loadHTMLString(html, baseURL: nil) }
+        let text = try #require(try await ReaderExtractor.text(in: webView, limit: 4_000))
+        #expect(!text.isArticle)
+        #expect(text.text.contains("Prose the page keeps in a div"))
+        #expect(text.text.contains("A paragraph after it."))
+        #expect(!text.text.contains("Home About"), "navigation is left out")
+        #expect(!text.text.contains("SCRIPT TEXT"))
+
+        // A page with no block of text but its divs, and a script.
+        let bare = "<html><body><div>Only a div holds this text.</div><script>var x = 'SCRIPT TEXT';</script></body></html>"
+        try await waiter.run(in: webView) { webView.loadHTMLString(bare, baseURL: nil) }
+        let other = try #require(try await ReaderExtractor.text(in: webView, limit: 4_000))
+        #expect(other.text == "Only a div holds this text.")
+    }
+
     /// Ars' "Biz & IT —" kicker and bold deck sit before the article: they come out of the body
     /// as the eyebrow and the dek, so they no longer read as two extra headings.
     @Test func takesTheKickerAndDeckOutOfTheBody() async throws {

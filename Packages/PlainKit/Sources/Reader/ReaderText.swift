@@ -63,8 +63,10 @@ extension ReaderExtractor {
 
     /// The body of an async function run in the reader world, with `limit` as an argument. It
     /// returns "missing" before Readability is in this world, "none" for a page with no text, or
-    /// the `ReaderText` as JSON. Only leaf text blocks are read (a list item holding paragraphs
-    /// gives its paragraphs, not itself again).
+    /// the `ReaderText` as JSON. The text is read in document order, one part per block: each
+    /// text goes to its nearest block (a paragraph, a list item, a heading, or a `div` holding
+    /// prose of its own), so a list item holding paragraphs gives its paragraphs, and prose held
+    /// in `div`s is kept. Script, style and template text is never read.
     private static let textBody = """
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
         const clean = s => s.replace(/[ \\t\\u00a0\\u200b]+/g, " ").replace(/\\s*\\n\\s*/g, "\\n").trim();
@@ -86,23 +88,29 @@ extension ReaderExtractor {
         } catch (e) {}
         if (!root) root = document.querySelector("article, main, [role=main]") || document.body;
         if (!root) return "none";
-        const blocks = "h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,dd,dt,figcaption,td";
-        const skip = "nav,header,footer,aside,form,menu,dialog,[aria-hidden=true],[hidden],script,style,noscript";
+        const blocks = "h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,dd,dt,figcaption,td,th,div,section,article,main";
+        const skip = "nav,header,footer,aside,form,menu,dialog,[aria-hidden=true],[hidden]";
+        const never = "script,style,noscript,template,svg";
         const parts = [];
-        let used = 0;
-        for (const el of root.querySelectorAll(blocks)) {
-          if (el.querySelector(blocks)) continue;
-          if (!isArticle && el.closest(skip)) continue;
-          const s = clean(el.textContent || "");
-          if (s.length < 2) continue;
+        let used = 0, block = null, run = "";
+        const end = () => {
+          const s = clean(run);
+          run = "";
+          if (s.length < 2) return;
           parts.push(s);
           used += s.length + 2;
-          if (used >= limit) break;
+        };
+        const doc = root.ownerDocument || root;
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n && used < limit; n = walker.nextNode()) {
+          const el = n.parentElement;
+          if (!el || el.closest(never)) continue;
+          if (!isArticle && el.closest(skip)) continue;
+          const b = el.closest(blocks) || root;
+          if (b !== block) { end(); block = b; }
+          run += n.nodeValue;
         }
-        if (!parts.length) {
-          const s = clean(root.textContent || "");
-          if (s) parts.push(s);
-        }
+        end();
         const text = parts.join("\\n\\n").slice(0, limit);
         if (!text) return "none";
         return JSON.stringify({ title, siteName, text, lang, url: document.URL, isArticle });

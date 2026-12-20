@@ -44,6 +44,10 @@ public final class Download: Identifiable {
     public internal(set) var systemFile: SystemFileKind?
     /// When it finished, for the kept list's order.
     @ObservationIgnored var finishedAt: Date?
+    /// The finished file's identity on disk (its file number), read when it was saved or when the
+    /// kept list was read: Delete File deletes only that file, never a newer one that took its
+    /// name after it was deleted in Files.
+    @ObservationIgnored var fileNumber: UInt64?
     /// WebKit's progress, updated many times a second, so it is not observed: bind it with
     /// `UIProgressView.observedProgress`.
     @ObservationIgnored public let progress: Progress
@@ -83,8 +87,13 @@ public final class Download: Identifiable {
     }
 
     public func cancel() {
-        guard state == .inProgress, let download = webKitDownload else { return }
-        coordinator?.cancel(download)
+        guard state == .inProgress else { return }
+        if let download = webKitDownload {
+            coordinator?.cancel(download)
+        } else {
+            // WebKit is done with it: its blob is being read from the page (`readBlob`).
+            coordinator?.cancelBlobRead(self)
+        }
     }
 
     /// Failed or cancelled, from a web address, and its tab still open (its cookies and profile
@@ -196,9 +205,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // Counted before the first suspension: a clear from here on empties the list for good
         // (`readList`), even while the staging folder is still being emptied.
         clearsAtFirstListRead = clears
+        // A download that starts while the folder is emptied makes its own folder after this
+        // moment: only older folders go.
+        let began = Date()
         let task = Task { [store, stagingDirectory] in
             let running = Set(downloads.map(\.id.uuidString))
-            await Self.removeStaging(in: stagingDirectory, keeping: running)
+            await Self.removeStaging(in: stagingDirectory, keeping: running, madeBefore: began)
             await afterStagingForTests?()
             guard let store else { return }
             await listRead.run { [weak self] in try await self?.readList(from: store) }
@@ -222,12 +234,18 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // clear already asked to remove.
         await persisting?.value
         let entries = try await store.entries()
-        let existing = await Self.existing(entries.map { directory.appending(path: $0.fileName) })
+        let existing = await Self.fileNumbers(entries.map { directory.appending(path: $0.fileName) })
         var kept: [Download] = []
         var gone: [UUID] = []
         for entry in entries {
             let file = directory.appending(path: entry.fileName)
-            if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
+            if let number = existing[file] {
+                let item = Download(entry: entry, file: file)
+                item.fileNumber = number
+                kept.append(item)
+            } else {
+                gone.append(entry.id)
+            }
         }
         persist { [gone] in await store.remove(gone) }
         // Cleared while reading: what was read is gone.
@@ -276,8 +294,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Signposts.signposter.emitEvent(Signposts.downloadDelete)
         Task {
             // The row goes once the file is gone, so a file that could not be deleted keeps its
-            // row (and Delete File) rather than staying in Files unlisted.
-            guard await Self.deleteFile(file) else { return }
+            // row (and Delete File) rather than staying in Files unlisted. A file of that name
+            // that is not the row's (it was deleted in Files and the name taken again) stays:
+            // only the row goes.
+            guard await Self.deleteFile(file, ifNumber: item.fileNumber) else { return }
             remove([item])
         }
     }
@@ -407,9 +427,10 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// Moves the finished file into Downloads and ends the row.
     private func finish(_ item: Download, staging: URL) async {
         do {
-            let (file, bytes) = try await moveIntoDownloads(staging, named: item.filename)
+            let (file, bytes, number) = try await moveIntoDownloads(staging, named: item.filename)
             if item.progress.completedUnitCount <= 0 { item.progress.completedUnitCount = bytes }
             item.filename = file.lastPathComponent
+            item.fileNumber = number
             end(item, .finished(file))
         } catch {
             await Self.delete(staging.deletingLastPathComponent())
@@ -496,6 +517,13 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         }
     }
 
+    /// Cancel while its blob is read from the page: it ends now, and the read, when it comes
+    /// back, writes nothing (`readBlob`).
+    func cancelBlobRead(_ item: Download) {
+        guard item.state == .inProgress, blobReads[item.id] != nil else { return }
+        end(item, .cancelled)
+    }
+
     /// WebKit sends no failure callback after a cancel, so the cancel's completion ends it.
     func cancel(_ download: WKDownload) {
         download.cancel { [weak self] _ in
@@ -510,19 +538,25 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     // MARK: Blob fallback
 
-    func readBlob(_ url: URL, from webView: WKWebView, frame: WKFrameInfo, into item: Download) {
+    /// Returns the read's task (tests wait for it).
+    @discardableResult
+    func readBlob(_ url: URL, from webView: WKWebView, frame: WKFrameInfo, into item: Download) -> Task<Void, Never> {
         blobReads[item.id] = item.tabID
-        Task {
+        return Task {
+            // Cancelled meanwhile (`cancelBlobRead`): the row has ended, nothing more is done.
+            var cancelled: Bool { item.state != .inProgress }
             do {
                 let value = try await webView.callAsyncJavaScript(
                     UserScripts.readBlobSource, arguments: ["url": url.absoluteString], in: frame,
                     contentWorld: UserScripts.world
                 )
+                if cancelled { return }
                 guard let result = value as? [String: Any], let base64 = result["data"] as? String,
                       let data = await Self.decode(base64: base64)
                 else {
                     throw URLError(.cannotDecodeContentData)
                 }
+                if cancelled { return }
                 var isPass = item.isWalletPass
                 if !isPass, WalletPassRules.isPass(mimeType: result["type"] as? String, filename: item.filename, url: nil),
                    item.pool?.host != nil {
@@ -540,13 +574,21 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                     throw URLError(.cannotCreateFile)
                 }
                 defer { reserved.remove(destination) }
-                let bytes = try await Self.write(data, to: destination)
+                if cancelled { return }
+                let (bytes, number) = try await Self.write(data, to: destination)
+                // Cancelled while it was written: the file the user said no to goes.
+                if cancelled {
+                    await Self.delete(destination)
+                    return
+                }
                 // The list shows the size from the progress, as for WebKit's downloads.
                 item.progress.totalUnitCount = Int64(bytes)
                 item.progress.completedUnitCount = Int64(bytes)
                 item.filename = destination.lastPathComponent
+                item.fileNumber = number
                 end(item, .finished(destination))
             } catch {
+                if cancelled { return }
                 end(item, .failed(error.localizedDescription))
             }
             closeBlankPopup(of: item)
@@ -604,22 +646,26 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     }
 
     /// Moves a finished staging file into the downloads folder under a free name.
-    private func moveIntoDownloads(_ staging: URL, named name: String) async throws -> (URL, Int64) {
+    private func moveIntoDownloads(_ staging: URL, named name: String) async throws -> (URL, Int64, UInt64?) {
         guard let destination = await reserveDestination(for: name) else { throw URLError(.cannotCreateFile) }
         defer { reserved.remove(destination) }
-        let bytes = try await Self.move(staging, to: destination)
-        return (destination, bytes)
+        let (bytes, number) = try await Self.move(staging, to: destination)
+        return (destination, bytes, number)
     }
 
     /// A free file name, reserved until the caller writes it. The disk check runs off the main
     /// thread; the reservation is checked again after it, so concurrent picks never collide.
+    /// A name a row still holds is not free either, even when its file was deleted in Files: the
+    /// row would open, and Delete File would delete, the new file. Rows whose file is gone are
+    /// dropped first (`refreshFiles`), so their name is free again.
     private func reserveDestination(for name: String) async -> URL? {
+        await refreshFiles()
         while true {
-            let taken = reserved
+            let taken = reserved.union(downloads.compactMap(\.fileURL))
             guard let candidate = try? await Self.uniqueDestination(in: directory, filename: name, excluding: taken) else {
                 return nil
             }
-            if !reserved.contains(candidate) {
+            if !reserved.contains(candidate), !downloads.contains(where: { $0.fileURL == candidate }) {
                 reserved.insert(candidate)
                 return candidate
             }
@@ -661,23 +707,29 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
-    /// Moves `staging` to `destination` and removes its staging folder; returns the file's size.
+    /// Moves `staging` to `destination` and removes its staging folder; returns the file's size
+    /// and file number.
     @concurrent
-    nonisolated static func move(_ staging: URL, to destination: URL) async throws -> Int64 {
+    nonisolated static func move(_ staging: URL, to destination: URL) async throws -> (Int64, UInt64?) {
         let files = FileManager.default
         try files.moveItem(at: staging, to: destination)
         try? files.removeItem(at: staging.deletingLastPathComponent())
-        let size = (try? files.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value
-        return size ?? 0
+        let attributes = try? files.attributesOfItem(atPath: destination.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value
+        return (size ?? 0, (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value)
     }
 
-    /// The staging folders but those of running downloads (`keeping`, by id).
+    /// The staging folders but those of running downloads (`keeping`, by id) and those made at or
+    /// after `cutoff` (a download that started while this ran).
     @concurrent
-    nonisolated static func removeStaging(in folder: URL, keeping running: Set<String>) async {
+    nonisolated static func removeStaging(in folder: URL, keeping running: Set<String>, madeBefore cutoff: Date = .distantFuture) async {
         let files = FileManager.default
         guard let names = try? files.contentsOfDirectory(atPath: folder.path) else { return }
         for name in names where !running.contains(name) {
-            try? files.removeItem(at: folder.appending(path: name))
+            let item = folder.appending(path: name)
+            let made = (try? files.attributesOfItem(atPath: item.path))?[.creationDate] as? Date
+            if let made, made >= cutoff { continue }
+            try? files.removeItem(at: item)
         }
     }
 
@@ -687,15 +739,31 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Set(files.filter { FileManager.default.fileExists(atPath: $0.path) })
     }
 
+    /// The file number of each of `files` that exists.
+    @concurrent
+    nonisolated static func fileNumbers(_ files: [URL]) async -> [URL: UInt64] {
+        var numbers: [URL: UInt64] = [:]
+        for file in files {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { continue }
+            numbers[file] = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
+        }
+        return numbers
+    }
+
     @concurrent
     nonisolated static func delete(_ url: URL) async {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Deletes `file`; true when it is gone (already missing counts).
+    /// Deletes `file`; true when it is gone (already missing counts). With `number`, a file of
+    /// another number at that path is not the one asked for: it stays, and counts as gone.
     @concurrent
-    nonisolated static func deleteFile(_ file: URL) async -> Bool {
+    nonisolated static func deleteFile(_ file: URL, ifNumber number: UInt64? = nil) async -> Bool {
         let files = FileManager.default
+        if let number, let attributes = try? files.attributesOfItem(atPath: file.path),
+           let found = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value, found != number {
+            return true
+        }
         do {
             try files.removeItem(at: file)
             return true
@@ -709,10 +777,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Data(base64Encoded: base64)
     }
 
+    /// Writes `data` as a new file; returns its size and file number.
     @concurrent
-    nonisolated static func write(_ data: Data, to destination: URL) async throws -> Int {
+    nonisolated static func write(_ data: Data, to destination: URL) async throws -> (Int, UInt64?) {
         try data.write(to: destination, options: .withoutOverwriting)
-        return data.count
+        let attributes = try? FileManager.default.attributesOfItem(atPath: destination.path)
+        return (data.count, (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value)
     }
 }
 #endif

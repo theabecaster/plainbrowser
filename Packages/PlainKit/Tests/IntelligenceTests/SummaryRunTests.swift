@@ -530,4 +530,31 @@ import Testing
             #expect(SummaryPrompt.instructions(kind).contains("reply with only \(FixedChoices.summaryDeclineMark) and nothing else"))
         }
     }
+
+    /// A model whose stream ends with a `CancellationError` of its own (the system stopped it),
+    /// while the run itself goes on.
+    @MainActor final class SelfCancellingModel: SummaryModel {
+        let contextTokens = 8_192
+        func availability() async -> AIAvailability { .available }
+        func supports(language: String) async -> Bool { true }
+        func prewarm(_ kind: SummaryKind) {}
+        func tokenCount(for request: SummaryRequest) async -> Int? { nil }
+        func write(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
+            AsyncThrowingStream { $0.finish(throwing: CancellationError()) }
+        }
+    }
+
+    /// W17(f): the model's own `CancellationError`, not the run's cancel, is a failure: the sheet
+    /// leaves "writing".
+    @Test func aModelThatCancelsItselfFails() async throws {
+        let recorder = Recorder()
+        let run = SummaryRun(
+            .page(title: "Tides", url: URL(string: "https://sea.example/tides")!) { Self.article }, model: SelfCancellingModel(),
+            budgets: Self.budgets
+        ) { recorder.reports.append($0) }
+        run.start()
+        await run.finished()
+        #expect(recorder.reports.last?.stage == .failed(.failed))
+        #expect(!run.isRunning)
+    }
 }

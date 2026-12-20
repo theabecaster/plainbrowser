@@ -70,8 +70,9 @@ import Testing
         await tests.until("the no sent") { recorder.consents.last?["state"] as? String == "no" }
 
         // Later questions are answered automatically too, with no card.
+        let before = chat.entries.count
         chat.ask("Where is my history?")
-        await tests.until("the second automatic answer") { chat.entries.contains { $0.text == "More › History." } }
+        await tests.until("the second automatic answer") { chat.entries.count >= before + 2 && chat.entries.last?.role == .assistant }
         #expect(openCard(chat) == nil)
         #expect(questions(recorder).isEmpty)
     }

@@ -59,6 +59,7 @@ Publish.
 effect with the next production server deploy (and, for B3, the next bot deploy). The app needs no
 change.
 
+- **Words (lane `review-words`, 2026-12-20): Done, owner-approved.** A7: the help bot says "Update Plain in the App Store." (es "Actualiza Plain en la App Store."), no TestFlight. A9: the help says "Plain is for iPhone and iPad." (es "Plain es para iPhone y iPad."), no Windows or Android. A14: one Packages sentence in both policy copies. A16: one line in the review notes for plainbrowser.com/@name and /c (notes now 3923 bytes of 4,000).
 - **A6 (1.2), handles and the word list. Fixed.** Setting or changing a handle runs the Site
   Comments word list by the same whole-word rule (`.` and `_` end a word; spaced letters and plurals
   count; trailing digits are also dropped and checked). A hit is refused as reserved: the check

@@ -19430,3 +19430,19 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Server push and alert fixes (fix-server-push, 2026-12-20)
+
+- **An unsend rebuilds a busy group's job.** A busy group's one job per device shows the newest
+  message; the earlier ones were folded into it. When that message is unsent, the job is deleted
+  and a new one is made for the newest remaining unread message that has no job of its own, with
+  the same due time. Messages that already had a job are not touched.
+- **A job that has failed a send is never folded into.** Coalescing only takes jobs with
+  `attempts = 0`; a later message gets its own job, so it is not given up with the old one.
+- **Owner pushes retry silently** (the same rule as messages: the sound is only on attempt 0), and
+  the hourly reminder makes one job per overdue report (`seq` 0..n-1 sets the collapse id, so the
+  alerts stay apart on the phone).
+- **The digest reads counts from the database**, and loads at most 100 rows per section.
+- **A stuck Plain Team mail does not stop the health check.** The check still runs and keeps the
+  problems current; it stores no second mail until the stored one is sent, and the send's error is
+  still returned.

@@ -98,7 +98,21 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 	seq int64, targets []pushTarget, now time.Time) error {
 	if b.retract != nil {
 		// The message is gone before its push went: its pending jobs go too.
-		if _, err := tx.Exec(ctx, `DELETE FROM push_jobs WHERE conversation_id = $1 AND seq = $2 AND kind IN ('m', 'p') AND done_at IS NULL`,
+		// A busy group's job is shared: it shows the newest message, and the
+		// earlier unread ones were folded into it. Where one has no job of its
+		// own, it takes the newest of them, with the due time kept.
+		if _, err := tx.Exec(ctx, `WITH gone AS (
+				DELETE FROM push_jobs WHERE conversation_id = $1 AND seq = $2 AND kind IN ('m', 'p') AND done_at IS NULL
+				RETURNING device_id, account_id, kind, quiet, created_at, due_at)
+			INSERT INTO push_jobs (device_id, account_id, conversation_id, kind, seq, q, sender, quiet, created_at, due_at)
+			SELECT DISTINCT ON (g.device_id) g.device_id, g.account_id, $1, 'm', u.seq, qr.q, u.sender, g.quiet, g.created_at, g.due_at
+			FROM gone g
+			JOIN unread_items u ON u.account_id = g.account_id AND u.conversation_id = $1 AND u.seq < $2 AND NOT u.ping AND u.at >= g.created_at
+				AND u.seq > coalesce((SELECT r.seq FROM account_reads r WHERE r.account_id = g.account_id AND r.conversation_id = $1), 0)
+			JOIN queue_rows qr ON qr.device_id = g.device_id AND qr.conversation_id = $1 AND qr.seq = u.seq AND qr.kind = 'envelope'
+			WHERE g.kind = 'm' AND NOT EXISTS (SELECT 1 FROM push_jobs p
+				WHERE p.device_id = g.device_id AND p.conversation_id = $1 AND p.seq = u.seq AND p.kind IN ('m', 'p'))
+			ORDER BY g.device_id, u.seq DESC`,
 			c.ID, int64(*b.retract)); err != nil {
 			return err
 		}
@@ -212,7 +226,9 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 		// 60 s after its first change, never postponed.
 		// The predicate is checked again on the row itself: a worker
 		// that claimed the job while this waited keeps its payload, and
-		// this message gets a job of its own.
+		// this message gets a job of its own. A job that already failed a
+		// send is not reused: it keeps its backoff and its attempts, and the
+		// message gets a fresh job.
 		rows, err := tx.Query(ctx, `WITH inp AS (
 				SELECT device_id, seq, q, quiet
 				FROM unnest($1::uuid[], $2::bigint[], $3::bigint[], $4::boolean[]) AS t(device_id, seq, q, quiet)),
@@ -220,11 +236,11 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 				SELECT DISTINCT ON (p.device_id) p.id, i.seq, i.q, i.quiet
 				FROM inp i
 				JOIN push_jobs p ON p.device_id = i.device_id AND p.conversation_id = $5 AND p.kind = 'm'
-					AND p.done_at IS NULL AND p.claimed_at IS NULL
+					AND p.done_at IS NULL AND p.claimed_at IS NULL AND p.attempts = 0
 				ORDER BY p.device_id, p.id)
 			UPDATE push_jobs p SET seq = c.seq, q = c.q, sender = $6, quiet = p.quiet AND c.quiet
 			FROM cand c
-			WHERE p.id = c.id AND p.done_at IS NULL AND p.claimed_at IS NULL
+			WHERE p.id = c.id AND p.done_at IS NULL AND p.claimed_at IS NULL AND p.attempts = 0
 			RETURNING p.device_id`, busyDevs, busySeqs, busyQs, busyQuiets, c.ID, sender)
 		if err != nil {
 			return err
@@ -805,8 +821,15 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		// The owner push (moderation 6.1): no user data, no mutable-content.
 		payload.APS.Alert = pushAlert{Title: "Plain", Body: *j.Body}
 		n.CollapseID = "report"
+		if j.Seq > 0 {
+			// Several reminders in one run: each its own alert on the device.
+			n.CollapseID = fmt.Sprintf("report.%d", j.Seq)
+		}
 		n.Expiration = now.Add(alertLife)
-		payload.APS.Sound = "default"
+		if j.Attempts == 0 {
+			// After a lost answer the retry is silent: it may have been delivered.
+			payload.APS.Sound = "default"
+		}
 		n.Payload, err = json.Marshal(payload)
 		return &outgoing{job: j, env: apns.Environment(*dev.environment), n: n}, "", err
 	}

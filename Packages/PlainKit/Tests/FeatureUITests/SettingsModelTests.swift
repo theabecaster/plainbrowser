@@ -156,7 +156,7 @@ import Testing
         #expect(model.errorMessage != nil)
         #expect(model.settings.searchEngine == saved)
         #expect(model.customEngine == saved)
-        #expect(model.engineChoices.filter(\.isCustom) == [saved])
+        #expect(model.engineChoices.filter { $0.isCustom } == [saved])
     }
 
     @Test func aLoadWaitsForSavesStillRunning() async throws {

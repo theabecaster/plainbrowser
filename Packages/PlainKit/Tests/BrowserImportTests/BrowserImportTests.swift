@@ -297,7 +297,7 @@ import Testing
         #expect(parsed.links.map(\.url.absoluteString) == [
             "https://quoted.example/", "https://single.example/", "https://after.example/",
         ])
-        #expect(parsed.links.allSatisfy(\.inToolbar))
+        #expect(parsed.links.allSatisfy { $0.inToolbar })
         #expect(parsed.links[0].title == "Quoted")
         #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_003))
 

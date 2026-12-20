@@ -19430,3 +19430,41 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## App Review server fixes: handles, the request gate, team_dms, one provider (2026-12-20, server-review-fixes)
+
+The 2026-12-20 App Store audit's server items A6, A11, A12 and B3 (`docs/app-store-readiness.md`,
+"Audit of 2026-12-20").
+
+- **Handles pass the word list (A6, 1.2).** A handle is public (Site Comments, `/@handle`), so the
+  Site Comments word list now refuses it, with the comment filter's own whole-word rule: no new
+  list, no second matcher. A handle's `.` and `_` end a word, so `bad_word` is two words; and the
+  handle is checked again without its trailing digits, since `word123` is one word to the filter
+  and handles often end in a number. The refusal is the reserved list's (`reserved`,
+  `handle_reserved`), which the app already shows as "unavailable": no new reason code, no new
+  string, and nothing says which word. Handles taken before are not checked again: a sweep would
+  take a name from someone with no notice, and moderation already handles a reported handle.
+- **The request gate counts control bundles (A11, 1.2).** A request's sender had one message
+  bundle but unlimited control bundles, so edits, profiles and the rest could keep changing what
+  the person asked sees. Now at most two per request generation (`requestControlMax`): the app
+  sends exactly one, the profile that goes with the message, and one more is room for a resend.
+  A third is 403 `request_pending`, the answer the app already gives every outbox item a hold
+  until the accept, so an older app neither crashes nor retries in a loop. A retract always goes:
+  it only takes the sender's own message back. A deleted request counts the same way. Groups are
+  unchanged: they have no one-message gate, so a control bundle there is no worse than a message.
+  The server cannot see a message's kind, so the one message may still be a reaction.
+  - **Why a table (migration 0050) and not `rate_counters`:** those windows end after a day, which
+    would give two more every day; the gate is per request. No foreign key, so the previous
+    build's history purge cannot fail on it during the overlap.
+- **`team_dms` goes with the account (A12, 5.1.1(v)).** Delete Account deletes the row of Plain
+  Team's DM with the account, and the history purge deletes it with the conversation.
+- **One provider for the policy and the bot (B3, 5.1.2).** The bot and the server are two services
+  with their own copy of `PLAIN_TEAM_AI_PROVIDER`. The server is the source (its value fills the
+  policy's processor), so it answers `GET /v1/team/provider` with no session, and `plain-team
+  check-config` exits 2 when the bot's own value differs, when the server has none, or when it
+  cannot be read. The route tells nothing new: the policy page names the company already, and the
+  route names no company. At run time a mismatch was already safe: the app's consent carries the
+  server's provider and the bot answers no question whose provider is not its own.
+  - **Considered:** the bot reading the provider from the server at start instead of its own
+    variable. Rejected: the bot needs its provider's key and model anyway, and a start that
+    depends on the server's answer would keep the bot down whenever the server is.

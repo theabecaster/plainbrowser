@@ -1104,7 +1104,11 @@ As `plain-server check-config`: the host variables and the production AI gate, n
 prints names and reasons, never values. Exit 0 when the variables parse and production's AI is
 not gated off, 1 when the variables turn the AI on in production but the eval records in the
 image (`last-smoke.json`, `last-retrieval.json`, `gates.json`) keep it off, 2 when a variable is
-wrong (one line on stderr).
+wrong (one line on stderr). Exit 2 also when the bot's `PLAIN_TEAM_AI_PROVIDER` is set and is not
+the provider the server's privacy policy names (`GET /v1/team/provider` on `PLAIN_TEAM_SERVER`),
+when that server has no provider, or when it cannot be read (audit B3, 2026-12-20): deploy the
+server first. The text ends with `provider: the one the privacy policy names`; the JSON has
+`"policy_provider": "same"`.
 
 ```json
 {"v": 1, "now": "…", "ok": false, "config": "ok",

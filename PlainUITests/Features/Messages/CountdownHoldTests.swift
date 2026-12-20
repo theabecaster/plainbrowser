@@ -378,6 +378,12 @@ final class CountdownHoldTests: XCTestCase {
                 let move = max(-history.frame.height * 0.8, min(history.frame.height * 0.8, lack))
                 let from = history.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: move > 0 ? 0.1 : 0.9))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                pause(0.8)
+                // The history would not move it (the newest message at its end, under the
+                // composer on the Duo's short panes): held where it is when a press reaches it,
+                // else left out at once rather than dragged at for the rest of the walk.
+                if row.exists, abs(row.frame.minY - frame.minY) < 2 { return row.isHittable ? row : nil }
+                continue
             } else if step < 4 {
                 history.swipeUp()
             } else {

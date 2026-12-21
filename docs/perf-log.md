@@ -713,3 +713,4 @@ adds only help text and Plain Team's welcome line to b0b8a7e77.
 - **Launch** is the same open point as this morning: the test's own spread, +1%, under the margin.
 - **Tab close and gallery card close** have no data: both tests fail on the baseline build itself in
   every round. The device gate measures them.
+| 2026-12-21 00:10 | 96a25589f | device | 318 | 260.9 | 0 | 291.5 | 295.9 | 230.2 | 533.7 | 8 | 60 | 308.1 | 543.5 | 465.1 | 548.2 | 99.2 | 0 | 0 | 0 | 0 | 0 | 0 | iOS 27.2.1 (24B156) | FAIL |

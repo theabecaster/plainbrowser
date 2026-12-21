@@ -18,7 +18,6 @@ struct StartScreenPlacementTests {
         let size: CGSize
         let isWide: Bool
         var isShort = false
-        var hasIndicator = true
         var testDescription: String { name }
     }
 
@@ -28,7 +27,7 @@ struct StartScreenPlacementTests {
         Screen(name: "iPad", size: CGSize(width: 1032, height: 1376), isWide: true),
         Screen(name: "phone", size: CGSize(width: 402, height: 874), isWide: false),
         Screen(name: "phone on its side", size: CGSize(width: 874, height: 402), isWide: false, isShort: true),
-        Screen(name: "small phone on its side", size: CGSize(width: 667, height: 375), isWide: false, isShort: true, hasIndicator: false),
+        Screen(name: "small phone on its side", size: CGSize(width: 667, height: 375), isWide: false, isShort: true),
     ]
 
     @Test(arguments: screens, [true, false])
@@ -69,13 +68,13 @@ struct StartScreenPlacementTests {
         let sheets = FeatureSheets(addressBar: data)
         let browser = BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
         let window = UIWindow(frame: CGRect(origin: .zero, size: screen.size))
-        // A phone on its side has no safe area at its top; the simulator is upright, so the window
-        // hangs from its bottom edge (a home indicator) or sits under it (the small one: none).
-        if screen.isShort { window.frame.origin.y = window.screen.bounds.height - (screen.hasIndicator ? screen.size.height : 0) }
         window.traitOverrides.horizontalSizeClass = screen.isWide ? .regular : .compact
         window.traitOverrides.verticalSizeClass = screen.isShort ? .compact : .regular
         window.rootViewController = browser
         window.makeKeyAndVisible()
+        // The simulator is upright and gives any window its status bar's inset; a phone on its side
+        // has none at its top, so the window grows by it and the room under it is the phone's.
+        if screen.isShort { window.frame.size.height += window.safeAreaInsets.top }
         window.updateTraitsIfNeeded()
         browser.updateTraitsIfNeeded()
         window.layoutIfNeeded()

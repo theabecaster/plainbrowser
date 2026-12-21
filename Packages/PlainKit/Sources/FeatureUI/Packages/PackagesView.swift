@@ -243,6 +243,7 @@ private struct UnsavedNameRow: View {
         Section {
             ReadFailedView(message: String(localized: "Couldn't save."), systemImage: "shippingbox") { await model.reload() }
         }
+        .paperRows()
     }
 }
 

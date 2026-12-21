@@ -427,7 +427,7 @@ final class TabCloseTests: XCTestCase {
         // turn (an iPad's window held at a size) skips.
         XCUIDevice.shared.orientation = .landscapeLeft
         let window = app.windows.firstMatch
-        try XCTSkipUnless(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window did not turn")
+        try XCTSkipUnless(PlainUITests.waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window did not turn")
         app.go(to: server.address("/a"), heading: "Page A")
         app.openTabsMenu()
         let closeTab = app.buttons["menu.closeTab"].firstMatch

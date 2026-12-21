@@ -124,7 +124,7 @@
 1 Packages/PlainKit/Tests/WebEngineTests/PopupTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PrivacySeamTests.swift
 5 Packages/PlainKit/Tests/WebEngineTests/SavedTabTests.swift
-1 Packages/PlainKit/Tests/WebEngineTests/SessionCookieTests.swift
+2 Packages/PlainKit/Tests/WebEngineTests/SessionCookieTests.swift
 7 Packages/PlainKit/Tests/WebEngineTests/SignInTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/TestSupport.swift
 5 Packages/PlainKit/Tests/WebEngineTests/TierTests.swift

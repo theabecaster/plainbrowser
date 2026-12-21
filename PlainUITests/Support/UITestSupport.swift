@@ -258,50 +258,66 @@ extension XCTestCase {
     /// Attaches every screen that is on, named `name` (with the screen's size where there are two:
     /// on the Duo `XCUIApplication.screenshot()` is the outer screen, dark while the phone is open).
     @MainActor
-    func attachEveryScreen(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
+    func attachEveryScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        for image in shots {
             let size = image.image.size
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        // One of the Duo's two screens is off; with none lit the pictures show nothing.
+        if !shots.contains(where: { isLit($0.image) }) { failBlack(name, file, line) }
     }
 
     /// Attaches the one screen that shows the app, named `name` with no size: on the Duo the other
     /// screen is dark (the brighter of the two is taken), so a contact sheet's rows line up.
     @MainActor
-    func attachShowingScreen(_ name: String) {
+    func attachShowingScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let shots = XCUIScreen.screens.map { $0.screenshot() }
         let shot = shots.max { brightness($0.image) < brightness($1.image) } ?? XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if !isLit(shot.image) { failBlack(name, file, line) }
+    }
+
+    /// An all-black picture shows nothing of the app: the capture fails. No test photographs black
+    /// on purpose; one that must can attach its own screenshot.
+    private func failBlack(_ name: String, _ file: StaticString, _ line: UInt) {
+        XCTFail("\(name): the picture is all black, no screen shows the app", file: file, line: line)
     }
 
     /// Mean brightness of a 16 by 16 thumbnail: a dark screen is near 0.
     private func brightness(_ image: UIImage) -> Double {
-        guard let cg = image.cgImage else { return 0 }
-        var pixels = [UInt8](repeating: 0, count: 16 * 16 * 4)
-        guard let context = CGContext(
-            data: &pixels, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return 0 }
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-        var sum = 0
-        for index in stride(from: 0, to: pixels.count, by: 4) { sum += Int(pixels[index]) + Int(pixels[index + 1]) + Int(pixels[index + 2]) }
-        return Double(sum) / Double(16 * 16 * 3 * 255)
+        let pixels = thumbnail(image, side: 16)
+        return pixels.isEmpty ? 0 : Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count * 255)
     }
 
-    /// Attaches the main screen (`XCUIScreen.main`), named `name`.
+    /// Whether anything at all is drawn: a black page in dark colors still shows its clock and bar.
+    private func isLit(_ image: UIImage) -> Bool {
+        (thumbnail(image, side: 64).max() ?? 0) > 5
+    }
+
+    /// The red, green and blue of a `side` by `side` thumbnail, one after another.
+    private func thumbnail(_ image: UIImage, side: Int) -> [UInt8] {
+        guard let cg = image.cgImage else { return [] }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return [] }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return pixels.indices.filter { $0 % 4 != 3 }.map { pixels[$0] }
+    }
+
+    /// Attaches the screen in use, named `name`. Not `XCUIScreen.main`: on the Duo that is the
+    /// outer screen, off while the phone is open, and every such picture came out black.
     @MainActor
-    func attachMainScreen(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+    func attachMainScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        attachShowingScreen(name, file: file, line: line)
     }
 
     // MARK: - Wide windows

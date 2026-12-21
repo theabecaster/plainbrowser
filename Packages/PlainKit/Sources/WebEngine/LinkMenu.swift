@@ -295,6 +295,9 @@ extension WebViewPool {
     /// to Photos. The bytes are never decoded: the pasteboard and Photos take the file as is, so a
     /// GIF stays animated.
     private func handleImage(_ url: URL, item: LinkMenuItem, store: WKWebsiteDataStore) async -> Bool {
+        // A request that carries a URL is safe here: a page of this store has loaded, so WebKit
+        // has read the app-bound domains and answers without the wait that crashed the launch
+        // check (docs/decisions.md, "The launch cookie check asks for every cookie").
         let cookies = url.scheme?.hasPrefix("http") == true ? await store.httpCookieStore.cookies(for: url) : []
         guard let (data, type) = try? await Self.fetchImage(url, cookies: cookies) else { return false }
         switch item {

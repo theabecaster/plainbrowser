@@ -66,7 +66,12 @@ final class MessagesMediaCaptureTests: XCTestCase {
             grid.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75)).tap()
             pause(1.5)
             shot("media-viewer")
-            app.swipeLeft()
+            // Across the viewer's own pages: a swipe on the whole app misses on the Duo's inner screen.
+            let pages = app.descendants(matching: .any)["viewer.pages"].firstMatch
+            app.point(in: pages, at: CGVector(dx: 0.8, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: app.point(in: pages, at: CGVector(dx: 0.2, dy: 0.5)),
+                withVelocity: .fast, thenHoldForDuration: 0
+            )
             pause(1.2)
             shot("media-viewer-carousel")
             let close = app.buttons["viewer.close"].firstMatch
@@ -79,6 +84,13 @@ final class MessagesMediaCaptureTests: XCTestCase {
         // pressed the middle of a row half under the header, on the header (media-polish, 2026-12-07).
         let single = message(app, containing: "Trail this morning")
         if single.waitFor(timeout: 5) {
+            // Down from under the conversation's header, which lies over the list's top and takes the
+            // press: until the whole picture is clear of it, or the list is at its start.
+            var top = -CGFloat.infinity
+            while single.frame.minY < app.windowFrame.minY + 150, single.frame.minY > top + 1 {
+                top = single.frame.minY
+                app.scroll(history, from: 0.4, to: 0.7)
+            }
             // The list may still be moving after the viewer: a long press on a moving list is a
             // scroll, never a menu. Wait until the row holds still.
             var waits = 0

@@ -151,6 +151,30 @@ extension XCUIApplication {
         point(in: element).tap()
     }
 
+    /// Scrolls `element`, a list or the sheet that holds one, by a slow drag up its middle (down with
+    /// `to` above `from`; both are parts of its height), and lets it settle. Captures scroll with
+    /// this: the app's first collection view is the tab strip on a wide window, and a swipe on the
+    /// whole app is measured in the screen's portrait axes on the Duo's inner screen and misses.
+    func scroll(_ element: XCUIElement, from start: CGFloat = 0.8, to end: CGFloat = 0.3) {
+        point(in: element, at: CGVector(dx: 0.5, dy: start)).press(
+            forDuration: 0.05, thenDragTo: point(in: element, at: CGVector(dx: 0.5, dy: end)),
+            withVelocity: .slow, thenHoldForDuration: 0.5
+        )
+        // Settled when its first row holds still (rows that scroll past change which one is first).
+        let row = element.descendants(matching: .cell).firstMatch
+        if row.exists { _ = row.waitForStableFrame() }
+    }
+
+    /// Scrolls `scrollable` until the whole of `target` is inside it, at most `limit` drags. Says
+    /// whether it is.
+    func scroll(_ scrollable: XCUIElement, until target: XCUIElement, limit: Int = 12) -> Bool {
+        func shows() -> Bool {
+            target.exists && scrollable.frame.intersection(windowFrame).insetBy(dx: -1, dy: 0).contains(target.frame)
+        }
+        for _ in 0..<limit where !shows() { scroll(scrollable) }
+        return shows()
+    }
+
     /// A swipe across a list row, inside the row and away from its edges (`point(in:at:)`):
     /// toward the trailing edge shows its leading actions. Two fifths of the row at a moderate
     /// speed, meant to show them without a full swipe running the first one (the tests assert
@@ -246,7 +270,11 @@ final class IsolatedApplication: XCUIApplication {
             print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
             guard reached() else { continue }
             guard lowered else { return }
-            // The test starts from the app's own first screen: launched again, in this window.
+            // The test starts from the app's own first screen: launched again, in this window. Home
+            // first: one killed in the foreground right after the drag came back full screen. The
+            // relaunch's size is checked below; a wrong one is dragged and relaunched again.
+            XCUIDevice.shared.press(.home)
+            print("MATRIXWINDOW in the background: \(wait(for: .runningBackground, timeout: 5))")
             terminate()
             super.launch()
             checkIsolated()

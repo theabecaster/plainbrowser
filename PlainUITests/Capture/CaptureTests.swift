@@ -928,33 +928,41 @@ final class CaptureTests: XCTestCase {
             search.typeText("Page")
             pause(1.5)
             attachEveryScreen("h2-history-searching")
-            // Out of search (its close button).
-            let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close', 'close'}")).firstMatch
-            if close.exists { close.tap() }
+            // Out of search: the field's own Clear, or the rows stay filtered to two and there is
+            // nothing to scroll; then the keyboard down, off the rows.
+            app.buttons["Clear"].firstMatch.tap()
+            search.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 3), "the keyboard is down")
             pause(1)
         }
-        // Rows scrolled a little way (the field scrolls away under the title), then further.
-        let list = app.collectionViews.firstMatch
-        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
-                   withVelocity: .slow, thenHoldForDuration: 0.5)
-        pause(1.5)
+        // Rows scrolled a little way (the sheet's field scrolls away under the title), then further.
+        // The list is History's own, in its sheet or in the side pane: with the pane open the app's
+        // first collection view is the tab strip, and a drag there lifts a tab and opens its menu.
+        let pane = app.otherElements["sidePane"], sheet = app.otherElements["historySheet"]
+        XCTAssertTrue(pane.exists || sheet.exists, "History is open, in its sheet or in the side pane")
+        let inPane = pane.exists, history = inPane ? pane : sheet
+        let list = history.collectionViews.firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 3), "History's list")
+        // The newest row goes up with the list, unless the oldest already shows (a tall iPad).
+        let newest = history.staticTexts["La page tranquille"].firstMatch, oldest = history.staticTexts["Plain Test A"].firstMatch
+        let scrolls = !oldest.exists || oldest.frame.maxY > list.frame.maxY
+        let top = newest.frame.minY
+        app.scroll(list, from: 0.6, to: 0.45)
         attachEveryScreen("h3-history-scrolled")
-        app.swipeUp(velocity: .slow)
-        pause(1.5)
+        app.scroll(list)
         attachEveryScreen("h4-history-scrolled-more")
-        app.swipeDown(velocity: .fast)
-        pause(0.5)
-        let done = app.buttons["Done"].firstMatch
-        if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
+        let atEnd = oldest.exists && oldest.frame.maxY <= list.frame.maxY
+        XCTAssertTrue(!scrolls || atEnd || !newest.exists || newest.frame.minY < top - 40, "History's rows scrolled")
+        // The pane's X, or the sheet's Done: its header stays put over the scrolled rows.
+        let close = inPane ? app.buttons["sidePane.close"].firstMatch : sheet.buttons["Done"].firstMatch
+        XCTAssertTrue(close.exists, "History's way out")
+        close.tap()
+        XCTAssertTrue(history.waitForAbsence(timeout: 3), "History closed")
+        pause(1)
+        app.pickInTabsMenu("menu.archivedTabs")
+        XCTAssertTrue(app.otherElements["archiveSheet"].waitFor(timeout: 3), "Archived Tabs opened")
         pause(1.5)
-        app.openTabsMenu()
-        let archive = app.buttons["menu.archivedTabs"]
-        if archive.waitFor(timeout: 3) {
-            archive.tap()
-            pause(1.5)
-            attachEveryScreen("h5-archive")
-        }
+        attachEveryScreen("h5-archive")
     }
 
     /// The Archive in its sections (the seed fills Today, Yesterday, This Week and Earlier): at
@@ -970,12 +978,15 @@ final class CaptureTests: XCTestCase {
         openArchive(app, server)
         pause(1.5)
         attachEveryScreen("a1-archive")
-        app.collectionViews.firstMatch.swipeUp(velocity: .slow)
-        pause(1.5)
+        // The sheet's own list, not the tab strip beside it on a wide window, to its very end.
+        let sheet = app.otherElements["archiveSheet"], list = sheet.collectionViews.firstMatch
+        let footer = sheet.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'deleted after 30 days.'")).firstMatch
+        XCTAssertTrue(app.scroll(list, until: footer), "the archive's footer is on screen")
         attachEveryScreen("a2-archive-footer")
-        app.collectionViews.firstMatch.swipeDown(velocity: .fast)
+        // Back to the top, no further: a drag down there would close the sheet.
+        let search = sheet.searchFields.firstMatch
+        for _ in 0..<12 where !(search.exists && search.frame.minY >= list.frame.minY) { list.swipeDown(velocity: .fast) }
         pause(1)
-        let search = app.searchFields.firstMatch
         if search.waitFor(timeout: 2) {
             search.tap()
             search.typeText("apple")
@@ -1043,7 +1054,8 @@ final class CaptureTests: XCTestCase {
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         app.pickInTabsMenu("menu.archivedTabs")
-        let list = app.collectionViews.firstMatch
+        // The sheet's list: the app's first collection view is the tab strip on a wide window.
+        let list = app.otherElements["archiveSheet"].collectionViews.firstMatch
         XCTAssertTrue(list.waitFor(timeout: 5))
         XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
         let scroll = XCTMeasureOptions()
@@ -1059,6 +1071,8 @@ final class CaptureTests: XCTestCase {
         for _ in 0 ..< 6 { list.swipeUp(velocity: .fast) }
         pause(1)
         attachEveryScreen("m-full-archive-scrolled")
+        let newest = list.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Archived page 0'")).firstMatch
+        XCTAssertTrue(list.exists && !newest.exists, "the archive scrolled")
     }
 
     /// Opens a page, then the Archive from the page sheet.
@@ -1359,7 +1373,7 @@ extension CaptureTests {
         pause(2)
         attachMainScreen("gestures-pull-after")
 
-        app.typeKey("n", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("n", modifierFlags: [.command, .shift])
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 6))
         field.typeText(server.address("/long") + "\n")
@@ -1406,15 +1420,24 @@ extension CaptureTests {
         // The other kind's menu: the long press on "+" (the Duo), or the tabs menu (a phone,
         // whose bar has no "+").
         XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
+        let menuItem: XCUIElement
         if app.barHasNewTab {
             app.buttons["newTab"].firstMatch.press(forDuration: 1)
+            menuItem = app.buttons["newTabMenu.private"].firstMatch
         } else {
             app.openTabsMenu()
+            menuItem = app.buttons["menu.closeTab"].firstMatch
         }
+        XCTAssertTrue(menuItem.waitFor(timeout: 3), "the menu opened")
         pause(0.8)
         newTabShot("nt-2-plus-menu")
-        // Close the menu without choosing: a tap on the page, far from the menu on every screen.
-        app.tapInWindow(CGVector(dx: 0.04, dy: 0.55))
+        // Close the menu without choosing: a tap on the page, away from the menu and from the
+        // Dynamic Island. On a phone on its side the island sits at the window's left edge, and
+        // the simulator's island takes a tap there: the old point (0.04, 0.55) never reached
+        // Plain, the menu stayed open, and the next tap on More landed on its Close Tab row
+        // (17-land and max-land in b121's matrix; a real phone passes the tap to the app).
+        app.tapOutsideOverlay()
+        XCTAssertTrue(menuItem.waitForNonExistence(timeout: 3), "the tap on the page closed the menu")
         pause(0.8)
 
         // The tap, and the frames right after it, as fast as the runner takes them.
@@ -1581,11 +1604,9 @@ extension CaptureTests {
                 pause(0.6)
                 // On a short screen (a phone on its side) the row may be below the fold.
                 let pageAppearance = app.buttons["settings.pageAppearance"]
-                if !pageAppearance.waitFor(timeout: 2) { app.swipeUp() }
-                if pageAppearance.waitFor(timeout: 2) {
-                    pageAppearance.tap()
-                    if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
-                }
+                XCTAssertTrue(app.scroll(app.otherElements["settingsSheet"], until: pageAppearance), "Settings reaches Page Appearance")
+                pageAppearance.tap()
+                if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
                 pause(0.6)
             }
             app.buttons["Done"].tap()

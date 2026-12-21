@@ -266,6 +266,9 @@ final class ButtonBar: UIView {
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
 
+    /// One of the bar's buttons shows its menu, or the menu is still shrinking away.
+    var showsMenu: Bool { buttons.values.contains { ($0 as? MenuReportingButton)?.showsMenu == true } }
+
     /// The tabs slot as the sidebar's toggle (the skinny bar beside the sidebar, Tab Layout Left
     /// or Right; owner, 2026-12-01): its glyph is the sidebar's, and in the split shape it sits at
     /// the row's end on the sidebar's side, before Back for Left, after the pill for Right. Nil:

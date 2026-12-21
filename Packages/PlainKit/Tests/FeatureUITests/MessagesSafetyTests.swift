@@ -431,7 +431,11 @@ import Testing
         let engine = FakeEngine()
         let dm = try await ana(engine)
         let thread = engine.thread(for: dm.id)
-        for _ in 0..<300 where !thread.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
+        while !thread.isLoaded {
+            await withCheckedContinuation { (loaded: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = thread.isLoaded } onChange: { loaded.resume() }
+            }
+        }
         let last = try #require(thread.messages.last { !$0.sender.isMe && $0.text != nil })
         let anaFriend = Friend(id: last.sender.accountID, handle: last.sender.handle ?? "ana", name: "Ana", conversationID: dm.id)
         let model = ReportModel(target: .nearby(anaFriend), engine: engine)

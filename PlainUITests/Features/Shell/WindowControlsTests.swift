@@ -178,9 +178,9 @@ final class IPadWindowSizeTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10), "the intro ends")
         XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the intro settles")
 
-        // Put back for the next test, with a page open: the search keyboard covers the grabber.
-        app.terminate()
-        app = try launch()
+        // The same launch can be made wide again. A page first: the search keyboard covers the grabber.
+        let keyboard = app.keyboards.firstMatch
+        print("WINDOWSIZE after the intro: window \(app.windowFrame) keyboard \(keyboard.exists ? "\(keyboard.frame)" : "none")")
         app.go(to: server.address("/long"), heading: "Long Read")
         widenWindow(of: app)
     }

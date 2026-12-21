@@ -187,7 +187,14 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     private func pointAgain(_ popover: UIPopoverPresentationController) {
-        if let source = currentSource?() { popover.sourceItem = source }
+        if let source = currentSource?() {
+            popover.sourceItem = source
+        } else if popover.sourceView?.window == nil, let host = presentingViewController?.view {
+            // A chat's strip that scrolled away meanwhile: UIKit ends the app on a popover from a
+            // view that is not on screen. The middle of what is there, as for a message with no strip.
+            popover.sourceView = host
+            popover.sourceRect = CGRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
+        }
     }
 }
 

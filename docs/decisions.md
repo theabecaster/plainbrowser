@@ -19906,3 +19906,23 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - Tests, in the Wide plan: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore`, and
   `TopBarPopoverTests` (the menu, Share and the card inside the window, held each way and turned
   while open).
+
+## A popover in a window that turns compact becomes the bottom sheet (2026-12-21, card-side-close)
+
+- **The bug.** Fold the Duo, or make an iPad window narrow, with the page menu open, and the menu
+  covered the whole window: no handle, nothing outside to tap. UIKit adapts a popover to a full
+  cover unless its delegate names another form, and the page menu had no delegate.
+- **The rule.** `PageSheetController` is its popover's delegate. In any window that is not regular
+  both ways it is the fitted bottom sheet (`fit`, the same form a phone gets), through UIKit's own
+  `adaptiveSheetPresentationController`. In a wide window again it is the popover again, under More.
+  A menu opened as a sheet stays a sheet when the window widens.
+- **Save Package's card on a phone on its side** filled the window, and only Save left it. Its
+  sheet now prefers the edge in compact height and keeps the card's own width there, so the page
+  shows around it with the keyboard up. A tap outside or a swipe down closes it, nothing saved.
+  Upright, the popover and the docked form are as they were.
+- **It points at the control again** when its sheet turns into the popover (`currentSource`): More
+  moves with the bar. A chat's strip that scrolled away gives way to the middle of the chat, since
+  UIKit ends the app on a popover from a view that is not on screen.
+- **The other popovers** are the system's (share sheets, confirmations, tips) and keep its forms.
+- Tests: `PackageCardOnItsSideTests`; `PopoverTurnsCompactTests` drags an iPad window narrow and
+  wide, and folds the Duo when the job presses Device Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`).

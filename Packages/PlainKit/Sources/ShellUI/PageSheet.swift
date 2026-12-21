@@ -367,6 +367,8 @@ final class PageSheetController: UIViewController {
         stack.spacing = Spacing.m
         stackTop?.constant = insets.top
         stackBottom?.constant = -insets.bottom
+        // The height it asks for as a popover again: not the closed-up one.
+        preferredContentSize = CGSize(width: 360, height: fittingHeight(width: 360))
     }
 
     fileprivate func setAdaptedToSheet(_ adapted: Bool) {

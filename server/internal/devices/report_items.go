@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -21,6 +22,7 @@ type Header struct {
 	Class, Notify     uint8
 	Conversation      ids.ID
 	MembershipVersion uint64
+	MembershipHash    [32]byte
 	SenderAccount     ids.ID
 	SenderDevice      ids.ID
 	RecipientAccount  ids.ID
@@ -46,7 +48,7 @@ func ParseHeader(h []byte) (*Header, bool) {
 	out.Class, out.Notify = take(1)[0], take(1)[0]
 	out.Conversation = id()
 	out.MembershipVersion = binary.BigEndian.Uint64(take(8))
-	take(32) // membership_hash
+	copy(out.MembershipHash[:], take(32))
 	out.SenderAccount, out.SenderDevice = id(), id()
 	out.RecipientAccount, out.RecipientDevice = id(), id()
 	take(16) // prekey_id
@@ -100,6 +102,13 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	if kind, _ := body["t"].(string); h.Class != reportClass(kind) || !validBody(body) {
 		return view
 	}
+	// A group's new name or photo names the commit it describes: the
+	// envelope's own membership_hash (protocol §9 `group_meta`).
+	if commit, isMeta := body["commit"].(string); body["t"] == "group_meta" {
+		if raw, err := base64.RawURLEncoding.DecodeString(commit); !isMeta || err != nil || !bytes.Equal(raw, h.MembershipHash[:]) {
+			return view
+		}
+	}
 	// The device's key: every device that ever appeared in one of the
 	// account's lists, each of which the server verified against the
 	// account's key when it was published.
@@ -116,13 +125,14 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 }
 
 // reportClass is the class protocol §8's matrix gives a kind a report may
-// show: text, card, media, file and reaction are messages, an edit is
-// control. Any other kind gets 0, which no header carries.
+// show: text, card, media, file and reaction are messages, an edit and a
+// group's new name or photo (`group_meta`) are control. Any other kind gets
+// 0, which no header carries.
 func reportClass(kind string) uint8 {
 	switch kind {
 	case "text", "card", "media", "file", "reaction":
 		return protocol.ClassMessage
-	case "edit":
+	case "edit", "group_meta":
 		return protocol.ClassControl
 	}
 	return 0
@@ -163,6 +173,19 @@ func (v ItemView) Lines() []string {
 		// The emoji someone reacted with, as words: the message it was on is
 		// not in the item (the reporter may send it as context).
 		add("Reaction: ", str("emoji"))
+	case "group_meta":
+		// A group's new name or photo, as the reporter's group showed it. The
+		// photo is never fetched (no image review in phase 1, 15).
+		switch {
+		case v.Body["name"] != nil && str("name") == "":
+			out = append(out, "Group name removed")
+		case v.Body["name"] != nil:
+			add("Group name: ", str("name"))
+		case v.Body["no_photo"] == true:
+			out = append(out, "Group photo removed")
+		default:
+			out = append(out, "Attachment (not shown): group photo")
+		}
 	case "edit":
 		add("Edit: ", str("text"))
 		for _, k := range []string{"title", "author", "handle", "caption", "url"} {
@@ -218,4 +241,25 @@ func SupportsBan(ctx context.Context, q db.Querier, req *Report, reporter, accou
 		}
 	}
 	return false
+}
+
+// Lines is what a profile item prints (moderation 6.3): the username, with
+// whether it is the reported account's handle now (current, nil for a
+// deleted account), and the name as the reporter saw it. Neither supports a
+// ban: only a verified message does (7.1).
+func (p *ReportProfile) Lines(current *string) []string {
+	user := "Username: @" + Safe(p.Handle)
+	switch {
+	case current == nil:
+		user += " (the account is deleted)"
+	case *current == p.Handle:
+		user += " (the account's handle)"
+	default:
+		user += " (the account's handle is now @" + Safe(*current) + ")"
+	}
+	out := []string{"Profile shown in People Nearby", user}
+	if p.Name != "" {
+		out = append(out, "Name: "+Safe(p.Name)+" (as the reporter saw it)")
+	}
+	return out
 }

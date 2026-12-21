@@ -13,7 +13,8 @@ import (
 )
 
 // Body validation for report items (protocol §9, §12). Only the kinds a
-// report can show are accepted: text, card, media, file and edit. Every other
+// report can show are accepted: text, card, media, file, edit, reaction and
+// a group's new name or photo (group_meta). Every other
 // kind, and every body that breaks a rule of its kind, is "Could not be
 // verified": it is never shown as text and never supports a ban.
 
@@ -218,8 +219,8 @@ func (c *bodyCheck) card() {
 }
 
 // validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media, file, edit or reaction that keeps every
-// rule of its kind.
+// rules, is a text, card, media, file, edit, reaction or group_meta change
+// that keeps every rule of its kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -271,6 +272,34 @@ func validBody(body map[string]any) bool {
 			switch answer {
 			case "in", "late", "out":
 			default:
+				return false
+			}
+		}
+	case "group_meta":
+		// A group's new name or photo can be reported (report-gaps, 2026-12-20):
+		// a change only, as the group's line showed it. A repeat (`of`) and an
+		// ask (`want_photo`) are never a line, so never reported.
+		if !b64Len(body["commit"], 32) {
+			return false
+		}
+		if _, has := body["of"]; has {
+			return false
+		}
+		if _, has := body["want_photo"]; has {
+			return false
+		}
+		switch {
+		case body["name"] != nil:
+			c.str("name", true, 0, 64)
+			if photo, has := body["photo"]; has && !attachmentRef(photo) {
+				return false
+			}
+		case body["no_photo"] != nil:
+			if body["no_photo"] != true {
+				return false
+			}
+		default:
+			if !attachmentRef(body["photo"]) || !b64Len(body["photo_hash"], 32) {
 				return false
 			}
 		}

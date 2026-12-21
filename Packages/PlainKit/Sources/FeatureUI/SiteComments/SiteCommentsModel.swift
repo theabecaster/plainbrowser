@@ -236,6 +236,15 @@ public struct SiteCommentPerson: Identifiable {
     /// The last next page failed (review §4: it failed silently): the list's foot says so, with
     /// Try Again.
     public private(set) var moreFailed = false
+    /// What the foot of an empty list shows while the thread has pages left (bug audit W10: the
+    /// first pages held only blocked authors, and the next one failed or the automatic run of
+    /// empty pages ended; "No comments yet" with nothing to tap hid the rest of the thread).
+    public enum EmptyFoot: Equatable { case loading, failed, more }
+    public var emptyFoot: EmptyFoot? {
+        guard phase == .thread, threads.isEmpty, hasMore else { return nil }
+        if moreFailed { return .failed }
+        return isLoadingMore ? .loading : .more
+    }
     public private(set) var isReadOnly = false
     public private(set) var account: SiteCommentsAccount
 
@@ -371,7 +380,8 @@ public struct SiteCommentPerson: Identifiable {
     @ObservationIgnored private var isClosed = false
     /// Sub-threads with a page of replies on its way: one request per thread at a time.
     @ObservationIgnored private var loadingReplies: Set<UUID> = []
-    @ObservationIgnored private var isLoadingMore = false
+    /// Observed: the empty list's foot (`emptyFoot`) shows the page on its way.
+    private var isLoadingMore = false
     /// One request per comment at a time (value is a tap queued while in flight), and the last
     /// state the server confirmed (for rollback).
     @ObservationIgnored private var likesInFlight: [UUID: Bool?] = [:]

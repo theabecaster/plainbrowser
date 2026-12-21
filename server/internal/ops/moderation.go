@@ -355,8 +355,15 @@ func (e *Env) reportsShowJSON(ctx context.Context, id, kind string) error {
 			}
 			accounts = append(accounts, x)
 		}
+		// A person reported from People Nearby: what their row showed.
+		var profile any
+		if p := req.Profile; p != nil && len(r.Reported) == 1 {
+			current := e.currentHandle(ctx, r.Reported[0])
+			profile = map[string]any{"handle": devices.Safe(p.Handle), "name": devices.Safe(p.Name),
+				"handle_matches": current != nil && *current == p.Handle, "lines": p.Lines(current)}
+		}
 		if m, err = merge(e.messageReportJSON(ctx, r), map[string]any{"note": safep(req.Note), "conversation_id": req.ConversationID,
-			"messages": msgs, "reported_accounts": accounts}); err != nil {
+			"messages": msgs, "profile": profile, "reported_accounts": accounts}); err != nil {
 			return err
 		}
 		logID = r.ID

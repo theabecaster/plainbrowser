@@ -43,6 +43,9 @@ final class EngineTabs {
     /// A tab of another window changed its address or title (`AppTabs.pageChanged`), once per
     /// turn of the run loop however many did.
     var onPagesChangedElsewhere: (() -> Void)?
+    /// What the archive holds changed (here or in another window): an open Archived Tabs or
+    /// Search Tabs sheet reads it again, so it never offers a row that left it.
+    var onArchiveChange: (() -> Void)?
     /// The saved session came in late (`sessionLoadedLate`), in that turn.
     var onSessionLoadedLate: (() -> Void)?
     private var pagesChangedElsewhereScheduled = false
@@ -169,6 +172,12 @@ final class EngineTabs {
         // follows, so an emptied archive is never offered (W14e of the bug audit).
         if store.archiveRevision != countedArchiveRevision { refreshArchiveState() }
         scheduleChange()
+    }
+
+    /// Another window changed only the archive (a prune): this window's count and open archive
+    /// lists follow, nothing else.
+    func archiveChangedElsewhere() {
+        if store.archiveRevision != countedArchiveRevision { refreshArchiveState() }
     }
 
     private var window: WindowID { windowID }
@@ -659,17 +668,34 @@ final class EngineTabs {
         scheduleChange()
     }
 
-    /// Brings an archived tab back at the end of the list and shows it.
+    /// What a restore from the archive came to (`restoreArchived(_:)`).
+    enum ArchiveRestore {
+        /// The tab is in this window, shown: restored now, or restored here before.
+        case here(Tab)
+        /// Another window restored it first: that window shows it (`AppTabs.requestShow`).
+        case elsewhere
+        /// It left the archive meanwhile (deleted, or restored and closed): nothing came back.
+        case gone
+    }
+
+    /// Brings an archived tab back at the end of the list and shows it. A tab already back (a
+    /// list read before another window restored it) is never made twice: the window that holds
+    /// it shows it (W14d of the bug audit).
     @discardableResult
-    func restoreArchived(_ archived: ArchivedTab) -> Tab {
+    func restoreArchived(_ archived: ArchivedTab) -> ArchiveRestore {
         Signposts.signposter.emitEvent(Signposts.tabUnarchive)
         defer {
             checkProfile()
             refreshArchiveState()
         }
-        let tab = tab(store.restoreArchived(archived.entry, in: window))
+        guard let id = store.restoreArchived(archived.entry, archivedAt: archived.archivedAt, in: window) else { return .gone }
+        guard store.windowID(of: id) == window else {
+            app.requestShow(id)
+            return .elsewhere
+        }
+        let tab = tab(id)
         app.didChange(from: self)
-        return tab
+        return .here(tab)
     }
 
     func deleteArchived(_ ids: [TabID]) {
@@ -681,6 +707,7 @@ final class EngineTabs {
     /// Reads whether the window's profile's archive holds anything, off the main thread (one
     /// count, after the pending tab writes), so Archived Tabs shows only when it leads somewhere.
     func refreshArchiveState() {
+        if countedArchiveRevision != store.archiveRevision { onArchiveChange?() }
         countedArchiveRevision = store.archiveRevision
         let profile = activeProfile
         if let watchedArchive, watchedArchive != profile { refreshArchiveState(of: watchedArchive) }
@@ -704,8 +731,10 @@ final class EngineTabs {
         guard isSessionLoaded, !store.isArchivePassRunning else { return }
         store.isArchivePassRunning = true
         defer { store.isArchivePassRunning = false }
-        // Tabs past their 30 days leave the archive first, whatever the setting.
+        // Tabs past their 30 days leave the archive first, whatever the setting; every window's
+        // archive lists follow.
         store.pruneArchive()
+        app.archiveDidChange(from: self)
         guard setting.interval != nil else { return refreshArchiveState() }
         // Empty tabs idle as long go with no trace (nothing to archive), in every window, before
         // the archive's count is read: a New Tab nobody came back to never piles up.
@@ -744,6 +773,8 @@ final class EngineTabs {
     func pruneArchive() {
         guard isSessionLoaded else { return }
         store.pruneArchive()
+        refreshArchiveState()
+        app.archiveDidChange(from: self)
     }
 
     /// Whether the database no longer lists `profile`: its deletion is written. A write that gave

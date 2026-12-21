@@ -525,13 +525,15 @@ public final class MessagesService {
     /// when the chosen messages and their edits make more than 10 items. Context is trimmed to
     /// the limits by itself. `seenThroughSeq` is `MessagesThread.latestSeq` as it was when the
     /// reporter looked: evidence that landed later (an edit while the sheet is open) is not sent.
+    /// `profile`: a person as People Nearby showed them, reported with no message needed (one
+    /// reported account; `conversationID` empty when there is no conversation with them).
     public func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64? = nil
+        contextMessageIDs: [String], seenThroughSeq: Int64? = nil, profile: ReportedProfile? = nil
     ) async throws -> Bool {
         try await backend.report(
             conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
+            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
         )
     }
 
@@ -540,6 +542,12 @@ public final class MessagesService {
     /// days). Nil otherwise.
     public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
         await backend.reportableReaction(reaction, conversationID: conversationID)
+    }
+
+    /// The group lines (someone else's new name or photo) a report can send: this device keeps
+    /// their signed envelope (30 days). Lines from before that was kept are not among them.
+    public func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await backend.reportableNoticeIDs(in: conversationID)
     }
 
     /// The read-receipts switch (plan §5): on by default, off both ways.
@@ -675,7 +683,7 @@ public final class MessagesService {
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
     /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
-        Task {
+        let saving = Task {
             switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
             case .stored:
                 break
@@ -685,7 +693,18 @@ public final class MessagesService {
                 threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
             }
         }
+        savesInFlight[id] = saving
+        Task {
+            await saving.value
+            if savesInFlight[id] == saving { savesInFlight[id] = nil }
+        }
     }
+
+    /// Sends on their way to the engine, by message id. A Delete or Undo Send pressed before the
+    /// engine has one reaches the engine first: it finds no message and leaves an early cancel
+    /// there (`PendingAdmissions`), and the send ends `.cancelled` as it arrives (feedback:
+    /// "Delete or Undo pressed before a new send reaches the engine").
+    @ObservationIgnored private var savesInFlight: [String: Task<Void, Never>] = [:]
 
     /// Sends what the outbox holds now, while Plain is in the background (an inline reply from a
     /// notification). True once no own message is left on its way.
@@ -786,8 +805,14 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
-        if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
-            threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        // Read before the engine is asked: the send may end (cancelled) while it answers.
+        let sending = savesInFlight[message.id] != nil
+        do {
+            if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
+                threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+            }
+        } catch MessagesError.notFound where sending {
+            // The send had not reached the engine: it is cancelled as it does, and its bubble goes.
         }
     }
 

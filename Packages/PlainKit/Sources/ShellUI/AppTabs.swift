@@ -509,6 +509,15 @@ public final class AppTabs {
         }
     }
 
+    /// `source` changed only the archive (a prune): the other windows count it again, and their
+    /// open archive lists follow (`EngineTabs.archiveChangedElsewhere`).
+    func archiveDidChange(from source: EngineTabs) {
+        for box in engines {
+            guard let engine = box.engine, engine !== source else { continue }
+            engine.archiveChangedElsewhere()
+        }
+    }
+
     /// "Switch to Tab" from another window's address bar: the window that holds `id` shows it,
     /// through its own guarded path (`EngineTabs.onShowRequest`). Without a live window for it (a
     /// scene the system disconnected) the store selects it, so the window opens on it when its

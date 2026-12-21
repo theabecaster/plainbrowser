@@ -154,7 +154,24 @@ public struct SiteCommentsView: View {
             if model.threads.isEmpty {
                 VStack(spacing: 0) {
                     listHead
-                    PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    switch model.emptyFoot {
+                    case nil:
+                        PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    case .loading:
+                        // The next page is on its way: not "no comments" yet.
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("siteComments.loadingMore")
+                    case .failed:
+                        moreFailed.frame(maxHeight: .infinity).transition(.opacity)
+                    case .more:
+                        Button(SiteCommentsWording.loadMore) { model.loadMore() }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Style.accent)
+                            .frame(minHeight: Metrics.tapTarget)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("siteComments.loadMore")
+                    }
                 }
             } else {
                 list

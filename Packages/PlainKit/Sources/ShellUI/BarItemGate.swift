@@ -46,6 +46,8 @@ final class BarItemGate {
     /// How long a cancelled press keeps the hold before the first look for a menu
     /// (`FixedChoices.barMenuLiftGrace`).
     var menuLiftGraceSeconds: TimeInterval = FixedChoices.barMenuLiftGrace
+    /// Unit tests only: takes the grace's end instead of the clock, for the test to run it.
+    var liftGraceForTests: ((@escaping @Sendable () -> Void) -> Void)?
 
     /// Runs `change` now, or keeps it (the last of its key) until the hold ends.
     func apply(_ key: Key, _ change: @escaping () -> Void) {
@@ -122,7 +124,9 @@ final class BarItemGate {
                 self.releaseWhenNoMenu()
             }
         }
-        if cancelled {
+        if cancelled, let liftGraceForTests {
+            liftGraceForTests(release)
+        } else if cancelled {
             DispatchQueue.main.asyncAfter(deadline: .now() + menuLiftGraceSeconds, execute: release)
         } else {
             DispatchQueue.main.async(execute: release)

@@ -34,12 +34,12 @@ import Testing
         #expect(persistence.lastSession?.tabs.map(\.id) == [b])
     }
 
-    @Test func anArchivedTabRestoredOverTheFallbackTakesItsPlace() {
+    @Test func anArchivedTabRestoredOverTheFallbackTakesItsPlace() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let fallback = store.openFallback(in: window, private: false)
         let archived = TabEntry(url: url("old"), title: "Old", createdAt: clock.now)
-        let restored = store.restoreArchived(archived)
+        let restored = try #require(store.restoreArchived(archived))
         #expect(store.windows[0].tabIDs == [restored])
         #expect(store.tabs[fallback] == nil)
         #expect(persistence.lastSession?.tabs.map(\.id) == [restored])

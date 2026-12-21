@@ -762,6 +762,9 @@ public enum HiddenLines {
     public static let link = "Link"
 }
 
+/// A person as People Nearby showed them, reported with no message (report-gaps, 2026-12-20).
+public typealias ReportedProfile = ReportManifest.Profile
+
 /// Someone's reaction as a report's item (App Review 1.2, ugc-report-block): the id the report
 /// sheet chooses it by, among message ids, and the engine reads back to send the reaction's own
 /// signed envelope (docs/messages-moderation.md §5.1). A reaction is one per person per message:

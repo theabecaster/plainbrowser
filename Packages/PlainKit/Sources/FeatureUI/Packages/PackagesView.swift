@@ -81,6 +81,9 @@ public struct PackagesView: View {
     public var body: some View {
         NavigationStack(path: $path) {
             List {
+                if !model.unsavedNames.isEmpty {
+                    UnsavedNameRow(model: model)
+                }
                 if !model.packages.isEmpty {
                     SheetSearchRow(prompt: PackagesWording.search, text: $model.query)
                 }
@@ -94,7 +97,9 @@ public struct PackagesView: View {
             .paperSheet()
             .animation(.snappy(duration: 0.25), value: model.packages)
             .overlay {
-                if isEmpty {
+                if model.loadFailed {
+                    ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "shippingbox") { await model.reload() }
+                } else if isEmpty {
                     PaperEmptyState(
                         message: PackagesWording.empty, systemImage: "shippingbox",
                         action: PaperEmptyAction(title: PackagesWording.addPackage, systemImage: "plus", identifier: "packages.add", perform: add)
@@ -133,6 +138,8 @@ public struct PackagesView: View {
             }
         }
         .tint(Style.accent)
+        // Closing the sheet gives up a name the store refused (owner, 2026-12-20).
+        .onDisappear { Task { await model.dropUnsavedNames() } }
         .task {
             Signposts.signposter.emitEvent(Signposts.packagesShow)
             await model.reload()
@@ -227,6 +234,19 @@ struct PackageRow: View {
 
 /// One package: its name (edited in place), Track, the code with Copy, where it was mentioned,
 /// Received and Delete.
+/// A name the store refused: "Couldn't save." with Try Again, as "Couldn't load." (owner,
+/// 2026-12-20). Try Again writes the waiting names again.
+private struct UnsavedNameRow: View {
+    let model: PackagesModel
+
+    var body: some View {
+        Section {
+            ReadFailedView(message: String(localized: "Couldn't save."), systemImage: "shippingbox") { await model.reload() }
+        }
+        .paperRows()
+    }
+}
+
 struct PackageDetailView: View {
     @Bindable var model: PackagesModel
     let key: String
@@ -263,6 +283,9 @@ struct PackageDetailView: View {
                         .controlSize(.large)
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("package.detail.track")
+                    }
+                    if model.unsavedNames.contains(package.id) {
+                        UnsavedNameRow(model: model)
                     }
                     Section {
                         HStack {

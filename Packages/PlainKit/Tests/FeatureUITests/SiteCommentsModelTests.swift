@@ -832,6 +832,52 @@ import Testing
         model.close()
     }
 
+    /// Bug audit W10: the first pages show nothing here and the automatic run of empty pages
+    /// ends with a cursor left. The empty list offers the next page, not "No comments yet".
+    @Test func anEmptyListWithPagesLeftOffersTheNext() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [], next: "c1")]
+        for page in 1...6 { client.pages["c\(page)"] = SiteCommentsPage(comments: [], next: "c\(page + 1)") }
+        let model = model(client)
+        await model.load()
+        await until { client.reads.count == 7 && model.emptyFoot == .more }
+        #expect(client.reads == [nil, "c1", "c2", "c3", "c4", "c5", "c6"], "five empty pages after the first, then it waits")
+        #expect(model.threads.isEmpty)
+        #expect(model.emptyFoot == .more)
+        client.pages["c7"] = SiteCommentsPage(comments: [sam])
+        model.loadMore()
+        await until { model.threads.count == 1 }
+        #expect(model.emptyFoot == nil)
+        model.close()
+    }
+
+    /// Bug audit W10: the automatic next page of an empty list fails. The empty list says so,
+    /// with Try Again, and Try Again reads it.
+    @Test func anEmptyListWhoseNextPageFailedSaysSo() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [], next: "c1")]
+        let model = model(client)
+        await model.load()
+        await until { model.moreFailed }
+        #expect(model.emptyFoot == .failed)
+        client.pages["c1"] = SiteCommentsPage(comments: [sam])
+        model.loadMore()
+        await until { model.threads.count == 1 }
+        #expect(model.emptyFoot == nil)
+        model.close()
+    }
+
+    /// An empty thread with no pages left is the plain empty state.
+    @Test func anEmptyThreadWithNoPagesLeftHasNoFoot() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [])]
+        let model = model(client)
+        await model.load()
+        #expect(model.threads.isEmpty)
+        #expect(model.emptyFoot == nil)
+        model.close()
+    }
+
     @Test func closingWhileAPostIsAwayKeepsItsWordsAsTheDraft() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

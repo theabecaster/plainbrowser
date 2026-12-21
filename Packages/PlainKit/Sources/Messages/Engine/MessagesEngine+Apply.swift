@@ -103,6 +103,19 @@ extension MessagesEngine {
         return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
 
+    /// Someone else's new group name or photo keeps its signed envelope for 30 days, on its line,
+    /// as a message does: a report of the rename or the photo sends it (docs/messages-moderation.md
+    /// §5.1, report-gaps). The line's row is the message the report sheet chooses.
+    nonisolated static func keepNoticeEvidence(
+        _ row: Int64, fromMe: Bool, fields: Wire.EnvelopeFields, evidence: Data, now: UInt64, in db: Database
+    ) throws {
+        guard !fromMe else { return }
+        try db.execute(
+            sql: "INSERT INTO message_evidence (message_id, seq, author_device, evidence, keep_until) VALUES (?, ?, ?, ?, ?)",
+            arguments: [row, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]
+        )
+    }
+
     nonisolated static func makePreparedApply(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
         context: ApplyContext, replayTarget: Data? = nil
@@ -896,6 +909,7 @@ extension MessagesEngine {
                             fields.senderDevice.uuidString,
                         ]
                     )
+                    try Self.keepNoticeEvidence(db.lastInsertedRowID, fromMe: fromMe, fields: fields, evidence: evidence, now: now, in: db)
                 }
                 result.changed = true
 
@@ -961,6 +975,7 @@ extension MessagesEngine {
                             fields.senderDevice.uuidString,
                         ]
                     )
+                    try Self.keepNoticeEvidence(db.lastInsertedRowID, fromMe: fromMe, fields: fields, evidence: evidence, now: now, in: db)
                 }
                 result.changed = true
 

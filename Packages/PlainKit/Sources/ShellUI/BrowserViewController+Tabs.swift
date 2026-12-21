@@ -497,7 +497,13 @@ extension BrowserViewController {
             footer: footer,
             onRestore: { [weak self] archived in
                 guard let self else { return }
-                let tab = session.tabs.restoreArchived(archived)
+                let restore = session.tabs.restoreArchived(archived)
+                guard case .here(let tab) = restore else {
+                    // Another window restored it first and shows it there; or it left the archive
+                    // meanwhile: its row went, nothing opens.
+                    if case .elsewhere = restore { closeSheet() } else { Haptic.nothingThere.play() }
+                    return
+                }
                 tabsUI.galleryTabs?.setShowingPrivateTabs(false)
                 closeSheet { [weak self] in
                     guard let self else { return }

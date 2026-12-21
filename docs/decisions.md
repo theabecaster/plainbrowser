@@ -19650,9 +19650,64 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
 - **A cancelled press on a bar keeps the bar's changes held for the menu's lift.** A context menu's
   lift starts with the system cancelling the press, and the menu reports itself visible only once
   lifted; the gate waits `FixedChoices.barMenuLiftGrace` (0.5 s) before it first looks for a menu.
-  A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
-  stale archive list in a second window gets a second engine tab) needs the restore's callers
-  (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.
+  A finger lifted still lets go on the next turn. W14d followed in tabs-archive-followup (below).
+
+## An archived tab leaves the archive once (2026-12-20, tabs-archive-followup)
+
+W14d of the bug audit and the top finding of fix-tabs-windows' Codex review.
+
+- **The store decides, once.** `TabStore.restoreArchived` brings a tab back only the first time.
+  Asked again (two windows' lists read before either restored it), it changes nothing: the tab
+  stays in the window that has it, and only the asking window's own selection may move. A tab
+  deleted from the archive, or restored and closed since, comes back as nothing (nil); so does a
+  row a prune or a clear took (by the row's `archivedAt`) and one of a deleted profile. The store
+  remembers which tabs left the archive in this run (restored or deleted, until archived again)
+  and the latest prune cutoff and clear; a relaunch reads the archive anew.
+- **The window that holds the tab shows it.** `EngineTabs.restoreArchived` answers `.here(tab)`,
+  `.elsewhere` (the other window is asked to show it, `AppTabs.requestShow`; this one closes its
+  sheet) or `.gone` (the row went; the nothing-there haptic). A window never makes an engine tab
+  for another window's tab.
+- **Open lists follow the archive.** Any change to the archive (`archiveRevision` moved, here or in
+  another window: a restore, a delete, a pass, a prune, a profile deleted) reads an open Archived
+  Tabs list and Search Tabs' archived results again (`EngineTabs.onArchiveChange`), so neither
+  offers a row that left it. A prune tells the other windows on its own (`AppTabs.archiveDidChange`),
+  without reloading their tab lists. An older archive read that lands after a newer one is dropped.
+
+
+## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
+
+From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engine's leftovers.
+
+- **Info renames a group only when its name field was changed** from the name it opened with:
+  closing Info untouched never puts the old name back over another member's rename (W1).
+- **A swipe holds its message, not its row.** The reply swipe and the swipe through a pile of
+  photos keep the message's id from the finger's touch-down and find its row by id at each step,
+  so rows that move under the finger (a row above deleted, the window sliding) never change what
+  is quoted.
+- **An empty Site Comments list with pages left says so.** While a cursor remains and nothing has
+  shown, the empty list's foot shows the page on its way, the failure with Try Again, or Load More
+  after the automatic run of empty pages ends; "No comments yet." only when no page is left.
+- **Packages: a failed first read says "Couldn't load." with Try Again**, never a blank sheet; a
+  later failed read keeps the list. **A rename shows at once and is kept until the store takes
+  it:** the name stays over what the store reads, and each later read writes it again, one write
+  run at a time, so an older name never lands after a newer one. **A refused rename says
+  "Couldn't save."** (es "No se pudo guardar.") with Try Again, styled as "Couldn't load.", under
+  the name in the detail and at the top of the list; the typed name stays until a write takes it
+  or the sheet closes, which gives it up and shows the stored name (owner, 2026-12-20, "Show an
+  error"). Debug captures refuse every rename with `-PlainPackagesRenameFails`.
+- **An open menu's countdown section is built again at zero.** I'm In, Late and Can't (and +5 Min,
+  Cancel) leave the open menu at the countdown's end; the watch reads the chat again at each zero
+  it reaches, since +5 Min moves it.
+- **A reaction refused for good puts back the one it replaced.** Each tap's outbox item keeps the
+  row it replaced (`OutboxContent.previousReaction`). A refused tap puts that back while the row
+  still holds the tap, and hands it to a later tap still queued that would have put the refused
+  one back, so a chain of taps ends on the last one the server took. Items from earlier builds
+  have none, and go as before.
+- **Delete or Undo Send that reaches the engine before its send leaves an early cancel**
+  (`PendingAdmissions`, at most 32, for 60 s): the send registering next under that id starts
+  cancelled, so it is never stored or sent, and its bubble goes. They never wait for the send
+  itself (that would let it go out first). An Undo that finds nothing while the service still has
+  the send on its way is not an error.
 
 ## Report and Block wherever someone else's content shows (App Review 1.2, 2026-12-20, ugc-report-block)
 
@@ -19679,7 +19734,8 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
 - **A group member is reported from the group.** Their latest message in the group starts chosen;
   with none, Block alone. **A person nearby** is reported from the conversation with them, if one
   exists; a stranger with none gets Block alone: reports cover messages, not profiles (moderation
-  §14). A profile report would need a server endpoint and new words: not added here.
+  §14). A profile report would need a server endpoint and new words: not added here. (Superseded
+  by report-gaps, below: Nearby reports the profile.)
 - **Where the menus are.** Group members keep Remove in the same hold menu, after Report… and
   Block. The who-reacted card's own row still takes the reaction back on a tap; someone else's
   row, a tap, opens the menu (`showsMenuAsPrimaryAction`); the row for people the store cannot
@@ -19714,3 +19770,45 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
   delete, not in the same system call; a file swapped into the path in that instant could go.
 - **The timeout watches the page's own report.** A reader over the page that finished first sets
   the tab Translated, but the page's first pass still has to report, or the timeout fails both.
+
+
+## Report where only Block worked: People Nearby and a group's name or photo (2026-12-20, report-gaps)
+
+Owner decision 2026-12-20: before 1.0. The ugc-report-block review (`build/ugc-report-block-proof/
+codex-review-1.md`, `AddFriendsView.swift:291` and `:565`) found two surfaces whose Report… led to
+"No messages to report." and a Nearby guard that could not fire.
+
+- **The rule.** Wherever Plain shows Block on someone, Report… sends what that surface showed of
+  them. No surface offers Report… that can only end in "No messages to report." for content it
+  shows; the empty sheet stays only for content this device no longer keeps (over 30 days, or from
+  before it was kept).
+- **People Nearby reports the profile.** A Nearby row's Report… sends the row as it was shown: the
+  username and the name (`profile`, moderation §5.1; Nearby shows no photo, so none goes), and the
+  person's latest message in the conversation with them, if there is one, starts chosen with it.
+  A stranger with no conversation is reported by the profile alone, under the nil conversation id.
+  The same endpoint, limit, queue, owner push and alert as any report: one more optional member
+  and a `plain.report.v2` manifest that signs it, so no migration. The sheet lists the profile as
+  its first row (the handle and the name, checked, not a choice), with the existing reasons.
+  - **The profile is the reporter's word.** A Nearby card is sealed by the person's token, which
+    the server never sees, and its rows are gone within the hour: nothing proves the name later.
+    The server checks the handle against the account's own when the report is shown and says
+    which; a profile never supports a ban (moderation 7.1). The owner bans an impersonation with
+    `--reason`.
+  - **Considered:** sending the heard token and card so the server proves the name (a phone
+    matched by network has no token, the row is swept within an hour, and a queued report would
+    fail later); a new endpoint (the same rules twice).
+- **A group's new name or photo is reportable by its own envelope.** Someone else's change keeps
+  its signed `group_meta` envelope on its line, 30 days, in `message_evidence` (the line is a
+  `message` row already: no app migration). Report… on that member (Info's member list) lists the
+  line, as the chat words it ("Dario named the group “…”."), and starts their latest line or
+  message chosen. The server verifies it as any item: class `control`, a change only (a repeat or
+  an ask is never a line), `commit` equal to its own `membership_hash`; it prints the name, or
+  "Attachment (not shown): group photo". A line from before this build keeps no envelope and is
+  not listed. A verified name supports a ban: it is the member's own signed act.
+- **A blocked person never shows under People Nearby** (`AddFriendsModel.nearbyPeople`). The
+  server already leaves them out of its answers; one heard over Wi-Fi before the block stayed
+  until the session ended. Now the row goes the moment the block is made.
+- **Deploy order:** the server first. An older server refuses a profile report (`malformed`, or
+  `bad_signature` with an item) and prints a `group_meta` item as "Could not be verified".
+- **Strings:** none new. The profile row shows the handle and the name verbatim; a group line uses
+  the chat's own line.

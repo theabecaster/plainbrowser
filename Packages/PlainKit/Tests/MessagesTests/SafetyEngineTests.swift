@@ -102,4 +102,36 @@ import Testing
         #expect(emoji == "🖕" && !remove && target.uuidString == mine.id.lowercased())
         await pair.stop()
     }
+
+    /// report-gaps: a person from People Nearby with no conversation is reported by what their
+    /// row showed: one account, their username and name, no message, the nil conversation id,
+    /// under the `plain.report.v2` manifest that signs the profile.
+    @Test func aProfileIsReportedWithNoMessage() async throws {
+        let pair = try await Pair.make()
+        let ana = await pair.ana.accountID
+        await pair.server.fail("/v1/reports", times: 1)
+        let profile = ReportedProfile(handle: "ana", name: "Ana")
+        let sent = try await pair.ben.engine.report(
+            conversationID: "", category: 4, note: "", reportedAccountIDs: [ana], chosenMessageIDs: [], contextMessageIDs: [],
+            seenThroughSeq: nil, profile: profile
+        )
+        #expect(sent == false)
+        let store = try #require(await pair.ben.engine.store)
+        let bytes = try #require(try await store.read { db in try Data.fetchOne(db, sql: "SELECT request FROM report_outbox") })
+        let request = try Wire.decode(Wire.ReportRequest.self, from: bytes)
+        #expect(request.profile == profile && request.items.isEmpty)
+        #expect(request.reportedAccountIDs.map { $0.uuidString.lowercased() } == [ana.lowercased()])
+        #expect(request.conversationID.uuidString.lowercased() == "00000000-0000-0000-0000-000000000000")
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        let manifest = try request.manifest(reporterAccount: ben, reporterDevice: ben).encoded()
+        #expect(manifest.starts(with: [15] + Array("plain.report.v2".utf8)))
+        // Without a profile, nothing chosen is nothing to send.
+        await #expect(throws: MessagesError.self) {
+            _ = try await pair.ben.engine.report(
+                conversationID: pair.conversation, category: 4, note: "", reportedAccountIDs: [ana], chosenMessageIDs: [], contextMessageIDs: [],
+                seenThroughSeq: nil
+            )
+        }
+        await pair.stop()
+    }
 }

@@ -31,6 +31,8 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The Reading List on screen, if any, so pages kept from another app show as they arrive.
     private weak var readingListModel: ReadingListModel?
+    /// Archived Tabs on screen, if any, so it follows the archive (`archiveChanged()`).
+    private weak var archiveModel: ArchiveModel?
     /// The saved packages of the window's profile (tracking-codes), kept while it is the window's:
     /// the chats' strips, the page sheet's row and the Packages place all read this one.
     private var packagesModel: (database: AppDatabase, model: PackagesModel)?
@@ -97,7 +99,11 @@ public final class FeatureSheets {
     func packages() -> PackagesModel? {
         guard let database = activeDatabase else { return nil }
         if let packagesModel, packagesModel.database === database { return packagesModel.model }
+        #if DEBUG
+        let model = PackagesModel(store: Self.packagesStoreForCaptures(database))
+        #else
         let model = PackagesModel(store: database)
+        #endif
         packagesModel = (database, model)
         model.refresh()
         #if DEBUG
@@ -107,6 +113,14 @@ public final class FeatureSheets {
     }
 
     #if DEBUG
+    /// `-PlainPackagesRenameFails`, isolated Debug runs only: every rename is refused, so captures
+    /// show "Couldn't save.".
+    private static func packagesStoreForCaptures(_ database: AppDatabase) -> any PackagesStoring {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.mode(for: arguments) != .off, arguments.contains("-PlainPackagesRenameFails") else { return database }
+        return RenameRefusingStore(base: database)
+    }
+
     /// `-PlainPackagesSeed <count>`, isolated Debug runs only: that many saved packages across
     /// the carriers, a few received, so captures show the place with one package and with many.
     private static func seedPackagesForCaptures(_ model: PackagesModel) {
@@ -323,7 +337,13 @@ public final class FeatureSheets {
         let model = ArchiveModel(
             store: ProfileArchive(database: database, profile: shown ?? profile), onRestore: onRestore, onDelete: onDelete
         )
+        archiveModel = model
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
+    }
+
+    /// The archive changed (`EngineTabs.onArchiveChange`): Archived Tabs, when up, reads it again.
+    func archiveChanged() {
+        archiveModel?.archiveChanged()
     }
 
     /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s
@@ -508,3 +528,22 @@ nonisolated struct ProfileArchive: ArchiveStoring {
         try await database.searchArchivedTabs(query, profile: profile, limit: limit)
     }
 }
+
+#if DEBUG
+/// The profile's packages with every rename refused (`-PlainPackagesRenameFails`).
+private nonisolated struct RenameRefusingStore: PackagesStoring {
+    struct Refused: Error {}
+    let base: AppDatabase
+
+    func savePackage(
+        key: String, code: String, carrier: PackageCarrier, name: String, sourceURL: URL?, sourceTitle: String?, at date: Date
+    ) async throws -> SavedPackage {
+        try await base.savePackage(key: key, code: code, carrier: carrier, name: name, sourceURL: sourceURL, sourceTitle: sourceTitle, at: date)
+    }
+    func packages(limit: Int) async throws -> [SavedPackage] { try await base.packages(limit: limit) }
+    func renamePackage(id: Int64, name: String) async throws { throw Refused() }
+    func setPackageReceived(id: Int64, at date: Date?) async throws { try await base.setPackageReceived(id: id, at: date) }
+    func removePackage(id: Int64) async throws { try await base.removePackage(id: id) }
+    func pruneReceivedPackages(before date: Date) async throws -> [String] { try await base.pruneReceivedPackages(before: date) }
+}
+#endif

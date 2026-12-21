@@ -25,8 +25,13 @@ final class LargeContentViewerTests: XCTestCase {
         print("LCV MARK \(name) \(Date().timeIntervalSince1970)")
     }
 
-    private func dismissMenu(_ app: XCUIApplication) {
-        app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
+    /// Closes the menu or sheet that shows `item` with a tap beside it, and checks that it closed.
+    /// Under the top bar (the Duo's inner screen) the menus hang from the bar, and at this text
+    /// size Back's covers the window's top middle: the tap there picked its page.
+    private func dismissMenu(_ app: XCUIApplication, showing item: XCUIElement,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        if app.chromeOnTop { app.tapOutsideOverlay() } else { app.tapInWindow(CGVector(dx: 0.5, dy: 0.15)) }
+        XCTAssertTrue(item.waitForNonExistence(timeout: 3), "the menu closed", file: file, line: line)
         pause(0.8)
     }
 
@@ -55,7 +60,7 @@ final class LargeContentViewerTests: XCTestCase {
         // address, which opens the field) on the smallest phones at this text size.
         XCTAssertTrue(share.waitForStableFrame(), "the page sheet settled")
         attachMainScreen("more-after-hold")
-        dismissMenu(app)
+        dismissMenu(app, showing: share)
 
         // Messages: dragging off after the hold lets go without acting.
         let messages = app.buttons["bar.messages"].firstMatch
@@ -78,7 +83,7 @@ final class LargeContentViewerTests: XCTestCase {
             let noCache = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reload Without Cache'")).firstMatch
             XCTAssertTrue(noCache.waitFor(timeout: 3), "Reload's menu opens")
             attachMainScreen("reload-menu")
-            dismissMenu(app)
+            dismissMenu(app, showing: noCache)
             XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "still on Page B")
         }
 
@@ -99,7 +104,7 @@ final class LargeContentViewerTests: XCTestCase {
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
         attachMainScreen("tabs-menu")
-        dismissMenu(app)
+        dismissMenu(app, showing: newPrivate)
 
         mark("end")
     }
@@ -138,7 +143,9 @@ final class LargeContentViewerTests: XCTestCase {
     /// A hold of an ordinary length (a second) on a bar button with a menu opens the menu at the
     /// largest text size, as at every other size: the viewer never takes it (fix-page-sheet-landscape,
     /// 2026-12-11; another lane found the tabs menu out of reach by touch there). Back's history
-    /// menu and Tabs' menu, on the bars that show them.
+    /// menu and Tabs' menu, on the bars that show them. The one exception is the Duo's system
+    /// vertical bar, where UIKit's own large view comes first: there the hold is `barMenuHold`'s
+    /// longer one, and it must still open the menu and not act as a tap.
     func testAOneSecondHoldOpensTheBarButtonsMenus() throws {
         let app = try launch()
         app.submit(server.address("/a"))
@@ -150,20 +157,20 @@ final class LargeContentViewerTests: XCTestCase {
         let back = app.buttons["back"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 3))
         mark("back-1s")
-        back.press(forDuration: 1.0)
+        back.press(forDuration: app.barMenuHold())
         let pageA = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Test A'")).firstMatch
-        XCTAssertTrue(pageA.waitFor(timeout: 3), "a second's hold opens Back's history menu")
-        dismissMenu(app)
+        XCTAssertTrue(pageA.waitFor(timeout: 3), "the hold opens Back's history menu")
+        attachMainScreen("back-menu-1s")
+        dismissMenu(app, showing: pageA)
         XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
 
-        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
-        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
-        XCTAssertTrue(tabs.waitFor(timeout: 3), "the tabs menu's button is on the bar")
         mark("tabs-1s")
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
-        XCTAssertTrue(newPrivate.waitFor(timeout: 3), "a second's hold opens the tabs menu")
-        dismissMenu(app)
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the hold opens the tabs menu")
+        attachMainScreen("tabs-menu-1s")
+        dismissMenu(app, showing: newPrivate)
+        XCTAssertFalse(app.scrollViews["tabGallery"].exists, "the hold did not open the switcher")
         mark("end-1s")
     }
 
@@ -188,7 +195,7 @@ final class LargeContentViewerTests: XCTestCase {
         let closeItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch
         XCTAssertTrue(closeItem.waitFor(timeout: 3), "the card's menu opens")
         attachMainScreen("card-menu")
-        dismissMenu(app)
+        dismissMenu(app, showing: closeItem)
         XCTAssertTrue(card.waitFor(timeout: 3), "the hold closed nothing")
         mark("card-end")
     }

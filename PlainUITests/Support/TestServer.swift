@@ -504,6 +504,14 @@ final class TestServer: @unchecked Sendable {
             let stripes = String(repeating: "<i></i>", count: 14)
             return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
         }
+        // `/upright`: two bands of color at the page's top, magenta then green, each named for
+        // accessibility: a screenshot is the right way up when each is found in its own frame
+        // (FocusCaptureTests). The page has its own dark style, so Plain never recolors it.
+        if path == "/upright" {
+            let css = ":root{color-scheme:light dark}body{margin:0}h1,h2{margin:0;height:60px;font-size:20px;line-height:60px}"
+                + "h1{background:#f0f;color:#f0f}h2{background:#0f0;color:#0f0}"
+            return ("200 OK", styled("Upright", css, "<h1>Magenta Band</h1><h2>Green Band</h2>"))
+        }
         // `/titled<n>`: a page whose title runs well past a resting strip tab's (StripCaptureTests).
         if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
             let title = "Field notes \(n): reading a long page title in the tab strip"

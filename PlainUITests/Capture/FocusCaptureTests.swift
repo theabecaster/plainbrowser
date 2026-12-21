@@ -110,6 +110,9 @@ final class FocusCaptureTests: XCTestCase {
         try server.start()
         defer { server.stop() }
 
+        let view = try XCTUnwrap(findAppScreen(server), "no screenshot shows the test page's bands where they are")
+        print("COPIEDROW screen \(view.screen), turned \(view.turns) quarters from its tag")
+
         func checkPaste(_ app: XCUIApplication, _ name: String) {
             let row = app.descendants(matching: .any)["focus.copiedLink.row"]
             XCTAssertTrue(row.waitFor(timeout: 3), "\(name): Open Copied Link with Paste")
@@ -120,11 +123,8 @@ final class FocusCaptureTests: XCTestCase {
             // The frame says nothing of a clip: the pixels do. The capsule's left cap is drawn
             // (it differs from the row's paper just left of the button), as its right cap is.
             let frame = paste.frame
-            // The screen that shows the app (the Duo's other screen is dark): the brightest paper.
-            let shot = XCUIScreen.screens.map { $0.screenshot().image }.max { a, b in
-                color(a, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
-                    < color(b, CGPoint(x: frame.minX - 3, y: frame.midY)).reduce(0, +)
-            } ?? XCUIScreen.main.screenshot().image
+            let shot = upright(XCUIScreen.screens[view.screen].screenshot().image, turns: view.turns)
+            XCTAssertTrue(holdsWindow(of: app, shot), "\(name): the screen turned since the test began: \(shot.size), window \(app.windowFrame)")
             let paper = color(shot, CGPoint(x: frame.minX - 3, y: frame.midY))
             // 4 pt inside each end, on the capsule's middle line: its fill, clear of the label.
             let leftCap = color(shot, CGPoint(x: frame.minX + 4, y: frame.midY))
@@ -357,7 +357,12 @@ final class FocusCaptureTests: XCTestCase {
         app.launch()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 10))
-        try XCTSkipUnless(app.windows.firstMatch.frame.width * tapScale >= 900, "needs the Duo's inner screen in landscape")
+        // Panes need both size classes regular (docs/state-rules.md, "Open in Other Pane"): a large
+        // phone on its side is as wide, but under 500 pt high.
+        let window = app.windows.firstMatch.frame.size
+        try XCTSkipUnless(
+            window.width * tapScale >= 900 && window.height * tapScale >= 600, "needs a window two panes fit in (window is \(window))"
+        )
         let pill = app.buttons["addressPill"]
         func go(_ path: String, _ heading: String) {
             if !(field.exists && field.hasKeyboardFocus) { tap(pill, app) }
@@ -397,13 +402,55 @@ final class FocusCaptureTests: XCTestCase {
         }
     }
 
-    /// The color at a point (in screen points) of a screenshot, as red, green and blue from 0 to 1.
-    private func color(_ image: UIImage, _ point: CGPoint) -> [CGFloat] {
-        // On its side the picture's pixels stay in the screen's portrait axes and only its
-        // orientation says so: turned upright, they are where the elements' frames are.
-        let upright = image.imageOrientation == .up ? image : UIGraphicsImageRenderer(size: image.size).image { _ in
-            image.draw(at: .zero)
+    /// The screen that shows the app, and how many quarter turns clockwise its screenshots need,
+    /// after their own orientation tag, to put the pixels where the elements' frames are. The tag
+    /// alone is not enough: the Duo's inner screen held in portrait by Device Hub (upside down for
+    /// its panel) gives a picture that is upside down and tagged `.up`. So a page with two bands of
+    /// known colors is looked for in each turn the window fits in. Nil when no turn, or
+    /// more than one, shows both bands in their frames. The device must not turn afterwards.
+    private func findAppScreen(_ server: TestServer) -> (screen: Int, turns: Int)? {
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
+        app.go(to: server.address("/upright"), heading: "Magenta Band")
+        pause(1.5)
+        let magenta = app.webViews.staticTexts["Magenta Band"].frame, green = app.webViews.staticTexts["Green Band"].frame
+        var found: [(screen: Int, turns: Int)] = []
+        for (index, screen) in XCUIScreen.screens.enumerated() {
+            let image = screen.screenshot().image
+            for turns in 0..<4 {
+                let shot = upright(image, turns: turns)
+                guard holdsWindow(of: app, shot) else { continue }
+                let first = color(shot, CGPoint(x: magenta.midX, y: magenta.midY))
+                let second = color(shot, CGPoint(x: green.midX, y: green.midY))
+                print("COPIEDROW screen \(index) tag \(image.imageOrientation.rawValue) turns \(turns): \(first) \(second)")
+                if min(first[0], first[2]) > first[1] + 0.4, second[1] > max(second[0], second[2]) + 0.4 { found.append((index, turns)) }
+            }
         }
+        return found.count == 1 ? found[0] : nil
+    }
+
+    /// Whether the app's window (the whole screen, or an iPad's smaller window) fits in `image`.
+    private func holdsWindow(of app: XCUIApplication, _ image: UIImage) -> Bool {
+        CGRect(origin: .zero, size: image.size).insetBy(dx: -3, dy: -3).contains(app.windowFrame)
+    }
+
+    /// `image` drawn as its orientation tag says, then turned clockwise by `turns` quarters.
+    private func upright(_ image: UIImage, turns: Int) -> UIImage {
+        if image.imageOrientation == .up, turns == 0 { return image }
+        let size = turns.isMultiple(of: 2) ? image.size : CGSize(width: image.size.height, height: image.size.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            context.cgContext.rotate(by: CGFloat(turns) * .pi / 2)
+            image.draw(at: CGPoint(x: -image.size.width / 2, y: -image.size.height / 2))
+        }
+    }
+
+    /// The color at a point (in screen points) of an upright picture, as red, green and blue from 0 to 1.
+    private func color(_ upright: UIImage, _ point: CGPoint) -> [CGFloat] {
         guard let cg = upright.cgImage else { return [0, 0, 0] }
         let scale = CGFloat(cg.width) / upright.size.width
         let x = min(max(Int(point.x * scale), 0), cg.width - 1)

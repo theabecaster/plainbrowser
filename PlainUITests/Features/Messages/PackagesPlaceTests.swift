@@ -218,11 +218,10 @@ final class PackagesPlaceTests: XCTestCase {
             pause(0.8)
             shot("place-\(count)-1-list")
             if count > 1 {
-                app.swipeUp()
-                pause(0.8)
+                let sheet = app.otherElements["packagesSheet"]
+                app.scroll(sheet)
                 shot("place-\(count)-2-list-scrolled")
-                app.swipeDown()
-                pause(0.8)
+                app.scroll(sheet, from: 0.3, to: 0.8)
             }
             row.press(forDuration: 1.0)
             pause(0.8)

@@ -125,8 +125,7 @@ final class PassportCaptureTests: XCTestCase {
         _ = app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
         pause(2)
         // To the list's end: the last thing on the screen shows whole.
-        for _ in 0..<4 { app.swipeUp() }
-        pause(1.5)
+        XCTAssertTrue(app.scroll(app.descendants(matching: .any)["passport"].firstMatch, until: delete), "Delete Account is on screen")
         shot("passport-end")
         if delete.isHittable {
             delete.tap()
@@ -140,8 +139,7 @@ final class PassportCaptureTests: XCTestCase {
         email.launch()
         _ = email.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
         let button = email.buttons["passportDelete"]
-        for _ in 0..<4 { email.swipeUp() }
-        pause(1)
+        XCTAssertTrue(email.scroll(email.descendants(matching: .any)["passport"].firstMatch, until: button), "Delete Account is on screen")
         guard button.isHittable else { return }
         button.tap()
         pause(1)

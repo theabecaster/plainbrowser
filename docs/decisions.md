@@ -1548,9 +1548,9 @@ Research and sources: docs/research/print-pdf.md.
 
 Research and sources: docs/research/cookie-banners.md.
 
-- **Chosen:** DuckDuckGo's autoconsent 18.20.0 (MPL-2.0, bumped 2026-12-08), unmodified, bundled by
+- **Chosen:** DuckDuckGo's autoconsent 19.4.0 (MPL-2.0, bumped 2026-12-21), unmodified, bundled by
   `tools/autoconsent` (npm + esbuild, pinned) into `ContentBlocking/Resources/CookieBanners`: a
-  131 KB script (engine and Plain's 40-line bridge) and 845 KB of rules. It finds the consent
+  135 KB script (engine and Plain's 40-line bridge) and 946 KB of rules. It finds the consent
   manager (OneTrust, Cookiebot, Didomi, Sourcepoint, TrustArc, Usercentrics and about 1,600
   rules for the long tail), clicks through to "reject all" including second-layer settings
   screens, and checks the result. Default on (`FixedChoices.cookieBannersHandled`); "Turn Off
@@ -1587,6 +1587,26 @@ Research and sources: docs/research/cookie-banners.md.
   at document start); a
   OneTrust banner is rejected about 0.8 s after the page starts (0.5 s of it is the engine's own
   wait for the banner's script). The rules are read off the main thread once after launch.
+- **18.20.0 to 19.4.0 (2026-12-21):** the major version only removes `openCmp`, which Plain never
+  used; messages, config and rule format are the same.
+  - **Gains:** 1,015 generic and 1,079 site rules (from 910 and 977). southamptonfc.com, whose
+    banner covered the page and kept scrolling locked, is rejected and unlocked; cochrane.org,
+    tilda.cc and taschen.com are rejected too, and were not before.
+  - **Costs:** `rules.json` grows 12% (865 to 969 KB), the generic rules sent to a page with a sign of
+    a banner 15% (365 to 418 KB), the script 3%. Pages without a sign get the same probe as before.
+  - **Not a gain:** shorter page blocks. The longest one on a banner page is about 15 ms in both.
+  - **Batches of 100 rules** (`FixedChoices.cookieBannerDetectionBatchSize`), not autoconsent's 25:
+    the engine now pauses between batches, and with 25 a page that locks scrolling until its banner
+    is answered unlocked after 797 ms instead of 547 ms. With 100 it is 561 ms, and the longest
+    block 13 ms (medians of 12 loads, iPhone 17 simulator). Starting the engine earlier did not
+    help (793 ms).
+  - **Left out:** `consentmanager-ncmp` is now a generic rule for subframes too. Plain sends generic
+    rules to main frames only, so it works where it did before; subframes would need the engine or
+    a probe of their own.
+- **Rejected or hidden:** autoconsent marks about 15% of its rules as hide-only (eventbrite.com's,
+  for example): they say no to nothing. The signpost `cookieBanners.answered` calls those "hidden",
+  not "rejected"; the app shows neither to the user. A few hide-only rules lack the mark
+  (`allabout-japan`) and still read as "rejected".
 
 ## Duo inner screen: Safari's top bar (2026-11-27)
 

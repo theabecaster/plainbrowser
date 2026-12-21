@@ -191,7 +191,8 @@ public enum Signposts {
     public static let darkPagesSuggestion: StaticString = "page.darkPagesSuggestion"
     /// Event: the user turned cookie banner handling off ("off") or back on ("on") for a site.
     public static let cookieBannersToggle: StaticString = "page.cookieBanners"
-    /// Event: the cookie banner engine answered a banner ("rejected") or gave up ("failed").
+    /// Event: the cookie banner engine answered a banner ("rejected"), only hid it ("hidden") or
+    /// gave up ("failed").
     public static let cookieBannerAnswered: StaticString = "cookieBanners.answered"
     /// Event: the cookie banner engine went into a page, and why ("site rule", "host", "page").
     public static let cookieBannerEngine: StaticString = "cookieBanners.engine"

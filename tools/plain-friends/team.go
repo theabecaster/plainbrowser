@@ -74,7 +74,7 @@ type TeamConfig struct {
 // The fixed lines (§2.2, §9.6), in Plain Team's casual voice (owner, 2026-12-10); the
 // welcome and the limits are the same words as docs/help/lines.json.
 const (
-	teamWelcome   = "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
+	teamWelcome   = "Hey, this is Plain Team. Ask anything about Plain."
 	linePerPerson = "That's a lot for today. Try again tomorrow?"
 	lineTotal     = "The team's got a lot to read today. Try again tomorrow?"
 	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."

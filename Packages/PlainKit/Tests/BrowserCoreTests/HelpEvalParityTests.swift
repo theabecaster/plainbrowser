@@ -54,7 +54,7 @@ import Testing
             }
         }
         #expect(bundle.line(.welcome, lang: "en")
-            == "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away.")
+            == "Hey, this is Plain Team. Ask anything about Plain.")
         // Every place an article names is one this build has.
         for article in bundle.articles where article.place != nil { #expect(article.helpPlace != nil, "\(article.id)") }
     }

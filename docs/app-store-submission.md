@@ -68,12 +68,13 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
      Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
-   - **Reporting a summary (found 2026-12-09): two more types, before Submit.** The Report row
+   - **Reporting a summary (found 2026-12-09): two more types. Done: published 2026-12-20, 12 types
+     in all, with Customer Support.** The Report row
      on a summary (on `dev` since 2026-12-08) sends Plain's server the summary's text, a reason
      and the page's address, or for Browse for Me the search and the addresses it was written
      from: no account, no device id, kept 90 days (`docs/privacy.md`, "Reporting a summary").
-     The label published on 2026-12-08 has neither type. **Owner: tick Browsing History and
-     Search History, each App Functionality, not linked to the user, no tracking, and Publish.**
+     Browsing History and Search History are each App Functionality, not linked to the user, no
+     tracking.
      The product page then shows both under "Data Not Linked to You"; the manifest already says
      so. Not relied on: Apple's "optional disclosure" rule for feedback forms asks that the form
      show the person's name or account, and this report is anonymous on purpose (Codex round 1
@@ -361,11 +362,10 @@ brands or real people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-Uploaded 2026-12-09 (third pass: every image captured again from `dev` ec890a58 with
-`scripts/store-shots.sh`, each read before upload, all `COMPLETE` on read-back), replacing the
-second pass of 2026-12-07, whose images showed the bar before Messages moved beside the tabs
-button, a chat with "Read" where a group now shows faces, and the old Reader pill. iPhone 8,
-iPad 7, Duo 8, in this order:
+Uploaded 2026-12-21 (fourth pass, `scripts/store-shots.sh`, each image read before upload): iPhone
+and iPad from build 2612202334's code, Duo from `dev` f5464e933, whose private start page keeps the
+mark clear of the tab strip. They replace the third pass of 2026-12-09. iPhone 8, iPad 7,
+Duo 8, in this order:
 
 | # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
 |---|---|---|---|---|
@@ -610,7 +610,7 @@ App Store Connect > Plain > iOS App 1.0. The API set the text fields on 2026-12-
 | App Review Information | Notes | The block in "App Review information"; set by API with the placeholder. Replace `<paste at submission>` with the same code |
 | App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen; a v4 with that clip would answer a 2.5.4 question before it is asked |
 | Version Release | Release | Manually release this version (set) |
-| App Privacy | Data types | Add Browsing History and Search History, not linked, App Functionality; Publish (owner, item 3) |
+| App Privacy | Data types | Done 2026-12-20: 12 types, with Browsing History and Search History, not linked (item 3) |
 
 ## Audit of 2026-12-09
 

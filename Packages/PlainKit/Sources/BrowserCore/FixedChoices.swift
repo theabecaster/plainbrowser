@@ -1235,6 +1235,17 @@ public enum FixedChoices {
     /// 2026-12-11). The page sheet on a page is about as tall as the whole window then, so it
     /// would otherwise fill it; its rows scroll inside the sheet instead. Upright it is not used.
     public static let compactHeightSheetFraction: Double = 0.8
+    /// The room a content-sized sheet leaves free above it upright, when its content would fill the
+    /// screen (the largest text sizes). On an iPhone SE such a sheet's top is at y 20, and iOS takes
+    /// a drag that starts above about y 40 as its own pull-down (Notification Center; measured on
+    /// the simulator, 2026-12-21: 38 went either way, 40 to 50 always reached the sheet), so the
+    /// sheet's handle did not work. UIKit draws a sheet this near the top full width or, with a
+    /// larger gap, floating off the edges and a little smaller: with 12 its top was at y 32, full
+    /// width, and the handle still failed; with 28 it floats with its top at y 66, and full width
+    /// it would be at 48. The handle is clear of that line in either form.
+    /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
+    /// rule for all is simpler.
+    public static let fittedSheetTopGap: Double = 28
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

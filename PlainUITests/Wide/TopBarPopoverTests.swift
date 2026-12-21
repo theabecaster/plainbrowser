@@ -43,6 +43,12 @@ final class TopBarPopoverTests: XCTestCase {
         XCTAssertTrue(window.contains(frame), "\(what) is inside the window: \(frame) in \(window)", file: file, line: line)
     }
 
+    /// Turned while it was open: the app still runs, and `element` stays up, inside the window.
+    private func assertStillOpenInside(_ element: XCUIElement, _ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(app.state, .runningForeground, "\(what): the app is still running", file: file, line: line)
+        assertInside(element, app, what, file: file, line: line)
+    }
+
     private func menu(_ app: XCUIApplication) -> XCUIElement { app.otherElements["pageSheet"].firstMatch }
     private func share(_ app: XCUIApplication) -> XCUIElement { app.otherElements["ActivityListView"].firstMatch }
     private func card(_ app: XCUIApplication) -> XCUIElement { app.descendants(matching: .any)["package.nameCard"].firstMatch }
@@ -88,16 +94,19 @@ final class TopBarPopoverTests: XCTestCase {
             openMenu(app, "before-\(name)")
             turn(app, to: to)
             assertInside(menu(app), app, "menu-\(name)")
-            // From the menu that was open through the turn.
+            // From the menu that was open through the turn, then turned back with Share open.
             app.buttons["menu.share"].tap()
             assertInside(share(app), app, "share-\(name)")
+            turn(app, to: from)
+            assertStillOpenInside(share(app), app, "share-open-back-\(name)")
             close(share(app), app, "Share")
 
-            turn(app, to: from)
             openMenu(app, "again-\(name)")
             turn(app, to: to)
             app.buttons["menu.savePackage"].firstMatch.tap()
             assertInside(card(app), app, "package-\(name)")
+            turn(app, to: from)
+            assertStillOpenInside(card(app), app, "package-open-back-\(name)")
             close(card(app), app, "the naming card")
         }
     }

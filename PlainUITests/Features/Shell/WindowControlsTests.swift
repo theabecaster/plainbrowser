@@ -151,7 +151,6 @@ final class IPadWindowSizeTests: XCTestCase {
     func testLaunchInANarrowWindow() throws {
         try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
         var app = try launch()
-        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
         app.go(to: server.address("/long"), heading: "Long Read")
         narrowWindow(of: app)
         app.terminate()
@@ -178,6 +177,12 @@ final class IPadWindowSizeTests: XCTestCase {
         skip.tap()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10), "the intro ends")
         XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the intro settles")
+
+        // Put back for the next test, with a page open: the search keyboard covers the grabber.
+        app.terminate()
+        app = try launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        widenWindow(of: app)
     }
 }
 

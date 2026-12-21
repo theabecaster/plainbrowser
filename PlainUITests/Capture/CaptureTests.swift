@@ -355,17 +355,34 @@ final class CaptureTests: XCTestCase {
 
         // The swipe up held at three heights, so the recording shows the page part way into its
         // card (a continuous drag drops frames in the simulator's recorder). The first is short of
-        // the commit and goes back to the page; the others land in the switcher.
+        // the commit (`SwitcherSwipe`: 0.3 of the way to the card, 0.12 of the page's height) and
+        // goes back to the page; the others land in the switcher. The heights are travel from the
+        // pill, not places on the screen: how high the pill sits differs per phone.
         let pill = app.buttons["addressPill"]
-        for (index, height) in [0.8, 0.7, 0.6].enumerated() {
-            pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-                forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: height)),
-                withVelocity: .slow, thenHoldForDuration: 1.2
-            )
-            pause(1.5)
-            if index > 0, app.buttons["galleryDone"].exists, index < 2 {
-                app.buttons["galleryDone"].tap()
+        let done = app.buttons["galleryDone"]
+        if app.chromeOnTop {
+            // A top bar has no swipe up (docs/state-rules.md): Tabs opens the switcher there.
+            app.openSwitcher()
+            XCTAssertTrue(done.waitFor(timeout: 3), "the switcher is open")
+        } else {
+            let height = app.windowFrame.height
+            for (index, travel) in [0.07, 0.2, 0.3].enumerated() {
+                let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(
+                    forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -travel * height)),
+                    withVelocity: .slow, thenHoldForDuration: 1.2
+                )
                 pause(1.5)
+                if index == 0 {
+                    XCTAssertFalse(app.scrollViews["tabGallery"].exists, "a swipe short of the commit goes back to the page")
+                    XCTAssertTrue(pill.isHittable, "the bar is back")
+                } else {
+                    XCTAssertTrue(done.waitFor(timeout: 3), "a swipe past the commit opens the switcher")
+                }
+                if index == 1 {
+                    done.tap()
+                    pause(1.5)
+                }
             }
         }
         attachEveryScreen("o2-switcher")
@@ -641,8 +658,12 @@ final class CaptureTests: XCTestCase {
             pause(1)
             attachEveryScreen("p2-site-settings")
         }
+        // The first tap outside closes Site Settings' menu, the next one the page sheet under it.
+        let sheet = app.otherElements["pageSheet"]
         app.tapOutsideOverlay()
         pause(1)
+        if sheet.exists { app.tapOutsideOverlay() }
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the page sheet closed")
 
         app.buttons["more"].tap()
         pause(0.8)
@@ -1003,8 +1024,10 @@ final class CaptureTests: XCTestCase {
             XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
             stopMeasuring()
             attachEveryScreen("m-archive\(seed)")
-            app.navigationBars.buttons["Done"].tap()
-            XCTAssertTrue(app.otherElements["archiveSheet"].waitForNonExistence(timeout: 3))
+            // The sheet's own pinned header holds Done, not a navigation bar.
+            let archive = app.otherElements["archiveSheet"]
+            archive.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(archive.waitForNonExistence(timeout: 3))
         }
     }
 
@@ -1158,10 +1181,10 @@ extension CaptureTests {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
         emptyTabGo(app, to: "/a", heading: "Page A")
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 2)
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         XCTAssertTrue(emptyTabNewTabCard(app).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 2)
     }
@@ -1708,10 +1731,10 @@ extension CaptureTests {
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainInMemoryStore", open, pages, "-PlainTabLayout", "above"]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
-        // One tab: before D7 A there was no row (the "before" captures), so only a list of two or
-        // more tells a window without a top bar.
-        let shows = stripOnBandStrip(app).waitFor(timeout: 8)
-        try XCTSkipUnless(shows || paths.count == 1, "no tab row in this window")
+        // The row is the top bar's: a phone's bar at the bottom has none, and no "+" either. Where
+        // the bar is on top the row must show, with one tab too (D7 A).
+        try XCTSkipUnless(app.chromeOnTop, "no top bar in this window, so no tab row")
+        XCTAssertTrue(stripOnBandStrip(app).waitFor(timeout: 8), "the tab row shows under the top bar")
         return app
     }
 

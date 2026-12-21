@@ -546,6 +546,7 @@
       "classes": [
         "PageFeatureTests",
         "PageSheetLandscapeTests",
+        "PageSheetHandleTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
         "SummaryTests/testForeignArticleOffersTranslateNotSummarize",

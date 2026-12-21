@@ -286,8 +286,9 @@ final class FocusCaptureTests: XCTestCase {
         shot("hold-closed")
     }
 
-    /// The sheet under a top bar, by touch: Cancel, a tap on the dimmed page and a swipe down
-    /// each close it. Runs in the simulator's resizable window too (`PLAIN_TAP_SCALE`).
+    /// The sheet under a top bar, by touch: Cancel and a tap on the dimmed page each close it, and
+    /// a swipe down leaves it open (it has no handle; docs/decisions.md, "a top bar's sheet has no
+    /// swipe"). Runs in the simulator's resizable window too (`PLAIN_TAP_SCALE`).
     func testCaptureDropdownTouch() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -304,6 +305,9 @@ final class FocusCaptureTests: XCTestCase {
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1.5)
+        // On a phone the sheet rises from the bottom, with a handle and no Cancel: its ways out
+        // are SearchSheetTests'.
+        try XCTSkipUnless(app.chromeOnTop, "no top bar in this window, so no Cancel")
         let pill = app.buttons["addressPill"]
         let keyboard = app.keyboards.firstMatch
         func open(_ name: String) {
@@ -333,7 +337,11 @@ final class FocusCaptureTests: XCTestCase {
             dx: (frame.midX - window.minX) * tapScale, dy: (frame.minY - window.minY + 120 / tapScale) * tapScale
         ))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
-        closed("4-after-swipe")
+        pause(1)
+        shot("4-after-swipe")
+        XCTAssertTrue(keyboard.exists && app.buttons["search.cancel"].exists, "a swipe down leaves a top bar's sheet open")
+        tap(app.buttons["search.cancel"], app)
+        closed("5-after-swipe-cancel")
     }
 
     /// The sheet over split panes and beside the open side pane (the Duo's inner screen).

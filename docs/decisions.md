@@ -19855,3 +19855,26 @@ ended 1 ("error closing db", "checkpoint", "context canceled").
 - **The cost:** a final sync that fails for another reason, such as the bucket being down, ends 0
   too. Litestream still logs it, the volume keeps the state, and the next start ships it.
 - Tests: `team_start_test.go` runs the script with stand-ins for both programs.
+
+## A sheet that fills the screen keeps its handle clear of iOS's pull-down (2026-12-21, sheet-handle-room)
+
+At the largest text size on an iPhone SE the page sheet filled the screen (top at y 20), and a drag
+from its handle brought Notification Center down over a sheet that never moved: 0 of 9 drags from
+y 26 to 36 closed it, at any speed. Measured on the simulator: iOS takes a drag that starts above
+about y 40 (38 went either way, 40 to 50 always reached the sheet).
+
+- **Chosen:** upright, a content-sized sheet stops `FixedChoices.fittedSheetTopGap` short of the most
+  UIKit allows (`FittedSheet.swift`, `fittedHeight`; lead, 2026-12-21). A sheet whose content is
+  shorter keeps its height, and a phone on its side keeps its 80%. The page sheet is the only sheet
+  that goes through it today. The gap is 28: with it the SE's sheet floats with its top at y 66 and
+  12 of 12 drags from the handle closed it. With 12 UIKit kept it full width, its top at y 32, and
+  the drag still failed.
+- **Phones with a Dynamic Island** do not have the problem: a sheet that fills the iPhone 17 has its
+  top at y 62, and drags from y 65 closed it. The rule is the same there, for simplicity. The page
+  sheet on an article at the largest text does not fill the iPhone 17 (top at y 143), so it keeps
+  its height.
+- **Not changed:** sheets with a `.large` detent keep Apple's form. On the SE their handle has the
+  same problem (drags from y 23 to 32 did not close one).
+- **Considered:** `preferredScreenEdgesDeferringSystemGestures` (Notification Center would need a
+  second pull; not tried).
+- `PageSheetHandleTests` drags from the handle at the largest text; `FittedSheetTests` has the rule.

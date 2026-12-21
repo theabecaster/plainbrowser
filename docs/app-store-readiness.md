@@ -86,9 +86,8 @@ no permission at launch; Packages stays on the device and the person's iCloud; S
 filter, Report and Block; countdowns reach accepted members only; on-device summaries; no Apple
 emoji images bundled (4.5.6); Night Shift is not in the iOS app.
 
-**App Privacy (Owner):** the published label has 9 types, the app's manifest 12. Add Customer
-Support (linked), Browsing History and Search History (not linked), all App Functionality, then
-Publish.
+**App Privacy: done.** Published 2026-12-20 with the manifest's 12 types: Customer Support
+(linked), Browsing History and Search History (not linked) were added.
 
 **Server fixes (lane `server-review-fixes`, 2026-12-20): Fixed, the lead deploys.** All four take
 effect with the next production server deploy (and, for B3, the next bot deploy). The app needs no
@@ -224,16 +223,15 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | Usage Data: Advertising Data, Other Usage Data | No | No analytics |
 | Diagnostics: Other Diagnostic Data | **Yes, not linked** (conservative; published 2026-12-08) | The server's request log: route, status, duration and an error code, with no account, device or address. No crash reporting of Plain's own. Crash Data and Performance Data: No |
 
-**Reporting a summary and the label (2026-12-09).** The label published on 2026-12-08 has
-neither Browsing History nor Search History; the owner adds both, not linked, before Submit
+**Reporting a summary and the label (2026-12-09).** The label published on 2026-12-20 has
+Browsing History and Search History, both not linked
 (`docs/app-store-submission.md`, item 3). Apple's optional-disclosure rule for feedback forms is
 not relied on: it asks that the form show the person's name or account, and this report is
 anonymous on purpose. The summary's text and reason are Other User Content, already on the label.
 
 The app's `PrivacyInfo.xcprivacy` lists 12 collected types (since 2026-12-09: nine linked, with
 Customer Support for Plain Team, and Browsing History, Search History and Other Diagnostic Data,
-not linked). **2026-12-20:** the published label has 9; the owner adds Customer Support, Browsing
-History and Search History. AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
+not linked). **2026-12-20:** the published label has the same 12. AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
 
 ## User-generated content (1.2)
 

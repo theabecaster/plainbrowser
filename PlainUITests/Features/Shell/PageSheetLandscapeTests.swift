@@ -68,6 +68,7 @@ final class PageSheetLandscapeTests: XCTestCase {
 
     func testThePageSheetOnStartLeavesTheTopClear() throws {
         let app = try launchOnItsSide()
+        app.buttons["search.close"].waitForStableFrame()  // still turning, XCTest finds no tap point
         app.closeSearchSheet()
         assertTheSheetLeavesTheTopAndClosesOutside(app, capture: "page-sheet-side-start")
         // The bar under it takes taps again: the pill opens the field.

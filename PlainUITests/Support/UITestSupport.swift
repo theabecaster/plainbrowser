@@ -496,13 +496,11 @@ extension XCUIApplication {
     }
 
     /// Closes the page sheet: a tap on the page outside it, or a swipe down where the sheet leaves
-    /// no page to tap (the largest text sizes on a small phone). A large phone on its side shows it
-    /// as a popover, with the page beside it.
+    /// no page to tap (the largest text sizes on a small phone).
     func closePageSheet(file: StaticString = #filePath, line: UInt = #line) {
         let sheet = otherElements["pageSheet"]
         guard sheet.exists else { return }
-        let frame = sheet.frame, window = windowFrame
-        let covered = frame.minY - window.minY < window.height * 0.1 + 8 && frame.width > window.width * 0.9
+        let covered = sheet.frame.minY - windowFrame.minY < windowFrame.height * 0.1 + 8
         if chromeOnTop {
             tapOutsideOverlay()
         } else if covered {

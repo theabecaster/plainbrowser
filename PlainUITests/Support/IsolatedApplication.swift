@@ -374,12 +374,19 @@ extension XCUIApplication {
     /// outside a text field to an app launched after the first key test of a run: not one event
     /// reaches the app's windows, so the test can't check anything there (docs/decisions.md,
     /// "⌘-key UI tests on the Duo simulator"). A key that arrives and does nothing still fails.
+    /// With the address field open the simulator loses some keys (no event reaches
+    /// `UIApplication`) and delivers a later one in the same launch (probed 2026-12-21): a key
+    /// that never arrived is typed once more.
     func typeKeyReachingPlain(_ key: String, modifierFlags: XCUIElement.KeyModifierFlags) throws {
         // A build that counts no keys: the test's own checks decide, as before.
         guard let before = keyEventsReached else { return typeKey(key, modifierFlags: modifierFlags) }
         typeKey(key, modifierFlags: modifierFlags)
         let arrived = NSPredicate { [unowned self] _, _ in (keyEventsReached ?? 0) > before }
-        let result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        var result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        if result != .completed {
+            typeKey(key, modifierFlags: modifierFlags)
+            result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        }
         if result != .completed {
             throw XCTSkip("the simulator delivered no key event to Plain (keys:\(before) before and after; "
                 + "docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")

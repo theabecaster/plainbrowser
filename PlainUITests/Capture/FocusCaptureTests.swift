@@ -399,8 +399,13 @@ final class FocusCaptureTests: XCTestCase {
 
     /// The color at a point (in screen points) of a screenshot, as red, green and blue from 0 to 1.
     private func color(_ image: UIImage, _ point: CGPoint) -> [CGFloat] {
-        guard let cg = image.cgImage else { return [0, 0, 0] }
-        let scale = CGFloat(cg.width) / image.size.width
+        // On its side the picture's pixels stay in the screen's portrait axes and only its
+        // orientation says so: turned upright, they are where the elements' frames are.
+        let upright = image.imageOrientation == .up ? image : UIGraphicsImageRenderer(size: image.size).image { _ in
+            image.draw(at: .zero)
+        }
+        guard let cg = upright.cgImage else { return [0, 0, 0] }
+        let scale = CGFloat(cg.width) / upright.size.width
         let x = min(max(Int(point.x * scale), 0), cg.width - 1)
         let y = min(max(Int(point.y * scale), 0), cg.height - 1)
         var pixel = [UInt8](repeating: 0, count: 4)

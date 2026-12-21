@@ -226,7 +226,7 @@ final class PlainTeamTests: XCTestCase {
         let app = launch("team-device")
         XCTAssertTrue(open(app), "Plain Team opens")
         let state = app.descendants(matching: .any).matching(identifier: "team.device.state")
-        XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Not shared'")).firstMatch.waitFor(timeout: 5), "the earlier Not Now")
+        XCTAssertTrue(reveal(state.matching(NSPredicate(format: "label == 'Not shared'")).firstMatch, in: app, timeout: 5), "the earlier Not Now")
         ask("can I save my card on this version", in: app)
         let share = app.buttons["team.device.share"].firstMatch
         XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
@@ -330,7 +330,7 @@ final class PlainTeamTests: XCTestCase {
         let allow = app.buttons["team.ai.allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 8), "the card")
         allow.tap()
-        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        XCTAssertTrue(reveal(answer(app), in: app, timeout: 8), "the AI's answer")
         let line = element("team.ai.state", in: app)
         XCTAssertTrue(reveal(line, in: app), "the folded line")
         XCTAssertEqual(line.label, "Answers from Plain's AI")
@@ -377,7 +377,8 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(allow.waitFor(timeout: 3), "the card again")
         shot("team-ai-reopened")
         allow.tap()
-        XCTAssertTrue(waitUntil(timeout: 3) { line.exists && line.label == "Answers from Plain's AI" }, "allowed")
+        let allowed = app.descendants(matching: .any).matching(identifier: "team.ai.state").matching(NSPredicate(format: "label == %@", "Answers from Plain's AI")).firstMatch
+        XCTAssertTrue(reveal(allowed, in: app), "allowed")
         ask("where do I keep my cards", in: app)
         XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
         XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
@@ -394,8 +395,15 @@ final class PlainTeamTests: XCTestCase {
 
     /// On a short chat (the Duo's side pane with the keyboard up) the line may sit above what
     /// shows: the chat scrolls back to it.
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
-        if element.waitFor(timeout: 3) { return true }
+    /// On the simulator the keyboard typing hid comes back up as the card folds, and the chat can
+    /// stop following the newest: Jump to Latest brings it, as a person would tap it.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 3) -> Bool {
+        if element.waitFor(timeout: timeout) { return true }
+        let jump = app.descendants(matching: .any)["chat.jump"].firstMatch
+        if jump.exists, jump.isHittable {
+            jump.tap()
+            if element.waitFor(timeout: 3) { return true }
+        }
         let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
         for _ in 0..<4 where !element.exists {
             chat.swipeDown()

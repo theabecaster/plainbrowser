@@ -191,7 +191,7 @@ import Testing
         try await ben.engine.renameGroup(conversationID: group, name: "A rude name")
         try await ben.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.3))
         let benID = await ben.accountID
-        func benLines() async -> [MessageItem] {
+        @Sendable func benLines() async -> [MessageItem] {
             await ana.engine.messages(conversationID: group, limit: 500).items.filter { item in
                 guard item.sender.accountID.lowercased() == benID.lowercased() else { return false }
                 switch item.content {
